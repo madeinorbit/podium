@@ -13,7 +13,7 @@ export const PERF_PLAIN_FAMILY = definePlainFamily({
     // minutes. `loopMinutes` is passed as a bound reader, not a value: the
     // hosts service keeps updating the map after this bundle is built.
     ...(state.loopAccounting ? { loopAccounting: state.loopAccounting } : {}),
-    loopMinutes: () => state.modules.hosts.loopMinutes(),
+    loopMinutes: () => state.modules.hostMetrics.loopMinutes(),
   }),
   commands: PERF_COMMANDS_TRPC,
 })

@@ -66,6 +66,8 @@ export interface AgentProfileDeps {
   now(): string
   /** Machines the caller may see, for `machine: <name>` in a profile. */
   listMachines(): Promise<NameableMachine[]>
+  /** Each machine's name by its id, from the machine rows: what a profile's view shows. */
+  machineNames(): Promise<Map<string, string>>
   /** Throws when `agentKind` cannot run on the machine the placement would pick. */
   requireRunnable(input: {
     machineId: MachineId | null
@@ -350,7 +352,7 @@ export class AgentProfileService {
 
   private async machineNames(): Promise<Map<string, string>> {
     try {
-      return new Map((await this.deps.listMachines()).map((m) => [m.id, m.name]))
+      return await this.deps.machineNames()
     } catch {
       return new Map()
     }

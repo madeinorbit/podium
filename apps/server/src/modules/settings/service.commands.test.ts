@@ -103,7 +103,7 @@ beforeEach(() => {
   store = makeStore(db)
   secrets = makeSecrets()
   bus = new EventBus()
-  service = new SettingsService(store, secrets, bus, {
+  service = new SettingsService(store, secrets, {
     // REQUIRED (POD-421): an absent trail is indistinguishable from a working
     // one at every call site, so it is a compile error rather than a default.
     audit: { repo: { append: async () => {} }, now: () => '2026-07-31T00:00:00.000Z' },

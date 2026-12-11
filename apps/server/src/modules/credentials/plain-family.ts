@@ -9,24 +9,33 @@ import { assembleCodexServerAiMarker, type CodexServerAiMarker } from './server-
 
 export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
   family: 'credentials',
+  // The credential rows are the store's. The health, plan and native login members read the
+  // machine process's links: read when a command uses them (POD-8187), so `add`, `rename` and
+  // `share` run in any process.
   service: (state): CredentialsState => ({
     store: state.store,
     callerUserId: asUserId(state.caller.userId),
-    health: state.modules.credentialHealth,
-    chatgpt: state.modules.chatgptPlan,
+    get health() {
+      return state.modules.credentialHealth
+    },
+    get chatgpt() {
+      return state.modules.chatgptPlan
+    },
     signInStore: state.store,
-    native: {
-      store: state.store,
-      machineService: state.modules.machines,
-      nativeLogin: state.modules.nativeLogin,
-      loginPropagation: state.modules.loginPropagation,
-      machineStanding: async () => await state.privateAccess.machineStanding(),
+    get native() {
+      return {
+        store: state.store,
+        machineService: state.modules.machines,
+        nativeLogin: state.modules.nativeLogin,
+        loginPropagation: state.modules.loginPropagation,
+        machineStanding: async () => await state.privateAccess.machineStanding(),
+      }
     },
     resolveServerAi: async (): Promise<CodexServerAiMarker | undefined> => {
       if (!state.users) return undefined
       try {
         const viewer = asUserId(state.caller.userId)
-        const role = resolveRole(await state.modules.settings.getSettingsFor(viewer), 'background')
+        const role = resolveRole(await state.services.settings.getSettingsFor(viewer), 'background')
         const authorize = await codexAuthorizerFor(
           {
             workspaceId: state.modules.workspaceId,
@@ -41,7 +50,7 @@ export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
           listings: await state.modules.machines.listMachines(),
           isOnline: (id) => state.modules.machines.hasDaemon(id),
           defaultMachineId: await state.modules.machines.defaultMachine().catch(() => undefined),
-          lastError: state.modules.issues.gitWorkflow.backgroundLastError(),
+          lastError: state.services.issues.gitWorkflow.backgroundLastError(),
         })
       } catch {
         return undefined

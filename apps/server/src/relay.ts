@@ -1,15 +1,12 @@
 import './modules/checkouts/setting'
 import './modules/git/queries'
 import './modules/checkouts/query'
-import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { LocalBlobStorage } from '@podium/blob-store/local'
-import { type HumanCeiling, workflowAssignInput } from '@podium/commands'
 import { ISSUE_SYSTEM_POINTER } from '@podium/harness/metadata'
 import type { OneTimeCodeOperations } from '@podium/identity'
 import type {
-  AgentKind,
   Attribution,
   EffectTarget,
   IssueId,
@@ -22,20 +19,13 @@ import type {
   WorkspaceId,
 } from '@podium/model'
 import {
-  actorAgent,
-  actorSystem,
-  actorUser,
-  asAgentIdentityId,
   asIssueId,
   asMachineId,
-  asMutationId,
   asSessionId,
   asUserId,
-  firstAdminMemberId,
   formatAgentError,
   machinePathBasename,
   machinePathsEqual,
-  mintDeviceId,
   spawnedByParentSessionId,
 } from '@podium/model'
 import type {
@@ -54,7 +44,6 @@ import {
   CAP_MACHINE_QUERIES_V1,
   CAP_TOPICS_V1,
   type DesktopTopicPublish,
-  formatIssueRef,
   type HostMemoryBreakdown,
   MACHINE_QUERY_KINDS,
   parseCheckoutTopicId,
@@ -65,14 +54,12 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   DAEMON_LOG_LEVEL_SETTING_KEY,
   GIT_WATCHED_REFS_SETTING_KEY,
-  gitProbeTargetToWire,
   HIBERNATION_SESSION_SETTING_KEY,
   HIBERNATION_SETTING_KEY,
   type MessageFailedCause,
   type QueueDrainAbandonedReason,
   type RuntimeAttachmentRef,
 } from '@podium/protocol/daemon'
-import { resolveSpawnDefaults } from '@podium/runtime'
 import { durableSessionLabel } from '@podium/runtime/instance'
 import { stateDir } from '@podium/runtime/local-machine'
 import {
@@ -82,7 +69,7 @@ import {
   type MutationLedger,
   type WriteScope,
 } from '@podium/sync'
-import { TRPCError } from '@trpc/server'
+import { type ApiPortGroups, releaseApiPorts } from './api-ports'
 import { type ApiServices, composeApiServices } from './api-services'
 import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { bootStage } from './boot-timing'
@@ -91,13 +78,13 @@ import { capabilityPrincipalResolver } from './capability-principal'
 import { codexAuthorizerFor } from './codex-machine'
 import {
   attributionOf,
-  type CommandPrincipal,
   onBehalfOfUser,
   systemPrincipal,
   userCommandPrincipal,
 } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { composeReactions, REACTIONS, type ReactionDefinition } from './composition/reactions'
+import { DataEvents } from './data-events'
 import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
 import { ActivityFeed } from './gateway/activity-feed'
 import { activityFeedSources } from './gateway/activity-feed-sources'
@@ -110,21 +97,15 @@ import { createDaemonTopicIngress } from './gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from './gateway/topic-routing'
 import type { MemberCredentials } from './identity/member-credentials'
 import { type BuildInstallationServices, buildInstallationServices } from './installation-services'
-import { checkIssueAccess, mayReachPrivate } from './issue-authz'
 import { composeWorkspaceLedger, type WorkspaceLedger } from './ledger-composition'
 import { ClientMux } from './live/gateway/client-mux'
 import { DaemonMux } from './live/gateway/daemon-mux'
-import {
-  checkMachineUse,
-  checkMachineVerb,
-  machineCustodian,
-  ownershipSnapshotFromMachines,
-} from './machine-access'
-import { resolveLaunchSelection } from './model-validation'
-import { AgentProfileService } from './modules/agent-profiles/service'
-import { ApprovalService } from './modules/approvals/service'
-import { automationPromptSender } from './modules/automations/prompt'
-import { AutomationsService } from './modules/automations/service'
+import { HostMetrics } from './live/host-metrics'
+import { SettingsFollower } from './live/settings-follower'
+import { checkMachineUse, checkMachineVerb, ownershipSnapshotFromMachines } from './machine-access'
+import type { AgentProfileService } from './modules/agent-profiles/service'
+import type { ApprovalService } from './modules/approvals/service'
+import type { AutomationsService } from './modules/automations/service'
 import { EventBus, type EventMap } from './modules/bus'
 import { scanCheckouts } from './modules/checkouts/query'
 import { CheckoutsService } from './modules/checkouts/service'
@@ -169,26 +150,18 @@ import { DaemonRequestBroker } from './modules/daemon-request'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
 import { awaitEffectSettled } from './modules/effects/await'
-import {
-  type CommandRecordReply,
-  type EffectsListInput,
-  type EffectsWaitInput,
-  listCommandRecords,
-  waitForRecord,
-} from './modules/effects/queries'
 import { type EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
-import { registerEffectCommands } from './modules/effects/sync-write'
 import { registerDiscoveryEffects } from './modules/fleet/discovery-effects'
 import { registerServerMoveEffect } from './modules/fleet/server-move-effect'
 import { registerMachineUpdateEffect } from './modules/fleet/update-effect'
-import { WriteFunnel } from './modules/funnel'
+import type { WriteFunnel } from './modules/funnel'
 import { createGitReader, type GitReader, resolveGitMachine } from './modules/git/read'
 import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/parking-facts'
 import { memoryBreakdownRoots } from './modules/hosts/memory-roots'
 import { MachineProcessesTopic } from './modules/hosts/processes-topic'
 import { HOST_COMMANDS_TRPC, type HostState } from './modules/hosts/registry'
-import { HostsService, type MemoryBreakdown } from './modules/hosts/service'
+import type { HostsService, MemoryBreakdown } from './modules/hosts/service'
 import {
   type CompleteInput,
   type CompleteResult,
@@ -198,21 +171,16 @@ import {
 import { onMachineTransport } from './modules/inference/on-machine'
 import { registerSessionAnswerEffect } from './modules/interactions/answer-effect'
 import { deliverToNativeMenu } from './modules/interactions/native-menu-delivery'
-import { InteractionService } from './modules/interactions/service'
+import type { InteractionService } from './modules/interactions/service'
 import { interactionFingerprint } from './modules/interactions/synthesis'
 import { IssueSessionLifecycle } from './modules/issue-session-lifecycle'
 import { DurableIssueAccessIndex } from './modules/issues/access-index'
-import {
-  issueArtifactEffectPort,
-  registerIssueArtifactEffects,
-} from './modules/issues/artifact-effects'
-import { IssueArtifactStore } from './modules/issues/artifact-store'
-import { IssueAuthorityArbitration } from './modules/issues/authority-arbitration'
-import { IssueCommandDispatcher } from './modules/issues/dispatcher'
-import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
+import { registerIssueArtifactEffects } from './modules/issues/artifact-effects'
+import type { IssueArtifactStore } from './modules/issues/artifact-store'
+import type { IssueCommandDispatcher } from './modules/issues/dispatcher'
+import { registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/fleet/dir-browse'
 import './modules/files/machine-queries'
-import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import './modules/machines/refresh-query'
 import './modules/machines/small-queries'
 import './modules/machines/login-queries'
@@ -222,29 +190,23 @@ import { SessionFollower } from './live/session-follower'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
 import { GitRefWatchRefresh } from './modules/issues/git-ref-watch-refresh'
-import { readIssue, readIssues } from './modules/issues/issue-reader'
-import { PendingUploadStore } from './modules/issues/pending-uploads'
-import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/reassign-notice'
+import type { PendingUploadStore } from './modules/issues/pending-uploads'
 import { makeAgentRelayDispatch } from './modules/issues/relay-dispatch'
 import { AgentRelayGate } from './modules/issues/relay-gate'
-import { IssueService } from './modules/issues/service'
+import type { IssueService } from './modules/issues/service'
 import { IssueRefusal } from './modules/issues/service/refusal'
 import { seatText } from './modules/issues/service/seat'
 import { registerIssueStartEffect } from './modules/issues/start-effect'
-import {
-  finishSelfStop,
-  issueWorkEffectPort,
-  registerIssueWorkEffects,
-} from './modules/issues/work-effects'
-import { LayoutService } from './modules/layout/service'
+import { finishSelfStop, registerIssueWorkEffects } from './modules/issues/work-effects'
+import type { LayoutService } from './modules/layout/service'
 import { SavedReadings } from './modules/live-readings'
 import { localRefreshOf } from './modules/local-refresh'
-import { LockCommandDispatcher } from './modules/lock/registry'
-import { LockService } from './modules/lock/service'
+import type { LockCommandDispatcher } from './modules/lock/registry'
+import type { LockService } from './modules/lock/service'
 import { FleetLogLevelDirector } from './modules/logs/fleet-director'
 import type { WorkspaceFleetLogs } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
-import { WorkspaceLogIngest } from './modules/logs/service'
+import type { WorkspaceLogIngest } from './modules/logs/service'
 import {
   answerCommandFileRead,
   answerCommandFileWrite,
@@ -268,18 +230,13 @@ import { type MachineRecordsDeps, storeCheckoutReach } from './modules/machines/
 import { DaemonRpcService } from './modules/machines/rpc'
 import { MachinesService, type PairingCodes } from './modules/machines/service'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
-import { MemoryService } from './modules/memory/service'
-import { readMessageRecords } from './modules/message-feed/records'
-import { MessageContextRegistry } from './modules/messages/context-providers'
-import { MessageGate } from './modules/messages/gate'
-import { principalMailPolicy } from './modules/messages/handlers/context'
+import { type MemoryService, transcriptLakeOf } from './modules/memory/service'
+import type { MessageGate } from './modules/messages/gate'
 import { QueuedMessageApply } from './modules/messages/queued-apply'
 import { MailRefusal } from './modules/messages/refusal'
-import { MessageDeliveryService } from './modules/messages/service'
-import { makeSpawnOnWake } from './modules/messages/spawn'
+import type { MessageDeliveryService } from './modules/messages/service'
 import type { MessageWriter } from './modules/messages/writer'
-import { NoticeService } from './modules/notices/emit'
-import { CommentMentions } from './modules/notices/mentions'
+import type { NoticeService } from './modules/notices/emit'
 import {
   DEFAULT_NOTIFICATION_PUSHERS,
   type NotificationPushers,
@@ -289,19 +246,16 @@ import {
 import { createOperations, type OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
 import { type PerfRegistry, perf } from './modules/perf/registry'
-import { MemoryPrompt } from './modules/person-memory/prompt'
-import { PersonMemoryService } from './modules/person-memory/service'
-import { memorySettingsOf } from './modules/person-memory/settings'
+import type { MemoryPrompt } from './modules/person-memory/prompt'
+import type { PersonMemoryService } from './modules/person-memory/service'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaReports } from './modules/quota-history/reports'
-import { registerRecordCommands } from './modules/records/register'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerTransferService } from './modules/server-transfer/service'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
 import { AccessStopHolds } from './modules/sessions/access-stop-holds'
 import { endStartWait } from './modules/sessions/clone-start'
 import { ensureDeliverCommands } from './modules/sessions/deliver-command'
-import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
 import { credentialNamedBy } from './modules/sessions/launch-config'
 import { SessionLifecycle } from './modules/sessions/lifecycle'
@@ -321,21 +275,17 @@ import type { Session } from './modules/sessions/session'
 import { registerSessionHandoffEffect } from './modules/sessions/session-handoff-effect'
 import { registerSessionInterruptEffect } from './modules/sessions/session-interrupt-effect'
 import {
-  createSpawnLaunchInUnit,
   refuseUnplaceable,
   registerSessionLaunchEffect,
-  SESSION_LAUNCH_KIND,
   settledSpawnLaunch,
 } from './modules/sessions/session-launch-effect'
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
 import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
 import { shellImageUploads } from './modules/sessions/upload-submit'
-import { bridgeConfigChanged, SettingsService } from './modules/settings/service'
-import { DockShellService, resolveSampledShellOwners } from './modules/shells/service'
+import { bridgeConfigChanged, type SettingsService } from './modules/settings/service'
+import { type DockShellService, resolveSampledShellOwners } from './modules/shells/service'
 import type { SyncWriteEntry } from './modules/sync-write/entry'
-import { registerFamilyCommands } from './modules/sync-write/family-commands'
-import { registerOutboxCommands } from './modules/sync-write/outbox-commands'
 import { GRANT_EVENT_KIND } from './modules/updates/grant-cause'
 import { createUpdateFleetBridge, exclusiveUpdateVersion } from './modules/updates/operation'
 import { updateOperationObserver } from './modules/updates/operation-observer'
@@ -345,21 +295,20 @@ import type { ServerPlacement } from './modules/updates/service'
 import { UpdatesService } from './modules/updates/service'
 import { registerUpdateEffect, type UpdateEffects } from './modules/updates/update-effect'
 import { readUsageSummary } from './modules/usage-summary'
-import { WorkflowService } from './modules/workflows/service'
+import type { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters, type ProcessLogWriters } from './process-log-writers'
 import { MachineRepoDiscovery } from './repo-discovery'
-import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
+import { RepoRegistry } from './repo-registry'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
-import { soleMemberFor } from './sole-member'
 import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import { SessionStore } from './store'
 import type { EffectRow, EffectsRepository } from './store/effects'
-import { afterCommit, applyAfterCommit } from './store/executor/executor'
+import { afterCommit } from './store/executor/executor'
 import { NotificationArbiter } from './store/notification-facts'
 import type { SyncDeltaPorts } from './sync/route-support'
-import { autoContinueSender, systemIssueNoticeInTransaction } from './system-notices'
+import { autoContinueSender } from './system-notices'
 import { workspaceFeedPosition } from './workspace-composition'
 import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
@@ -387,6 +336,16 @@ export type { MemoryBreakdown }
 type RegistryData = WorkspaceLedger & {
   readonly serving: FeedPosition
   readonly services: ApiServices
+  /** The api services' open ports, which this registry binds to its live parts (POD-8187). */
+  readonly ports: ApiPortGroups
+  /** The data composition's data-level notifications (`data-events.ts`). */
+  readonly events: DataEvents
+  /** The workspace's user files and the fence over them. */
+  readonly files: BlobStore
+  readonly fence: PortableStateFence
+  /** The log writers this registry opened because it was given none; closed at its dispose. */
+  readonly ownLogWriters: ProcessLogWriters | undefined
+  readonly logWriters: ProcessLogWriters
 }
 
 interface SessionRegistryBoot {
@@ -415,6 +374,10 @@ interface SessionRegistryOptions {
      * Absent (a registry built alone): it composes them for its store.
      */
     readonly services?: ApiServices
+    /** The ports of {@link services}: given with them, or neither. */
+    readonly ports?: ApiPortGroups
+    /** The data composition's data-level notifications; absent, the registry makes its own. */
+    readonly events?: DataEvents
   }
   /**
    * THE INSTALLATION'S SERVICES (POD-8148, installation-services.ts): the server move, the
@@ -597,15 +560,6 @@ export interface EffectsModule {
    * unit: the record commits or rolls back with the write.
    */
   createInUnit(writer: Pick<LedgerWriter, 'commit'>, effect: NewEffectInUnit): Promise<EffectRow>
-  /** A machine command's record, as the command line app reads it (POD-8015). */
-  readonly commandRecords: {
-    wait(
-      principal: CommandPrincipal,
-      input: EffectsWaitInput,
-      signal?: AbortSignal,
-    ): Promise<CommandRecordReply>
-    list(principal: CommandPrincipal, input: EffectsListInput): Promise<CommandRecordReply[]>
-  }
 }
 
 interface NewEffectInUnit {
@@ -688,7 +642,10 @@ export interface RegistryModules {
   loginPropagation: LoginPropagationService
   nativeLogin: NativeLoginService
   memory: MemoryService
+  /** Host health a request asks for (the reclaim estimate): the api service's. */
   hosts: HostsService
+  /** The host samples daemons push over this process's links (POD-8187 split them off). */
+  hostMetrics: HostMetrics
   settings: SettingsService
   /** Per-user sidebar/tab layout (POD-1350) — store + feed publish behind one service. */
   layout: LayoutService
@@ -849,6 +806,12 @@ function parkingFactsView(session: Session): ParkingFactsSession {
 export class SessionRegistry {
   /** The log writers this registry opened itself, when it was built alone (POD-8148). */
   private readonly ownLogWriters: ProcessLogWriters | undefined
+  /** The reactions to the preference records (POD-8187). */
+  private readonly settingsFollower: SettingsFollower
+  /** The api services' ports this registry bound (POD-8187); released at dispose. */
+  private readonly apiPorts: ApiPortGroups
+  /** The data composition's data-level notifications (a stored crash, a created issue). */
+  readonly dataEvents: DataEvents
   /** The workspace this registry serves: its store's. Every principal made
    *  for a call into this registry names it (POD-7483). */
   get workspaceId(): WorkspaceId {
@@ -1026,6 +989,7 @@ export class SessionRegistry {
     // told to the follower and read again (`live/session-follower.ts`, THE ORDER AT LOAD).
     if (!this.recoveryOnly || rehearseBoot) this.sessionFollower.start()
     await localRefreshOf(this.store).settled()
+    await this.settingsFollower.load()
     await this.refreshTrustedNetworks()
     let stageStarted = performance.now()
     // Session rows must be restored before issue and message recovery
@@ -1150,17 +1114,49 @@ export class SessionRegistry {
     const serving =
       options.data?.syncServing?.serving ??
       workspaceFeedPosition(resolvedStore, ledgerPart.ledger.ledger.authority, now)
+    const events = options.data?.events ?? new DataEvents()
+    // A registry built alone opens the process's log writers itself, and closes them.
+    const ownLogWriters = options.logWriters ? undefined : openProcessLogWriters()
+    const logWriters = options.logWriters ?? (ownLogWriters as ProcessLogWriters)
+    const fence = options.portableStateFence ?? new PortableStateFence()
+    // The workspace's blob store (POD-7054): artifacts, pending uploads, the lake's parts.
+    const files =
+      options.files ??
+      new LocalBlobStorage({ stateDir: stateDir(), fence }).forWorkspace(resolvedStore.workspaceId)
+    const given = options.data?.services
+    const givenPorts = options.data?.ports
+    if ((given === undefined) !== (givenPorts === undefined)) {
+      throw new Error('a registry takes the api services with their ports, or neither')
+    }
+    const composed =
+      given !== undefined && givenPorts !== undefined
+        ? { services: given, ports: givenPorts }
+        : await composeApiServices({
+            store: resolvedStore,
+            ledger: ledgerPart.ledger,
+            effectExecutors: ledgerPart.effectExecutors,
+            serving,
+            now,
+            events,
+            files,
+            capabilities: options.capabilities ?? SELF_HOSTED_CAPABILITIES,
+            logIngest: logWriters.logs,
+            ...(options.machineQueryPipe ? { machineQueryPipe: options.machineQueryPipe } : {}),
+            hostMachine: resolvedStore.hostMachine,
+            servesHub: options.servesHub !== false,
+            installationId: async () => options.installationId,
+            ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
+            ...(options.mailAwait ? { mailAwait: options.mailAwait } : {}),
+          })
     const data: RegistryData = {
       ...ledgerPart,
       serving,
-      services:
-        options.data?.services ??
-        (await composeApiServices({
-          store: resolvedStore,
-          ledger: ledgerPart.ledger,
-          serving,
-          now,
-        })),
+      events,
+      files,
+      fence,
+      ownLogWriters,
+      logWriters,
+      ...composed,
     }
     const registry = new SessionRegistry(resolvedStore, notificationPushers, options, data, {
       updateRecovery: await resolvedStore.updateRecovery.read(),
@@ -1213,7 +1209,7 @@ export class SessionRegistry {
     this.capabilities = options.capabilities ?? SELF_HOSTED_CAPABILITIES
     this.memberCredentials = options.memberCredentials
     this.now = options.now ?? Date.now
-    const portableStateFence = options.portableStateFence ?? new PortableStateFence()
+    const portableStateFence = data.fence
     const featureEnabled = async (id: Parameters<typeof isFeatureEnabled>[0]) =>
       isFeatureEnabled(id, await this.store.settings.getSettings())
     // Delegation is resolved from durable session ownership on every apply. This
@@ -1258,20 +1254,14 @@ export class SessionRegistry {
     const mutations = data.services.mutations
     // THE PROCESS'S LOG WRITERS (POD-8148): one of each per process, whatever number of
     // workspaces it holds. A registry built alone opens its own and closes them at dispose.
-    this.ownLogWriters = options.logWriters ? undefined : openProcessLogWriters()
-    const logWriters = options.logWriters ?? (this.ownLogWriters as ProcessLogWriters)
+    this.ownLogWriters = data.ownLogWriters
+    this.dataEvents = data.events
+    const logWriters = data.logWriters
     // Client log + crash ingestion (chunk 3 of the logging strategy), through this
     // workspace's door: it names the workspace on each call, and a crash its clients report
     // reaches this registry's bus only.
-    const logs = new WorkspaceLogIngest(logWriters.logs, this.store.workspaceId, (event) =>
-      this.bus.emit('client.crashed', event),
-    )
+    const logs = data.services.logs
     const sessionInstructions = new SessionInstructionRegistry()
-    // MESSAGE CONTEXT PROVIDERS (POD-7777): what the server may put in front of
-    // a message to a session, composed once when it is first handed on.
-    // Registered at start-up beside the instruction providers; a duplicate
-    // source fails the start.
-    const messageContext = new MessageContextRegistry()
     // TOOL MOUNTS (POD-7776): resolved where the instructions are, for every start and resume.
     const sessionToolTokens = new SessionToolTokens(
       { sessionToolTokens: this.store.sessionToolTokens, secrets: this.store.secrets },
@@ -1396,7 +1386,6 @@ export class SessionRegistry {
       bus: this.bus,
       ...(options.pairing ? { pairing: options.pairing } : {}),
       ...(options.installationId ? { installationId: options.installationId } : {}),
-      ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
       // Custody transitions require an existing recipient in the member directory.
       userExists: async (userId) => (await this.store.users.get(userId)) !== undefined,
       // A daemon coming back gets nothing queued on behalf of an owner who can
@@ -1438,15 +1427,7 @@ export class SessionRegistry {
     })
     // AGENT PROFILES (POD-6107). Composed right after machines because the launch
     // resolver asks the machine service which candidate harness can run where.
-    const agentProfiles = new AgentProfileService({
-      store: this.store.agentProfiles,
-      now: () => new Date(this.now()).toISOString(),
-      listMachines: async () => await machines.listMachines(),
-      requireRunnable: async ({ machineId, cwd, agentKind }) => {
-        await machines.resolveMachineForAgent(machineId ?? undefined, cwd, agentKind as AgentKind)
-      },
-      roleOf: async (userId) => await this.store.users.roleOf(userId),
-    })
+    const agentProfiles = data.services.agentProfiles
     // Machine rows come from explicit setup or pairing. A server without its
     // own install has no host row to provision.
     // Setting callbacks run after the machine settings service is composed with its nudges.
@@ -1599,19 +1580,11 @@ export class SessionRegistry {
     // record's builder reads it.
     const { ledger: composition, effectExecutors } = data
     this.services = data.services
-    const { feedVisibility, visibility, ledger, writes } = composition
+    const { visibility, ledger, writes } = composition
     this.ledger = ledger
     this.writes = writes
-    const settings = new SettingsService(this.store.settings, this.store.secrets, this.bus, {
-      // The append-only settings trail (POD-421). Injected here so the transport
-      // never reaches into the store for it.
-      audit: {
-        repo: this.store.settingsAudit,
-        now: () => new Date(this.now()).toISOString(),
-      },
-      now: this.now,
-    })
-    const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
+    const settings = data.services.settings
+    const issueArbitration = data.services.issueArbitration
     // THE write funnel (modules/funnel): authorize → repo write → change append →
     // broadcast. Bridges this process's ledger appends onto the bus. Saved data reaches a
     // client app only from a Sync process, which follows the log (POD-7769).
@@ -1660,7 +1633,7 @@ export class SessionRegistry {
     // The metrics producer's snapshot reads the hosts service, which is built
     // further down; the box is filled before any socket can subscribe.
     const topicLate: {
-      hosts?: HostsService
+      hosts?: HostMetrics
       quota?: AccountQuotaTopic
       usage?: AccountUsageTopic
       sessionLive?: SessionLiveTopics
@@ -1875,47 +1848,17 @@ export class SessionRegistry {
     const feedPosition = data.serving
     this.syncDelta = { authority: ledger.authority, serving: feedPosition }
 
-    const funnel = new WriteFunnel({
-      workspaceId: this.store.workspaceId,
-      // THE SAME Authority the Ledger facade wraps, not a second one (POD-305):
-      // two over one store would each keep their own ordered broadcast queue.
-      authority: ledger.authority,
-    })
+    const funnel = data.services.funnel
     const installedIssueProjection = async (issueId: string) =>
       (await ledger.authority.installedValues('issueProjection', [issueId])).get(issueId) as
         | { id: string; parentId?: string | null }
         | undefined
-    // Advisory named lease locks. Worktree invalidation is an
-    // event callback into the already-constructed gateway registry, not a
-    // deferred service dependency.
-    // A worktree the server created or removed (an issue start, a handoff
-    // import, POD-821) asks the machine to look now. Changed checkouts arrive only as
-    // repositoryCheckouts reports and reach client apps through the record feed.
-    const checkoutQueries = new LifecyclePort<MachineQueryService>('checkout refresh queries')
-    const broadcastWorktreesChanged = (_repoPath: string, machineId?: MachineId): void => {
-      void (async () => {
-        const id = machineId ? asMachineId(machineId) : await machines.defaultMachine()
-        await checkoutQueries
-          .read()
-          .ask(MACHINE_QUERY_KINDS.machineRefresh, id, { what: ['checkouts'] })
-      })().catch((err: unknown) => log.warn('checkout refresh failed', { err }))
-    }
-    const memory = new MemoryService(
-      {
-        store: this.store,
-        now: () => this.now(),
-        // Conversation writes commit through the write-seam ledger (#257):
-        // discovery/meta commits name their records at the write; the feed
-        // serves them (POD-1203 deleted the snapshot tail).
-        ledger: writes.system('conversations.discovery'),
-        // ONE correlator, handed over as itself (POD-318). It was constructed
-        // above precisely so every consumer can take it directly instead of
-        // wrapping a not-yet-built service in a closure.
-        daemonRequest: requestBroker,
-      },
-      {
-        ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
-      },
+    const memory = data.services.memory
+    // THE TRANSCRIPT LAKE (PDM-26), this process's: its mirror follows the daemons' transcripts
+    // over the links here, with paced loops, so the api services reach it by a port (POD-8187).
+    const transcriptLake = transcriptLakeOf(
+      { store: this.store, now: () => this.now(), daemonRequest: requestBroker },
+      options.transcriptLake ? { transcriptLake: options.transcriptLake } : {},
     )
     const checkoutWrites = new LifecyclePort<
       Pick<IssueService['reports']['store'], 'commitRepoWrite'>
@@ -2048,7 +1991,6 @@ export class SessionRegistry {
       },
       access: { machines, mayUseMachine },
     })
-    checkoutQueries.install(machineQueries)
     // THE LINK HOLDER'S ROWS (POD-8030): written when a daemon attaches here, deleted when its
     // link ends here; only while this process's pipe listens (the `machine` role).
     const machineLinkRows = new LinkRows({
@@ -2072,74 +2014,10 @@ export class SessionRegistry {
       linked: (machineId) => machines.hasDaemon(machineId),
       now: () => this.now(),
     })
-    // A mail sender's capability and a session ref's owner, from who the session
-    // acts for (POD-6160: the resident session, else its row, read once per
-    // operation). `sessionsSvc` is built below; these run only once it exists.
-    const mailSessions = new LifecyclePort<
-      Pick<SessionLifecycle, 'capabilityForSession' | 'records'>
-    >('mail session authorization')
-    const capabilityForLiveSession = async (sessionId: SessionId) =>
-      await mailSessions.read().capabilityForSession(sessionId)
-    // Sessions are private (POD-6283): the owner, and no grant.
-    const liveSessionOwner = async (sessionId: SessionId) =>
-      (await mailSessions.read().records.ownershipOf(sessionId, 'mailSessionRef'))?.ownerUserId
-    // What a mail principal may address. Its own function so a check that
-    // needs only this (the apply-time re-authorization of each queued row)
-    // does not read the fleet's machine ownership as well (POD-6229).
-    const mailCeiling = (principal: CommandPrincipal): HumanCeiling => {
-      const userId = onBehalfOfUser(principal)
-      return {
-        canSee: async (ref) => {
-          if (principal.kind === 'system') return true
-          if (userId === null) return false
-          if (ref.kind === 'issue') return feedVisibility.mayReadIssue(userId, asIssueId(ref.id))
-          if (ref.kind === 'session') {
-            return mayReachPrivate(userId, {
-              id: ref.id,
-              owner: await liveSessionOwner(asSessionId(ref.id)),
-            })
-          }
-          return false
-        },
-      }
-    }
-    const mail = principalMailPolicy({
-      principalForCapability,
-      principalForMessage: async (message) => {
-        // A system row is re-checked by the delivery job itself: its principal
-        // names that job, never the label the row carries (POD-7483 review F8).
-        if (message.fromKind === 'system') {
-          return systemPrincipal(this.store.workspaceId, 'message-delivery')
-        }
-        if (message.fromSession) {
-          try {
-            return await principalForCapability(await capabilityForLiveSession(message.fromSession))
-          } catch {
-            return undefined
-          }
-        }
-        if (!message.attribution?.onBehalfOf) return undefined
-        const userId = asUserId(message.attribution?.onBehalfOf)
-        const role = await this.store.users.roleOf(userId)
-        return role ? userCommandPrincipal(this.store.workspaceId, userId, role) : undefined
-      },
-      ceilingFor: (principal) => mailCeiling(principal),
-      policyFor: async (principal) => {
-        const ownership = await ownershipSnapshotFromMachines(machines)
-        return {
-          ceiling: mailCeiling(principal),
-          machines: {
-            // Rule 46: every grant-dependent machine check in this command or
-            // delivery apply reads through the pass's lease snapshot. The next
-            // apply opens a new scope and therefore re-reads revoked grants.
-            mayUse: (machineId) =>
-              principal.kind === 'system' ||
-              checkMachineUse(principal, machineId, ownership) === undefined,
-            isReachable: (machineId) => machines.hasDaemon(machineId),
-          },
-        }
-      },
-    })
+
+    // The mail policy (the delivery's apply-time check and the gate's ceiling): the api
+    // services', from rows (POD-8187).
+    const mail = data.services.mailPolicy
     // The sessions module (core lifecycle + data planes). Its issue-shaped deps
     // are lazy closures — issues/conversations are assigned below, and are only
     // ever invoked after construction completes.
@@ -2429,7 +2307,6 @@ export class SessionRegistry {
     })
     topicLate.sessionLive = sessionsSvc.liveTopics
     rpcSessions.install(sessionsSvc)
-    mailSessions.install(sessionsSvc)
     const requestRefresh = async (machineId: MachineId, member: UserId): Promise<void> => {
       await machineQueries.ask(
         MACHINE_QUERY_KINDS.machineRefresh,
@@ -2522,16 +2399,14 @@ export class SessionRegistry {
     this.bus.on('session.heldChanged', ({ sessionId }) => {
       void parkingFacts.refresh([sessionId])
     })
-    for (const event of ['issue.closed', 'issue.reopened'] as const) {
-      this.bus.on(event, ({ issueId }) =>
-        refreshAfterCommit('parking-facts-issue', () => parkingFacts.refreshIssue(issueId)),
-      )
-    }
-    // Saved routing facts also cover writes that bypass a resident session's methods.
+    // Saved routing facts follow the session and issue records, whichever process wrote them: a
+    // close or reopen is an issue projection change (POD-8187 deleted its bus twin).
+    // An automation's schedule decides when a parked session is due (POD-8187: the automation
+    // records, whichever process wrote them, replaced the service's `onScheduleChanged` hook).
     this.offParkingFactsRefresh = localRefreshOf(this.store).on(
-      ['session', 'issueProjection'],
+      ['session', 'issueProjection', 'automation'],
       async (change) => {
-        if ('all' in change) {
+        if ('all' in change || change.kind === 'automation') {
           await parkingFacts.refreshAll()
         } else if (change.kind === 'session') {
           await parkingFacts.refresh(change.ids.map(asSessionId))
@@ -2540,30 +2415,19 @@ export class SessionRegistry {
         }
       },
     )
-    // THE POLICY (POD-7681): every machine of the workspace holds the same `hibernation` value;
-    // its revision rose in the commit that changed it.
-    this.bus.on('settings.changed', ({ previous, next }) => {
-      if (JSON.stringify(previous.hibernation) === JSON.stringify(next.hibernation)) return
-      void (async () => {
-        for (const machineId of await this.store.machines.recordIds()) {
-          await machineSettingsChanges.read().changed('machine', machineId, HIBERNATION_SETTING_KEY)
-        }
-      })().catch((err: unknown) => {
-        log.warn('could not send the changed hibernation policy', { err })
-      })
-    })
-    // HOST HEALTH (POD-7681): the samples people watch, and the daemon requests. Which idle
-    // sessions to park is each daemon's own decision; its sample carries `idleCapUnmet`.
-    const hosts = new HostsService(
+    // HOST HEALTH (POD-7681): the samples people watch, this process's (they arrive over its
+    // links); the reclaim estimate a request asks for is the api service's. Which idle sessions
+    // to park is each daemon's own decision; its sample carries `idleCapUnmet`.
+    const hosts = data.services.hosts
+    const hostMetrics = new HostMetrics(
       {
         clients: () => clientRegistry.values(),
         publishMetrics: (machineId, sample) => topics.publish('machine.metrics', machineId, sample),
         machineName: async (id) => await machines.machineName(id),
-        queries: machineQueries,
       },
       this.bus,
     )
-    topicLate.hosts = hosts
+    topicLate.hosts = hostMetrics
     this.bus.on('session.openUrl', (request) => sessionsSvc.onOpenUrl(request))
     // Session-bound lock auto-release: a finished/exited session
     const notify = new NotifyService(
@@ -2620,12 +2484,22 @@ export class SessionRegistry {
       notificationPushers,
       this.bus,
     )
+    // THE MACHINE PROCESS FOLLOWS THE PREFERENCE RECORDS (POD-8187): a settings write in any
+    // process tells nobody; the hibernation push (POD-7681) and the replay to a member's new
+    // notification target react to the committed record here, once each.
+    this.settingsFollower = new SettingsFollower({
+      store: this.store,
+      hibernationChanged: async () => {
+        for (const machineId of await this.store.machines.recordIds()) {
+          await machineSettingsChanges.read().changed('machine', machineId, HIBERNATION_SETTING_KEY)
+        }
+      },
+      notificationsChanged: async (previous, next, member) =>
+        await notify.notifyAttentionForNewExternalTargets(previous, next, member),
+    })
     // THE NOTICE INBOX (POD-6881, spec §13): the one way into a person's inbox,
     // Its insert-only reaction queues pushes in the same transaction for the worker.
-    const notices = new NoticeService({
-      notices: this.store.notices,
-      now: () => new Date(this.now()).toISOString(),
-    })
+    const notices = data.services.notices
     machineNotices.install(notices)
     // releases its held locks and leaves every wait queue (the queue advances
     // with a grant-notification mail). Best-effort — the lazy expiry sweep is
@@ -2638,50 +2512,13 @@ export class SessionRegistry {
     // serves them locally via /files/artifact (registered in server.ts).
     // On the workspace's blob store since POD-7054: keys under `artifacts/`,
     // today's paths on a self-hosted disk; CLI upload state in `artifact_uploads`.
-    const workspaceFiles =
-      options.files ??
-      new LocalBlobStorage({ stateDir: stateDir(), fence: portableStateFence }).forWorkspace(
-        store.workspaceId,
-      )
-    const issueArtifacts = new IssueArtifactStore({
-      files: workspaceFiles,
-      uploads: store.artifactUploads,
-      rpc: {
-        // A machine query from rows (POD-8194): the root's machine when the snapshot names none.
-        readSlice: async (target, offset, length) => {
-          const machineId = target.machineId ?? (await assetRootMachine(store, target.root))
-          if (machineId === undefined) {
-            return { ok: false, error: 'root is not a known repository path' }
-          }
-          return await readAssetSlice(
-            { queries: machineQueries, store },
-            { machineId, root: target.root, path: target.path },
-            offset,
-            length,
-          )
-        },
-        listDir: async (i) => await rpc.listDir(i),
-      },
-    })
+    const workspaceFiles = data.files
+    const issueArtifacts = data.services.issueArtifacts
     // Files picked in a composer, held until a send or create claims them into
     // an issue (POD-2148). On the same blob store since POD-7055: bytes under
     // `pending-uploads/`, records in `pending_uploads`; a claim copies the file
     // into the artifact store.
-    const pendingUploads = new PendingUploadStore({
-      files: workspaceFiles,
-      records: store.pendingUploads,
-    })
-    // Late-bound because the lifecycle object below needs services this one
-    // composes. `Promise<void>`, not `void` [POD-3820]: the assignment at the
-    // bottom is `async`, and under a `void` declaration TypeScript accepted it
-    // while the close silently dropped the promise.
-    let stopClosedIssue:
-      | ((input: { issueId: IssueId; closedBy: UserId }) => Promise<void>)
-      | undefined
-    // Late-bound for the same reason: the messages service is composed below.
-    let noticeReassignment:
-      | ((writer: MessageWriter, facts: ReassignmentFacts) => Promise<void>)
-      | undefined
+    const pendingUploads = data.services.pendingUploads
 
     // Sign in with ChatGPT and its keeper (§11). DEFERRED READ: health is built below.
     const planHealth = new LifecyclePort<Pick<CredentialHealth, 'noteFailure' | 'afterRenew'>>(
@@ -2721,164 +2558,7 @@ export class SessionRegistry {
         input,
       )
 
-    const issues = IssueService.compose({
-      store: this.store,
-      // MENTIONS IN COMMENTS (POD-6881): matched against the active members.
-      // Every member reads every task (design §2.2), so each active member
-      // mentioned may read it; a disabled account is no member.
-      commentMentions: new CommentMentions({
-        activeMembers: async () =>
-          (await this.store.users.list()).map((user) => ({
-            id: asUserId(user.id),
-            displayName: user.displayName,
-          })),
-        readersOf: async (_issueId, users) => [...users],
-        emitNotice: async (i) => await notices.emitNotice(i),
-        resolveNotices: async (key) => await notices.resolveNotices(key),
-      }),
-      artifacts: issueArtifacts,
-      pendingUploads,
-      // The issue service's session reads since POD-6160: running sessions from
-      // memory, everything else from the database.
-      runningSessionFacts: () => sessionsSvc.runningSessionFacts(),
-      readSessionFacts: async () => await sessionsSvc.readSessionFacts(),
-      readSessionSeatFacts: async (query) => await sessionsSvc.readSessionSeatFacts(query),
-      readSessionFactsById: async (sessionId) => await sessionsSvc.readSessionFactsById(sessionId),
-      readSessionFactsByIssue: async (worktreePath, issueId) =>
-        await sessionsSvc.readSessionFactsByIssue(worktreePath, issueId),
-      readSessionFactsByIssues: async (issues) =>
-        await sessionsSvc.readSessionFactsByIssues(issues),
-      // The by-id read [POD-1646]: one session, not the full pass.
-      sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
-      // The narrow read [POD-1639]: an issue mutation asks for ITS sessions, not
-      // for all of them. Same set, same fields — see SessionView.listForIssue.
-      // A read handed to a person carries only the sessions THEY may read
-      // (POD-6285); a read without one is the issue service's own lookup.
-      listSessionsForIssue: async (worktreePath, issueId, forUser) =>
-        await sessionsSvc.listSessionsForIssue(
-          worktreePath,
-          issueId,
-          forUser ? await sessionsSvc.view.principalForTrustedUser(forUser) : undefined,
-        ),
-      // A known set, wired [POD-2322] — the issue tree's members.
-      sessionsById: async (sessionIds, forUser) =>
-        await sessionsSvc.sessionsById(
-          sessionIds,
-          forUser ? await sessionsSvc.view.principalForTrustedUser(forUser) : undefined,
-        ),
-      machineName: async (machineId) => await machines.machineName(machineId),
-      machineOnline: (machineId) => machines.hasDaemon(machineId),
-      // Issue launches resolve the starter, assignee or creator before reading
-      // personal preferences. With nobody known, use workspace defaults;
-      // another member's personal overlay must never fill a launch default.
-      getSettings: async (forUser) =>
-        forUser
-          ? await this.store.settings.getSettingsFor(forUser)
-          : await this.store.settings.getSettings(),
-      complete: async (input) =>
-        await complete(
-          {
-            store: this.store,
-            onMachine,
-            chatgptPlan: chatgptPlan.keeper,
-            // A provider that rejects the credential, or reports a limit (§7).
-            // DEFERRED READ: the health service is built below.
-            onCredentialFailure: async (failure) => await planHealth.read().noteFailure(failure),
-          },
-          input,
-        ),
-      spawnSession: async (o) =>
-        await sessionsSvc.createSession({
-          requestTerminalDriver: true,
-          ...(o.sessionId ? { sessionId: o.sessionId } : {}),
-          cwd: o.cwd,
-          agentKind: o.agentKind as AgentKind,
-          ...(o.issueId ? { issueId: o.issueId } : {}),
-          ...(o.model !== undefined ? { model: o.model } : {}),
-          ...(o.effort !== undefined ? { effort: o.effort } : {}),
-          // Issue workflow already resolved both fields, including deliberate auto.
-          ...(o.model !== undefined && o.effort !== undefined
-            ? {
-                launchSelection: {
-                  model: o.model,
-                  effort: o.effort,
-                  forced: o.forceUnknownModel === true,
-                },
-              }
-            : {}),
-          ...(o.forceUnknownModel ? { forceUnknownModel: true } : {}),
-          ...(o.initialPrompt ? { initialPrompt: o.initialPrompt } : {}),
-          ...(o.spawnedBy ? { spawnedBy: o.spawnedBy } : {}),
-          ...(o.machineId ? { machineId: o.machineId } : {}),
-          ...(o.ownerUserId ? { ownerUserId: o.ownerUserId } : {}),
-          ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
-          ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
-          ...(o.workFolder ? { workFolder: o.workFolder } : {}),
-          ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
-          ...(o.transfer ? { transfer: o.transfer } : {}),
-        }),
-      agentProfiles,
-      repoOp: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),
-      // One machine query answers an issue's whole git state (POD-7677).
-      gitState: async (target, machineId, now) => {
-        const answer = await machineQueries.ask(
-          MACHINE_QUERY_KINDS.gitState,
-          machineId ?? (await resolveGitMachine(this.store, target.cwd)),
-          { target: gitProbeTargetToWire(target), now },
-        )
-        if (!answer.ok || !answer.state)
-          throw new Error(answer.error ?? 'The machine could not read the git state.')
-        return answer.state
-      },
-      readRepo,
-      resolveMachine: async (requested, cwd) => {
-        try {
-          return await machines.resolveMachine(requested, cwd)
-        } catch (error) {
-          if (error instanceof Error && 'code' in error && error.code === 'PRECONDITION_FAILED')
-            return undefined
-          throw error
-        }
-      },
-      requireIssueHomeMachine: async (machineId) =>
-        await machines.requireRepoHostStructure(machineId),
-      // The repository the target ALREADY has (POD-1571), for a start's planned worktree.
-      findRepoOnMachine: async (repoPath, machineId) =>
-        await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
-      readSessionIssueId: async (sessionId) => await sessionsSvc.readSessionIssueId(sessionId),
-      // The issue write that asked passes its own writer (ADR 12 D9, POD-6601).
-      setSessionIssueId: (writer, sessionId, issueId) =>
-        sessionsSvc.setSessionIssueId(writer, sessionId, issueId),
-      setSessionArchived: (writer, sessionId, archived) =>
-        sessionsSvc.setArchived(writer, { sessionId, archived }),
-      // Closing an issue retires standing session offers (POD-290) so finished
-      // work cannot keep demanding a decision after the close flip.
-      clearSessionOffer: (writer, sessionId) => sessionsSvc.clearOffer(writer, sessionId),
-      onWorktreesChanged: broadcastWorktreesChanged,
-      // Every issue mutation commits through the write-seam ledger (#255) —
-      // change rows land in the same transaction as the row write — and fans
-      // by the publisher (which unions in hub-mirrored issues), so durable-
-      // before-fan-out holds by construction — there is NO raw-WS path out of
-      // the issue tracker anymore, and since POD-1203 no snapshot path either:
-      // the appended rows ARE what a client is served.
-      funnel,
-      ledger: issueArbitration.ledger,
-      // A command's own writer gets the same revision arbitration (POD-6594).
-      arbitrate: (writer) => issueArbitration.wrap(writer),
-      onIssueCreated: (event) => this.bus.emit('issue.created', event),
-      onIssueClosedChanged: ({ issueId, closed }) =>
-        this.bus.emit(closed ? 'issue.closed' : 'issue.reopened', { issueId }),
-      onIssueClosed: async (input) => await stopClosedIssue?.(input),
-      // Save the notices with the reassignment. A failed notice rolls back
-      // only its savepoint, so the caller still gets the reassignment's answer.
-      onIssueReassigned: async (writer, facts) => {
-        try {
-          await this.store.transact(async () => await noticeReassignment?.(writer, facts))
-        } catch (err) {
-          log.warn('reassignment notices failed', { err, issueId: facts.issueId })
-        }
-      },
-    })
+    const issues = data.services.issues
     // THE BRANCHES THE DAEMONS WATCH (POD-7677; ADR 15 D2, D6): no server timer asks a machine
     // about branches. Each machine holds the refs to watch as its `git-watched-refs` setting and
     // reports a moved tip; this refreshes the issues watching it.
@@ -2989,7 +2669,6 @@ export class SessionRegistry {
       arbitrate: (writer) => issueArbitration.wrap(writer),
     })
     sessionIssues.install(issueSessionLifecycle)
-    stopClosedIssue = async (input) => await issueSessionLifecycle.stopClosedIssue(input)
 
     // CREDENTIAL HEALTH (credential management §7, §8; Task 13). What a
     // rejected, expiring, renewed or removed credential does to its sessions,
@@ -3369,175 +3048,19 @@ export class SessionRegistry {
     // carries a session-derived field, so the tail had nothing to reconcile — and
     // the one time the gate did open, boot reconciliation had already published
     // the same rows (modules/issues/service/index.ts).
-    // A LockSessionKey may be a documented non-session identity. System
-    // identities are handled before these callbacks; a lookup miss here is how
-    // the unknown-relay sentinel gets pruned from a queue (see LockSessionKey's
-    // note). So the map is probed as a plain key.
-    // A lock holder's session, running or parked (POD-6160): the resident
-    // session, else its row read once per operation. `sessionsSvc` is built
-    // above; a sentinel holder id names no session and reads as absent.
-    const lockSessionRow = async (sessionId: string) =>
-      await sessionsSvc.records.ownershipOf(asSessionId(sessionId), 'lock')
-    const sessionWorkspace = async (sessionId: SessionId): Promise<string | null> => {
-      // LockSessionKey may be a sentinel; miss → null (no co-location key).
-      const s = await lockSessionRow(sessionId)
-      if (!s || s.status === 'exited' || !s.cwd) return null
-      return s.cwd
-    }
-    // Unified messaging (#237): the one send path. Sender is
-    // stamped by each surface from its authenticated caller; issue-addressed
-    // sends dual-write the legacy issue_messages mirror so inbox/claim/pending
-    // keep working until those readers migrate.
-    // Principal-resolved at accept and apply time; queued rows retain attribution.
-    // producer: the delivery service gets its apply-time port and the gate gets
-    // its resolution-time ceiling, and MessageGate refuses at boot if they are
-    // not the same object. Today's ceiling is the single-user maximum, so this
-    // wiring changes no behaviour — what it changes is that the queued-send
-    // rejection path (ADR 3 D8 / Amendment 1 D16) is now LIVE end to end rather
-    // than only unit-tested against the handler, so POD-1075's real ceiling
-    // arrives at a composition root that already carries it.
-    const messagesSvc = new MessageDeliveryService({
-      soleActiveMember: async () => {
-        const sole = await this.store.users.soleActiveMember()
-        return sole ? asUserId(sole.id) : undefined
-      },
-      // RECOVERY: rows stored before per-message attribution were the first admin's.
-      legacyRowOwner: () => firstAdminMemberId(this.store),
-      authorizeAtApply: mail.authorizeAtApply,
-      // POD-1193: wake resumes/spawns on the target session's machine — enforce
-      // `use` at delivery. Same principalMailPolicy object as the ceiling port.
-      placementAtWake: mail.placementAtWake,
-      messageContext,
-      messages: this.store.messages,
-      notificationFacts: this.store.notificationFacts,
-      events: this.store.events,
-      transact: this.store.transact.bind(this.store),
-      issues,
-      sessions: sessionsSvc,
-      isAgentDriven: (sessionId) => sessionsSvc.receiptSender.onContract(sessionId),
-      mirrorIssueMail: async (row) =>
-        await funnel.run({ write: async () => await this.store.issues.addIssueMessage(row) }),
-      // The READING session's owner marks it read (POD-6291), never the first
-      // admin; a delivery to nobody moves only the shared delivery state.
-      mirrorMarkIssueMailRead: async (issueId, ids, reader) =>
-        await funnel.run({
-          write: async () =>
-            await this.store.issues.markIssueMessagesRead(
-              reader ? ((await this.store.sessions.getSession(reader))?.ownerUserId ?? null) : null,
-              issueId,
-              ids,
-              new Date().toISOString(),
-            ),
-        }),
-      // The service's own accounts (POD-6602); every other messages write
-      // takes the writer of whoever asked.
-      writers: {
-        daemon: writes.system('messages.daemon'),
-        delivery: writes.system('messages.delivery'),
-      },
-      // Spawn-on-wake (#237): an unresumable wake
-      // spawns a fresh agent on the target issue through the SAME machinery
-      // issue_start rides (createSession); the service then queues the message
-      // as the child's first prompt. Authz (gate.send write check) → spawn
-      // budget → cooldown all bite before this seam is reached.
-      spawnOnWake: makeSpawnOnWake({
-        issues,
-        createSession: async (o) =>
-          await sessionsSvc.createSession({ ...o, requestTerminalDriver: true }),
-      }),
-      // Cross-machine provenance [POD-658]: name the sender's machine in the
-      // envelope note so the receiver knows to `podium workspace fetch`.
-      machineName: async (id) =>
-        (await machines.listMachines()).find((m) => m.id === id)?.name ?? id,
-      programVersion: async (sessionId, program) => {
-        const session = await sessionsSvc.readSessionFactsById(sessionId)
-        if (!session) return undefined
-        const machine = await this.store.machines.getMachine(session.machineId)
-        return machine?.harnessVersions?.find((report) => report.harness === program)?.version
-      },
-      now: () => new Date(this.now()).toISOString(),
-    })
-    const locks = new LockService({
-      locks: this.store.locks,
-      transact: async (fn) => await this.store.transact(fn),
-      // NOT THROUGH THE AUTHORITY (POD-6419). A lease is server-local: a lock
-      // write publishes no change (the funnel was handed ``),
-      // and a lock write from a person or an agent is a plain command, whose
-      // scope gives it no Authority (ADR 12 D8). Its own `transact` is the unit.
-      funnel: {
-        run: async (op) => {
-          await op.authorize?.()
-          return await op.write()
-        },
-      },
-      now: () => this.now(),
-      resolveRepoId: async (repoPath) => await this.store.repos.resolveRepoIdForPath(repoPath),
-      // HOLDER liveness: does the row still exist? A hibernated holder is
-      // parked, not dead, and keeps its lease (session-exit.test.ts).
-      sessionAlive: async (sessionId) => {
-        const s = await lockSessionRow(sessionId)
-        return !!s && s.status !== 'exited'
-      },
-      // WAITER liveness: can it take a grant? A hibernated session polls
-      // nothing, so it is pruned like an exited one (POD-3807) and re-queues
-      // itself when it wakes. Only a running session can, and a running
-      // session is resident, so memory answers.
-      sessionRunning: (sessionId) => {
-        const s = liveSessions.get(asSessionId(sessionId))
-        return !!s && s.status !== 'exited' && s.status !== 'hibernated'
-      },
-      sessionWorkspace,
-      // Grant/steal notices are messages to the holder's issue (POD-4846);
-      // best-effort by contract (the waiter also discovers the grant by polling).
-      // The SERVER's own write (POD-6419): a lock write is a plain command,
-      // whose scope refuses synced writes; the notice it triggers is not one.
-      sendMail: async (issueId, from, body) => {
-        try {
-          await this.store.transact(
-            async () =>
-              await asSystemWrite(
-                async () =>
-                  await systemIssueNoticeInTransaction(
-                    messagesSvc,
-                    writes.system('messages.server'),
-                    from,
-                  )(issueId, body),
-              ),
-          )
-        } catch {}
-      },
-      appendEvent: async (e) => {
-        await this.store.events.appendEvent(e)
-      },
-    })
-    const lockCommands = new LockCommandDispatcher({
-      workspaceId: this.store.workspaceId,
-      locks,
-      issues,
-      sessionWorkspace,
-      operatorLocks: this.capabilities.operatorLocks,
-    })
+    // Unified messaging (#237), the locks and the mail commands: the api services' (POD-8187).
+    const messagesSvc = data.services.messages
+    const locks = data.services.locks
+    const lockCommands = data.services.lockCommands
     // Facts about each person (POD-7745), and the memory section of the prompt
     // built from them (POD-7747): the launch instructions, `prime` and the
     // Concertmaster's marking message all read the one text.
-    const personMemory = new PersonMemoryService({
-      facts: this.store.personMemory,
-      sessions: this.store.sessions,
-      now: () => this.now(),
-      // The person's memory switch and budget (POD-7746): personal over instance.
-      settingsOf: async (owner) => await memorySettingsOf(this.store.settings, owner),
-    })
-    // The memory prompt and the Concertmaster read each other; bind the mark check below.
+    const personMemory = data.services.personMemory
+    // The Concertmaster's attention reads its mark; the Concertmaster is built below.
     const concertmasterMark = new LifecyclePort<Pick<ConcertmasterService, 'isConcertmaster'>>(
       'concertmaster mark',
     )
-    const memoryPrompt = new MemoryPrompt({
-      memory: personMemory,
-      isConcertmaster: async (sessionId) =>
-        await concertmasterMark.read().isConcertmaster(sessionId),
-      // The person's composed settings; what they do not hold reads as on, 800.
-      settings: async (owner) => await memorySettingsOf(this.store.settings, owner),
-    })
+    const memoryPrompt = data.services.memoryPrompt
     // A Concertmaster raises its person's attention (POD-7536) through the one
     // attention path: an ask opened, and a turn that ended with a say.
     const resultFacts = new NotificationArbiter(this.store.notificationFacts, () =>
@@ -3620,28 +3143,6 @@ export class SessionRegistry {
       picture: (sessionId) => desktopTopic.frame(sessionId),
       supportsStream: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_STREAM_V1),
     })
-    // Both people hear about a reassignment in their own inbox (POD-6287).
-    // Best effort: each notice joins the reassignment in its own savepoint;
-    // failure must not undo the reassignment or the other person's notice.
-    noticeReassignment = async (writer, facts) => {
-      const names = new Map<UserId, string>()
-      for (const id of [facts.from, facts.to, facts.by]) {
-        names.set(id, (await this.store.users.get(id))?.displayName ?? id)
-      }
-      for (const notice of reassignmentNotices(facts, (id) => names.get(id) ?? id)) {
-        try {
-          await this.store.transact(
-            async () => await messagesSvc.sendInTransaction(writer, notice.sender, notice.input),
-          )
-        } catch (err) {
-          log.warn('reassignment notice not delivered', {
-            err,
-            issueId: facts.issueId,
-            recipient: notice.recipient,
-          })
-        }
-      }
-    }
     queuedApplyHooks.spawnPrompt = async (writer, input) =>
       await messagesSvc.recordSpawnPrompt(writer, input)
     queuedApplyHooks.continueSession = autoContinueSender(messagesSvc)
@@ -3759,157 +3260,7 @@ export class SessionRegistry {
         }
       },
     )
-    const workflows = new WorkflowService(
-      {
-        store: this.store.workflows,
-        now: () => new Date(this.now()).toISOString(),
-        // The caller's own session: a calling agent runs, so it is resident.
-        session: (sessionId) => {
-          const s = liveSessions.get(sessionId)
-          return s
-            ? {
-                sessionId: s.sessionId,
-                cwd: s.cwd,
-                ...(s.issueId ? { issueId: s.issueId } : {}),
-                agentKind: s.agentKind,
-                machineId: s.machineId,
-              }
-            : undefined
-        },
-        // Any session, running or parked (POD-6160).
-        readSession: async (sessionId) => {
-          const s = await sessionsSvc.records.ownershipOf(sessionId, 'workflows')
-          return s
-            ? {
-                sessionId: s.sessionId,
-                cwd: s.cwd,
-                ...(s.issueId ? { issueId: s.issueId } : {}),
-                agentKind: s.agentKind,
-                machineId: s.machineId,
-              }
-            : undefined
-        },
-        issue: async (issueId) => {
-          const issue = await issues.reports?.getMeta(issueId)
-          // Only `worktreePath` is read (workflows' step-placement check); the id /
-          // repoId / repoPath this used to also carry had no reader (POD-367).
-          return issue ? { worktreePath: issue.worktreePath } : undefined
-        },
-        repoIdForPath: async (path) => await this.store.repos.resolveRepoIdForPath(path),
-        agentProfile: async (ref) => await agentProfiles.find(ref),
-        // A run a spawn starts commits on the feed's mirror origin, inside
-        // whichever operation spawned the session; a workflow command commits
-        // on the command's own writer (POD-6676).
-        changes: writes.system('feed.workflows'),
-        notifyCoordinator: async (sessionId, text) => {
-          await messagesSvc.send(
-            writes.system('messages.server'),
-            { kind: 'system', name: 'workflow' },
-            {
-              to: { kind: 'session', id: sessionId },
-              body: text,
-              kind: 'notification',
-              // #471: fyi is the only urgency that currently waits for a turn boundary.
-              urgency: 'fyi',
-              lifecycle: 'wait',
-            },
-          )
-        },
-      },
-      {
-        /**
-         * THE RUN-SCOPED IDEMPOTENCY LEDGER (POD-731), backed by the product's
-         * existing `applied_mutations` table rather than by a second mechanism —
-         * the same store the outbox write path already treats as "a replay of an
-         * already-applied mutation returns its recorded result instead of
-         * re-running". The workflow key namespaces it by command and run, so a
-         * mutation id replayed against another run is a different delivery.
-         */
-        /**
-         * RESOLVED IN FRONT OF THE DECISION, NOT INSIDE IT (POD-3221 ruling on
-         * rule 51 case 2). `ownerOf` and `hasGrant` are durable reads now, and
-         * widening WorkflowOwnershipPort is the one conversion that must not
-         * happen: `workflowDecision` asks both in boolean positions, where a
-         * promise makes the owner arm silently DENY (`Promise === string` is
-         * false) and the grant arm silently ALLOW EVERYONE (a promise is
-         * truthy). Two halves failing in opposite directions on an authorization
-         * predicate. Keeping the decision synchronous makes that impossible.
-         *
-         * So this reads the facts for the entities one pass is about to decide
-         * on, and hands back a plain synchronous view. It is called per command
-         * and never cached across commands: a stale owner or a stale grant
-         * PERMITS MORE — it would authorize a principal whose ownership moved or
-         * whose grant was revoked — and that is the direction rule 49 forbids
-         * failing in.
-         *
-         * ABSENCE IS DENIAL, deliberately. An entity that resolved no row is
-         * `null` here, which is exactly what ADR 9 D4 already means by an
-         * unowned row: nobody's, not everyone's, admin-only. So a miss, a
-         * partial load, or an entity nobody remembered to name all land on the
-         * closed side rather than the open one.
-         */
-        resolveOwnership: async (entities) => {
-          const owners = new Map<string, string | null>()
-          const grants = new Set<string>()
-          const key = (entity: { kind: string; id: string }) => `${entity.kind}\u0000${entity.id}`
-          for (const entity of entities) {
-            const entityKey = key(entity)
-            if (owners.has(entityKey)) continue
-            owners.set(entityKey, await this.store.workflows.ownerOf(entity.kind, entity.id))
-            for (const grant of await this.store.grants.loadForResource(entity.kind, entity.id)) {
-              grants.add(`${grant.grantee}\u0000${entityKey}\u0000${grant.verb}`)
-            }
-          }
-          return {
-            ownerOf: (entity) => owners.get(key(entity)) ?? null,
-            hasGrant: (user, entity, verb) =>
-              grants.has(`${user}\u0000${key(entity)}\u0000${verb}`),
-          }
-        },
-        machinesFor: async (workflowPrincipal) => {
-          let principal: CommandPrincipal | undefined
-          if (workflowPrincipal.onBehalfOf === null) {
-            return {
-              mayUse: () => false,
-              isReachable: (machineId: MachineId) => machines.hasDaemon(machineId),
-            }
-          }
-          if (workflowPrincipal.actor.startsWith('session:')) {
-            const sessionId = asSessionId(workflowPrincipal.actor.slice('session:'.length))
-            try {
-              principal = await principalForCapability(
-                await sessionsSvc.capabilityForSession(sessionId),
-              )
-            } catch {
-              principal = undefined
-            }
-          } else {
-            const userId = asUserId(workflowPrincipal.onBehalfOf)
-            const role = await this.store.users.roleOf(userId)
-            principal = role
-              ? userCommandPrincipal(this.store.workspaceId, userId, role)
-              : undefined
-          }
-          const ownership = await ownershipSnapshotFromMachines(machines)
-          return {
-            mayUse: (machineId: MachineId) =>
-              principal !== undefined &&
-              checkMachineUse(principal, machineId, ownership) === undefined,
-            isReachable: (machineId: MachineId) => machines.hasDaemon(machineId),
-          }
-        },
-        ledger: {
-          recall: async (key) => await this.store.sync.getAppliedMutation(asMutationId(key)),
-          record: async (key, result) =>
-            await this.store.sync.recordAppliedMutation(
-              asMutationId(key),
-              'workflows',
-              result,
-              this.now(),
-            ),
-        },
-      },
-    )
+    const workflows = data.services.workflows
     sessionInstructions.register({
       source: 'podium:issues',
       prepare: async () => ({ content: ISSUE_SYSTEM_POINTER }),
@@ -3987,135 +3338,7 @@ export class SessionRegistry {
         return content ? { content } : null
       },
     })
-    const workflowModules = new LifecyclePort<RegistryModules>('registry workflow entries')
-    const messageGate = new MessageGate(
-      {
-        workspaceId: this.store.workspaceId,
-        messages: messagesSvc,
-        issues,
-        sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
-        principalFor: async (capability) => await sessionsSvc.principalFor(capability),
-        machineOnline: (machineId) => machines.hasDaemon(machineId),
-        // A session's mail is its own owner's (POD-6284): the row, not its task.
-        sessionOwnerUserId: async (sessionId) =>
-          (await this.store.sessions.getSession(sessionId))?.ownerUserId,
-        messageRecords: async (userId, ids, transcriptSessionId) =>
-          await readMessageRecords(
-            { messages: this.store.messages, sessions: this.store.sessions },
-            userId,
-            ids,
-            transcriptSessionId,
-          ),
-        mutations,
-        // Cross-harness subagent spawn (#237): the
-        // child is a FULL Podium session through the one spawn path; --new is the
-        // deliberate issue-create path (never automatic).
-        launchCredential: async (ref, owner) => await sessionsSvc.launchCredential(ref, owner),
-        spawnSession: async (o) =>
-          await sessionsSvc.createSession({
-            requestTerminalDriver: true,
-            ownerUserId: o.ownerUserId,
-            cwd: o.cwd,
-            agentKind: o.agentKind as AgentKind,
-            ...(o.initialPrompt ? { initialPrompt: o.initialPrompt } : {}),
-            ...(o.model !== undefined ? { model: o.model } : {}),
-            ...(o.effort !== undefined ? { effort: o.effort } : {}),
-            ...(o.issueId ? { issueId: o.issueId } : {}),
-            ...(o.spawnedBy ? { spawnedBy: o.spawnedBy } : {}),
-            ...(o.machineId ? { machineId: o.machineId } : {}),
-            // Spawner-prescribed curated name.
-            ...(o.name ? { name: o.name } : {}),
-            ...(o.workflowRunId ? { workflowRunId: o.workflowRunId } : {}),
-            ...(o.workflowStepId ? { workflowStepId: o.workflowStepId } : {}),
-            ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
-            ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
-            ...(o.concertmaster ? { concertmaster: true } : {}),
-          }),
-        // A Concertmaster's lasting teammate (POD-7720): checked and briefed by
-        // the Concertmaster service, refused in the mail command's own words.
-        concertmasterTeammate: async (creatorSessionId, input) => {
-          try {
-            return await concertmaster.teammate(creatorSessionId, input)
-          } catch (error) {
-            if (error instanceof ConcertmasterRefusal) {
-              throw new MailRefusal(error.kind, error.message)
-            }
-            throw error
-          }
-        },
-        findAgentProfile: async (ref) => await agentProfiles.find(ref),
-        resolveWorkflowStepLaunch: async ({ caller, cwd, ...step }) => {
-          const pinned = await workflows.agentProfileForStep({
-            ...step,
-            ...(caller
-              ? {
-                  caller: await workflowCallerForCapability(
-                    caller.capability,
-                    caller.overrideScope,
-                  ),
-                }
-              : {}),
-          })
-          if (!pinned) return null
-          const launch = await agentProfiles.launch({
-            profileId: pinned.id,
-            pinned,
-            fields: {},
-            cwd,
-          })
-          return {
-            profile: { id: pinned.id, name: pinned.name },
-            agentKind: launch.agentKind,
-            model: launch.model,
-            effort: launch.effort,
-            machineId: launch.machineId,
-          }
-        },
-        // mail.spawnAgent --new: inside the mail command, with its writer.
-        createIssue: async (writer, o) =>
-          await issues.crud.create(writer, { ...o, startNow: false }),
-        appendEvent: async (e) => {
-          await this.store.events.appendEvent(e)
-        },
-        now: () => new Date(this.now()).toISOString(),
-        // Bounded-wait seam, absent unless a fixture injected one (see
-        // SessionRegistryOptions.mailAwait).
-        ...(options.mailAwait?.pollMs !== undefined
-          ? { awaitPollMs: options.mailAwait.pollMs }
-          : {}),
-        ...(options.mailAwait?.sleep ? { sleep: options.mailAwait.sleep } : {}),
-        // Parent-await consume-on-ack (POD-917/POD-923): clear the session-parent
-        // wake sticky when the parent observes the child settled, so a later
-        // genuine re-completion can re-fire once. Matches NotificationArbiter.retire.
-        retireNotificationFact: async (factKey, target) => {
-          await this.store.notificationFacts.retire(
-            factKey,
-            target,
-            new Date(this.now()).toISOString(),
-          )
-        },
-        // The mail writes go through the sync write entry point (POD-6525);
-        // read per call, because the entry point is composed after the gate.
-        // Before the module set exists (boot), a write dispatches directly.
-        syncWrite: () => workflowModules.read().syncWrite,
-        // An agent's spawn is a `session.launch` record its write creates
-        // (POD-6525); the adapter waits for it.
-        spawnRecord: {
-          refuseUnplaceable: async (principal, input) => {
-            if (principal.kind === 'system') throw new Error('a system principal spawns no agent')
-            await refuseUnplaceable(workflowModules.read(), principal, {
-              cwd: input.cwd,
-              ...(input.machineId !== undefined ? { machineId: input.machineId } : {}),
-              ...(input.agentKind !== undefined ? { agentKind: input.agentKind as AgentKind } : {}),
-            })
-          },
-          create: async (writer, principal, launch) =>
-            await createSpawnLaunchInUnit(workflowModules.read(), writer, principal, launch),
-          settled: async (effectId) => await settledSpawnLaunch(workflowModules.read(), effectId),
-        },
-      },
-      mail.gateOptions,
-    )
+    const messageGate = data.services.messageGate
     const readToolkit = new SessionReadToolkit({
       // Select on facts, wire only the survivors [POD-3857]; every selection is
       // a narrow read of the sessions it can name (POD-6160).
@@ -4165,336 +3388,17 @@ export class SessionRegistry {
     // durable outbox — see AutomationsService.spawn for why not initialPrompt.
     // A session still occupying the machine (anything but exited/hibernated)
     // makes the next occurrence a skipped_overlap rather than a pile-up.
-    const automationService = new AutomationsService({
-      store: this.store.automations,
-      machines,
-      onScheduleChanged: () =>
-        refreshAfterCommit('parking-facts-automation', () => parkingFacts.refreshAll()),
-      ledger: writes.system('automations.schedule'),
-      createSession: async (o) =>
-        await sessionsSvc.createSession({ ...o, requestTerminalDriver: true }),
-      // A run's prompt is its owner's message (POD-4846): stored, typed without a
-      // frame, attributed to the automation, followed by its delivery status.
-      deliverPrompt: automationPromptSender({
-        messages: messagesSvc,
-        writer: writes.system('automations.schedule'),
-        sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
-      }),
-      createIssue: async (o) => {
-        const issue = await issues.crud.create(writes.system('automations.schedule'), {
-          ...o,
-          startNow: false,
-          origin: 'agent',
-          audience: 'human',
-        })
-        await issues.crud.update(writes.system('automations.schedule'), issue.id, {
-          stage: 'in_progress',
-        })
-        return { id: issue.id }
-      },
-      liveSessionIds: async () =>
-        new Set(sessionsSvc.runningSessionFacts().map((s) => s.sessionId)),
-      principalForOwner: async (ownerUserId) => {
-        const role = await this.store.users.roleOf(ownerUserId)
-        return role ? userCommandPrincipal(this.store.workspaceId, ownerUserId, role) : undefined
-      },
-      mayUseDefaultMachine: async (principal) => {
-        const ownership = await ownershipSnapshotFromMachines(machines)
-        return checkMachineUse(principal, await machines.defaultMachine(), ownership) === undefined
-      },
-      // An automation runs only into its owner's own sessions (POD-6284).
-      sessionOwnerUserId: async (sessionId) =>
-        (await this.store.sessions.getSession(sessionId))?.ownerUserId,
-      now: () => new Date(this.now()),
-    })
+    const automationService = data.services.automations
     // Approval broker (#410): agent-requested management ops.
     // An approval is an effect record with a human gate (POD-6674): its executor
     // registers below with the other effect kinds.
-    const approvals = new ApprovalService({
-      effects: this.store.effects,
-      // An approved operation on a machine is a machine command stored with the decision
-      // (POD-8076): rows only, no link.
-      store: this.store,
-      nowMs: this.now,
-      // An approval is its session owner's (POD-6284): only they decide it.
-      sessionOwnerUserId: async (sessionId) =>
-        (await this.store.sessions.getSession(sessionId))?.ownerUserId,
-      personActive: async (userId) => {
-        const user = await this.store.users.get(userId)
-        return user !== undefined && user !== null && !user.disabledAt
-      },
-      // A decider must also hold the operation's own permission, read live
-      // (POD-6674 review): `modules/approvals/op-permission.ts`.
-      opPermission: {
-        machineVerb: async (principal, machineId, verb) =>
-          checkMachineVerb(
-            principal,
-            machineId,
-            await ownershipSnapshotFromMachines(machines),
-            verb,
-          ) === undefined,
-        workflowWrite: async (principal, revisionId) =>
-          principal.kind !== 'system' &&
-          (await workflows.targetRefusal(
-            await workflowCallerForCapability(principal.capability),
-            'publish',
-            { revisionId },
-          )) === undefined,
-        sessionOwner: async (sessionId) =>
-          (await this.store.sessions.getSession(sessionId))?.ownerUserId,
-      },
-      personPrincipal: async (userId) => {
-        const user = await this.store.users.get(userId)
-        if (!user || user.disabledAt) return undefined
-        return userCommandPrincipal(this.store.workspaceId, asUserId(user.id), user.role)
-      },
-      activeAdmins: async () =>
-        [...(await this.store.users.activeAdminIds())].map((id) =>
-          userCommandPrincipal(this.store.workspaceId, asUserId(id), 'admin'),
-        ),
-      sessionIssueId: async (sessionId) => {
-        const s = await sessionsSvc.sessionById(sessionId)
-        return s ? (s.issueId ?? (await issues.reports.issueForCwd(s.cwd))) : null
-      },
-      issueInfo: async (issueId) => {
-        const row = await issues.reports.getMeta(issueId)
-        if (!row) return null
-        const prefix = await this.store.repos.prefixForPath(row.repoPath)
-        return {
-          seq: row.seq,
-          title: row.title,
-          displayRef: prefix ? formatIssueRef(prefix, row.seq) : `#${row.seq}`,
-        }
-      },
-      machineName: async (machineId) =>
-        (await machines.listMachines()).find((m) => m.id === machineId)?.name,
-      // Save the fallback mail row with the decision. Isolate a failed mail
-      // before ApprovalService's best-effort catch; delivery stays after commit.
-      notifyIssue: async (issueId, body, writer = writes.system('messages.server')) => {
-        await this.store.transact(
-          async () =>
-            await systemIssueNoticeInTransaction(
-              messagesSvc,
-              writer,
-              'approval-broker',
-            )(issueId, body),
-        )
-      },
-      executeServerOp: async (op, sessionId) => {
-        const caller = await workflowCallerForCapability(
-          await sessionsSvc.capabilityForSession(sessionId),
-        )
-        if (op.kind === 'workflow-publish') {
-          // The approval broker's server-side ops enter by the SAME door every
-          // transport uses (POD-732) — the deleted `publish`/`assign` shims were
-          // its only other way in, and a server op that skipped the contract's
-          // parse would be the one caller whose input nobody validated.
-          const revision = await workflows.execute(
-            caller,
-            'publish',
-            { revisionId: op.revisionId },
-            // Its rows and their change entries commit on the approval's origin.
-            { writer: writes.system('approvals.execute') },
-          )
-          return `published workflow revision ${revision.id}`
-        }
-        if (op.kind === 'workflow-set-default') {
-          // The binding's generic edit runs the same assign (POD-6676); a server
-          // op parses its input like every caller of it.
-          const binding = await workflows.assign(
-            caller,
-            workflowAssignInput.parse({
-              targetKind: op.targetKind,
-              targetId: op.targetId,
-              revisionId: op.revisionId,
-            }),
-            writes.system('approvals.execute'),
-          )
-          return `set ${binding.targetKind} workflow default to revision ${binding.revisionId}`
-        }
-        if (op.kind === 'automation-schedule') {
-          const existingSessionId =
-            op.target.kind === 'current'
-              ? sessionId
-              : op.target.kind === 'session'
-                ? op.target.sessionId
-                : null
-          const existing =
-            existingSessionId === null ? null : await sessionsSvc.sessionById(existingSessionId)
-          if (existingSessionId !== null && !existing) {
-            throw new TRPCError({
-              code: 'NOT_FOUND',
-              message: `unknown target session: ${existingSessionId}`,
-            })
-          }
-          const fresh = op.target.kind === 'fresh' ? op.target : null
-          const principal = await sessionsSvc.principalFor(
-            await sessionsSvc.capabilityForSession(sessionId),
-          )
-          // ONE ANSWER to "which agent, model and effort?" (POD-1107). This site
-          // used to hardcode 'codex' and 'auto', so a one-off scheduled with no
-          // explicit agent ignored the operator's configured default harness
-          // while issue-create honoured it. Continuing an existing session still
-          // wins outright — that session's harness is already running.
-          // The defaults of the person the automation runs for (POD-6285).
-          const settings = await this.store.settings.getSettingsFor(
-            onBehalfOfUser(principal) ??
-              (await soleMemberFor(this.store.users, 'a scheduled automation')),
-          )
-          const spawnDefaults = resolveSpawnDefaults(settings, {
-            agentKind: existing?.agentKind ?? fresh?.agentKind,
-          })
-          const selection = resolveLaunchSelection({
-            agentKind: spawnDefaults.agentKind,
-            explicit: { model: fresh?.model ?? 'auto', effort: fresh?.effort ?? 'auto' },
-            settings,
-            // Scheduling snapshots defaults without probing; spawn vets the selected host's row.
-            catalog: null,
-          })
-          // An approved server op, run by its approval record after the
-          // decision committed: the server's own write on the requester's
-          // behalf (ADR 12 D2), under its declared origin.
-          const scheduled = await automationService.create(
-            writes.system('approvals.execute'),
-            {
-              name: op.name,
-              scheduleKind: 'once',
-              cron: null,
-              runAt: op.runAt,
-              targetSessionId: existingSessionId,
-              repoPath: existing?.cwd ?? fresh?.repoPath ?? null,
-              agentKind: spawnDefaults.agentKind,
-              model: fresh?.model === 'auto' ? 'auto' : selection.model,
-              effort: fresh?.effort === 'auto' ? 'auto' : selection.effort,
-              prompt: op.prompt,
-              enabled: true,
-              sessionMode: existingSessionId === null ? 'fresh' : 'resume',
-            },
-            principal,
-          )
-          return `scheduled one-off automation ${scheduled.id} for ${scheduled.runAt}`
-        }
-
-        return null
-      },
-      logEvent: async (kind, issueId, payload) => {
-        try {
-          await this.store.events.appendEvent({
-            ts: new Date().toISOString(),
-            kind,
-            subject: issueId ?? 'approvals',
-            payload,
-          })
-        } catch {}
-      },
-    })
-    const issueCommands = new IssueCommandDispatcher({
-      workspaceId: this.store.workspaceId,
-      // An effect record's run writes as the issue service's own work, after its
-      // record committed (POD-6603); no served command runs without its own.
-      effectRunWriter: writes.system('issues.server'),
-      // Git actions as effect records (POD-6394), read per call: the modules
-      // and the entry point are composed after this dispatcher.
-      gitEffects: issueGitEffectPort({ modules: workflowModules.read }),
-      // Relayed and MCP issue writes through the entry point (POD-6413).
-      syncWrite: () => workflowModules.read().syncWrite,
-      // Start, stop, sessions, cleanup, assistant as effect records (POD-6414).
-      workEffects: issueWorkEffectPort({ modules: workflowModules.read }),
-      // Adding, publishing and removing artifacts as effect records (POD-6420).
-      artifactEffects: issueArtifactEffectPort({
-        modules: workflowModules.read,
-        record: async (id) => await this.store.effects.get(id),
-      }),
-      arbitration: issueArbitration,
-      attachSession: async (caller, input) => await issueAttach.execute(caller, input),
-      issues,
-      deleteIssue: async (writer, id, by) =>
-        await issueSessionLifecycle.deleteIssue(writer, id, by),
-      restoreIssue: async (writer, id) => await issueSessionLifecycle.restoreIssue(writer, id),
-      mutations,
-      // The by-id read [POD-1646]: one session, not the full pass.
-      sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
-      // Relayed and MCP capabilities, resolved in this store (POD-7558).
-      principalFor: async (capability) => await sessionsSvc.principalFor(capability),
-      // The narrow issue read [POD-1639] — `issues.get` embeds its members, as
-      // its reader may read them (POD-6285).
-      listSessionsForIssue: async (worktreePath, issueId, forUser) =>
-        await sessionsSvc.listSessionsForIssue(
-          worktreePath,
-          issueId,
-          forUser ? await sessionsSvc.view.principalForTrustedUser(forUser) : undefined,
-        ),
-      // The execution-private task fields' facts (design §4.2, POD-6288).
-      executionFacts: {
-        rows: async (ids) => await readIssues(this.store.issues, ids),
-        store: { grants: this.store.grants, sessions: this.store.sessions },
-      },
-      // A task mailbox read outside the caller's subtree shows only the mail
-      // the caller may read (POD-6284, POD-6288).
-      mailVisibleIds: async (capability, ids) => await messageGate.visibleMailIds(capability, ids),
-      // Starting work in a task's worktree needs `use` there (POD-6296, Q4).
-      machineStanding: async (principal, machineId) => {
-        const ownership = await ownershipSnapshotFromMachines(machines)
-        const row = ownership.rowFor(machineId)
-        return {
-          use: checkMachineUse(principal, machineId, ownership) === undefined,
-          custodian: row ? machineCustodian(row.grants) : null,
-          name: row?.name || machineId,
-        }
-      },
-      repoPaths: async () => await this.store.repos.listRepoPaths(),
-      inferRepoFromPath: async (path) =>
-        inferRepoFromRoots(await this.store.repos.listRepoPaths(), path),
-      // mailSend rides the unified substrate (#237).
-      sendMessage: async (writer, from, input) => await messagesSvc.send(writer, from, input),
-      // mailSend's old doors answer with the hand-on after its commit (POD-6525).
-      mailHandOnOf: async (messageId) => await messagesSvc.handOnOf(messageId),
-      // Tray answer delivery (issue #53): the shared answer_question matching
-      // path, with text fallback — no live menu means the answer arrives as the
-      // answerer's own message, which wakes a parked session (POD-4846).
-      answerSessionQuestion: async (writer, sessionId, answer, caller) => {
-        // Answering an agent's question is driving it (design §2.3, POD-6283):
-        // only the session's own human may, even on someone else's task.
-        if (!(await sessionsSvc.mayReachSession(caller.capability, sessionId))) {
-          return {
-            ok: false,
-            message: 'only the person this agent works for can answer its question',
-          }
-        }
-        const r = await deliverAnswerToSession(
-          {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
-            sessions: sessionsSvc,
-            messages: messagesSvc,
-            writer,
-            rpc: {
-              readTranscript: async (input) =>
-                await rpc.readTranscript(input, {
-                  kind: 'system',
-                  id: 'issue-answer-delivery',
-                }),
-            },
-          },
-          {
-            sessionId,
-            answer,
-            principal: await sessionsSvc.inboxPrincipalForCapability(caller.capability),
-            textFallback: true,
-          },
-        )
-        return r.ok ? { ok: true, via: r.via } : r
-      },
-      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
-      // issue stop: park every member session + free worktree.
-      stopIssueSessions: async (input) => await issueSessionLifecycle.stopIssue(input),
-    })
+    const approvals = data.services.approvals
+    const issueCommands = data.services.issueCommands
     this.issues = issues
     this.issueCommands = issueCommands
     // Layout service is composed here (not reached from tRPC via sessionStore) so
     // the transport only names familyState(ctx).modules.layout — router-triple-access.
-    const layout = new LayoutService({
-      layout: this.store.layout,
-    })
+    const layout = data.services.layout
     // ONE-SHOT EFFECTS AS DATA (ADR 12 D5 E2, POD-6357). Every write to the
     // effects table reaches the feed inside its own transaction; the runner is
     // the local refresh trigger and the recovery sweep. Kinds register their
@@ -4565,36 +3469,7 @@ export class SessionRegistry {
     // `session.launch` effect record created in that write, and the spawn runs
     // after the commit. A mapped shell whose start is still pending or running
     // is live: its row is born when the start succeeds.
-    const dockShells = new DockShellService({
-      dockShells: this.store.dockShells,
-      sessions: {
-        sessionById: async (sessionId) => {
-          const view = await sessionsSvc.sessionById(sessionId)
-          if (view !== undefined) return view
-          const launch = await this.store.effects.newestOnTarget(
-            SESSION_LAUNCH_KIND,
-            { kind: 'session', id: sessionId },
-            'active',
-          )
-          return launch === undefined
-            ? undefined
-            : { sessionId, agentKind: 'shell', archived: false, status: 'starting' }
-        },
-        createShell: async ({ writer, sessionId, cwd, ownerUserId, machineId, actor }) => {
-          await createEffectInUnit(writer, {
-            id: mintDeviceId('eff_'),
-            kind: SESSION_LAUNCH_KIND,
-            target: { kind: 'session', id: sessionId },
-            input: { agentKind: 'shell', cwd, ...(machineId ? { machineId } : {}) },
-            createdBy: ownerUserId,
-            actor: actor ?? ownerUserId,
-          })
-          return { sessionId }
-        },
-        archiveSession: (writer, sessionId) =>
-          sessionsSvc.state.setArchived(writer, sessionId, true),
-      },
-    })
+    const dockShells = data.services.dockShells
 
     /**
      * DURABLE OPERATIONS (POD-2097/POD-2098). The kinds this binary knows, `update` and
@@ -4693,134 +3568,7 @@ export class SessionRegistry {
      * module exists, which is what makes "the aggregate observes; existing UI
      * behavior is unchanged" structural rather than careful.
      */
-    const interactions = new InteractionService({
-      store: this.store.interactions,
-      // A sign-in ask on a session that runs on a credential names it (§7).
-      loginProviderForSession: async (sessionId) => {
-        const credentialId = (await sessionsSvc.sessionById(sessionId))?.credentialId
-        if (!credentialId) return undefined
-        const label = (await this.store.credentials.get(credentialId))?.label
-        return label ? `The credential "${label}"` : undefined
-      },
-      sessionWrite: async (sessionId, write) =>
-        await this.store.transact(async () => {
-          const session = await this.store.sessions.getSession(sessionId)
-          return await write(session === undefined || session.status === 'exited')
-        }),
-      now: () => new Date(this.now()).toISOString(),
-      /**
-       * THE FAMILY IS ALREADY A SESSION PROJECTION. It is resolved from the
-       * harness manifest when the session metadata is built; handing that
-       * declaration-backed fact to the interaction aggregate keeps the state
-       * shadow from guessing based on a driver id.
-       */
-      driverFamilyForSession: async (sessionId) =>
-        (await sessionsSvc.sessionById(sessionId))?.driverFamily,
-      /**
-       * PROVENANCE FOR THE FAILURE PATH (POD-2414 re-verdict P2/7, narrowed by
-       * the third pass).
-       *
-       * Read from the store directly because the gate is private to the session
-       * wiring. Ownership means the causal stream ALREADY REPORTED THE FAILURE
-       * being shadowed, so the aggregate drops the compatibility `errored` copy
-       * of it rather than racing it. Durable on purpose: an in-memory bit lost
-       * this across a restart.
-       *
-       * IT IS NOT ENOUGH THAT A CHECKPOINT EXISTS, which is what this asked
-       * before. Every accepted coarse event checkpoints, so a terminal
-       * runtime-contract session emitting only `state`/`turn/completed` claimed
-       * ownership of failures it never reported, and its `errored` recovery ask
-       * was suppressed into silence. The checkpoint supplies the TURN; the
-       * event log supplies the FAILURE.
-       */
-      causalFailuresOwned: async (sessionId) => {
-        const checkpoint = await this.store.events.runtimeEventCheckpoint(sessionId)
-        if (!checkpoint) return false
-        return await this.store.events.hasCausalTurnFailure(sessionId, checkpoint.turnEpoch)
-      },
-      deliver: async (input) =>
-        await deliverAnswerToSession(
-          {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
-            sessions: sessionsSvc,
-            messages: messagesSvc,
-            writer: writes.system('messages.server'),
-            rpc: {
-              readTranscript: async (readInput) =>
-                await rpc.readTranscript(readInput, { kind: 'system', id: 'interaction-answer' }),
-            },
-          },
-          input,
-        ),
-      readTranscript: async (input) =>
-        await rpc.readTranscript(input, { kind: 'system', id: 'interaction-synthesis' }),
-      policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
-      /**
-       * THE SCREEN-READ MENU'S ANSWER ROUTE (POD-2414).
-       *
-       * Same keystroke path `deliver` ends in; what differs is where the
-       * options come from. A dialog the CLI draws itself — Claude's onboarding
-       * and trust prompts, which is the operator complaint this issue names —
-       * has no AskUserQuestion in the transcript, so the transcript route can
-       * neither read its options nor match an answer against them, and refused
-       * every answer to a session it could see was blocked.
-       */
-      deliverNativeMenu: async (input) => {
-        const state = (await sessionsSvc.sessionById(input.sessionId))?.agentState
-        return deliverToNativeMenu(
-          {
-            getState: () => state,
-            // An answer run after its record committed: the server's own.
-            answer: (answerInput) =>
-              sessionsSvc.answerAskUserQuestion({
-                ...answerInput,
-                writer: sessionsSvc.serverWriter,
-              }),
-          },
-          input,
-        )
-      },
-      /**
-       * STRUCTURED DELIVERY (POD-2023) — the route W2 declared and W5 shipped.
-       *
-       * A `structured` ask came from a protocol driver, so answering it means
-       * replying over that driver's own protocol rather than typing at a menu.
-       * The runtime gateway already owns that round-trip (`runtimeAnswer` →
-       * `runtimeAnswerRequest` → the session's driver), so this is the wiring
-       * and nothing else — which is why the aggregate takes a port instead of
-       * learning what a driver is.
-       *
-       * `answer as Record<string, unknown>` is the contract's own signature at
-       * this seam: the frame carries an open record and the DRIVER narrows it
-       * against the ask it holds, because only the driver knows which harness
-       * request id this answers. Narrowing here would mean the server deciding
-       * the shape of a reply it does not send.
-       */
-      /**
-       * An ask owned by a runtime binding is answered by that binding; menu
-       * identity stays with the driver that holds the ask.
-       */
-      contractRouted: async (sessionId) => {
-        // THE INTERNAL LIVE SESSION, not `sessionById`. The public projection
-        // deliberately omits `hasBoundDriver` (POD-3739), so the predicate read
-        // through it would be permanently false and this port would never route
-        // anything — a silent no-op the type checker caught and the focused
-        // tests could not, because they stub this port.
-        const session = sessionsSvc.sessions.get(sessionId)
-        return session?.hasBoundDriver === true
-      },
-      deliverStructured: async (input) =>
-        await sessionsSvc.inbox.deliverInteractionAnswer(
-          { ...input, writer: sessionsSvc.serverWriter },
-          () =>
-            sessionsSvc.runtimeGateway.answer({
-              sessionId: input.sessionId,
-              interactionId: input.interactionId,
-              principal: { kind: input.principal.kind, ref: input.principal.principalRef },
-              answer: input.answer as unknown as Record<string, unknown>,
-            }),
-        ),
-    })
+    const interactions = data.services.interactions
     interactionsRef = interactions
     /**
      * THE PROTOCOL ASK INGRESS, BOUND (POD-2023).
@@ -4955,23 +3703,6 @@ export class SessionRegistry {
             actor: attributionOf(systemPrincipal(this.store.workspaceId, effect.job)).actor,
           }),
         createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
-        // A machine command's record, as the command line app reads it (POD-8015). The deps
-        // are built per call, inside this assignment, so `this.modules` is read after it is set.
-        commandRecords: {
-          wait: async (principal, input, signal) =>
-            await waitForRecord(
-              { store: this.store, modules: () => this.modules, executors: effectExecutors },
-              principal,
-              input,
-              signal,
-            ),
-          list: async (principal, input) =>
-            await listCommandRecords(
-              { store: this.store, modules: () => this.modules, executors: effectExecutors },
-              principal,
-              input,
-            ),
-        },
       },
       bus: this.bus,
       funnel,
@@ -4995,6 +3726,7 @@ export class SessionRegistry {
       nativeLogin,
       memory,
       hosts,
+      hostMetrics,
       settings,
       layout,
       syncWrite,
@@ -5037,48 +3769,153 @@ export class SessionRegistry {
       fleetLogLevels,
       mutations,
     }
-    workflowModules.install(this.modules)
-    // THE OUTBOX COMMANDS ON THE ENTRY POINT (ADR 12 D2, POD-6350): every command
-    // the apps queue is registered on `syncWrite`, each family with its own
-    // target resolver and handler. Registered once the modules exist, because the
-    // session and issue handlers reach them per call.
-    const syncFamilyDeps = {
-      modules: () => this.modules,
-      roleOf: async (user: UserId) => await this.store.users.roleOf(user),
-    }
-    registerOutboxCommands(syncWrite.registry, syncFamilyDeps)
-    // The rest of the synced writes, family by family (POD-6359).
+    // THE API SERVICES' PORTS, BOUND TO THIS PROCESS'S LIVE PARTS (POD-8187; `api-ports.ts`).
+    // Each closure is the one this registry built its services with before; each owner in the
+    // port table replaces a group with rows and removes it here. Released at dispose.
+    const ports = data.ports
+    this.apiPorts = ports
+    data.services.machineQueries.bindLive(machineQueries)
+    ports.sessionFacts.bind(sessionsSvc)
+    ports.sessionWrites.bind({
+      setSessionIssueId: (writer, sessionId, issueId) =>
+        sessionsSvc.setSessionIssueId(writer, sessionId, issueId),
+      setArchived: (writer, input) => sessionsSvc.setArchived(writer, input),
+      clearOffer: (writer, sessionId) => sessionsSvc.clearOffer(writer, sessionId),
+      archiveSession: (writer, sessionId) => sessionsSvc.state.setArchived(writer, sessionId, true),
+    })
+    ports.sessionRuns.bind({
+      createSession: (input) => sessionsSvc.createSession(input),
+      launchCredential: (ref, owner) => sessionsSvc.launchCredential(ref, owner),
+      isAgentDriven: (sessionId) => sessionsSvc.receiptSender.onContract(sessionId),
+      findRepoOnMachine: async (repoPath, machineId) =>
+        await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
+      // A Concertmaster's lasting teammate (POD-7720): checked and briefed by the Concertmaster
+      // service, refused in the mail command's own words.
+      concertmasterTeammate: async (creatorSessionId, input) => {
+        try {
+          return await concertmaster.teammate(creatorSessionId, input)
+        } catch (error) {
+          if (error instanceof ConcertmasterRefusal) {
+            throw new MailRefusal(error.kind, error.message)
+          }
+          throw error
+        }
+      },
+      refuseUnplaceable: async (principal, input) =>
+        await refuseUnplaceable(this.modules, principal, input),
+      settledSpawnLaunch: async (effectId) => await settledSpawnLaunch(this.modules, effectId),
+    })
+    ports.sessionInbox.bind(sessionsSvc)
+    ports.machineLinks.bind(machines)
+    ports.daemonRpc.bind(rpc)
+    ports.transcriptLake.bind(transcriptLake)
+    ports.answers.bind({
+      deliver: async (input) =>
+        await deliverAnswerToSession(
+          {
+            getSession: async (id) => await sessionsSvc.sessionById(id),
+            sessions: sessionsSvc,
+            messages: messagesSvc,
+            writer: writes.system('messages.server'),
+            rpc: {
+              readTranscript: async (readInput) =>
+                await rpc.readTranscript(readInput, { kind: 'system', id: 'interaction-answer' }),
+            },
+          },
+          input,
+        ),
+      // THE SCREEN-READ MENU'S ANSWER ROUTE (POD-2414): a dialog the CLI draws itself has no
+      // AskUserQuestion in the transcript; the keystroke path is the same.
+      deliverNativeMenu: async (input) => {
+        const state = (await sessionsSvc.sessionById(input.sessionId))?.agentState
+        return deliverToNativeMenu(
+          {
+            getState: () => state,
+            // An answer run after its record committed: the server's own.
+            answer: (answerInput) =>
+              sessionsSvc.answerAskUserQuestion({
+                ...answerInput,
+                writer: sessionsSvc.serverWriter,
+              }),
+          },
+          input,
+        )
+      },
+      // THE INTERNAL LIVE SESSION, not `sessionById`: the public projection omits
+      // `hasBoundDriver` (POD-3739).
+      contractRouted: async (sessionId) =>
+        sessionsSvc.sessions.get(sessionId)?.hasBoundDriver === true,
+      // STRUCTURED DELIVERY (POD-2023): the reply over the driver's own protocol.
+      deliverStructured: async (input) =>
+        await sessionsSvc.inbox.deliverInteractionAnswer(
+          { ...input, writer: sessionsSvc.serverWriter },
+          () =>
+            sessionsSvc.runtimeGateway.answer({
+              sessionId: input.sessionId,
+              interactionId: input.interactionId,
+              principal: { kind: input.principal.kind, ref: input.principal.principalRef },
+              answer: input.answer as unknown as Record<string, unknown>,
+            }),
+        ),
+      // Tray answer delivery (issue #53): the shared answer_question matching path, with text
+      // fallback (POD-4846). The caller's reach was checked from rows before this.
+      answerSessionQuestion: async (writer, sessionId, answer, caller) => {
+        const r = await deliverAnswerToSession(
+          {
+            getSession: async (id) => await sessionsSvc.sessionById(id),
+            sessions: sessionsSvc,
+            messages: messagesSvc,
+            writer,
+            rpc: {
+              readTranscript: async (input) =>
+                await rpc.readTranscript(input, { kind: 'system', id: 'issue-answer-delivery' }),
+            },
+          },
+          {
+            sessionId,
+            answer,
+            principal: await sessionsSvc.inboxPrincipalForCapability(caller.capability),
+            textFallback: true,
+          },
+        )
+        return r.ok ? { ok: true, via: r.via } : r
+      },
+    })
+    ports.issueSessions.bind({
+      onIssueClosed: async (input) => await issueSessionLifecycle.stopClosedIssue(input),
+      deleteIssue: async (writer, id, by) =>
+        await issueSessionLifecycle.deleteIssue(writer, id, by),
+      restoreIssue: async (writer, id) => await issueSessionLifecycle.restoreIssue(writer, id),
+      stopIssueSessions: async (input) => await issueSessionLifecycle.stopIssue(input),
+      attachSession: async (caller, input) => await issueAttach.execute(caller, input),
+    })
+    ports.modelCalls.bind({
+      complete: async (input) =>
+        await complete(
+          {
+            store: this.store,
+            onMachine,
+            chatgptPlan: chatgptPlan.keeper,
+            // A provider that rejects the credential, or reports a limit (§7).
+            onCredentialFailure: async (failure) => await planHealth.read().noteFailure(failure),
+          },
+          input,
+        ),
+    })
+    ports.updateTarget.bind({
+      refreshTarget: async (channel) => await updatesService.refreshTarget(channel),
+    })
+    ports.effectKinds.bind({ executor: (kind) => effectExecutors.get(kind) })
+    // THE SYNCED WRITES are the api services' registrations (POD-8187); a family that still
+    // reads the registry's services reaches them through this port.
     const fleetRepos = new RepoRegistry(this, this.store)
+    ports.registry.bind({ modules: () => this.modules, fleetRepos: () => fleetRepos })
     const processReadState: HostState = { hosts, issues }
     processTopic.installReaders({
       roots: (id) => memoryBreakdownRoots(this.store, id),
       reclaim: (id) =>
         HOST_COMMANDS_TRPC.reclaimInventory.handler(processReadState, { machineId: id }),
       fallback: (id) => machineQueries.ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, id, {}),
-    })
-    registerFamilyCommands(syncWrite.registry, {
-      ...syncFamilyDeps,
-      fleet: {
-        repos: () => fleetRepos,
-        store: () => this.store,
-        servesHub: () => options.servesHub !== false,
-      },
-    })
-    // The generic create, edit and remove of every declared synced kind (ADR 12
-    // D3, POD-6391), beside the queued commands they replace one by one.
-    registerRecordCommands(syncWrite.registry, {
-      modules: () => this.modules,
-      store: () => this.store,
-      services: () => data.services,
-    })
-    registerEffectCommands(syncWrite.registry, {
-      repo: this.store.effects,
-      executors: effectExecutors,
-      now: this.now,
-      store: this.store,
-      modules: () => this.modules,
-      // A request's staged command files (POD-8060) go to the workspace's file storage.
-      files: workspaceFiles,
     })
     // The effect kinds (POD-6394..6396): each family registers its executors.
     registerIssueGitEffects({ modules: () => this.modules })
@@ -5215,6 +4052,7 @@ export class SessionRegistry {
         // arm only runs per request, long after — but the arm is BUILT here, so
         // it must not capture the value.
         modules: () => this.modules,
+        services: data.services,
         readToolkit,
         sessionsSvc,
         store: this.store,
@@ -5394,7 +4232,7 @@ export class SessionRegistry {
       // This task is independent of session replay and feed admission
       // (POD-3509). Approvals reach a client on the feed (POD-6674).
       bootstrap: async (client): Promise<void> => {
-        hosts.snapshotFor(client.send)
+        hostMetrics.snapshotFor(client.send)
       },
     })
     memberClientGateway.install(this.clientGateway)
@@ -5542,7 +4380,7 @@ export class SessionRegistry {
       ports: {
         sessions: sessionsSvc,
         machines,
-        hosts,
+        hosts: hostMetrics,
         conversations: memory,
         rpc,
         agentRelay: {
@@ -5634,9 +4472,11 @@ export class SessionRegistry {
               desktopTopic.receive(id, payload as DesktopTopicPublish),
             'machine.metrics': (machineId, payload) => {
               const sample = payload as import('@podium/model').HostMetricsWire
-              void Promise.resolve(hosts.onHostMetrics(machineId, sample)).catch((err: unknown) => {
-                log.warn('host metrics sample failed', { machineId, err })
-              })
+              void Promise.resolve(hostMetrics.onHostMetrics(machineId, sample)).catch(
+                (err: unknown) => {
+                  log.warn('host metrics sample failed', { machineId, err })
+                },
+              )
               machines.recordDaemonReadiness(machineId, sample.daemonReadiness)
             },
           },
@@ -5713,6 +4553,10 @@ export class SessionRegistry {
     for (const off of this.offMemoryRefreshes) off()
     await this.gitRefWatchRefresh.close()
     this.sessionFollower.close()
+    this.settingsFollower.close()
+    // The api services' ports are open again: the live parts they reached are gone.
+    releaseApiPorts(this.apiPorts)
+    this.services.machineQueries.release()
     await localRefreshOf(this.store).settled()
     this.modules.machines.dispose()
     // Also drains any coalesced session broadcast + pending delta batch (the

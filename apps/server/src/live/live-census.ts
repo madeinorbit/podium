@@ -4,7 +4,7 @@
  * A process with only the `api` role holds nothing of a workspace's live part. This file makes
  * that a number a test can read from another process: every named live constructor counts
  * itself here, every timer a file under `live/` arms is recorded here while it is armed, and
- * every {@link MachineRoleRequired} (`live-bridge.ts`) thrown in this process is counted here,
+ * every {@link MachineRoleRequired} (`machine-role-required.ts`) thrown in this process is counted here,
  * caught or not. `/version` reports all three beside its `registriesConstructed`
  * (`server.ts`), which is this census's `SessionRegistry` key, not a second counter.
  *
@@ -23,6 +23,7 @@
  * constructor that still lives outside `live/` is covered by that constructor's counter.
  */
 
+import { machineRoleRequiredThrown } from '../machine-role-required'
 import { Session } from '../modules/sessions/session'
 
 /** Every live constructor the census counts, by the name a test reads. */
@@ -73,21 +74,8 @@ export function liveConstructions(): Readonly<Record<LiveConstructor, number>> {
   return { ...constructed, Session: Session.constructed }
 }
 
-let machineRoleRequired = 0
-
-/**
- * Count one {@link MachineRoleRequired} thrown in this process (its constructor calls this).
- * A throw inside a fire-and-forget callback whose error is swallowed is counted too: that is
- * the point (design 3.3 item 5, review 1).
- */
-export function countMachineRoleRequired(): void {
-  machineRoleRequired += 1
-}
-
-/** How many {@link MachineRoleRequired} this process has thrown since it started. */
-export function machineRoleRequiredThrown(): number {
-  return machineRoleRequired
-}
+/** Counted where it is thrown (`machine-role-required.ts`, outside `live/`: api services throw it). */
+export { machineRoleRequiredThrown }
 
 /** A timer armed through this census: clear it with {@link clearLiveTimer}. */
 export interface LiveTimer {

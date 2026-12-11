@@ -5,8 +5,8 @@ import { HOST_COMMANDS_TRPC } from './registry'
 export const HOST_PLAIN_FAMILY = definePlainFamily({
   family: 'hosts',
   service: (state) => ({
-    hosts: state.modules.hosts,
-    issues: state.modules.issues,
+    hosts: state.services.hosts,
+    issues: state.services.issues,
   }),
   commands: HOST_COMMANDS_TRPC,
 })

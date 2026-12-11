@@ -43,7 +43,8 @@ import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import type { MachineDiscoveryResult } from '../../repo-discovery'
 import { settingsAuditAttribution } from '../../store/settings-audit'
-import { mods, t } from '../../trpc'
+import { t } from '../../trpc'
+import { familyState } from '../derived-family'
 import type { DetailedSubmit } from '../sync-write/entry'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import type { RouteMiddleware } from '../write-routes/builder'
@@ -305,7 +306,7 @@ export const discoveryReadProcedures = () => ({
         await fleetAuthzDeps(ctx),
       )
       if (refusal) throw refusal
-      const row = await mods(ctx).effects?.newestOnTarget(
+      const row = await familyState(ctx).services.effects.newestOnTarget(
         MACHINE_SCAN_KIND,
         { kind: 'machine', id: input.machineId },
         'succeeded',

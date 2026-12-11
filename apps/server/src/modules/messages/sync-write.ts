@@ -144,7 +144,7 @@ export const MAIL_SYNC_FAMILY: SyncFamily<MailWriteService, typeof MAIL_WRITE_CO
   family: 'messages',
   service: (state) => ({
     context: async () =>
-      await state.modules.messageGate.handlerContext(
+      await state.services.messageGate.handlerContext(
         state.principal,
         state.confirmed,
         true,
@@ -161,7 +161,7 @@ export const MAIL_SYNC_FAMILY: SyncFamily<MailWriteService, typeof MAIL_WRITE_CO
   rolledBack: async (_contract, _input, error, ctx) => {
     const cause = error instanceof SyncWriteRefused ? error.cause : error
     if (!(cause instanceof SpawnBudgetExhausted)) return
-    const gate = ctx.modules.messageGate
+    const gate = ctx.services.messageGate
     await gate.recordSpawnRefusal(cause)
   },
 }
@@ -185,10 +185,10 @@ async function spawnTarget(
   if (!request.issue || request.newTitle) return NO_TARGET
   const { principal } = ctx
   if (principal.kind === 'system') return undefined
-  const mail = await ctx.modules.messageGate.handlerContext(principal, ctx.confirmed)
+  const mail = await ctx.services.messageGate.handlerContext(principal, ctx.confirmed)
   const resolved = await mail.access.resolveIssueAddress(request.issue)
   if (resolved.kind !== 'issue') return NO_TARGET
-  const access = commandAccess(ctx.modules.issues)
+  const access = commandAccess(ctx.services.issues)
   try {
     await checkIssueAccess(mail.caller, access, 'agent.spawn', 'write', resolved.id)
   } catch (error) {

@@ -9,7 +9,7 @@
  * in exactly the cases it always did.
  */
 
-import type { ServerReadiness, UserId } from '@podium/model'
+import type { ServerReadiness, UpdateChannel, UserId } from '@podium/model'
 import { definePlainFamily } from '../plain-command/declare'
 import { AUTH_COMMANDS_TRPC, SETUP_COMMANDS_TRPC, TELEMETRY_COMMANDS_TRPC } from './registry'
 import { type InstanceAccountStore, InstanceService } from './service'
@@ -37,10 +37,9 @@ const instanceService = (state: {
   caller: { userId: UserId }
   tunnelHealth?: (() => import('@podium/runtime/tunnel-health').TunnelHealth | null) | undefined
   connect?: { publicUrlChanged(): void; stableLink?(): string | undefined } | undefined
-  modules?:
+  services?:
     | {
-        bus: import('../bus').EventBus
-        machines: {
+        hostSetup: {
           grantHostMachineIfUnowned(ownerUserId: UserId): Promise<boolean>
           completeHostSetup(
             ownerUserId: UserId,
@@ -48,7 +47,7 @@ const instanceService = (state: {
             passwordHash?: string,
           ): Promise<void>
         }
-        updates: { refreshTarget(channel: string): Promise<unknown> }
+        updateTarget: { refreshTarget(channel: UpdateChannel): Promise<unknown> }
       }
     | undefined
 }) =>
@@ -57,8 +56,6 @@ const instanceService = (state: {
     emitter: state.telemetry?.emitter as never,
     settings: state.store?.settings,
     hostMachine: state.store?.hostMachine,
-    onSettingsChanged: (previous, next) =>
-      state.modules?.bus.emit('settings.changed', { previous, next }),
     users: state.users,
     credentials: state.credentials,
     callerUserId: state.caller.userId,
@@ -74,9 +71,10 @@ const instanceService = (state: {
     // call so a Settings write shows up without a restart.
     transcriptMirrorSetting: async () =>
       (await state.store?.settings.getSettings())?.transcripts.mirror,
-    completeHostSetup: state.modules
+    // Rows (POD-8187): the request half of the host machine's setup, in any process.
+    completeHostSetup: state.services
       ? async (actor, agentExecution, passwordHash) =>
-          await state.modules!.machines.completeHostSetup(actor, agentExecution, passwordHash)
+          await state.services!.hostSetup.completeHostSetup(actor, agentExecution, passwordHash)
       : undefined,
     // POD-4640: a URL written from Settings reaches Connect now, not in 5 minutes.
     onPublicUrlChanged: state.connect ? () => state.connect?.publicUrlChanged() : undefined,
@@ -84,14 +82,16 @@ const instanceService = (state: {
     tunnelHealth: state.tunnelHealth,
     stableLink: state.connect?.stableLink ? () => state.connect?.stableLink?.() : undefined,
     // POD-4179: setup.complete records the host machine's grantee.
-    grantHostMachine: state.modules
-      ? async (ownerUserId) => await state.modules!.machines.grantHostMachineIfUnowned(ownerUserId)
+    grantHostMachine: state.services
+      ? async (ownerUserId) =>
+          await state.services!.hostSetup.grantHostMachineIfUnowned(ownerUserId)
       : undefined,
     // POD-1882: the fleet default is the channel every unpinned machine follows,
     // so writing it also re-resolves their update target.
-    onFleetChannelChanged: state.modules
+    // A port (POD-8131): the update target is the machine process's until it is rollout state.
+    onFleetChannelChanged: state.services
       ? async (channel) => {
-          await state.modules?.updates.refreshTarget(channel)
+          await state.services?.updateTarget.refreshTarget(channel)
         }
       : undefined,
   })

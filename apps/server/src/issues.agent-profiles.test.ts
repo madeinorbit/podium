@@ -22,6 +22,7 @@ async function harness() {
     store: store.agentProfiles,
     now: () => '2026-10-14T00:00:00.000Z',
     listMachines: async () => [],
+    machineNames: async () => new Map(),
     // Only claude-code is installed: a profile preferring codex falls through.
     requireRunnable: async ({ agentKind }) => {
       if (agentKind !== 'claude-code') throw new Error(`${agentKind} is not installed`)

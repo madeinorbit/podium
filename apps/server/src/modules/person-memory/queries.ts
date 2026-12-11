@@ -39,10 +39,10 @@ function served<T>(module: T | undefined): T {
 const nothing = z.object({}).passthrough().optional()
 
 export const MEMORY_QUERIES = {
-  preview: q(nothing, async (s) => await served(s.modules.memoryPrompt).preview(person(s))),
+  preview: q(nothing, async (s) => await served(s.services.memoryPrompt).preview(person(s))),
   search: q(memorySearchInput, async (s, input) => {
-    const hits = await served(s.modules.personMemory).search(person(s), input)
+    const hits = await served(s.services.personMemory).search(person(s), input)
     return { factIds: hits.map((fact) => fact.id) }
   }),
-  export: q(nothing, async (s) => await served(s.modules.personMemory).exportOf(person(s))),
+  export: q(nothing, async (s) => await served(s.services.personMemory).exportOf(person(s))),
 } as const

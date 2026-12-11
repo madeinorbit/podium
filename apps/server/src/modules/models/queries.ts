@@ -11,8 +11,8 @@ export const MODEL_QUERIES = {
   catalog: query(
     catalogInput,
     async (state, input) =>
-      await state.modules.settings.getModelCatalog(
-        input?.machineId ?? (await state.modules.machines.defaultMachine()),
+      await state.services.settings.getModelCatalog(
+        input?.machineId ?? (await state.services.machines.defaultMachine()),
       ),
   ),
 } as const

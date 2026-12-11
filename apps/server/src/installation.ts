@@ -755,9 +755,15 @@ export async function startLiveInstallation(
     data: { store, identity, credentials },
   } = machine
   const installation = process.installation.read() as Installation
-  // LEGACY(remove-after: 2027-03): forwards auth.login to the one-workspace plugin bus until POD-8184 and POD-8095; removing it drops the sign-in count of a plugin on register({ bus })
+  // LEGACY(remove-after: 2027-03): forwards auth.login, issue.created and client.crashed to the one-workspace plugin bus until POD-8184 and POD-8095; removing it drops the cloud analytics signals of a plugin on register({ bus })
   const stopAuthLogin = machine.data.events.on('auth.login', (event) =>
     registry.modules.bus.emit('auth.login', event),
+  )
+  const stopIssueCreated = machine.data.events.on('issue.created', (event) =>
+    registry.modules.bus.emit('issue.created', event),
+  )
+  const stopClientCrashed = machine.data.events.on('client.crashed', (event) =>
+    registry.modules.bus.emit('client.crashed', event),
   )
   const env = globalThis.process.env
   const appVersion = process.appVersion
@@ -1458,6 +1464,8 @@ export async function startLiveInstallation(
     },
     persist: [
       ['auth.login.stopForwarding', () => stopAuthLogin()],
+      ['issue.created.stopForwarding', () => stopIssueCreated()],
+      ['client.crashed.stopForwarding', () => stopClientCrashed()],
       ['serverMove.stopDeferredPromotionPoll', () => stopDeferredPromotionPoll()],
       ['serverMove.stopDeferredSourceMovePoll', () => stopDeferredSourceMovePoll()],
       // An armed refresh timer that outlives the server would resolve a

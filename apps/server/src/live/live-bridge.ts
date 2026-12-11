@@ -12,21 +12,11 @@
  * fails when a file without a row calls `liveOf(`.
  */
 import type { WorkspaceId } from '@podium/model'
+import { MachineRoleRequired } from '../machine-role-required'
 import { boundWorkspaceOf } from '../workspace-edge'
-import { countMachineRoleRequired } from './live-census'
 import type { LiveComposition } from './live-composition'
 
-/** This process cannot answer from live state: it has no `machine` role, or the workspace is not live here. */
-export class MachineRoleRequired extends Error {
-  override readonly name = 'MachineRoleRequired'
-  readonly code = 'machine_role_required'
-  readonly status = 503
-  constructor(readonly workspaceId: WorkspaceId) {
-    super(`machine_role_required: workspace ${workspaceId} is not live in this process`)
-    // Counted here, so a throw a caller swallows is still seen (`live-census.ts`).
-    countMachineRoleRequired()
-  }
-}
+export { MachineRoleRequired }
 
 /** The live compositions this process holds, by workspace: the live host, when it has one. */
 export interface LiveLookup {

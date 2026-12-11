@@ -50,8 +50,53 @@ export interface MemoryServiceDeps {
   now(): number
   ledger: MemoryLedger
   /** The ONE daemon-RPC correlator (POD-318) — the broker's exported port,
-   *  passed straight through to the lake's ranged reads. */
-  daemonRequest: DaemonRequestPort
+   *  passed straight through to the lake's ranged reads. Unused with {@link lake}. */
+  daemonRequest?: DaemonRequestPort
+  /**
+   * The transcript lake, where another part of the process holds it: the api services reach
+   * the machine process's (its mirror runs paced loops over the daemon links, POD-8187).
+   * Absent: this service builds its own with {@link transcriptLakeOf}.
+   */
+  lake?: MemoryLake
+}
+
+/** What the memory service asks of its transcript lake. */
+export type MemoryLake = Pick<
+  TranscriptLake,
+  | 'pathHint'
+  | 'triggerSweep'
+  | 'pauseMirroring'
+  | 'resumeMirroring'
+  | 'dispose'
+  | 'readWindow'
+  | 'hasPredecessors'
+  | 'onMirrorResult'
+  | 'pendingReadCount'
+>
+
+/**
+ * A workspace's transcript lake (the mirror, its index and the ranged reads), on its store and
+ * the daemon request broker.
+ */
+export function transcriptLakeOf(
+  deps: Pick<MemoryServiceDeps, 'store' | 'now'> & { daemonRequest: DaemonRequestPort },
+  options: { transcriptLake?: TranscriptLakeStorage } = {},
+): TranscriptLake {
+  return new TranscriptLake(
+    {
+      store: deps.store.conversations,
+      now: deps.now,
+      daemonRequest: deps.daemonRequest,
+      // The Store's grammar parameter (POD-4471): declaration lookup stays
+      // here at the composition root; the lake parses only through the Store.
+      parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
+      findSessionByNativeId: async (_machineId, nativeId) => {
+        const row = (await deps.store.sessions.findSessionsByResumeValues([nativeId])).get(nativeId)
+        return row ? { agentKind: row.agentKind as LakeReadSession['agentKind'] } : undefined
+      },
+    },
+    options,
+  )
 }
 
 /**
@@ -61,7 +106,7 @@ export interface MemoryServiceDeps {
 export class MemoryService {
   private readonly visibility: MemoryVisibilityPolicy
   private readonly searcher: MemorySearchService
-  private readonly lake: TranscriptLake
+  private readonly lake: MemoryLake
 
   /** Whether the boot repair is permitted; a query-only recovery assembly opts out. */
 
@@ -71,23 +116,14 @@ export class MemoryService {
   ) {
     this.visibility = new MemoryVisibilityPolicy(deps.store)
     this.searcher = new MemorySearchService(deps.store, this.visibility)
-    this.lake = new TranscriptLake(
-      {
-        store: deps.store.conversations,
-        now: deps.now,
-        daemonRequest: deps.daemonRequest,
-        // The Store's grammar parameter (POD-4471): declaration lookup stays
-        // here at the composition root; the lake parses only through the Store.
-        parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
-        findSessionByNativeId: async (_machineId, nativeId) => {
-          const row = (await deps.store.sessions.findSessionsByResumeValues([nativeId])).get(
-            nativeId,
-          )
-          return row ? { agentKind: row.agentKind as LakeReadSession['agentKind'] } : undefined
-        },
-      },
-      options,
-    )
+    if (deps.lake !== undefined) {
+      this.lake = deps.lake
+    } else {
+      if (deps.daemonRequest === undefined) {
+        throw new Error('the memory service needs a lake or the daemon request broker')
+      }
+      this.lake = transcriptLakeOf({ ...deps, daemonRequest: deps.daemonRequest }, options)
+    }
   }
 
   forReader(reader: MemoryReader): MemoryReaderView {
@@ -318,7 +354,7 @@ export class MemoryService {
 
   /** Lake reads still outstanding against a daemon — shutdown/test seam. */
   get pendingLakeReads(): number {
-    return this.lake.pendingReads
+    return this.lake.pendingReadCount()
   }
 
   async readTranscriptFromLake(

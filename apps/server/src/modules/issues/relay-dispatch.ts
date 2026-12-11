@@ -47,6 +47,7 @@ import {
   type WorkspaceId,
 } from '@podium/model'
 import { DesktopAction, SyncSubmitInput, sessionTitleRule } from '@podium/protocol'
+import type { ApiServices } from '../../api-services'
 import { capabilityActsInOrReport, foreignPrincipalRefusal } from '../../command-principal'
 import type { getFeatureStates, isFeatureEnabled } from '../../features'
 import { type Capability, checkIssueAccess } from '../../issue-authz'
@@ -107,6 +108,8 @@ export interface AgentRelayDispatchDeps {
   readonly lockCommands: LockCommandDispatcher
   readonly messageGate: MessageGate
   readonly modules: () => RegistryModules
+  /** The workspace's database services (`api-services.ts`). */
+  readonly services: ApiServices
   readonly quotaFor: (user: UserId) => Promise<MachineQuotaWire[]>
   readonly readToolkit: SessionReadToolkit
   readonly sessionsSvc: SessionLifecycle
@@ -220,6 +223,7 @@ export function makeAgentRelayDispatch(
       input,
       caller: { capability, ...(overrideScope ? { overrideScope } : {}) },
       modules: modules(),
+      services: deps.services,
       workspaceId,
       principal: relayPrincipal,
     }
@@ -231,7 +235,7 @@ export function makeAgentRelayDispatch(
       if (proc !== 'submit') return NO_SUCH_PROCEDURE
       const envelope = SyncSubmitInput.parse(input)
       const principal = await relayPrincipal()
-      return await modules().syncWrite.submit(
+      return await deps.services.syncWrite.submit(
         overrideScope === true ? { ...envelope, confirmed: true } : envelope,
         principal,
         'relay',
@@ -240,8 +244,7 @@ export function makeAgentRelayDispatch(
     // A machine command's record (POD-8015): the reads of `podium command`. Its writes came
     // through `sync.submit` above.
     if (router === 'effects') {
-      const records = modules().effects?.commandRecords
-      if (records === undefined) return NO_SUCH_PROCEDURE
+      const records = deps.services.effects.commandRecords
       if (proc === 'wait')
         return await records.wait(await relayPrincipal(), EffectsWaitInput.parse(input))
       if (proc === 'list')

@@ -33,7 +33,7 @@ export const SEARCH_QUERIES = {
       limit: z.number().int().positive().max(100).optional(),
     }),
     async (s, input) =>
-      await s.modules.memory.search({ kind: 'user', id: asUserId(s.caller.userId) }, input),
+      await s.services.memory.search({ kind: 'user', id: asUserId(s.caller.userId) }, input),
   ),
 } as const
 
@@ -94,7 +94,7 @@ export const COST_QUERIES = {
    *  presence is a bounded daemon metadata check; no transcript content is read. */
   task: q(
     z.object({ issueId: IssueIdField }),
-    async (s, input) => await ownSessionCostsOnly(s, await s.modules.costs.task(input.issueId)),
+    async (s, input) => await ownSessionCostsOnly(s, await s.services.costs.task(input.issueId)),
   ),
   /** One task total plus its all-time own-cost comparison, on request. */
   taskComparison: q(
@@ -103,7 +103,7 @@ export const COST_QUERIES = {
       includeSessions: z.boolean().optional(),
     }),
     async (s, input): Promise<TaskCostComparisonWire> => {
-      const comparison = await s.modules.costs.taskComparison(input.issueId, input.includeSessions)
+      const comparison = await s.services.costs.taskComparison(input.issueId, input.includeSessions)
       return { ...comparison, task: await ownSessionCostsOnly(s, comparison.task) }
     },
   ),
@@ -111,7 +111,7 @@ export const COST_QUERIES = {
    *  the "×median" rate is computed against. OWN cost per task, not rolled up:
    *  a rolled-up parent beside its own children counts the same money twice
    *  down one column. */
-  tasks: q(noInput, async (s) => await s.modules.costs.tasks()),
+  tasks: q(noInput, async (s) => await s.services.costs.tasks()),
 } as const
 
 /** The machines the caller looks after: their native logins are the caller's. */
@@ -127,7 +127,7 @@ export const QUOTA_QUERIES = {
     return await Promise.all(
       [...(await custodyMachines(s))].map(async (machineId) => ({
         machineId,
-        ...(await s.modules.machineQueries.ask(
+        ...(await s.services.machineQueries.ask(
           MACHINE_QUERY_KINDS.machineRefresh,
           machineId,
           { what: ['quota'] },
@@ -165,7 +165,7 @@ export const QUOTA_QUERIES = {
 export const FEATURE_QUERIES = {
   /** Experimental feature flags — the CLI's read; the apps resolve flags from welcome and the instance record. */
   state: q(noInput, async (s) =>
-    getFeatureStates(await s.modules.settings.getSettings(), loadConfig()),
+    getFeatureStates(await s.services.settings.getSettings(), loadConfig()),
   ),
 } as const
 
@@ -176,14 +176,17 @@ export const FEATURE_QUERIES = {
 /** POD-735 derived the four automation writes; these two reads stayed
  *  hand-written for the same reason. */
 export const AUTOMATION_QUERIES = {
-  list: q(noInput, async (s) => await s.modules.automations.listForUser(asUserId(s.caller.userId))),
+  list: q(
+    noInput,
+    async (s) => await s.services.automations.listForUser(asUserId(s.caller.userId)),
+  ),
   runs: q(
     z.object({
       automationId: z.string().min(1).pipe(AutomationIdField),
       limit: z.number().int().optional(),
     }),
     async (s, input) =>
-      await s.modules.automations.runsForUser(
+      await s.services.automations.runsForUser(
         asUserId(s.caller.userId),
         input.automationId,
         input.limit,

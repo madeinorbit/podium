@@ -116,7 +116,7 @@ const pin = (
   setup: async (size) => await fixture(size, quiet),
   target: (f) => f.store,
   run: async (f) => {
-    const result = await f.reg.modules.hosts.onHostMetrics(f.store.hostMachine!.id, sample())
+    const result = await f.reg.modules.hostMetrics.onHostMetrics(f.store.hostMachine!.id, sample())
     // The sample's own delivery runs inside the count, whole (POD-7068): it trails
     // the commit unawaited, so a window that ended when the sample returned held as
     // many of its reads as had started by then.

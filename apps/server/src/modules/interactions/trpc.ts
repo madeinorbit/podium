@@ -29,7 +29,7 @@ async function answerAs(
   state: FamilyState,
   input: Pick<AnswerInput, 'id' | 'text'> & { readonly answer?: unknown },
 ): Promise<InteractionAnswerOutcome & { detail?: string }> {
-  const row = await state.modules.interactions.get(input.id)
+  const row = await state.services.interactions.get(input.id)
   if (!row) return { ok: false, reason: 'unknown-interaction' }
   const settled = await answerThroughEffect(
     state.modules,
@@ -61,7 +61,7 @@ export const interactionFamilyProcedures = (): InteractionProcedures => {
   const built = {
     ...derivedFamilyProcedures({
       family: 'interactions',
-      service: (state): InteractionService => state.modules.interactions,
+      service: (state): InteractionService => state.services.interactions,
       queries: INTERACTION_QUERIES,
     }),
     // Served under its contract, reaching `effects.create` (see the header).

@@ -139,7 +139,7 @@ function mailRun<Out>(name: MailProcName) {
   return async ({ ctx, input }: { ctx: Context; input: unknown }): Promise<Out> =>
     // Non-null asserted because the exposure check already proved the dispatcher
     // will not answer `undefined` for this name on this transport.
-    (await familyState(ctx).modules.messageGate.dispatch(
+    (await familyState(ctx).services.messageGate.dispatch(
       ctx.capability,
       ctx.overrideScope,
       name,

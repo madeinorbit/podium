@@ -71,6 +71,7 @@ import {
   type StagedEntry,
 } from './artifact-effect-record'
 import type { IssueCaller } from './command-ctx'
+import type { IssueEffectRunServices } from './git-effects'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
 import { isIssueNotFound } from './service/not-found'
 import { IssueRefusal, isIssueRefusal } from './service/refusal'
@@ -116,7 +117,7 @@ function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
 }
 
 /** Whether a daemon can read the issue's files now (as the work effects ask). */
-async function machineReady(modules: RegistryModules, issueId: string): Promise<boolean> {
+async function machineReady(modules: IssueEffectRunServices, issueId: string): Promise<boolean> {
   const machineId = (await modules.issues.reports.getMeta(issueId))?.machineId ?? null
   return machineId !== null
     ? modules.machines.hasDaemon(machineId as MachineId)
@@ -322,7 +323,7 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function issueArtifactEffectPort(deps: {
-  modules(): RegistryModules
+  modules(): IssueEffectRunServices
   record(id: string): Promise<EffectRow | undefined>
 }): IssueArtifactEffectPort {
   return {
@@ -380,7 +381,7 @@ export function issueArtifactEffectPort(deps: {
 
 /** The record one old call makes; a call that may make none is refused. */
 async function recordOf(
-  modules: RegistryModules,
+  modules: IssueEffectRunServices,
   caller: IssueCaller,
   issueId: IssueId,
   call: ArtifactCall,
@@ -436,7 +437,7 @@ async function recordOf(
  * inline here through a composition-time writer, the `issues.artifacts` origin.
  */
 async function refuseUnready(
-  modules: RegistryModules,
+  modules: IssueEffectRunServices,
   caller: IssueCaller,
   issueId: IssueId,
   input: IssueArtifactAddInput,

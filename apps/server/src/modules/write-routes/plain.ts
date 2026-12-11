@@ -10,6 +10,7 @@
  */
 
 import { type Context, issueCaller, mods } from '../../trpc'
+import { familyState } from '../derived-family'
 import { plainCommands } from '../plain-command/commands'
 import type { PlainCommandRefusal } from '../plain-command/entry'
 import { buildWriteRoute, type RouteMiddleware, unparsed, type WriteRoute } from './builder'
@@ -59,11 +60,12 @@ export function plainRoute<In = unknown, Out = unknown>(
       try {
         reply = await registry.run(name, {
           principal: call.ctx.principal,
-          workspaceId: call.ctx.registry.workspaceId,
+          workspaceId: call.ctx.workspace?.id ?? call.ctx.registry.workspaceId,
           transport: 'trpc',
           input: call.input,
           caller: issueCaller(call.ctx),
-          modules: mods(call.ctx),
+          modules: () => mods(call.ctx),
+          services: familyState(call.ctx).services,
           request: call.ctx,
         })
       } catch (error) {

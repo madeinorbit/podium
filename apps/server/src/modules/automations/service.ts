@@ -101,12 +101,6 @@ export interface AutomationsDeps {
    * Absent (unit tests that predate it) = targets are not checked.
    */
   sessionOwnerUserId?(sessionId: SessionId): Promise<UserId | undefined>
-  /**
-   * An automation's schedule or its last started session may have moved (POD-7681): the
-   * sessions' parking fact `wakeAt` is worked out again. Called after each write; the listener
-   * defers its own work past the outermost commit.
-   */
-  onScheduleChanged?(): void
   now(): Date
 }
 
@@ -328,7 +322,6 @@ export class AutomationsService {
         },
       })
     ).result
-    this.deps.onScheduleChanged?.()
     return created
   }
 
@@ -400,7 +393,6 @@ export class AutomationsService {
         },
       })
     ).result
-    this.deps.onScheduleChanged?.()
     return updated
   }
 
@@ -432,7 +424,6 @@ export class AutomationsService {
         write: async (scope) => await this.deps.store.remove(scope, id, deletedAt),
       })
     ).result
-    this.deps.onScheduleChanged?.()
     return { removed }
   }
 
@@ -515,7 +506,6 @@ export class AutomationsService {
           return { runId, automation: rearmed }
         },
       })
-      this.deps.onScheduleChanged?.()
       return
     }
 
@@ -560,7 +550,6 @@ export class AutomationsService {
         return { run: (await this.deps.store.getRun(runId))!, automation: rearmed }
       },
     })
-    this.deps.onScheduleChanged?.()
   }
 
   /**

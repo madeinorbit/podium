@@ -115,10 +115,10 @@ type IssueInfo = Pick<IssueRow, 'worktreePath'>
 export interface WorkflowServiceDeps {
   store: WorkflowsRepository
   now(): string
-  /** The CALLER's own session. An agent that is calling runs, and a running
-   *  session is resident (POD-6160), so memory answers; any other session is
+  /** The CALLER's own session, while it runs: its row, with a status that is neither exited
+   *  nor hibernated (POD-8187: an api process holds no session); any other session is
    *  {@link readSession}. */
-  session(sessionId: SessionId): SessionInfo | undefined
+  session(sessionId: SessionId): Promise<SessionInfo | undefined>
   /** Any session, running or parked: from the database where it is not
    *  resident (POD-6160). */
   readSession(sessionId: SessionId): Promise<SessionInfo | undefined>
@@ -232,9 +232,9 @@ export class WorkflowService implements WorkflowEngine {
     return caller.actor
   }
 
-  sessionFor(caller: WorkflowCaller): SessionInfo | undefined {
+  async sessionFor(caller: WorkflowCaller): Promise<SessionInfo | undefined> {
     return caller.actor.kind === 'session' && caller.actor.id
-      ? this.deps.session(caller.actor.id)
+      ? await this.deps.session(caller.actor.id)
       : undefined
   }
 
@@ -397,7 +397,9 @@ export class WorkflowService implements WorkflowEngine {
       if (!live) return []
       const run = await this.toRun(live)
       const ownership = await this.access.ownershipFor(this.access.runEntities([run]))
-      return this.access.canSeeRun(caller, run, ownership) ? [run] : []
+      return this.access.canSeeRun(caller, run, ownership, await this.access.callerSession(caller))
+        ? [run]
+        : []
     }
     if (input.includeTerminal) return await this.runHistoryPage(input, caller)
     return await this.visibleRunsOf(await this.deps.store.listRuns(), caller)
@@ -436,6 +438,7 @@ export class WorkflowService implements WorkflowEngine {
       caller,
       runs,
       await this.access.ownershipFor(this.access.runEntities(runs)),
+      await this.access.callerSession(caller),
     )
   }
 
@@ -694,7 +697,7 @@ export class WorkflowService implements WorkflowEngine {
     if (!row) throw new WorkflowRefusal('not-found', NO_RUN)
     const run = await this.toRun(row)
     const ownership = await this.access.ownershipFor(this.access.runEntities([run]))
-    if (!this.access.canSeeRun(caller, run, ownership))
+    if (!this.access.canSeeRun(caller, run, ownership, await this.access.callerSession(caller)))
       throw new WorkflowRefusal('not-found', NO_RUN)
     return run
   }
@@ -738,7 +741,7 @@ export class WorkflowService implements WorkflowEngine {
     observation: GitObservation | null,
   ): Promise<string[]> {
     const warnings: string[] = []
-    const session = caller.actor.id ? this.deps.session(caller.actor.id) : undefined
+    const session = caller.actor.id ? await this.deps.session(caller.actor.id) : undefined
     const profile = step.agentProfileSnapshot
     if (step.agentProfileId && !profile) {
       warnings.push(`agent profile ${step.agentProfileId} is unavailable`)

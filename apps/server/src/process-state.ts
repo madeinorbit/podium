@@ -226,10 +226,10 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the color names a title change reads as no color; readonly',
   ),
   nothing(
-    `${S}live/live-census.ts`,
-    'machineRoleRequired',
+    `${S}machine-role-required.ts`,
+    'thrown',
     SEQ,
-    'how many MachineRoleRequired this process threw (the live census)',
+    'how many MachineRoleRequired this process threw (the live census reads it)',
   ),
   nothing(
     `${S}live/live-census.ts`,
@@ -567,7 +567,7 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'a log rate limit; holds when a line was last logged, no data',
   ),
   nothing(
-    `${S}modules/sessions/session-authz.ts`,
+    `${S}modules/sessions/session-principals.ts`,
     'registryMissLog',
     'session id, bounded',
     'a log rate limit; holds when a line was last logged, no data',

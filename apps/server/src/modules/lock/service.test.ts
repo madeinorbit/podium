@@ -42,7 +42,7 @@ async function harness(opts?: {
     now: () => nowMs,
     resolveRepoId: (repoPath) => asRepoId(`repo:${repoPath}`),
     sessionAlive: async (sessionId) => alive.has(sessionId),
-    sessionRunning: (sessionId) => alive.has(sessionId) && !hibernated.has(sessionId),
+    sessionRunning: async (sessionId) => alive.has(sessionId) && !hibernated.has(sessionId),
     sessionWorkspace: async (sessionId) => workspace.get(sessionId) ?? null,
     sendMail,
     appendEvent,

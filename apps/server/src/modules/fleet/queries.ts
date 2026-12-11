@@ -10,6 +10,7 @@
  */
 
 import { z } from 'zod'
+import { inferRepoFromRoots } from '../../repo-registry'
 import type { FamilyState } from '../derived-family'
 import { defineQuery } from '../query-table'
 
@@ -17,12 +18,13 @@ const q = defineQuery<FamilyState>()
 const noInput = z.object({}).passthrough().optional()
 
 export const REPO_QUERIES = {
-  list: q(noInput, async (s) => await s.repos.list()),
+  // From the rows (POD-8187): the registry's repo list is the same read.
+  list: q(noInput, async (s) => await s.store.repos.listRepoPaths()),
   /** Full registered-repo rows incl. the human-facing prefix (#474) — the web's
    *  source for the linkify prefix set and the prefix editor. */
   listDetailed: q(noInput, async (s) => await s.store.repos.listRepos()),
   /** cwd → repo inference for the CLI: longest registered root containing `path`. */
   inferFromPath: q(z.object({ path: z.string() }), async (s, input) => ({
-    repoPath: (await s.repos.inferFromPath(input.path)) ?? null,
+    repoPath: inferRepoFromRoots(await s.store.repos.listRepoPaths(), input.path) ?? null,
   })),
 } as const

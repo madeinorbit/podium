@@ -1,12 +1,24 @@
 /** Notifications of committed workspace data, available in every process role. */
+
+import type { LogOrigin } from '@podium/commands'
 import { createLogger } from '@podium/logger'
-import type { UserId } from '@podium/model'
+import type { IssueId, UserId } from '@podium/model'
 import { runAtRoot } from './store/executor/context'
 import { afterCommit } from './store/executor/executor'
 import { holdOperation } from './store/executor/operation-scope'
 
 export interface DataEventMap {
   'auth.login': { userId: UserId; delivery: 'cookie' | 'native'; platform?: string }
+  /**
+   * An issue was created by the create funnel, NOT any later mutation: the twin of the
+   * `issue.created` row `crud.ts` appends to the durable event log, from the same line.
+   */
+  'issue.created': { issueId: IssueId; title: string; ownerUserId: UserId }
+  /**
+   * A client crash was stored (modules/logs/service.ts). Carries the serialized error as it
+   * arrived and deliberately NOT `input.snapshot`, the client's whole log ring buffer.
+   */
+  'client.crashed': { origin: LogOrigin; err: unknown; crashId?: string }
 }
 
 type Listener<E extends keyof DataEventMap> = (payload: DataEventMap[E]) => void | Promise<void>

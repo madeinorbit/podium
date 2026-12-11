@@ -56,9 +56,7 @@ import {
   scanCheckouts,
 } from '../checkouts/query'
 import { familyState } from '../derived-family'
-import { awaitEffectSettled } from '../effects/await'
 import type { EffectOutcome } from '../effects/registry'
-import { localRefreshOf } from '../local-refresh'
 import { NO_TARGET } from '../sync-write/registry'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
 
@@ -290,8 +288,7 @@ export async function runMachineEffect(
     readonly failedCode?: (code: string | undefined) => 'BAD_REQUEST' | 'PRECONDITION_FAILED'
   },
 ): Promise<EffectRow> {
-  const effects = familyState(ctx).modules.effects
-  if (effects === undefined) throw new Error(`${call.command}: the effect path is not wired`)
+  const effects = familyState(ctx).services.effects
   const target = { kind: 'machine', id: call.machineId } as const
   const running =
     call.joins === undefined ? undefined : await effects.newestOnTarget(call.kind, target, 'active')
@@ -310,14 +307,7 @@ export async function runMachineEffect(
       throw refusalAsTrpcError(call.command, reply.refusal)
     }
   }
-  const row = await awaitEffectSettled(
-    {
-      repo: ctx.registry.sessionStore.effects,
-      localRefresh: localRefreshOf(ctx.registry.sessionStore),
-    },
-    id,
-    call.waitMs,
-  )
+  const row = await effects.awaitSettled(id, call.waitMs)
   if (row === undefined) {
     throw new TRPCError({
       code: 'INTERNAL_SERVER_ERROR',

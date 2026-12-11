@@ -129,7 +129,7 @@ function workflowQuery<N extends WorkflowQueryName>(name: N): QueryProcedure<N> 
     .input(query.input)
     .query(({ ctx, input }) =>
       (query.run as (s: unknown, i: unknown, c: WorkflowCaller) => unknown)(
-        familyState(ctx).modules.workflows,
+        familyState(ctx).services.workflows,
         input,
         workflowCaller(ctx),
       ),

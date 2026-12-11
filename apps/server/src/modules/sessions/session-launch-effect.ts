@@ -500,7 +500,8 @@ async function heldDraftArtifacts(
  * writer again before it starts anything.
  */
 export async function createSpawnLaunchInUnit(
-  modules: RegistryModules,
+  /** Where the record is created: the api services' effects, or a machine process's. */
+  modules: { readonly effects?: Pick<NonNullable<RegistryModules['effects']>, 'createInUnit'> },
   /** The spawning write's own writer (ADR 12 D9, POD-6601). */
   writer: SessionWriter,
   principal: CommandPrincipal,

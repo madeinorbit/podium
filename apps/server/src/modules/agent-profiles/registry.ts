@@ -15,10 +15,10 @@ export interface AgentProfileState {
 
 /** The service plus WHO is asking: identity only, no capability. */
 export function selectAgentProfileState(
-  state: Pick<FamilyState, 'modules' | 'caller'>,
+  state: Pick<FamilyState, 'services' | 'caller'>,
 ): AgentProfileState {
   return {
-    profiles: state.modules.agentProfiles,
+    profiles: state.services.agentProfiles,
     caller: { userId: state.caller.userId, actorSessionId: state.caller.actorSessionId ?? null },
   }
 }

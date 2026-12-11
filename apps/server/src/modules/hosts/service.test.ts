@@ -2,6 +2,7 @@ import type { HostMetricsWire } from '@podium/model'
 import { asIssueId, asMachineId } from '@podium/model'
 import { type LiveServerMessage, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
+import { HostMetrics, type HostMetricsDeps } from '../../live/host-metrics'
 import { EventBus } from '../bus'
 import type { IssueStore } from '../issues/service/core'
 import { IssueWorktreeGcModule } from '../issues/service/worktree-gc'
@@ -26,12 +27,8 @@ function sample(usedPct: number): Omit<HostMetricsWire, 'machineId' | 'name'> {
 }
 
 function harness(input: { queries: HostsDeps['queries'] }) {
-  const deps: HostsDeps = {
-    clients: () => [],
-    machineName: async (id) => id,
-    queries: input.queries,
-  }
-  return { service: new HostsService(deps, new EventBus()) }
+  const deps: HostsDeps = { queries: input.queries }
+  return { service: new HostsService(deps) }
 }
 
 describe('reclaim disk estimate cache', () => {
@@ -157,20 +154,15 @@ describe('daemon loop minutes', () => {
   }
   const minuteAt = (at: string, utilizationPct: number) => ({ ...MINUTE, at, utilizationPct })
 
-  /** A hosts service with a recording client: `onHostMetrics` is only the metrics path. */
+  /** The machine process's host samples with a recording client: `onHostMetrics` is only the metrics path. */
   function loopHarness() {
     const sent: LiveServerMessage[] = []
     const bus = new EventBus()
-    const deps: HostsDeps = {
+    const deps: HostMetricsDeps = {
       clients: () => [{ send: (msg: LiveServerMessage) => void sent.push(msg) }],
       machineName: async (id: string) => id,
-      queries: {
-        request: vi.fn(),
-        settle: vi.fn(),
-        nextRequestId: vi.fn(),
-      } as unknown as HostsDeps['queries'],
     }
-    return { service: new HostsService(deps, bus), sent, bus }
+    return { service: new HostMetrics(deps, bus), sent, bus }
   }
 
   it('keeps the newest minute per machine by `at`, and ignores an older one', async () => {

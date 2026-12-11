@@ -72,7 +72,7 @@ export interface WorkflowWriteState {
 export function selectWorkflowWriteState(state: SyncFamilyState): WorkflowWriteState {
   const { principal } = state
   return {
-    workflows: state.modules.workflows,
+    workflows: state.services.workflows,
     writer: state.writer,
     caller: async () => {
       if (principal.kind === 'system')
@@ -132,7 +132,7 @@ async function workflowTarget(
   const human = onBehalfOfUser(principal)
   const role = human === null ? undefined : await ctx.roleOf(human)
   const caller = workflowCallerForPrincipal(principal, role, ctx.confirmed)
-  const refused = await ctx.modules.workflows.targetRefusal(caller, procOf(contract), input)
+  const refused = await ctx.services.workflows.targetRefusal(caller, procOf(contract), input)
   return refused === undefined
     ? NO_TARGET
     : refuseTarget({ kind: REFUSAL_KINDS[refused.kind], message: refused.message })

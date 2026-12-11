@@ -196,7 +196,7 @@ export { DEFAULT_ISSUE_REPORT_VISIBILITY, type IssueReportVisibilityPolicy } fro
  * behavior travels through narrow constructor ports, never through another
  * module's state. Callers address the owning capability directly.
  */
-class IssueServiceRoot implements IssueTrackerCapabilities {
+export class IssueService implements IssueTrackerCapabilities {
   readonly crud: IssueCrudModule
   readonly hierarchy: IssueHierarchyModule
   readonly commentsMail: IssueCommentsMailModule
@@ -208,8 +208,8 @@ class IssueServiceRoot implements IssueTrackerCapabilities {
    * Compose the tracker without reading stored issues. Reads and bootstraps
    * use the database directly; every write names its affected records.
    */
-  static compose(deps: IssueDeps): IssueServiceRoot {
-    return new IssueServiceRoot(deps)
+  static compose(deps: IssueDeps): IssueService {
+    return new IssueService(deps)
   }
 
   /**
@@ -217,8 +217,8 @@ class IssueServiceRoot implements IssueTrackerCapabilities {
    * its own. There is nothing to load first: since POD-6158 every issue read
    * asks the database.
    */
-  static async create(deps: IssueDeps): Promise<IssueServiceRoot> {
-    return IssueServiceRoot.compose(deps)
+  static async create(deps: IssueDeps): Promise<IssueService> {
+    return IssueService.compose(deps)
   }
 
   private constructor(deps: IssueDeps) {
@@ -294,5 +294,3 @@ export {
   type IssueTreeSession,
   UNSNOOZE_BACKDATE_MS,
 } from './types'
-
-export { IssueServiceRoot as IssueService }

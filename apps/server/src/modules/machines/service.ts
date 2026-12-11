@@ -78,18 +78,13 @@ import {
   type DaemonMessage,
   MACHINE_COMMAND_CONTROL_TYPES,
 } from '@podium/protocol/daemon'
-import { stateDir } from '@podium/runtime/config'
-import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
-import { requestParentEnrollment } from '@podium/runtime/parent-control'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../../gateway/daemon-ports'
 import type { HostMachine } from '../../host-machine'
-import type { MemberCredentials } from '../../identity/member-credentials'
 import { MODEL_CATALOG_VERSION } from '../../model-catalog'
 import { isPrivateOwner } from '../../private-resources'
-import { enrollSetupMachine, readSetupEnrollment } from '../../setup-enrollment'
 import type { MachineRecord, SessionStore } from '../../store'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { CompareMachineRecords } from '../../store/machine-record-writes'
@@ -109,7 +104,6 @@ import {
   machineTransition,
   sha256,
 } from './enrollment'
-import { grantHostMachineIfUnowned } from './host-grant'
 import {
   type InstallNoticeDeps,
   raiseInstallNotices,
@@ -433,8 +427,6 @@ export interface MachinesDeps {
   /** Hub-role inbound daemon pairing (injected from server assembly; see {@link PairingCodes}). */
   installationId?: string
   pairing?: PairingCodes
-  /** A member's password, through their account (POD-6746). Absent: setup with a password refuses. */
-  memberCredentials?: MemberCredentials
   /** Whether a proposed custody recipient exists in the member directory. */
   userExists?(userId: UserId): boolean | Promise<boolean>
   /** Production reaction transport for derived session fields. */
@@ -1733,74 +1725,6 @@ export class MachinesService {
     return asAccountId(
       identity?.fingerprint ? `native:${agentKind}:${identity.fingerprint}` : `native:${agentKind}`,
     )
-  }
-
-  /** The password setup chose, written to the actor's account inside setup's transaction. */
-  private async setupPassword(actor: UserId, passwordHash: string): Promise<void> {
-    if (!this.deps.memberCredentials) throw new Error('setup cannot set a password: no identity')
-    await this.deps.memberCredentials.setPasswordHash(actor, passwordHash)
-  }
-
-  /** The password and host enrollment are one setup transition; parent effects stay outside it. */
-  async completeHostSetup(
-    actor: UserId,
-    agentExecution: boolean,
-    passwordHash?: string,
-  ): Promise<void> {
-    const host = this.deps.hostMachine
-    if (!host)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'Host machine enrollment is unavailable on this server.',
-      })
-    const supervisor = loadSupervisorState(stateDir())
-    const pending = supervisor.setupEnrollment
-    const committed =
-      pending && this.deps.installationId
-        ? await readSetupEnrollment(this.deps.store, this.deps.installationId, pending)
-        : undefined
-    if (committed && !supervisor.enrolledPublicKey) {
-      await requestParentEnrollment({
-        action: 'confirm',
-        agentExecution: committed.agentExecution,
-        setupRequestId: committed.requestId,
-        publicKey: committed.publicKey,
-        installationId: committed.installationId,
-      })
-    }
-    const existing = await this.deps.store.machines.getMachine(host.id)
-    // Reconfiguring an enrolled server never replaces its credential or personal grantee.
-    if (existing) {
-      if (existing.revokedAt)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'host machine is revoked; explicit replacement enrollment required',
-        })
-      await this.deps.store.transact(async () => {
-        if (passwordHash) await this.setupPassword(actor, passwordHash)
-        await this.grantHostMachineIfUnowned(actor)
-      })
-      return
-    }
-    if (!this.deps.installationId)
-      throw new Error('setup enrollment requires installation identity')
-    const request = await requestParentEnrollment({ action: 'prepare', agentExecution })
-    if (request.machineId !== host.id) throw new Error('parent setup machine identity mismatch')
-    const receipt = await this.deps.store.transact(async () => {
-      if (passwordHash) await this.setupPassword(actor, passwordHash)
-      return enrollSetupMachine(this.deps.store, this.deps.installationId!, request, actor)
-    })
-    await requestParentEnrollment({
-      action: 'confirm',
-      agentExecution,
-      setupRequestId: receipt.requestId,
-      publicKey: receipt.publicKey,
-      installationId: receipt.installationId,
-    })
-  }
-
-  async grantHostMachineIfUnowned(ownerUserId: UserId): Promise<boolean> {
-    return await grantHostMachineIfUnowned(this.deps.store, this.deps.hostMachine, ownerUserId)
   }
 
   /** Display name for a machineId (the machines table); falls back to the id. */

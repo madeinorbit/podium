@@ -177,7 +177,8 @@ export interface PrincipalMailPolicy {
   ceilingFor?(principal: CommandPrincipal): HumanCeiling | Promise<HumanCeiling>
 }
 
-export function principalMailPolicy(opts: PrincipalMailPolicy): {
+/** What {@link principalMailPolicy} gives the message gate and the delivery. */
+export interface PrincipalMailPolicyPorts {
   authorizeAtApply: ApplyCeilingPort
   placementAtWake: WakePlacementPort
   gateOptions: {
@@ -188,7 +189,9 @@ export function principalMailPolicy(opts: PrincipalMailPolicy): {
       | { ceiling: HumanCeiling; machines: MachineAccess }
       | Promise<{ ceiling: HumanCeiling; machines: MachineAccess }>
   }
-} {
+}
+
+export function principalMailPolicy(opts: PrincipalMailPolicy): PrincipalMailPolicyPorts {
   const authorizeAtApply = Object.assign(
     async (message: MessageRow) => {
       if (message.toKind !== 'issue' || !message.toId) return { ok: true } as const
@@ -476,7 +479,8 @@ export class MailAccess {
     if (m.toKind !== 'operator') return false
     const onBehalfOf = m.attribution?.onBehalfOf
     if (onBehalfOf) return onBehalfOf === human
-    if (m.fromSession) return (await this.deps.sessionOwnerUserId?.(asSessionId(m.fromSession))) === human
+    if (m.fromSession)
+      return (await this.deps.sessionOwnerUserId?.(asSessionId(m.fromSession))) === human
     return await this.mayViewAs(caller, m)
   }
 

@@ -10,6 +10,7 @@
  */
 
 import type { UserId, UserRole } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { RegistryModules } from '../../relay'
 import { registerIssueCommands } from '../issues/sync-write'
 import { registerLayoutCommands } from '../layout/sync-write'
@@ -49,9 +50,11 @@ export const OUTBOX_COMMAND_NAMES = [
 ] as const
 
 export interface OutboxCommandDeps {
-  /** The composed modules, read per call: the handlers reach services that are
-   *  composed after the entry point. */
+  /** The registry's modules, read per call: `machine_role_required` without the machine
+   *  process (the `registry.modules` port). */
   modules(): RegistryModules
+  /** The workspace's database services (`api-services.ts`, POD-8187). */
+  services(): ApiServices
   /** The account's role NOW (ADR 3 D16), for the role-floor families. */
   roleOf(user: UserId): Promise<UserRole | undefined>
 }
@@ -59,8 +62,8 @@ export interface OutboxCommandDeps {
 export function registerOutboxCommands(registry: SyncWriteRegistry, deps: OutboxCommandDeps): void {
   registerLayoutCommands(registry, {
     layout: {
-      set: async (...args) => await deps.modules().layout.set(...args),
-      clear: async (...args) => await deps.modules().layout.clear(...args),
+      set: async (...args) => await deps.services().layout.set(...args),
+      clear: async (...args) => await deps.services().layout.clear(...args),
     },
     roleOf: deps.roleOf,
   })

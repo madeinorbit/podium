@@ -28,6 +28,7 @@ import type { AnyCommandContract, RoleFloor } from '@podium/commands'
 import type { UserId, UserRole } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
+import type { ApiServices } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { AnyDerivedCommand, FamilyState, MutationProcedures } from '../derived-family'
@@ -46,7 +47,14 @@ type MaybePromise<T> = T | Promise<T>
 
 /** What a sync family's service may be selected from (see the header). */
 export interface SyncFamilyState {
+  /**
+   * The registry's services: in a process without the `machine` role, reading this throws
+   * `machine_role_required` (the `registry.modules` port, POD-8190). A family reads
+   * {@link SyncFamilyState.services} where it can.
+   */
   readonly modules: RegistryModules
+  /** The workspace's database services (`api-services.ts`, POD-8187): every process has them. */
+  readonly services: ApiServices
   readonly caller: FamilyState['caller']
   /** Who is asking, whole: a family whose service takes the principal itself
    *  (automations, workflows) reads it here, never from the input. */
@@ -78,7 +86,7 @@ type WriteContextPart = Pick<SyncWriteContext, 'principal' | 'confirmed' | 'afte
  * principal without reaching here is a wiring fault, not a refusal.
  */
 export function syncFamilyState(
-  modules: RegistryModules,
+  deps: Pick<SyncFamilyDeps, 'modules' | 'services'>,
   ctx: WriteContextPart,
   roleOf: SyncFamilyState['roleOf'],
 ): SyncFamilyState {
@@ -88,7 +96,11 @@ export function syncFamilyState(
     throw new Error('sync family: a write reached its handler without a human')
   }
   return {
-    modules,
+    // Read when a handler reads it: a family that needs only the services runs anywhere.
+    get modules() {
+      return deps.modules()
+    },
+    services: deps.services(),
     caller: {
       userId,
       sessionState: sessionStatePrincipalFor(principal),
@@ -105,7 +117,9 @@ export function syncFamilyState(
 /** What a family's target check may read: who is asking, the modules, and the
  *  account's role NOW (ADR 3 D16). */
 export interface SyncFamilyTargetContext extends SyncTargetContext {
+  /** As {@link SyncFamilyState.modules}: read lazily, `machine_role_required` without M. */
   readonly modules: RegistryModules
+  readonly services: ApiServices
   roleOf(user: UserId): Promise<UserRole | undefined>
 }
 
@@ -144,9 +158,26 @@ export interface SyncFamily<Svc, C extends Record<string, AnyDerivedCommand>> {
 }
 
 export interface SyncFamilyDeps {
-  /** The composed modules, read per call: handlers reach services composed later. */
+  /**
+   * The registry's modules, read per call: in a process without the `machine` role it throws
+   * `machine_role_required` (the `registry.modules` port).
+   */
   modules(): RegistryModules
+  /** The workspace's database services (`api-services.ts`). */
+  services(): ApiServices
   roleOf(user: UserId): Promise<UserRole | undefined>
+}
+
+/** The target check's context: the modules read only when the check reads them. */
+function targetContext(ctx: SyncTargetContext, deps: SyncFamilyDeps): SyncFamilyTargetContext {
+  return {
+    ...ctx,
+    get modules() {
+      return deps.modules()
+    },
+    services: deps.services(),
+    roleOf: deps.roleOf,
+  }
 }
 
 /** Register every command of `family` on the entry point. */
@@ -158,14 +189,9 @@ export function registerSyncFamily<Svc, C extends Record<string, AnyDerivedComma
   for (const { contract, handler } of Object.values(family.commands)) {
     registry.register({
       contract,
-      target: async (input, ctx) =>
-        await family.target(contract, input, {
-          ...ctx,
-          modules: deps.modules(),
-          roleOf: deps.roleOf,
-        }),
+      target: async (input, ctx) => await family.target(contract, input, targetContext(ctx, deps)),
       handle: async (ctx, input) => {
-        const service = family.service(syncFamilyState(deps.modules(), ctx, deps.roleOf))
+        const service = family.service(syncFamilyState(deps, ctx, deps.roleOf))
         try {
           return await handler(service, input)
         } catch (error) {
@@ -178,11 +204,7 @@ export function registerSyncFamily<Svc, C extends Record<string, AnyDerivedComma
         ? {}
         : {
             rolledBack: async (ctx, input, error) =>
-              await family.rolledBack?.(contract, input, error, {
-                ...ctx,
-                modules: deps.modules(),
-                roleOf: deps.roleOf,
-              }),
+              await family.rolledBack?.(contract, input, error, targetContext(ctx, deps)),
           }),
     })
   }

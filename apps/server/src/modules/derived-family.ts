@@ -301,7 +301,7 @@ export interface DerivedFamily<
   readonly family: string
   /** THE ONE READ OF THE STATE SEAM for every family built through here, and the
    *  ONLY place the service type is pinned — see the note on `AnyDerivedCommand`.
-   *  Most families select a single service (`(s) => s.modules.approvals`); the two
+   *  Most families select a single service (`(s) => s.services.approvals`); the two
    *  that genuinely need a second return a small record naming exactly what they
    *  use, so the widening is visible in the family rather than in this file. */
   readonly service: (state: FamilyState) => Svc
@@ -439,8 +439,9 @@ export const familyState = (ctx: Context): FamilyState => ({
     return ctx.workspace?.services ?? ctx.registry.services
   },
   repos: ctx.repos,
+  // The data composition's (POD-8187): an api process has them.
   get capabilities() {
-    return ctx.registry.capabilities
+    return ctx.workspace?.capabilities ?? ctx.registry.capabilities
   },
   telemetry: ctx.telemetry,
   // The data composition's store and credentials (POD-8186): an api process has them.

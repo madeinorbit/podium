@@ -101,6 +101,14 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: "Hands the installation machine to the workspace's same-machine sign-in rule.",
   },
   {
+    path: 'api-services.ts',
+    reason: 'Hands the installation machine to host setup, a row write of the api services.',
+  },
+  {
+    path: 'modules/machines/host-setup.ts',
+    reason: 'Completes host setup: grants the unowned installation machine to its first admin.',
+  },
+  {
     path: 'relay.ts',
     reason: 'Injects installation identity into machine, update and server-move services.',
   },

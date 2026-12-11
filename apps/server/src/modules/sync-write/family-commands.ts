@@ -87,7 +87,7 @@ export function registerFamilyCommands(registry: SyncWriteRegistry, deps: Family
   registerApprovalRequest(registry, deps)
   registerShellCommands(registry, deps)
   registerFleetCommands(registry, { ...deps.fleet, modules: deps.modules, roleOf: deps.roleOf })
-  registerNoticeCommands(registry, { notices: () => deps.modules().notices })
+  registerNoticeCommands(registry, { notices: () => deps.services().notices })
   registerConcertmasterCommands(registry, deps)
   registerPersonMemoryCommands(registry, deps)
 }

@@ -25,6 +25,7 @@
 
 import { memoryCommands } from '@podium/commands'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { MemoryFactRow } from '../../store/person-memory'
@@ -39,7 +40,10 @@ import {
 import { MemoryRefusal, type PersonMemoryService } from './service'
 
 export interface PersonMemorySyncDeps {
+  /** The registry's modules: the Concertmaster (`machine_role_required` without M). */
   modules(): RegistryModules
+  /** The workspace's database services (`api-services.ts`, POD-8187). */
+  services(): Pick<ApiServices, 'personMemory' | 'sessionPrincipals'>
 }
 
 /** Memory is not composed into this server (a hand-built module set). */
@@ -113,7 +117,7 @@ export function registerPersonMemoryCommands(
   deps: PersonMemorySyncDeps,
 ): void {
   const memory = (): PersonMemoryService => {
-    const found = deps.modules().personMemory
+    const found = deps.services().personMemory
     if (found === undefined) {
       throw new SyncWriteRefused({ kind: 'unauthorized', message: PERSON_MEMORY_NOT_SERVED })
     }
@@ -264,7 +268,9 @@ export function registerPersonMemoryCommands(
   ): Promise<SyncWriteTarget> => {
     if (principal.kind !== 'user') return PERSON_ONLY
     const sessionId = asSessionId(input.sessionId)
-    return (await deps.modules().sessions.mayReachSession(principal.capability, sessionId))
+    return (await deps
+      .services()
+      .sessionPrincipals.mayReachSession(principal.capability, sessionId))
       ? NO_TARGET
       : UNKNOWN_SESSION
   }

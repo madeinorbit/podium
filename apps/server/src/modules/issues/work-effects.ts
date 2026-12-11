@@ -91,6 +91,7 @@ import {
 } from '../effects/writer'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import { commandAccess, type IssueCaller } from './command-ctx'
+import type { IssueEffectRunServices } from './git-effects'
 import { type AnyIssueCommandDef, guardIssueCommand, issueRegistry } from './registry'
 import { isIssueNotFound } from './service/not-found'
 import { IssueRefusal, isIssueForbidden, isIssueRefusal } from './service/refusal'
@@ -231,7 +232,7 @@ function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
 /** Machine USE is an explicit grant, including for admins. It is checked
  * before reachability so an invisible machine does not become an oracle. */
 async function requireIssueMachineUse(
-  modules: RegistryModules,
+  modules: IssueEffectRunServices,
   caller: IssueCaller,
   issueId: string,
 ): Promise<void> {
@@ -496,7 +497,7 @@ const USES_MACHINE: ReadonlySet<IssueWorkKind> = new Set([
 
 /** Resolve the command's issue ref within the caller's repository. */
 async function issueOf(
-  modules: RegistryModules,
+  modules: IssueEffectRunServices,
   caller: IssueCaller,
   _name: IssueWorkCommand,
   ref: string | undefined,
@@ -533,9 +534,9 @@ function recordInputOf(name: IssueWorkCommand, rest: Record<string, unknown>): o
   }
 }
 
-export function issueWorkEffectPort(
-  deps: Pick<IssueWorkEffectDeps, 'modules'>,
-): IssueWorkEffectPort {
+export function issueWorkEffectPort(deps: {
+  modules(): IssueEffectRunServices
+}): IssueWorkEffectPort {
   return {
     run: async (caller, name, input) => {
       const modules = deps.modules()

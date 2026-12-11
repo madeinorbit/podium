@@ -59,7 +59,9 @@ export interface NotifyDeps {
  * Attention notifications (ntfy / in-app attentionEvent) — peeled off
  * SessionRegistry (issue #13 Phase 2). Subscribes to the typed bus:
  * - 'session.stateChanged' → notifyAttention (durable phase-event + smart-routed push)
- * - 'settings.changed'     → replay current blocked states to newly configured targets
+ * A member's notification routing that changed is replayed to through
+ * {@link NotifyService.notifyAttentionForNewExternalTargets}, by the settings follower
+ * (`live/settings-follower.ts`, POD-8187).
  */
 export class NotifyService {
   private readonly delivery: NotificationDelivery
@@ -87,13 +89,6 @@ export class NotifyService {
       // ownerless or disconnected session still has the same durable record.
       return this.notifyNotice(ownerUserId, info, { title, body })
     })
-    bus.on('settings.changed', ({ previous, next, member }) => {
-      return this.notifyAttentionForNewExternalTargets(
-        previous.notifications,
-        next.notifications,
-        member,
-      )
-    })
   }
 
   private attentionNoticeName(info: SessionNoticeInfo): string {
@@ -106,7 +101,7 @@ export class NotifyService {
    * PER MEMBER (POD-6291). A personal change names its `member`: the new ntfy
    * topic is THAT member's, so only that member's sessions are replayed to it.
    */
-  private async notifyAttentionForNewExternalTargets(
+  async notifyAttentionForNewExternalTargets(
     previous: NotificationSettings,
     next: NotificationSettings,
     member?: UserId,

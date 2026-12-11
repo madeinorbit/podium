@@ -1,4 +1,3 @@
-import type { LogOrigin } from '@podium/commands'
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
@@ -102,19 +101,10 @@ export interface EventMap {
       }
   /** A remote session asked its host to open a browser URL. */
   'session.openUrl': SessionOpenUrlMessage
-  /**
-   * An issue was created by the create funnel — NOT any later mutation. The
-   * in-process twin of the `issue.created` row `crud.ts` already appends to the
-   * durable event log, emitted from the same line, so the two can never disagree
-   * about when an issue came into existence.
-   */
-  'issue.created': { issueId: IssueId; title: string; ownerUserId: UserId }
+  /** An issue was created: the data event's (`data-events.ts`), forwarded for a plugin. */
+  'issue.created': DataEventMap['issue.created']
   /** One issue changed and was published (single-issue fast path, issue #22). */
   'issue.updated': { issue: IssueProjection }
-  /** An issue reached the closed stage. */
-  'issue.closed': { issueId: IssueId }
-  /** A closed issue was reopened. */
-  'issue.reopened': { issueId: IssueId }
   /** New transcript items were applied to a session's live delta buffer. */
   'transcript.delta': { sessionId: SessionId; items: TranscriptItem[]; reset?: boolean }
   /** A machine's daemon socket attached. */
@@ -171,15 +161,8 @@ export interface EventMap {
   /** The hub-reachability flag flipped (spec §2.3) — the conversation and issue
    *  mirrors rebroadcast their stale overlays on this. */
   'upstream.staleChanged': { stale: boolean }
-  /**
-   * A client crash was stored (modules/logs/service.ts).
-   *
-   * Carries the serialized error AS IT ARRIVED and deliberately NOT
-   * `input.snapshot`: the snapshot is the client's whole log ring buffer, which
-   * is what makes the durable crash event useful to support and exactly what a
-   * subscriber that only needs the error has no business forwarding anywhere.
-   */
-  'client.crashed': { origin: LogOrigin; err: unknown; crashId?: string }
+  /** A client crash was stored: the data event's (`data-events.ts`), forwarded for a plugin. */
+  'client.crashed': DataEventMap['client.crashed']
 }
 
 export type EventName = keyof EventMap

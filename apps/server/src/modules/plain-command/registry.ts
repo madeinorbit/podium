@@ -22,6 +22,7 @@
 
 import type { AnyCommandContract, CommandDef } from '@podium/commands'
 import type { WorkspaceId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { Context } from '../../trpc'
@@ -49,7 +50,13 @@ import {
  */
 export interface PlainCallSource {
   readonly caller: IssueCaller
+  /**
+   * The registry's modules, read when the handler reads them: `machine_role_required` in a
+   * process without the machine role (the live bridge).
+   */
   readonly modules: RegistryModules
+  /** The workspace's database services (`api-services.ts`, POD-8187): every process has them. */
+  readonly services: ApiServices
   readonly request?: Context | undefined
 }
 
@@ -104,7 +111,9 @@ export interface PlainCall {
   readonly transport: 'trpc' | 'cli' | 'mcp' | 'relay'
   readonly input: unknown
   readonly caller: IssueCaller
-  readonly modules: RegistryModules
+  /** The registry's modules, read only when the handler reads them. */
+  modules(): RegistryModules
+  readonly services: ApiServices
   /** The tRPC context, on a tRPC call. */
   readonly request?: Context | undefined
 }
@@ -136,7 +145,10 @@ export class PlainCommandRegistry {
     const run = async (input: unknown, ctx: PlainContext) =>
       await registration.handle(ctx, input, {
         caller: call.caller,
-        modules: call.modules,
+        get modules() {
+          return call.modules()
+        },
+        services: call.services,
         request: call.request,
       })
     const common = {

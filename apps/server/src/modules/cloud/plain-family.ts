@@ -48,7 +48,7 @@ const commandableAs =
       access: {
         sessionById: async (id) => await sessions.sessionById(id),
         ownerOf: async (id) => (await sessions.sessionOwner(id))?.owner,
-        issues: asyncSessionIssueAccess(state.modules.issues),
+        issues: asyncSessionIssueAccess(state.services.issues),
       },
       ownership: await ownershipSnapshotFromMachines(state.modules.machines),
       sessionById: async (id) => await sessions.sessionById(id),

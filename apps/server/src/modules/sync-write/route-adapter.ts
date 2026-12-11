@@ -31,19 +31,12 @@ export interface RouteCall {
 }
 
 /**
- * THE ENTRY A SUBMIT OF `command` GOES TO (POD-8186). The api services' when they register it:
- * every process serves those, an `api` process included. Else the live registry's, through the
- * live bridge (503 `machine_role_required` in a process without the machine role), until
- * POD-8187 registers every family on the api services. In a process that holds the workspace
- * both are one entry: the registry registers its families on the api services' registry.
+ * THE ENTRY A SUBMIT GOES TO: the api services' (POD-8186, POD-8187). Every family registers
+ * there, so every process that serves the workspace takes every synced write; a family that
+ * still reads the registry answers 503 `machine_role_required` in a process without M.
  */
-export function syncEntryFor(
-  ctx: Context,
-  command: string,
-): Pick<SyncWriteEntry, 'submit' | 'submitDetailed'> {
-  const state = familyState(ctx)
-  const served = state.services.syncWrite
-  return served.registry.lookup(command) !== undefined ? served : state.modules.syncWrite
+export function syncEntryFor(ctx: Context): Pick<SyncWriteEntry, 'submit' | 'submitDetailed'> {
+  return familyState(ctx).services.syncWrite
 }
 
 /** The id an envelope built from `input` carries (see the header). */
@@ -65,7 +58,7 @@ export function mutationIdOf(input: unknown) {
  * with `--outside-scope`).
  */
 export async function submitFromRoute(ctx: Context, call: RouteCall): Promise<DetailedSubmit> {
-  return await syncEntryFor(ctx, call.command).submitDetailed(
+  return await syncEntryFor(ctx).submitDetailed(
     {
       mutationId: mutationIdOf(call.input),
       command: call.command,

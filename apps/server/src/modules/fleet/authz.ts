@@ -55,7 +55,7 @@ import {
 } from '../../machine-access'
 import type { RegistryModules } from '../../relay'
 import type { Context } from '../../trpc'
-import { mods } from '../../trpc'
+import { familyState } from '../derived-family'
 
 // ---------------------------------------------------------------------------
 // WHICH MACHINE a command is about — declared per command, never guessed
@@ -168,7 +168,7 @@ async function accountRoleOf(
 ): Promise<UserRole | undefined> {
   const user = onBehalfOfUser(principal)
   if (user === null) return undefined
-  return await ctx.registry.sessionStore.users.roleOf(user)
+  return await familyState(ctx).store.users.roleOf(user)
 }
 
 // ---------------------------------------------------------------------------
@@ -395,8 +395,15 @@ export async function machineRefusal(
 export async function fleetAuthzDeps(ctx: Context): Promise<FleetAuthzDeps> {
   // The capability's own workspace must be this registry's, and its human a
   // member here (POD-7558).
-  const principal = await mods(ctx).sessions.principalFor(ctx.capability)
-  return await fleetAuthzDepsFor(mods(ctx).machines, principal, await accountRoleOf(principal, ctx))
+  // From rows (POD-8187): the api services' principals and machines; a machine's link state is
+  // the machine process's (an open port until POD-8162).
+  const state = familyState(ctx)
+  const principal = await state.services.sessionPrincipals.principalFor(ctx.capability)
+  return await fleetAuthzDepsFor(
+    state.services.machines,
+    principal,
+    await accountRoleOf(principal, ctx),
+  )
 }
 
 /**
@@ -405,7 +412,10 @@ export async function fleetAuthzDeps(ctx: Context): Promise<FleetAuthzDeps> {
  * account's role NOW (ADR 3 D16).
  */
 export async function fleetAuthzDepsFor(
-  machines: RegistryModules['machines'],
+  machines: Pick<
+    RegistryModules['machines'],
+    'ownershipRows' | 'grantsForMachines' | 'defaultMachine' | 'effectiveOwner'
+  >,
   principal: CommandPrincipal,
   role: UserRole | undefined,
 ): Promise<FleetAuthzDeps> {

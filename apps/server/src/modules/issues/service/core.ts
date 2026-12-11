@@ -860,13 +860,6 @@ export class IssueStore {
         payload,
       })
     } catch {}
-    // The closed-predicate flips, in process (POD-7681): every close and reopen path logs here.
-    if (kind === 'issue.closed' || kind === 'issue.reopened') {
-      this.deps.onIssueClosedChanged?.({
-        issueId: asIssueId(subject),
-        closed: kind === 'issue.closed',
-      })
-    }
   }
   /** Persist one row and publish only its normalized data. */
   async persist(

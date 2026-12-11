@@ -33,6 +33,7 @@ import {
 } from '@podium/commands'
 import { asSessionId, isPersonCapability } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import { type DetailedSubmit, type SyncWriteEntry, SyncWriteRefused } from '../sync-write/entry'
@@ -56,13 +57,14 @@ import { isIssueForbidden, isIssueRefusal } from './service/refusal'
 export { QUEUED_ISSUE_COMMANDS }
 
 export interface IssueSyncWriteDeps {
-  modules(): RegistryModules
+  /** The api services: the issue tracker and its command dispatcher (POD-8187). */
+  services(): Pick<ApiServices, 'issues' | 'issueCommands'>
 }
 
 /** `checkIssueAccess`'s decision, as the target it would authorize. Shared with the
  *  generic issue record (`modules/records/issue-record.ts`). */
 export async function issueTarget(
-  modules: RegistryModules,
+  modules: Pick<RegistryModules, 'issues'>,
   def: AnyIssueCommandDef,
   input: unknown,
   caller: IssueCaller,
@@ -127,7 +129,7 @@ export function registerIssueCommands(registry: SyncWriteRegistry, deps: IssueSy
       target: async (input, { principal }) =>
         principal.kind === 'system'
           ? undefined
-          : await issueTarget(deps.modules(), def, input, {
+          : await issueTarget(deps.services(), def, input, {
               capability: principal.capability,
               principal,
             }),
@@ -136,7 +138,7 @@ export function registerIssueCommands(registry: SyncWriteRegistry, deps: IssueSy
         const refused = unwritable(key, input)
         if (refused !== undefined) throw new SyncWriteRefused({ kind: 'invalid', message: refused })
         try {
-          return await deps.modules().issueCommands.withoutDedup().run(caller, key, def, input)
+          return await deps.services().issueCommands.withoutDedup().run(caller, key, def, input)
         } catch (error) {
           const refusal = issueRefusalOf(error)
           if (refusal === undefined) throw error
@@ -147,7 +149,7 @@ export function registerIssueCommands(registry: SyncWriteRegistry, deps: IssueSy
       // replay that fails as the handler would is the same refusal.
       compaction: (ctx, input) => {
         const compaction = deps
-          .modules()
+          .services()
           .issueCommands.withoutDedup()
           .receiptCompaction(callerOf(ctx), key, input)
         return {

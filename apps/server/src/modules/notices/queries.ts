@@ -21,9 +21,9 @@ function person(s: FamilyState) {
 }
 
 export const NOTICE_QUERIES = {
-  list: q(noticeListInput, async (s, input) => await s.modules.notices.list(person(s), input)),
+  list: q(noticeListInput, async (s, input) => await s.services.notices.list(person(s), input)),
   unreadCount: q(
     z.object({}).passthrough().optional(),
-    async (s) => await s.modules.notices.unreadCount(person(s)),
+    async (s) => await s.services.notices.unreadCount(person(s)),
   ),
 } as const

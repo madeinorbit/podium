@@ -12,10 +12,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MemberWrite, WorkspaceIdentity } from '@podium/identity'
 import { asWorkspaceId, newMemberId, parseMachineAccessRowId } from '@podium/model'
+import { LifecyclePort } from './composition/lifecycle-port'
 import { createServerFileStorage } from './file-storage'
 import type { IdentitySeam } from './identity/server-identity'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
+import { openProcessLogWriters } from './process-log-writers'
+import { resolveServerRole } from './roles'
 import { serverCapabilities } from './server-mode'
+import type { InstallationFacts } from './server-process-context'
 import { StoreDatabase } from './store'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import { cookieOf } from './test-support/test-identity'
@@ -45,6 +49,12 @@ function hostedProcess(identity?: IdentitySeam): DataProcess {
     trustedProxyHops: 0,
     hostMachine: null,
     claimedPublicUrl: () => undefined,
+    runs: { api: true, machine: false, worker: false },
+    rehearsal: false,
+    logWriters: openProcessLogWriters(),
+    machineQueryPipe: undefined,
+    installation: new LifecyclePort<InstallationFacts>('installation facts'),
+    role: resolveServerRole(),
   }
 }
 

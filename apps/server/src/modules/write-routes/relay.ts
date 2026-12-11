@@ -21,6 +21,7 @@ import { TRPCError } from '@trpc/server'
  */
 
 import type { WorkspaceId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { IssueCaller } from '../issues/command-ctx'
@@ -37,6 +38,7 @@ export interface RelayWriteCall {
   /** The relay caller, as issue authorization reads it. */
   readonly caller: IssueCaller
   readonly modules: RegistryModules
+  readonly services: ApiServices
   /** The workspace of the registry the relay call reached (POD-7483). */
   readonly workspaceId: WorkspaceId
   /** Who is asking, resolved when the call is a write. */
@@ -57,7 +59,8 @@ export async function relayPlainWrite(
     transport: 'relay',
     input: call.input,
     caller: call.caller,
-    modules: call.modules,
+    modules: () => call.modules,
+    services: call.services,
   })
   if (reply.outcome === 'applied') return reply.result
   // Bad input answers with the schema's own error, as the relay always did.

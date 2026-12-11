@@ -395,10 +395,20 @@ export class WorkflowAccess {
     return caller.actor.kind === 'session' && caller.actor.id !== null
   }
 
-  private sessionFor(caller: WorkflowCaller) {
+  private async sessionFor(caller: WorkflowCaller) {
     return caller.actor.kind === 'session' && caller.actor.id
-      ? this.deps.session(caller.actor.id)
+      ? await this.deps.session(caller.actor.id)
       : undefined
+  }
+
+  /**
+   * The calling session's facts for {@link canSeeRun}, resolved in front of the decision as
+   * ownership is (POD-8187: from its row), so the predicate stays synchronous.
+   */
+  async callerSession(
+    caller: WorkflowCaller,
+  ): Promise<Awaited<ReturnType<WorkflowServiceDeps['session']>>> {
+    return caller.actor.id ? await this.deps.session(caller.actor.id) : undefined
   }
 
   /**
@@ -417,7 +427,7 @@ export class WorkflowAccess {
   private async inScope(caller: WorkflowCaller, workflow: WorkflowWire): Promise<boolean> {
     if (!this.hasAgentScope(caller) || caller.overrideScope) return true
     if (workflow.scope === 'global') return true
-    const session = this.sessionFor(caller)
+    const session = await this.sessionFor(caller)
     if (!session) return false
     if (workflow.scope === 'repository') {
       return workflow.scopeRef === (await this.deps.repoIdForPath(session.cwd))
@@ -453,7 +463,7 @@ export class WorkflowAccess {
    */
   private async inWriteScope(caller: WorkflowCaller, workflow: WorkflowWire): Promise<boolean> {
     if (!this.hasAgentScope(caller) || caller.overrideScope) return true
-    const session = this.sessionFor(caller)
+    const session = await this.sessionFor(caller)
     if (!session) return false
     if (workflow.scope === 'global') return true
     if (workflow.scope === 'task') {
@@ -524,7 +534,7 @@ export class WorkflowAccess {
       return
     }
     if (!this.hasAgentScope(caller) || caller.overrideScope) return
-    const session = this.sessionFor(caller)
+    const session = await this.sessionFor(caller)
     if (!session) throw new Error('workflow creation lost its session context')
     if (scope === 'task' && (scopeRef === session.sessionId || scopeRef === session.issueId)) return
     if (scope === 'repository' && scopeRef === (await this.deps.repoIdForPath(session.cwd))) return
@@ -557,6 +567,7 @@ export class WorkflowAccess {
     caller: WorkflowCaller,
     run: WorkflowRunWire,
     ownership: WorkflowOwnershipPort,
+    callerSession: { readonly issueId?: string } | undefined,
   ): boolean {
     if (
       !canReadWorkflowEntity(
@@ -572,7 +583,7 @@ export class WorkflowAccess {
     return (
       sessionId === run.coordinatorSessionId ||
       run.steps.some((step) => step.assignedSessionId === sessionId) ||
-      (run.subjectKind === 'issue' && this.deps.session(sessionId)?.issueId === run.subjectId)
+      (run.subjectKind === 'issue' && callerSession?.issueId === run.subjectId)
     )
   }
 
@@ -615,7 +626,7 @@ export class WorkflowAccess {
     ownership: WorkflowOwnershipPort,
   ) {
     const principal = this.principal(caller)
-    const session = this.sessionFor(caller)
+    const session = await this.sessionFor(caller)
     const repoId = session ? await this.deps.repoIdForPath(session.cwd) : null
     const scope = caller.capability?.scope
     return all.filter((binding) => {
@@ -652,11 +663,12 @@ export class WorkflowAccess {
     caller: WorkflowCaller,
     runs: readonly WorkflowRunWire[],
     ownership: WorkflowOwnershipPort,
+    callerSession: { readonly issueId?: string } | undefined,
   ): WorkflowRunWire[] {
     // The predicate stays SYNCHRONOUS. `ownership` is already resolved, so this
     // is a plain filter and cannot become the always-truthy async callback the
     // flip has produced seven times.
-    return runs.filter((run) => this.canSeeRun(caller, run, ownership))
+    return runs.filter((run) => this.canSeeRun(caller, run, ownership, callerSession))
   }
 
   /** Entity refs for a batch of runs, so one pass resolves all of them. */

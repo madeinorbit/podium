@@ -124,7 +124,7 @@ export function syncSubmitRoute(): WriteRoute<z.input<typeof SyncSubmitInput>, S
     [],
     async ({ ctx, input }) => {
       const envelope = input as z.output<typeof SyncSubmitInput>
-      return await syncEntryFor(ctx, envelope.command).submit(envelope, ctx.principal, 'trpc')
+      return await syncEntryFor(ctx).submit(envelope, ctx.principal, 'trpc')
     },
   ) as WriteRoute<z.input<typeof SyncSubmitInput>, SyncSubmitReply>
 }

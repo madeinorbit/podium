@@ -160,7 +160,7 @@ async function planeCtx(
  * have run already.
  */
 async function sessionIssueTarget(
-  modules: RegistryModules,
+  modules: Pick<RegistryModules, 'issues'>,
   principal: CommandPrincipal,
   session: { issueId?: string | null; cwd: string },
 ): Promise<SyncWriteTarget> {

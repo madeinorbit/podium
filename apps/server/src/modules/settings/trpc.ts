@@ -135,7 +135,7 @@ async function runSettingsCommand(
   return await settingsCommandWith(
     name,
     await settingsAuthzDeps(ctx),
-    familyState(ctx).modules.settings,
+    familyState(ctx).services.settings,
     input,
   )
 }
@@ -255,7 +255,7 @@ function buildProcedure(name: SettingsCommandName): unknown {
           await plainSettingsCommandWith(
             name,
             ctx.principal,
-            ctx.registry.workspaceId,
+            ctx.workspace?.id ?? ctx.registry.workspaceId,
             settingsDepsOf(ctx),
             input,
           ),

@@ -67,7 +67,7 @@ export interface CommandRecordReply {
 export interface CommandRecordReadDeps {
   readonly store: SessionStore
   readonly modules: () => RegistryModules
-  readonly executors: EffectExecutorRegistry
+  readonly executors: Pick<EffectExecutorRegistry, 'get'>
   readonly kinds?: MachineCommandKinds
 }
 
@@ -145,11 +145,7 @@ export async function listCommandRecords(
 const q = defineQuery<FamilyState>()
 
 function commandRecords(s: FamilyState) {
-  const effects = s.modules.effects
-  if (effects === undefined) {
-    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'effects are not served here' })
-  }
-  return effects.commandRecords
+  return s.services.effects.commandRecords
 }
 
 export const EFFECT_QUERIES = {

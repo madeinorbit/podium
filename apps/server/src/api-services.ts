@@ -5,34 +5,228 @@
  *
  * POD-8185 created this file as a ROOT of the api import walk (`scripts/api-boundary.ts`):
  * nothing it reaches may reach `live/`, and no constructor of a member may take an `EventBus`.
- * POD-8186 adds the first members and puts them on the data composition (`services`); POD-8187
- * adds the rest, each with its first caller.
+ * POD-8186 added the first members and put them on the data composition (`services`). POD-8187
+ * builds every member here: the registry takes them from its data composition and builds none.
  *
  * ONE SET PER WORKSPACE AND PROCESS, built by `composeData` on the data composition's ledger
  * (never a second `composeLedger` on the same store). A machine process's live composition takes
  * the same set: its registry registers the families it still serves on `syncWrite` and dedupes
  * through `mutations`, so a registration written against these services runs the same in an api
  * process and on the machine process's relay arm.
+ *
+ * WHERE A MEMBER STILL NEEDS THE LIVE PART, it calls a NAMED PORT (`api-ports.ts`): the machine
+ * process binds the port to its live implementation; in a process without the `machine` role
+ * the port throws `machine_role_required`, naming itself.
  */
 
-import type { SessionId } from '@podium/model'
+import type { BlobStore } from '@podium/blob-store'
+import { type HumanCeiling, workflowAssignInput } from '@podium/commands'
+import { createLogger } from '@podium/logger'
+import {
+  type AgentKind,
+  asIssueId,
+  asMachineId,
+  asMutationId,
+  asSessionId,
+  asUserId,
+  type EffectTarget,
+  firstAdminMemberId,
+  type MachineId,
+  mintDeviceId,
+  type SessionId,
+  type UpdateChannel,
+  type UserId,
+} from '@podium/model'
 import type { WriteReceipt } from '@podium/protocol'
-import { MutationLedger } from '@podium/sync'
+import { formatIssueRef, MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { gitProbeTargetToWire } from '@podium/protocol/daemon'
+import { resolveSpawnDefaults } from '@podium/runtime'
+import { type LedgerWriter, MutationLedger, type WriteScope } from '@podium/sync'
+import { TRPCError } from '@trpc/server'
+import { type ApiPortGroups, type MachineLinkPorts, openApiPorts } from './api-ports'
+import { capabilityPrincipalResolver } from './capability-principal'
+import {
+  attributionOf,
+  type CommandPrincipal,
+  onBehalfOfUser,
+  systemPrincipal,
+  userCommandPrincipal,
+} from './command-principal'
+import type { DataEvents } from './data-events'
+import { isFeatureEnabled } from './features'
 import type { FeedPosition } from './gateway/feed-position'
+import type { MemberCredentials } from './identity/member-credentials'
+import { mayReachPrivate } from './issue-authz'
 import type { LedgerComposition } from './ledger-composition'
+import {
+  checkMachineUse,
+  checkMachineVerb,
+  machineCustodian,
+  ownershipSnapshotFromMachines,
+} from './machine-access'
+import { MachineRoleRequired } from './machine-role-required'
+import { resolveLaunchSelection } from './model-validation'
+import { AgentProfileService } from './modules/agent-profiles/service'
+import { ApprovalService } from './modules/approvals/service'
+import { automationPromptSender } from './modules/automations/prompt'
+import { AutomationsService } from './modules/automations/service'
+import { CostService } from './modules/cost/service'
+import { awaitEffectSettled } from './modules/effects/await'
+import {
+  type CommandRecordReadDeps,
+  type CommandRecordReply,
+  type EffectsListInput,
+  type EffectsWaitInput,
+  listCommandRecords,
+  waitForRecord,
+} from './modules/effects/queries'
+import type { EffectExecutorRegistry } from './modules/effects/registry'
+import { effectDeadlineAt } from './modules/effects/registry'
+import { registerEffectCommands } from './modules/effects/sync-write'
+import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
+import { WriteFunnel } from './modules/funnel'
+import { createGitReader, resolveGitMachine } from './modules/git/read'
+import { HostsService } from './modules/hosts/service'
+import { InteractionService } from './modules/interactions/service'
+import { DurableIssueAccessIndex } from './modules/issues/access-index'
+import { issueArtifactEffectPort } from './modules/issues/artifact-effects'
+import { IssueArtifactStore } from './modules/issues/artifact-store'
+import { IssueAuthorityArbitration } from './modules/issues/authority-arbitration'
+import { IssueCommandDispatcher } from './modules/issues/dispatcher'
+import { issueGitEffectPort } from './modules/issues/git-effects'
+import { readIssues } from './modules/issues/issue-reader'
+import { PendingUploadStore } from './modules/issues/pending-uploads'
+import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/reassign-notice'
+import { IssueService } from './modules/issues/service/index'
+import { issueWorkEffectPort } from './modules/issues/work-effects'
+import { LayoutService } from './modules/layout/service'
+import { LockCommandDispatcher } from './modules/lock/registry'
+import { LockService } from './modules/lock/service'
+import type { LogIngestService } from './modules/logs/service'
+import { WorkspaceLogIngest } from './modules/logs/service'
+import { machineCommandKinds } from './modules/machine-commands'
+import type { LinkHolderPipe } from './modules/machine-queries/pipe'
+import type { MachineQueryService } from './modules/machine-queries/service'
+import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { HostSetup } from './modules/machines/host-setup'
+import { repoHostRefusal } from './modules/machines/repo-host'
+import type { MachinesService } from './modules/machines/service'
+import { MemoryService } from './modules/memory/service'
+import { readMessageRecords } from './modules/message-feed/records'
+import { MessageContextRegistry } from './modules/messages/context-providers'
+import { MessageGate } from './modules/messages/gate'
+import {
+  type PrincipalMailPolicyPorts,
+  principalMailPolicy,
+} from './modules/messages/handlers/context'
+import { MessageDeliveryService } from './modules/messages/service'
+import { makeSpawnOnWake } from './modules/messages/spawn'
+import type { MessageWriter } from './modules/messages/writer'
+import { NoticeService } from './modules/notices/emit'
+import { CommentMentions } from './modules/notices/mentions'
+import { MemoryPrompt } from './modules/person-memory/prompt'
+import { PersonMemoryService } from './modules/person-memory/service'
+import { memorySettingsOf } from './modules/person-memory/settings'
+import { registerRecordCommands } from './modules/records/register'
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
+import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionRecords } from './modules/sessions/records'
 import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
+import {
+  createSpawnLaunchInUnit,
+  SESSION_LAUNCH_KIND,
+} from './modules/sessions/session-launch-effect'
+import { SessionPrincipals } from './modules/sessions/session-principals'
 import { SessionRows } from './modules/sessions/session-rows'
+import { sessionStatePrincipalFor } from './modules/sessions/session-state/registry'
 import { SessionUserState } from './modules/sessions/session-user-state'
 import { registerSessionUserStateCommands } from './modules/sessions/session-user-state-sync-write'
 import { registerSessionTitle } from './modules/sessions/title-sync-write'
+import { SettingsService } from './modules/settings/service'
+import { DockShellService } from './modules/shells/service'
 import { SyncWriteEntry } from './modules/sync-write/entry'
+import { registerFamilyCommands } from './modules/sync-write/family-commands'
 import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
+import { registerOutboxCommands } from './modules/sync-write/outbox-commands'
 import { SyncWriteRegistry } from './modules/sync-write/registry'
+import { WorkflowService } from './modules/workflows/service'
+import { asSystemWrite } from './plain-command-scope'
+import { inferRepoFromRoots } from './repo-registry'
+import type { ServerCapabilities } from './server-mode'
+import { soleMemberFor } from './sole-member'
 import type { SessionStore } from './store'
+import type { EffectRow } from './store/effects'
 import { spanOpen } from './store/executor/executor'
+import { systemIssueNoticeInTransaction } from './system-notices'
+
+const log = createLogger('server:api-services')
+
+/** One-shot effect records, as a request creates and reads them; the runner is the machine's. */
+/**
+ * The fleet's machines as a request reads them. The grants, a machine's name and its repo host
+ * structure are its rows; every other answer reads the daemon links of the machine process
+ * (open ports until POD-8162).
+ */
+export interface ApiMachines extends MachineLinkPorts {
+  grantsForMachine: MachinesService['grantsForMachine']
+  grantsForMachines: MachinesService['grantsForMachines']
+  requireRepoHostStructure(machineId: MachineId, repoPath?: string): Promise<void>
+  machineName(machineId: MachineId): Promise<string>
+  effectiveOwner: MachinesService['effectiveOwner']
+}
+
+export interface ApiEffects {
+  /** One record as the Authority holds it now, tombstones included. */
+  get(id: string): Promise<EffectRow | undefined>
+  awaitSettled(
+    id: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): ReturnType<typeof awaitEffectSettled>
+  /** One kind's newest record on a target that is still running, or that succeeded. */
+  newestOnTarget: SessionStore['effects']['newestOnTarget']
+  /** A record the server itself asks for: no caller, so no `sync.submit`. */
+  createAsSystem(effect: {
+    readonly id: string
+    readonly kind: string
+    readonly target: EffectTarget
+    readonly input: unknown
+    readonly job: string
+  }): Promise<EffectRow>
+  /** A record a write creates in its OWN unit of work, attributed to whoever it names. */
+  createInUnit(writer: Pick<LedgerWriter, 'commit'>, effect: NewEffectInUnit): Promise<EffectRow>
+  /** A machine command's record, as the command line app reads it (POD-8015), from rows. */
+  readonly commandRecords: {
+    wait(
+      principal: CommandPrincipal,
+      input: EffectsWaitInput,
+      signal?: AbortSignal,
+    ): Promise<CommandRecordReply>
+    list(principal: CommandPrincipal, input: EffectsListInput): Promise<CommandRecordReply[]>
+  }
+}
+
+export interface NewEffectInUnit {
+  readonly id: string
+  readonly kind: string
+  readonly target: EffectTarget
+  readonly input: unknown
+  readonly createdBy: UserId | null
+  readonly actor: string
+}
+
+/** A machine query, asked over this process's link when it has one, else relayed (POD-8030). */
+export interface ApiMachineQueries extends Pick<MachineQueryService, 'ask'> {
+  /** The machine process's own service, which holds its links (its live composition). */
+  bindLive(live: Pick<MachineQueryService, 'ask'>): void
+  release(): void
+}
+
+/** The update coordinator's re-read of the update target, a port to the machine process. */
+export interface ApiUpdateTarget {
+  refreshTarget(channel: UpdateChannel): Promise<unknown>
+}
 
 export interface ApiServices {
   /** A request's session writes, one statement each (POD-8153). */
@@ -48,19 +242,91 @@ export interface ApiServices {
    * output re-arms unread, an ended turn clears the snoozes) use it too.
    */
   readonly sessionUserState: SessionUserState
+  /** Who a capability is and who owns a session, from rows (POD-8187). */
+  readonly sessionPrincipals: SessionPrincipals
   /** THE workspace's one dedup ledger (POD-382): a second would be a second in-flight map. */
   readonly mutations: MutationLedger
   /** The sync write entry point (ADR 12 D2) and its registry of registrations. */
   readonly syncWrite: SyncWriteEntry
+  /**
+   * The fleet's machines as a request reads them: the machine process's service, whose answers
+   * read its daemon links (an open port until POD-8162).
+   */
+  readonly machines: ApiMachines
+  /** Asking a machine (POD-8022): over this process's link, else through its link holder. */
+  readonly machineQueries: ApiMachineQueries
+  readonly settings: SettingsService
+  readonly layout: LayoutService
+  readonly notices: NoticeService
+  readonly agentProfiles: AgentProfileService
+  readonly personMemory: PersonMemoryService
+  readonly memoryPrompt: MemoryPrompt
+  readonly memory: MemoryService
+  readonly costs: CostService
+  /** Host health requests (the reclaim estimate); the live samples are the machine's. */
+  readonly hosts: HostsService
+  readonly logs: WorkspaceLogIngest
+  readonly issueArtifacts: IssueArtifactStore
+  readonly pendingUploads: PendingUploadStore
+  readonly issues: IssueService
+  /** The write funnel the issue and message writes run through. */
+  readonly funnel: WriteFunnel
+  readonly issueArbitration: IssueAuthorityArbitration
+  readonly issueCommands: IssueCommandDispatcher
+  readonly messages: MessageDeliveryService
+  readonly messageGate: MessageGate
+  /** The mail policy: the delivery's apply-time check and the gate's ceiling, one object. */
+  readonly mailPolicy: PrincipalMailPolicyPorts
+  readonly locks: LockService
+  readonly lockCommands: LockCommandDispatcher
+  readonly workflows: WorkflowService
+  readonly automations: AutomationsService
+  readonly approvals: ApprovalService
+  readonly interactions: InteractionService
+  readonly dockShells: DockShellService
+  readonly effects: ApiEffects
+  /** The request half of the host machine's setup (POD-8187). */
+  readonly hostSetup: HostSetup
+  /** The fleet's update target: the machine process's until POD-8131 (a port). */
+  readonly updateTarget: ApiUpdateTarget
 }
 
 /** What the services are built on: the data composition's store, ledger and feed position. */
 export interface ApiServiceParts {
   readonly store: SessionStore
   readonly ledger: LedgerComposition
+  /** The data composition's effect kinds; filled by a live composition, empty in an api process. */
+  readonly effectExecutors: EffectExecutorRegistry
   /** Where the workspace's feed stands: the write receipt's identity. */
   readonly serving: FeedPosition
   readonly now: () => number
+  /** Whether this process serves the hub's writes (`process.role.hub`). */
+  readonly servesHub: boolean
+  /** The data composition's data-level notifications: a stored crash, a created issue. */
+  readonly events: DataEvents
+  /** The workspace's user files (artifacts, pending uploads, the transcript lake's parts). */
+  readonly files: BlobStore
+  readonly capabilities: ServerCapabilities
+  /** The process's client log ingestion: one per process, whatever number of workspaces. */
+  readonly logIngest: LogIngestService
+  /** This process's pipe to the link holders (POD-8030), for a query without a link here. */
+  readonly machineQueryPipe?: {
+    readonly holder: string
+    readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo'>
+  }
+  /** The server's own install, or null when it has no machine. */
+  readonly hostMachine: SessionStore['hostMachine']
+  /** The installation's id, which a host setup enrollment names; undefined: setup refuses. */
+  readonly installationId: () => Promise<string | undefined>
+  readonly memberCredentials?: MemberCredentials
+  /** Bounded-wait seams of `podium mail` (tests). */
+  readonly mailAwait?: { readonly pollMs?: number; readonly sleep?: (ms: number) => Promise<void> }
+}
+
+/** What `composeApiServices` builds: the services, and the ports a machine process binds. */
+export interface ComposedApiServices {
+  readonly services: ApiServices
+  readonly ports: ApiPortGroups
 }
 
 /** The registrations written against {@link ApiServices}: served by every process. */
@@ -83,8 +349,33 @@ const NO_RESIDENT_SESSIONS: ReadonlyMap<SessionId, Session> = new Map<SessionId,
  * Build a workspace's api services. The solo-install receipt boundary (`legacy-receipt.ts`) is
  * read once here, as the registry read it at its boot.
  */
-export async function composeApiServices(parts: ApiServiceParts): Promise<ApiServices> {
+export async function composeApiServices(parts: ApiServiceParts): Promise<ComposedApiServices> {
   const { store, ledger, serving, now } = parts
+  const writes = ledger.writes
+  const ports = openApiPorts(store.workspaceId)
+  const facts = ports.sessionFacts.call
+  const machineLinks = ports.machineLinks.call
+  // The machine rows' own answers (POD-8187); the daemon links stay the machine process's.
+  const machines: ApiMachines = {
+    ...machineLinks,
+    grantsForMachine: async (machineId) => await store.grants.loadForResource('machine', machineId),
+    grantsForMachines: async (machineIds) =>
+      await store.grants.listForResources('machine', machineIds),
+    requireRepoHostStructure: async (machineId, repoPath) => {
+      const machine = await store.machines.getMachine(machineId)
+      if (!machine)
+        throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
+      const refusal = repoHostRefusal(machine, repoPath)
+      if (refusal !== undefined)
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: refusal })
+    },
+    machineName: async (id) => (await store.machines.getMachine(id))?.name ?? id,
+    // The custodian of an enrolled machine; undefined for one that is not.
+    effectiveOwner: async (machineId) =>
+      (await store.machines.getMachine(machineId))
+        ? await store.machines.custodian(machineId)
+        : undefined,
+  }
   const legacyReceiptOwner = await store.settings.retiredSoloMemberId()
   const legacyReceiptCutoff = await store.settings.legacyMutationReceiptCutoff(now())
   // Its unit is this workspace's write transaction: `apply` reads the receipt inside it, under
@@ -108,16 +399,1175 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       return { feedId: identity.feedId, epoch: identity.epoch, seq: await ledger.ledger.cursor() }
     },
   })
+  const featureEnabled = async (id: Parameters<typeof isFeatureEnabled>[0]) =>
+    isFeatureEnabled(id, await store.settings.getSettings())
+  const sessionRecords = new SessionRecords({ store, sessions: NO_RESIDENT_SESSIONS })
+  // WHO A CAPABILITY IS, FROM ROWS (POD-8187): the checks the registry's sessions run, with no
+  // session resident, so every answer is the parked session's.
+  const issueAccess = new DurableIssueAccessIndex(store.issues, store.grants, store.repos)
+  const sessionPrincipals = new SessionPrincipals({
+    store,
+    records: sessionRecords,
+    residents: NO_RESIDENT_SESSIONS,
+    issueForCwd: async (cwd) => await issueAccess.issueForCwd(cwd),
+  })
+  // A trusted read for a person (`SessionView.principalForTrustedUser`): their role, from rows.
+  const principalForTrustedUser = async (userId: UserId) => {
+    const role = await store.users.roleOf(userId)
+    if (!role)
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: `refused: no active account for session-state user ${userId}`,
+      })
+    return userCommandPrincipal(store.workspaceId, userId, role)
+  }
+  const sessionReaderFor = async (userId: UserId) =>
+    sessionStatePrincipalFor(await principalForTrustedUser(userId))
+  const principalForCapability = capabilityPrincipalResolver(
+    store.workspaceId,
+    store.sessions,
+    store.users,
+  )
+  const workflowCallerForCapability = async (
+    capability: import('@podium/model').Capability,
+    overrideScope?: boolean,
+  ): Promise<import('./modules/workflows/service').WorkflowCaller> => {
+    const principal = await principalForCapability(capability)
+    const human = onBehalfOfUser(principal)
+    const role = human === null ? undefined : await store.users.roleOf(human)
+    return {
+      actor: capability.actorSessionId
+        ? { kind: 'session', id: capability.actorSessionId }
+        : { kind: 'operator', id: null },
+      capability,
+      principal,
+      onBehalfOf: human,
+      ...(role === 'admin' ? { protectedWrite: true } : {}),
+      ...(overrideScope ? { overrideScope: true } : {}),
+    }
+  }
+  const machineOwnership = async () => await ownershipSnapshotFromMachines(machines)
+
+  // ---- machine queries: this process's link when it holds one, else its link holder ----
+  const relayedQueries = machineQueriesWithoutLinks(store, parts.machineQueryPipe)
+  let liveQueries: Pick<MachineQueryService, 'ask'> | undefined
+  const machineQueries: ApiMachineQueries = {
+    ask: ((...args: Parameters<MachineQueryService['ask']>) =>
+      (liveQueries ?? relayedQueries).ask(...args)) as MachineQueryService['ask'],
+    bindLive: (live) => {
+      liveQueries = live
+    },
+    release: () => {
+      liveQueries = undefined
+    },
+  }
+
+  // ---- the members that read and write rows only ----
+  const settings = new SettingsService(store.settings, store.secrets, {
+    // The append-only settings trail (POD-421).
+    audit: { repo: store.settingsAudit, now: () => new Date(now()).toISOString() },
+    now,
+  })
+  const layout = new LayoutService({ layout: store.layout })
+  // THE NOTICE INBOX (POD-6881, spec §13): the one way into a person's inbox.
+  const notices = new NoticeService({
+    notices: store.notices,
+    now: () => new Date(now()).toISOString(),
+  })
+  const personMemory = new PersonMemoryService({
+    facts: store.personMemory,
+    sessions: store.sessions,
+    now,
+    // The person's memory switch and budget (POD-7746): personal over instance.
+    settingsOf: async (owner) => await memorySettingsOf(store.settings, owner),
+  })
+  const memoryPrompt = new MemoryPrompt({
+    memory: personMemory,
+    // A Concertmaster is a marked session's row, behind the `concertmaster` feature: the check
+    // `ConcertmasterService.isConcertmaster` makes, from the row (POD-8187).
+    isConcertmaster: async (sessionId) =>
+      (await featureEnabled('concertmaster')) &&
+      (await store.sessions.getSession(sessionId))?.concertmaster === true,
+    settings: async (owner) => await memorySettingsOf(store.settings, owner),
+  })
+  const agentProfiles = new AgentProfileService({
+    store: store.agentProfiles,
+    now: () => new Date(now()).toISOString(),
+    listMachines: async () => await machineLinks.listMachines(),
+    machineNames: async () =>
+      new Map((await store.machines.listMachines()).map((m) => [m.id as string, m.name])),
+    requireRunnable: async ({ machineId, cwd, agentKind }) => {
+      await machineLinks.resolveMachineForAgent(machineId ?? undefined, cwd, agentKind as AgentKind)
+    },
+    roleOf: async (userId) => await store.users.roleOf(userId),
+  })
+  const memory = new MemoryService({
+    store,
+    now,
+    ledger: writes.system('conversations.discovery'),
+    // The transcript lake: the machine process's, whose mirror runs paced loops over its
+    // daemon links (POD-8163).
+    lake: ports.transcriptLake.call,
+  })
+  const costs = new CostService(store, machineQueries)
+  const hosts = new HostsService({ queries: machineQueries })
+  // A stored client crash is a data event (for a plugin's analytics, `installation.ts`).
+  const logs = new WorkspaceLogIngest(parts.logIngest, store.workspaceId, (event) =>
+    parts.events.emit('client.crashed', event),
+  )
+  const issueArtifacts = new IssueArtifactStore({
+    files: parts.files,
+    uploads: store.artifactUploads,
+    rpc: {
+      // A machine query from rows (POD-8194): the root's machine when the snapshot names none.
+      readSlice: async (target, offset, length) => {
+        const machineId = target.machineId ?? (await assetRootMachine(store, target.root))
+        if (machineId === undefined) {
+          return { ok: false, error: 'root is not a known repository path' }
+        }
+        return await readAssetSlice(
+          { queries: machineQueries, store },
+          { machineId, root: target.root, path: target.path },
+          offset,
+          length,
+        )
+      },
+      listDir: async (input) => await ports.daemonRpc.call.listDir(input),
+    },
+  })
+  const pendingUploads = new PendingUploadStore({
+    files: parts.files,
+    records: store.pendingUploads,
+  })
+  const hostSetup = new HostSetup({
+    store,
+    hostMachine: parts.hostMachine,
+    installationId: parts.installationId,
+    ...(parts.memberCredentials ? { memberCredentials: parts.memberCredentials } : {}),
+  })
+
+  // ---- effects: created and read here, run by the machine process ----
+  // An effect kind's executor. The kinds register in the machine process's live composition
+  // (POD-8161 makes them data); a machine command's kind is data already and has none.
+  const executorOf = (kind: string) =>
+    parts.effectExecutors.get(kind) ??
+    (machineCommandKinds.get(kind) !== undefined
+      ? undefined
+      : ports.effectKinds.call.executor(kind))
+  const createEffectInUnit = async (
+    writer: Pick<LedgerWriter, 'commit'>,
+    effect: NewEffectInUnit,
+  ): Promise<EffectRow> => {
+    const executor = executorOf(effect.kind)
+    if (executor === undefined) throw new Error(`effects: no executor for ${effect.kind}`)
+    const at = now()
+    const insert = async (scope: WriteScope) =>
+      await store.effects.insert(
+        scope,
+        {
+          id: effect.id,
+          kind: effect.kind,
+          target: effect.target,
+          input: executor.input.parse(effect.input),
+          deadlineAt: effectDeadlineAt(at, executor.deadlineMs),
+          createdBy: effect.createdBy,
+          actor: effect.actor,
+        },
+        at,
+      )
+    return (await writer.commit({ write: insert })).result
+  }
+  const effects: ApiEffects = {
+    get: async (id) => await store.effects.get(id),
+    awaitSettled: async (id, timeoutMs, signal) =>
+      await awaitEffectSettled(
+        {
+          repo: store.effects,
+          localRefresh: (await import('./modules/local-refresh')).localRefreshOf(store),
+        },
+        id,
+        timeoutMs,
+        signal,
+      ),
+    newestOnTarget: async (kind, target, phase) =>
+      await store.effects.newestOnTarget(kind, target, phase),
+    createAsSystem: async (effect) =>
+      await createEffectInUnit(writes.system('effects.system'), {
+        ...effect,
+        createdBy: null,
+        actor: attributionOf(systemPrincipal(store.workspaceId, effect.job)).actor,
+      }),
+    createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
+    // A record's target is resolved from rows; a family that still reads the registry reaches it
+    // through the `registry` port (POD-8190), only for a record it holds.
+    commandRecords: {
+      wait: async (principal, input, signal) =>
+        await waitForRecord(commandRecordDeps(), principal, input, signal),
+      list: async (principal, input) =>
+        await listCommandRecords(commandRecordDeps(), principal, input),
+    },
+  }
+  const commandRecordDeps = (): CommandRecordReadDeps => ({
+    store,
+    modules: () => ports.registry.call.modules(),
+    executors: { get: executorOf },
+  })
+
+  // ---- issues ----
+  // THE write funnel (modules/funnel): authorize → repo write → change append.
+  const funnel = new WriteFunnel({
+    workspaceId: store.workspaceId,
+    authority: ledger.ledger.authority,
+  })
+  const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
+  const readRepo = createGitReader(machineQueries, (cwd) => resolveGitMachine(store, cwd))
+  // Late-bound: the messages service is composed below.
+  let noticeReassignment:
+    | ((writer: MessageWriter, facts: ReassignmentFacts) => Promise<void>)
+    | undefined
+  const issues = IssueService.compose({
+    store,
+    // MENTIONS IN COMMENTS (POD-6881): matched against the active members.
+    commentMentions: new CommentMentions({
+      activeMembers: async () =>
+        (await store.users.list()).map((user) => ({
+          id: asUserId(user.id),
+          displayName: user.displayName,
+        })),
+      readersOf: async (_issueId, users) => [...users],
+      emitNotice: async (i) => await notices.emitNotice(i),
+      resolveNotices: async (key) => await notices.resolveNotices(key),
+    }),
+    artifacts: issueArtifacts,
+    pendingUploads,
+    // The issue service's session reads: the registry's (POD-8162 reads them from rows).
+    runningSessionFacts: () => facts.runningSessionFacts(),
+    readSessionFacts: async () => await facts.readSessionFacts(),
+    readSessionSeatFacts: async (query) => await facts.readSessionSeatFacts(query),
+    readSessionFactsById: async (sessionId) => await facts.readSessionFactsById(sessionId),
+    readSessionFactsByIssue: async (worktreePath, issueId) =>
+      await facts.readSessionFactsByIssue(worktreePath, issueId),
+    readSessionFactsByIssues: async (list) => await facts.readSessionFactsByIssues(list),
+    sessionById: async (sessionId) => await facts.sessionById(sessionId),
+    // A read handed to a person carries only the sessions THEY may read (POD-6285); the
+    // reader's principal is a row read (POD-8187).
+    listSessionsForIssue: async (worktreePath, issueId, forUser) =>
+      await facts.listSessionsForIssue(
+        worktreePath,
+        issueId,
+        forUser ? await sessionReaderFor(forUser) : undefined,
+      ),
+    sessionsById: async (sessionIds, forUser) =>
+      await facts.sessionsById(sessionIds, forUser ? await sessionReaderFor(forUser) : undefined),
+    machineName: async (machineId) =>
+      (await store.machines.getMachine(machineId))?.name ?? machineId,
+    machineOnline: (machineId) => machineLinks.hasDaemon(machineId),
+    getSettings: async (forUser) =>
+      forUser ? await store.settings.getSettingsFor(forUser) : await store.settings.getSettings(),
+    complete: async (input) => await ports.modelCalls.call.complete(input),
+    spawnSession: async (o) =>
+      await ports.sessionRuns.call.createSession({
+        requestTerminalDriver: true,
+        ...(o.sessionId ? { sessionId: o.sessionId } : {}),
+        cwd: o.cwd,
+        agentKind: o.agentKind as AgentKind,
+        ...(o.issueId ? { issueId: o.issueId } : {}),
+        ...(o.model !== undefined ? { model: o.model } : {}),
+        ...(o.effort !== undefined ? { effort: o.effort } : {}),
+        // Issue workflow already resolved both fields, including deliberate auto.
+        ...(o.model !== undefined && o.effort !== undefined
+          ? {
+              launchSelection: {
+                model: o.model,
+                effort: o.effort,
+                forced: o.forceUnknownModel === true,
+              },
+            }
+          : {}),
+        ...(o.forceUnknownModel ? { forceUnknownModel: true } : {}),
+        ...(o.initialPrompt ? { initialPrompt: o.initialPrompt } : {}),
+        ...(o.spawnedBy ? { spawnedBy: o.spawnedBy } : {}),
+        ...(o.machineId ? { machineId: o.machineId } : {}),
+        ...(o.ownerUserId ? { ownerUserId: o.ownerUserId } : {}),
+        ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
+        ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
+        ...(o.workFolder ? { workFolder: o.workFolder } : {}),
+        ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
+        ...(o.transfer ? { transfer: o.transfer } : {}),
+      }),
+    agentProfiles,
+    repoOp: async (op, cwd, args, machineId) =>
+      await ports.daemonRpc.call.repoOp(op, cwd, args, machineId),
+    // One machine query answers an issue's whole git state (POD-7677).
+    gitState: async (target, machineId, at) => {
+      const answer = await machineQueries.ask(
+        MACHINE_QUERY_KINDS.gitState,
+        machineId ?? (await resolveGitMachine(store, target.cwd)),
+        { target: gitProbeTargetToWire(target), now: at },
+      )
+      if (!answer.ok || !answer.state)
+        throw new Error(answer.error ?? 'The machine could not read the git state.')
+      return answer.state
+    },
+    readRepo,
+    resolveMachine: async (requested, cwd) => {
+      try {
+        return await machineLinks.resolveMachine(requested, cwd)
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'PRECONDITION_FAILED')
+          return undefined
+        throw error
+      }
+    },
+    requireIssueHomeMachine: async (machineId) =>
+      await machines.requireRepoHostStructure(machineId),
+    findRepoOnMachine: async (repoPath, machineId) =>
+      await ports.sessionRuns.call.findRepoOnMachine(repoPath, machineId),
+    readSessionIssueId: async (sessionId) => await facts.readSessionIssueId(sessionId),
+    setSessionIssueId: (writer, sessionId, issueId) =>
+      ports.sessionWrites.call.setSessionIssueId(writer, sessionId, issueId),
+    setSessionArchived: (writer, sessionId, archived) =>
+      ports.sessionWrites.call.setArchived(writer, { sessionId, archived }),
+    clearSessionOffer: (writer, sessionId) =>
+      ports.sessionWrites.call.clearOffer(writer, sessionId),
+    // A worktree the server created or removed (an issue start, a handoff import, POD-821) asks
+    // the machine to look now: a machine query, through this process's link or its holder.
+    onWorktreesChanged: (_repoPath, machineId) => {
+      void (async () => {
+        const id = machineId ? asMachineId(machineId) : await machineLinks.defaultMachine()
+        await machineQueries.ask(MACHINE_QUERY_KINDS.machineRefresh, id, { what: ['checkouts'] })
+      })().catch((err: unknown) => log.warn('checkout refresh failed', { err }))
+    },
+    funnel,
+    ledger: issueArbitration.ledger,
+    // A command's own writer gets the same revision arbitration (POD-6594).
+    arbitrate: (writer) => issueArbitration.wrap(writer),
+    // A created issue is a data event (for a plugin's analytics, `installation.ts`).
+    onIssueCreated: (event) => parts.events.emit('issue.created', event),
+    // A closed issue stops its sessions (the issue session lifecycle, POD-8156).
+    onIssueClosed: async (input) => await ports.issueSessions.call.onIssueClosed(input),
+    // Save the notices with the reassignment. A failed notice rolls back only its savepoint.
+    onIssueReassigned: async (writer, facts_) => {
+      try {
+        await store.transact(async () => await noticeReassignment?.(writer, facts_))
+      } catch (err) {
+        log.warn('reassignment notices failed', { err, issueId: facts_.issueId })
+      }
+    },
+  })
+
+  // ---- the mail policy, one object for the delivery and the gate ----
+  const liveSessionOwner = async (sessionId: SessionId) =>
+    (await sessionRecords.ownershipOf(sessionId, 'mailSessionRef'))?.ownerUserId
+  const mailCeiling = (principal: CommandPrincipal): HumanCeiling => {
+    const userId = onBehalfOfUser(principal)
+    return {
+      canSee: async (ref) => {
+        if (principal.kind === 'system') return true
+        if (userId === null) return false
+        if (ref.kind === 'issue')
+          return ledger.feedVisibility.mayReadIssue(userId, asIssueId(ref.id))
+        if (ref.kind === 'session') {
+          return mayReachPrivate(userId, {
+            id: ref.id,
+            owner: await liveSessionOwner(asSessionId(ref.id)),
+          })
+        }
+        return false
+      },
+    }
+  }
+  const mailPolicy = principalMailPolicy({
+    principalForCapability,
+    principalForMessage: async (message) => {
+      // A system row is re-checked by the delivery job itself (POD-7483 review F8).
+      if (message.fromKind === 'system')
+        return systemPrincipal(store.workspaceId, 'message-delivery')
+      if (message.fromSession) {
+        try {
+          return await principalForCapability(
+            await sessionPrincipals.capabilityForSession(message.fromSession),
+          )
+        } catch {
+          return undefined
+        }
+      }
+      if (!message.attribution?.onBehalfOf) return undefined
+      const userId = asUserId(message.attribution?.onBehalfOf)
+      const role = await store.users.roleOf(userId)
+      return role ? userCommandPrincipal(store.workspaceId, userId, role) : undefined
+    },
+    ceilingFor: (principal) => mailCeiling(principal),
+    policyFor: async (principal) => {
+      const ownership = await machineOwnership()
+      return {
+        ceiling: mailCeiling(principal),
+        machines: {
+          // Rule 46: every grant-dependent machine check reads through the pass's snapshot.
+          mayUse: (machineId) =>
+            principal.kind === 'system' ||
+            checkMachineUse(principal, machineId, ownership) === undefined,
+          isReachable: (machineId) => machineLinks.hasDaemon(machineId),
+        },
+      }
+    },
+  })
+
+  // ---- messages ----
+  const messages = new MessageDeliveryService({
+    soleActiveMember: async () => {
+      const sole = await store.users.soleActiveMember()
+      return sole ? asUserId(sole.id) : undefined
+    },
+    // RECOVERY: rows stored before per-message attribution were the first admin's.
+    legacyRowOwner: () => firstAdminMemberId(store),
+    authorizeAtApply: mailPolicy.authorizeAtApply,
+    placementAtWake: mailPolicy.placementAtWake,
+    messageContext: new MessageContextRegistry(),
+    messages: store.messages,
+    notificationFacts: store.notificationFacts,
+    events: store.events,
+    transact: store.transact.bind(store),
+    issues,
+    sessions: {
+      sessionById: async (sessionId) => await facts.sessionById(sessionId),
+      listSessionsForIssue: async (worktreePath, issueId) =>
+        await facts.listSessionsForIssue(worktreePath, issueId),
+      readSessionFactsByIssue: async (worktreePath, issueId) =>
+        await facts.readSessionFactsByIssue(worktreePath, issueId),
+      readSessionFactsByWorktree: async (worktreePath) =>
+        await facts.readSessionFactsByWorktree(worktreePath),
+      // Handing a message to a session, and its queue: the resident inbox (POD-8062).
+      ...ports.sessionInbox.call,
+    },
+    isAgentDriven: (sessionId) => ports.sessionRuns.call.isAgentDriven(sessionId),
+    mirrorIssueMail: async (row) =>
+      await funnel.run({ write: async () => await store.issues.addIssueMessage(row) }),
+    // The READING session's owner marks it read (POD-6291), never the first admin.
+    mirrorMarkIssueMailRead: async (issueId, ids, reader) =>
+      await funnel.run({
+        write: async () =>
+          await store.issues.markIssueMessagesRead(
+            reader ? ((await store.sessions.getSession(reader))?.ownerUserId ?? null) : null,
+            issueId,
+            ids,
+            new Date().toISOString(),
+          ),
+      }),
+    writers: {
+      daemon: writes.system('messages.daemon'),
+      delivery: writes.system('messages.delivery'),
+    },
+    spawnOnWake: makeSpawnOnWake({
+      issues,
+      createSession: async (o) =>
+        await ports.sessionRuns.call.createSession({ ...o, requestTerminalDriver: true }),
+    }),
+    // Cross-machine provenance [POD-658]: the sender's machine, from its row.
+    machineName: async (id) => (await store.machines.getMachine(id))?.name ?? id,
+    programVersion: async (sessionId, program) => {
+      const session = await facts.readSessionFactsById(sessionId)
+      if (!session) return undefined
+      const machine = await store.machines.getMachine(session.machineId)
+      return machine?.harnessVersions?.find((report) => report.harness === program)?.version
+    },
+    now: () => new Date(now()).toISOString(),
+  })
+  // Both people hear about a reassignment in their own inbox (POD-6287).
+  noticeReassignment = async (writer, reassignment) => {
+    const names = new Map<UserId, string>()
+    for (const id of [reassignment.from, reassignment.to, reassignment.by]) {
+      names.set(id, (await store.users.get(id))?.displayName ?? id)
+    }
+    for (const notice of reassignmentNotices(reassignment, (id) => names.get(id) ?? id)) {
+      try {
+        await store.transact(
+          async () => await messages.sendInTransaction(writer, notice.sender, notice.input),
+        )
+      } catch (err) {
+        log.warn('reassignment notice not delivered', {
+          err,
+          issueId: reassignment.issueId,
+          recipient: notice.recipient,
+        })
+      }
+    }
+  }
+
+  // ---- locks ----
+  // A lock holder's session, running or parked: its row (POD-8187: no session is resident here).
+  const lockSessionRow = async (sessionId: string) =>
+    await sessionRecords.ownershipOf(asSessionId(sessionId), 'lock')
+  const sessionWorkspace = async (sessionId: SessionId): Promise<string | null> => {
+    // LockSessionKey may be a sentinel; miss → null (no co-location key).
+    const s = await lockSessionRow(sessionId)
+    if (!s || s.status === 'exited' || !s.cwd) return null
+    return s.cwd
+  }
+  const locks = new LockService({
+    locks: store.locks,
+    transact: async (fn) => await store.transact(fn),
+    // NOT THROUGH THE AUTHORITY (POD-6419): a lease is server-local and publishes no change.
+    funnel: {
+      run: async (op) => {
+        await op.authorize?.()
+        return await op.write()
+      },
+    },
+    now,
+    resolveRepoId: async (repoPath) => await store.repos.resolveRepoIdForPath(repoPath),
+    // HOLDER liveness: does the row still exist? A hibernated holder keeps its lease.
+    sessionAlive: async (sessionId) => {
+      const s = await lockSessionRow(sessionId)
+      return !!s && s.status !== 'exited'
+    },
+    // WAITER liveness: can it take a grant? Its row's status, read in the lock's transaction
+    // (POD-8187): the machine process writes a session's status to its row.
+    sessionRunning: async (sessionId) => {
+      const s = await lockSessionRow(sessionId)
+      return !!s && s.status !== 'exited' && s.status !== 'hibernated'
+    },
+    sessionWorkspace,
+    // Grant/steal notices are messages to the holder's issue (POD-4846); best-effort.
+    sendMail: async (issueId, from, body) => {
+      try {
+        await store.transact(
+          async () =>
+            await asSystemWrite(
+              async () =>
+                await systemIssueNoticeInTransaction(
+                  messages,
+                  writes.system('messages.server'),
+                  from,
+                )(issueId, body),
+            ),
+        )
+      } catch {}
+    },
+    appendEvent: async (e) => {
+      await store.events.appendEvent(e)
+    },
+  })
+  const lockCommands = new LockCommandDispatcher({
+    workspaceId: store.workspaceId,
+    locks,
+    issues,
+    sessionWorkspace,
+    operatorLocks: parts.capabilities.operatorLocks,
+  })
+
+  // ---- workflows ----
+  const workflowSession = async (sessionId: SessionId) => {
+    const s = await sessionRecords.ownershipOf(sessionId, 'workflows')
+    return s
+      ? {
+          sessionId: s.sessionId,
+          cwd: s.cwd,
+          ...(s.issueId ? { issueId: s.issueId } : {}),
+          agentKind: s.agentKind,
+          machineId: s.machineId,
+          status: s.status,
+        }
+      : undefined
+  }
+  const workflows = new WorkflowService(
+    {
+      store: store.workflows,
+      now: () => new Date(now()).toISOString(),
+      // The caller's own session, from its row (POD-8187): a calling agent runs, so its row's
+      // status is not exited; the check reads the row as it reads a parked session.
+      session: async (sessionId) => {
+        const s = await workflowSession(sessionId)
+        if (!s || s.status === 'exited' || s.status === 'hibernated') return undefined
+        const { status: _status, ...info } = s
+        return info
+      },
+      // Any session, running or parked (POD-6160).
+      readSession: async (sessionId) => {
+        const s = await workflowSession(sessionId)
+        if (!s) return undefined
+        const { status: _status, ...info } = s
+        return info
+      },
+      issue: async (issueId) => {
+        const issue = await issues.reports?.getMeta(issueId)
+        return issue ? { worktreePath: issue.worktreePath } : undefined
+      },
+      repoIdForPath: async (path) => await store.repos.resolveRepoIdForPath(path),
+      agentProfile: async (ref) => await agentProfiles.find(ref),
+      changes: writes.system('feed.workflows'),
+      notifyCoordinator: async (sessionId, text) => {
+        await messages.send(
+          writes.system('messages.server'),
+          { kind: 'system', name: 'workflow' },
+          {
+            to: { kind: 'session', id: sessionId },
+            body: text,
+            kind: 'notification',
+            urgency: 'fyi',
+            lifecycle: 'wait',
+          },
+        )
+      },
+    },
+    {
+      // RESOLVED IN FRONT OF THE DECISION, NOT INSIDE IT (POD-3221 ruling on rule 51 case 2):
+      // durable reads, handed back as a plain synchronous view; absence is denial.
+      resolveOwnership: async (entities) => {
+        const owners = new Map<string, string | null>()
+        const grants = new Set<string>()
+        const key = (entity: { kind: string; id: string }) => `${entity.kind}\u0000${entity.id}`
+        for (const entity of entities) {
+          const entityKey = key(entity)
+          if (owners.has(entityKey)) continue
+          owners.set(entityKey, await store.workflows.ownerOf(entity.kind, entity.id))
+          for (const grant of await store.grants.loadForResource(entity.kind, entity.id)) {
+            grants.add(`${grant.grantee}\u0000${entityKey}\u0000${grant.verb}`)
+          }
+        }
+        return {
+          ownerOf: (entity) => owners.get(key(entity)) ?? null,
+          hasGrant: (user, entity, verb) => grants.has(`${user}\u0000${key(entity)}\u0000${verb}`),
+        }
+      },
+      machinesFor: async (workflowPrincipal) => {
+        let principal: CommandPrincipal | undefined
+        if (workflowPrincipal.onBehalfOf === null) {
+          return {
+            mayUse: () => false,
+            isReachable: (machineId: MachineId) => machineLinks.hasDaemon(machineId),
+          }
+        }
+        if (workflowPrincipal.actor.startsWith('session:')) {
+          const sessionId = asSessionId(workflowPrincipal.actor.slice('session:'.length))
+          try {
+            principal = await principalForCapability(
+              await sessionPrincipals.capabilityForSession(sessionId),
+            )
+          } catch {
+            principal = undefined
+          }
+        } else {
+          const userId = asUserId(workflowPrincipal.onBehalfOf)
+          const role = await store.users.roleOf(userId)
+          principal = role ? userCommandPrincipal(store.workspaceId, userId, role) : undefined
+        }
+        const ownership = await machineOwnership()
+        return {
+          mayUse: (machineId: MachineId) =>
+            principal !== undefined &&
+            checkMachineUse(principal, machineId, ownership) === undefined,
+          isReachable: (machineId: MachineId) => machineLinks.hasDaemon(machineId),
+        }
+      },
+      ledger: {
+        recall: async (key) => await store.sync.getAppliedMutation(asMutationId(key)),
+        record: async (key, result) =>
+          await store.sync.recordAppliedMutation(asMutationId(key), 'workflows', result, now()),
+      },
+    },
+  )
+
+  // ---- the mail command surface ----
+  // Its writes and spawn records go through these services (POD-8187): read per call, because
+  // the services object is assembled below.
+  let assembled: ApiServices | undefined
+  const servicesNow = (): ApiServices => {
+    if (assembled === undefined) throw new Error('the api services are not assembled yet')
+    return assembled
+  }
+  const messageGate = new MessageGate(
+    {
+      workspaceId: store.workspaceId,
+      messages,
+      issues,
+      sessionById: async (sessionId) => await facts.sessionById(sessionId),
+      principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
+      machineOnline: (machineId) => machineLinks.hasDaemon(machineId),
+      // A session's mail is its own owner's (POD-6284): the row, not its task.
+      sessionOwnerUserId: async (sessionId) =>
+        (await store.sessions.getSession(sessionId))?.ownerUserId,
+      messageRecords: async (userId, ids, transcriptSessionId) =>
+        await readMessageRecords(
+          { messages: store.messages, sessions: store.sessions },
+          userId,
+          ids,
+          transcriptSessionId,
+        ),
+      mutations,
+      launchCredential: async (ref, owner) =>
+        await ports.sessionRuns.call.launchCredential(ref, owner),
+      spawnSession: async (o) =>
+        await ports.sessionRuns.call.createSession({
+          requestTerminalDriver: true,
+          ownerUserId: o.ownerUserId,
+          cwd: o.cwd,
+          agentKind: o.agentKind as AgentKind,
+          ...(o.initialPrompt ? { initialPrompt: o.initialPrompt } : {}),
+          ...(o.model !== undefined ? { model: o.model } : {}),
+          ...(o.effort !== undefined ? { effort: o.effort } : {}),
+          ...(o.issueId ? { issueId: o.issueId } : {}),
+          ...(o.spawnedBy ? { spawnedBy: o.spawnedBy } : {}),
+          ...(o.machineId ? { machineId: o.machineId } : {}),
+          ...(o.name ? { name: o.name } : {}),
+          ...(o.workflowRunId ? { workflowRunId: o.workflowRunId } : {}),
+          ...(o.workflowStepId ? { workflowStepId: o.workflowStepId } : {}),
+          ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
+          ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
+          ...(o.concertmaster ? { concertmaster: true } : {}),
+        }),
+      concertmasterTeammate: async (creatorSessionId, input) =>
+        await ports.sessionRuns.call.concertmasterTeammate(creatorSessionId, input),
+      findAgentProfile: async (ref) => await agentProfiles.find(ref),
+      resolveWorkflowStepLaunch: async ({ caller, cwd, ...step }) => {
+        const pinned = await workflows.agentProfileForStep({
+          ...step,
+          ...(caller
+            ? {
+                caller: await workflowCallerForCapability(caller.capability, caller.overrideScope),
+              }
+            : {}),
+        })
+        if (!pinned) return null
+        const launch = await agentProfiles.launch({ profileId: pinned.id, pinned, fields: {}, cwd })
+        return {
+          profile: { id: pinned.id, name: pinned.name },
+          agentKind: launch.agentKind,
+          model: launch.model,
+          effort: launch.effort,
+          machineId: launch.machineId,
+        }
+      },
+      // mail.spawnAgent --new: inside the mail command, with its writer.
+      createIssue: async (writer, o) => await issues.crud.create(writer, { ...o, startNow: false }),
+      appendEvent: async (e) => {
+        await store.events.appendEvent(e)
+      },
+      now: () => new Date(now()).toISOString(),
+      ...(parts.mailAwait?.pollMs !== undefined ? { awaitPollMs: parts.mailAwait.pollMs } : {}),
+      ...(parts.mailAwait?.sleep ? { sleep: parts.mailAwait.sleep } : {}),
+      // Parent-await consume-on-ack (POD-917/POD-923).
+      retireNotificationFact: async (factKey, target) => {
+        await store.notificationFacts.retire(factKey, target, new Date(now()).toISOString())
+      },
+      // The mail writes go through the sync write entry point (POD-6525).
+      syncWrite: () => syncWrite,
+      // An agent's spawn is a `session.launch` record its write creates (POD-6525).
+      spawnRecord: {
+        refuseUnplaceable: async (principal, input) => {
+          if (principal.kind === 'system') throw new Error('a system principal spawns no agent')
+          await ports.sessionRuns.call.refuseUnplaceable(principal, {
+            cwd: input.cwd,
+            ...(input.machineId !== undefined ? { machineId: input.machineId } : {}),
+            ...(input.agentKind !== undefined ? { agentKind: input.agentKind as AgentKind } : {}),
+          })
+        },
+        create: async (writer, principal, launch) =>
+          await createSpawnLaunchInUnit({ effects }, writer, principal, launch),
+        settled: async (effectId) => await ports.sessionRuns.call.settledSpawnLaunch(effectId),
+      },
+    },
+    mailPolicy.gateOptions,
+  )
+
+  // ---- automations ----
+  const automations = new AutomationsService({
+    store: store.automations,
+    machines: machineLinks,
+    // The parking facts follow automation records in the machine process (POD-8187).
+    ledger: writes.system('automations.schedule'),
+    createSession: async (o) =>
+      await ports.sessionRuns.call.createSession({ ...o, requestTerminalDriver: true }),
+    deliverPrompt: automationPromptSender({
+      messages,
+      writer: writes.system('automations.schedule'),
+      sessionById: async (sessionId) => await facts.sessionById(sessionId),
+    }),
+    createIssue: async (o) => {
+      const issue = await issues.crud.create(writes.system('automations.schedule'), {
+        ...o,
+        startNow: false,
+        origin: 'agent',
+        audience: 'human',
+      })
+      await issues.crud.update(writes.system('automations.schedule'), issue.id, {
+        stage: 'in_progress',
+      })
+      return { id: issue.id }
+    },
+    liveSessionIds: async () => new Set(facts.runningSessionFacts().map((s) => s.sessionId)),
+    principalForOwner: async (ownerUserId) => {
+      const role = await store.users.roleOf(ownerUserId)
+      return role ? userCommandPrincipal(store.workspaceId, ownerUserId, role) : undefined
+    },
+    mayUseDefaultMachine: async (principal) => {
+      const ownership = await machineOwnership()
+      return (
+        checkMachineUse(principal, await machineLinks.defaultMachine(), ownership) === undefined
+      )
+    },
+    // An automation runs only into its owner's own sessions (POD-6284).
+    sessionOwnerUserId: async (sessionId) =>
+      (await store.sessions.getSession(sessionId))?.ownerUserId,
+    now: () => new Date(now()),
+  })
+
+  // ---- approvals ----
+  const approvals = new ApprovalService({
+    effects: store.effects,
+    store,
+    nowMs: now,
+    sessionOwnerUserId: async (sessionId) =>
+      (await store.sessions.getSession(sessionId))?.ownerUserId,
+    personActive: async (userId) => {
+      const user = await store.users.get(userId)
+      return user !== undefined && user !== null && !user.disabledAt
+    },
+    opPermission: {
+      machineVerb: async (principal, machineId, verb) =>
+        checkMachineVerb(principal, machineId, await machineOwnership(), verb) === undefined,
+      workflowWrite: async (principal, revisionId) =>
+        principal.kind !== 'system' &&
+        (await workflows.targetRefusal(
+          await workflowCallerForCapability(principal.capability),
+          'publish',
+          { revisionId },
+        )) === undefined,
+      sessionOwner: async (sessionId) => (await store.sessions.getSession(sessionId))?.ownerUserId,
+    },
+    personPrincipal: async (userId) => {
+      const user = await store.users.get(userId)
+      if (!user || user.disabledAt) return undefined
+      return userCommandPrincipal(store.workspaceId, asUserId(user.id), user.role)
+    },
+    activeAdmins: async () =>
+      [...(await store.users.activeAdminIds())].map((id) =>
+        userCommandPrincipal(store.workspaceId, asUserId(id), 'admin'),
+      ),
+    sessionIssueId: async (sessionId) => {
+      const s = await facts.sessionById(sessionId)
+      return s ? (s.issueId ?? (await issues.reports.issueForCwd(s.cwd))) : null
+    },
+    issueInfo: async (issueId) => {
+      const row = await issues.reports.getMeta(issueId)
+      if (!row) return null
+      const prefix = await store.repos.prefixForPath(row.repoPath)
+      return {
+        seq: row.seq,
+        title: row.title,
+        displayRef: prefix ? formatIssueRef(prefix, row.seq) : `#${row.seq}`,
+      }
+    },
+    machineName: async (machineId) => (await store.machines.getMachine(machineId))?.name,
+    notifyIssue: async (issueId, body, writer = writes.system('messages.server')) => {
+      await store.transact(
+        async () =>
+          await systemIssueNoticeInTransaction(messages, writer, 'approval-broker')(issueId, body),
+      )
+    },
+    executeServerOp: async (op, sessionId) => {
+      const caller = await workflowCallerForCapability(
+        await sessionPrincipals.capabilityForSession(sessionId),
+      )
+      if (op.kind === 'workflow-publish') {
+        const revision = await workflows.execute(
+          caller,
+          'publish',
+          { revisionId: op.revisionId },
+          { writer: writes.system('approvals.execute') },
+        )
+        return `published workflow revision ${revision.id}`
+      }
+      if (op.kind === 'workflow-set-default') {
+        const binding = await workflows.assign(
+          caller,
+          workflowAssignInput.parse({
+            targetKind: op.targetKind,
+            targetId: op.targetId,
+            revisionId: op.revisionId,
+          }),
+          writes.system('approvals.execute'),
+        )
+        return `set ${binding.targetKind} workflow default to revision ${binding.revisionId}`
+      }
+      if (op.kind === 'automation-schedule') {
+        const existingSessionId =
+          op.target.kind === 'current'
+            ? sessionId
+            : op.target.kind === 'session'
+              ? op.target.sessionId
+              : null
+        const existing =
+          existingSessionId === null ? null : await facts.sessionById(existingSessionId)
+        if (existingSessionId !== null && !existing) {
+          throw new TRPCError({
+            code: 'NOT_FOUND',
+            message: `unknown target session: ${existingSessionId}`,
+          })
+        }
+        const fresh = op.target.kind === 'fresh' ? op.target : null
+        const principal = await sessionPrincipals.principalFor(
+          await sessionPrincipals.capabilityForSession(sessionId),
+        )
+        const settingsFor = await store.settings.getSettingsFor(
+          onBehalfOfUser(principal) ?? (await soleMemberFor(store.users, 'a scheduled automation')),
+        )
+        const spawnDefaults = resolveSpawnDefaults(settingsFor, {
+          agentKind: existing?.agentKind ?? fresh?.agentKind,
+        })
+        const selection = resolveLaunchSelection({
+          agentKind: spawnDefaults.agentKind,
+          explicit: { model: fresh?.model ?? 'auto', effort: fresh?.effort ?? 'auto' },
+          settings: settingsFor,
+          catalog: null,
+        })
+        const scheduled = await automations.create(
+          writes.system('approvals.execute'),
+          {
+            name: op.name,
+            scheduleKind: 'once',
+            cron: null,
+            runAt: op.runAt,
+            targetSessionId: existingSessionId,
+            repoPath: existing?.cwd ?? fresh?.repoPath ?? null,
+            agentKind: spawnDefaults.agentKind,
+            model: fresh?.model === 'auto' ? 'auto' : selection.model,
+            effort: fresh?.effort === 'auto' ? 'auto' : selection.effort,
+            prompt: op.prompt,
+            enabled: true,
+            sessionMode: existingSessionId === null ? 'fresh' : 'resume',
+          },
+          principal,
+        )
+        return `scheduled one-off automation ${scheduled.id} for ${scheduled.runAt}`
+      }
+      return null
+    },
+    logEvent: async (kind, issueId, payload) => {
+      try {
+        await store.events.appendEvent({
+          ts: new Date().toISOString(),
+          kind,
+          subject: issueId ?? 'approvals',
+          payload,
+        })
+      } catch {}
+    },
+  })
+
+  // ---- the issue command dispatcher ----
+  const issueCommands = new IssueCommandDispatcher({
+    workspaceId: store.workspaceId,
+    // An effect record's run writes as the issue service's own work (POD-6603).
+    effectRunWriter: writes.system('issues.server'),
+    // Git actions, work and artifacts as effect records, through these services (POD-8187).
+    gitEffects: issueGitEffectPort({ modules: servicesNow }),
+    syncWrite: () => syncWrite,
+    workEffects: issueWorkEffectPort({ modules: servicesNow }),
+    artifactEffects: issueArtifactEffectPort({
+      modules: servicesNow,
+      record: async (id) => await store.effects.get(id),
+    }),
+    arbitration: issueArbitration,
+    attachSession: async (caller, input) =>
+      await ports.issueSessions.call.attachSession(caller, input),
+    issues,
+    deleteIssue: async (writer, id, by) =>
+      await ports.issueSessions.call.deleteIssue(writer, id, by),
+    restoreIssue: async (writer, id) => await ports.issueSessions.call.restoreIssue(writer, id),
+    mutations,
+    sessionById: async (sessionId) => await facts.sessionById(sessionId),
+    // Relayed and MCP capabilities, resolved in this store (POD-7558), from rows (POD-8187).
+    principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
+    listSessionsForIssue: async (worktreePath, issueId, forUser) =>
+      await facts.listSessionsForIssue(
+        worktreePath,
+        issueId,
+        forUser ? await sessionReaderFor(forUser) : undefined,
+      ),
+    executionFacts: {
+      rows: async (ids) => await readIssues(store.issues, ids),
+      store: { grants: store.grants, sessions: store.sessions },
+    },
+    mailVisibleIds: async (capability, ids) => await messageGate.visibleMailIds(capability, ids),
+    // Starting work in a task's worktree needs `use` there (POD-6296, Q4).
+    machineStanding: async (principal, machineId) => {
+      const ownership = await machineOwnership()
+      const row = ownership.rowFor(machineId)
+      return {
+        use: checkMachineUse(principal, machineId, ownership) === undefined,
+        custodian: row ? machineCustodian(row.grants) : null,
+        name: row?.name || machineId,
+      }
+    },
+    repoPaths: async () => await store.repos.listRepoPaths(),
+    inferRepoFromPath: async (path) => inferRepoFromRoots(await store.repos.listRepoPaths(), path),
+    sendMessage: async (writer, from, input) => await messages.send(writer, from, input),
+    mailHandOnOf: async (messageId) => await messages.handOnOf(messageId),
+    // Answering an agent's question is driving it (design §2.3, POD-6283): only the session's
+    // own human may, read from rows (POD-8187); the delivery is the live session's.
+    answerSessionQuestion: async (writer, sessionId, answer, caller) => {
+      if (!(await sessionPrincipals.mayReachSession(caller.capability, sessionId))) {
+        return {
+          ok: false,
+          message: 'only the person this agent works for can answer its question',
+        }
+      }
+      return await ports.answers.call.answerSessionQuestion(writer, sessionId, answer, caller)
+    },
+    isConcertmaster: async (sessionId) =>
+      (await featureEnabled('concertmaster')) &&
+      (await store.sessions.getSession(sessionId))?.concertmaster === true,
+    stopIssueSessions: async (input) => await ports.issueSessions.call.stopIssueSessions(input),
+  })
+
+  // ---- interactions ----
+  const interactions = new InteractionService({
+    store: store.interactions,
+    // A sign-in ask on a session that runs on a credential names it (§7).
+    loginProviderForSession: async (sessionId) => {
+      const credentialId = (await facts.sessionById(sessionId))?.credentialId
+      if (!credentialId) return undefined
+      const label = (await store.credentials.get(credentialId))?.label
+      return label ? `The credential "${label}"` : undefined
+    },
+    sessionWrite: async (sessionId, write) =>
+      await store.transact(async () => {
+        const session = await store.sessions.getSession(sessionId)
+        return await write(session === undefined || session.status === 'exited')
+      }),
+    now: () => new Date(now()).toISOString(),
+    driverFamilyForSession: async (sessionId) => (await facts.sessionById(sessionId))?.driverFamily,
+    causalFailuresOwned: async (sessionId) => {
+      const checkpoint = await store.events.runtimeEventCheckpoint(sessionId)
+      if (!checkpoint) return false
+      return await store.events.hasCausalTurnFailure(sessionId, checkpoint.turnEpoch)
+    },
+    deliver: async (input) => await ports.answers.call.deliver(input),
+    readTranscript: async (input) =>
+      await ports.daemonRpc.call.readTranscript(input, {
+        kind: 'system',
+        id: 'interaction-synthesis',
+      }),
+    policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
+    deliverNativeMenu: async (input) => await ports.answers.call.deliverNativeMenu(input),
+    contractRouted: async (sessionId) => await ports.answers.call.contractRouted(sessionId),
+    deliverStructured: async (input) => await ports.answers.call.deliverStructured(input),
+  })
+
+  // ---- the dock's shells ----
+  const dockShells = new DockShellService({
+    dockShells: store.dockShells,
+    sessions: {
+      sessionById: async (sessionId) => {
+        const view = await facts.sessionById(sessionId)
+        if (view !== undefined) return view
+        const launch = await store.effects.newestOnTarget(
+          SESSION_LAUNCH_KIND,
+          { kind: 'session', id: sessionId },
+          'active',
+        )
+        return launch === undefined
+          ? undefined
+          : { sessionId, agentKind: 'shell', archived: false, status: 'starting' }
+      },
+      createShell: async ({ writer, sessionId, cwd, ownerUserId, machineId, actor }) => {
+        await createEffectInUnit(writer, {
+          id: mintDeviceId('eff_'),
+          kind: SESSION_LAUNCH_KIND,
+          target: { kind: 'session', id: sessionId },
+          input: { agentKind: 'shell', cwd, ...(machineId ? { machineId } : {}) },
+          createdBy: ownerUserId,
+          actor: actor ?? ownerUserId,
+        })
+        return { sessionId }
+      },
+      archiveSession: (writer, sessionId) =>
+        ports.sessionWrites.call.archiveSession(writer, sessionId) as never,
+    },
+  })
+
   const services: ApiServices = {
     sessionRows: new SessionRows(store),
-    sessionRecords: new SessionRecords({ store, sessions: NO_RESIDENT_SESSIONS }),
+    sessionRecords,
     sessionUserState: new SessionUserState({ store, now }),
+    sessionPrincipals,
     mutations,
     syncWrite,
+    // A machine's name is its row's; every other answer reads the daemon links.
+    machines,
+    machineQueries,
+    settings,
+    layout,
+    notices,
+    agentProfiles,
+    personMemory,
+    memoryPrompt,
+    memory,
+    costs,
+    hosts,
+    logs,
+    issueArtifacts,
+    pendingUploads,
+    issues,
+    funnel,
+    issueArbitration,
+    issueCommands,
+    messages,
+    messageGate,
+    mailPolicy,
+    locks,
+    lockCommands,
+    workflows,
+    automations,
+    approvals,
+    interactions,
+    dockShells,
+    effects,
+    hostSetup,
+    updateTarget: {
+      refreshTarget: async (channel) => await ports.updateTarget.call.refreshTarget(channel),
+    },
   }
+  assembled = services
   registerRename(syncWrite.registry, services)
   registerSessionTitle(syncWrite.registry, services)
   registerSessionUserStateCommands(syncWrite.registry, services)
   registerSessionUserStateRecord(syncWrite.registry, services)
-  return services
+  // EVERY SYNCED WRITE, FAMILY BY FAMILY (ADR 12 D2, POD-8187): registered here, so every
+  // process that serves the workspace has them. A family reads the services; what it still
+  // reads of the registry goes through the `registry` port, `machine_role_required` without M.
+  const syncFamilyDeps = {
+    modules: () => ports.registry.call.modules(),
+    services: () => services,
+    roleOf: async (user: UserId) => await store.users.roleOf(user),
+  }
+  registerOutboxCommands(syncWrite.registry, syncFamilyDeps)
+  registerFamilyCommands(syncWrite.registry, {
+    ...syncFamilyDeps,
+    fleet: {
+      repos: () => ports.registry.call.fleetRepos(),
+      store: () => store,
+      servesHub: () => parts.servesHub,
+    },
+  })
+  // The generic create, edit and remove of every declared synced kind (ADR 12 D3, POD-6391).
+  registerRecordCommands(syncWrite.registry, {
+    modules: syncFamilyDeps.modules,
+    store: () => store,
+    services: () => services,
+  })
+  registerEffectCommands(syncWrite.registry, {
+    repo: store.effects,
+    executors: { get: executorOf },
+    now: parts.now,
+    store,
+    modules: syncFamilyDeps.modules,
+    // A request's staged command files (POD-8060) go to the workspace's file storage.
+    files: parts.files,
+  })
+  return { services, ports }
 }
+
+/** Raised by a request that names an open port: exported for the tests that plant one. */
+export { MachineRoleRequired }

@@ -410,7 +410,7 @@ export interface IssueDeps {
   ): Promise<void>
   /**
    * An issue came into existence, for a composition root that publishes it
-   * (podium-cloud's analytics subscriber).
+   * (podium-cloud's analytics subscriber, through the data events).
    *
    * The in-process twin of the `issue.created` row `create()` already appends to
    * the durable event log, called from the same line — so this is not a fresh
@@ -418,12 +418,6 @@ export interface IssueDeps {
    * Best-effort: the call site swallows a throw.
    */
   onIssueCreated?(event: { issueId: IssueId; title: string; ownerUserId: UserId }): void
-  /**
-   * An issue was closed or reopened (POD-7681): the in-process twin of the `issue.closed` and
-   * `issue.reopened` rows every close and reopen path appends. Called where the row is written,
-   * which may be inside the write's span: a listener that writes defers itself with `afterCommit`.
-   */
-  onIssueClosedChanged?(event: { issueId: IssueId; closed: boolean }): void
   /** Permanent artifact snapshot store (#441) — the server-pull
    *  snapshotter panelArtifactAdd/Remove ride. Optional so existing test deps
    *  literals stay valid; absent ⇒ legacy path-only artifact entries. */

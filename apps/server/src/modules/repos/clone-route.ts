@@ -81,7 +81,7 @@ export async function cloneThroughCommand(
 ): Promise<string> {
   const state = familyState(ctx)
   // From the row, as the record's own build asks: no liveness, an offline machine waits.
-  await state.modules.machines.requireRepoHostStructure(
+  await state.services.machines.requireRepoHostStructure(
     input.machineId,
     normalizeRepoPath(input.destination),
   )

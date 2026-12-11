@@ -211,7 +211,26 @@ export interface IssueGitEffectPort {
   ): Promise<{ ok: boolean; output: string; issue: IssueProjection }>
 }
 
-export function issueGitEffectPort(deps: IssueGitEffectDeps): IssueGitEffectPort {
+/**
+ * What a run of the port reads: the request's services (an api process's, or a machine
+ * process's modules, which carry the same members).
+ */
+export interface IssueEffectRunServices {
+  readonly effects?: Pick<NonNullable<RegistryModules['effects']>, 'awaitSettled'>
+  readonly issues: RegistryModules['issues']
+  readonly syncWrite: RegistryModules['syncWrite']
+  /** The fleet's machines, for a run that checks machine use (the daemon links: POD-8162). */
+  readonly machines: import('../../machine-access').AsyncMachineRowSource &
+    Pick<
+      import('../machines/service').MachinesService,
+      'hasDaemon' | 'onlineMachineIds' | 'machineName'
+    >
+}
+
+export function issueGitEffectPort(deps: {
+  /** The services, read per call (the port is built before they are assembled). */
+  modules(): IssueEffectRunServices
+}): IssueGitEffectPort {
   return {
     run: async (caller, action, ref) => {
       const modules = deps.modules()

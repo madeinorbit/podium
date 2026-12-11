@@ -179,6 +179,11 @@ export class TranscriptLake {
     return this.outstandingReads.size
   }
 
+  /** {@link pendingReads} as a call, for the memory service that reaches this lake by a port. */
+  pendingReadCount(): number {
+    return this.pendingReads
+  }
+
   /**
    * Fence transcript-lake writes and wait for every current mirror drain to
    * settle. Queued and newly dirtied segments remain armed for an abort path.

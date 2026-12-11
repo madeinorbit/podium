@@ -58,6 +58,18 @@ export const API_LIVE_REACH_ALLOWLIST: readonly ApiLiveReachEntry[] = [
   },
   {
     from: 'relay.ts',
+    to: 'live/host-metrics.ts',
+    owner: 'POD-8167',
+    why: 'the registry builds the host samples its daemons push (POD-8187 split them off the api service); relay.ts moves under live/',
+  },
+  {
+    from: 'relay.ts',
+    to: 'live/settings-follower.ts',
+    owner: 'POD-8167',
+    why: 'the registry builds the reactions to the preference records (POD-8187); relay.ts moves under live/',
+  },
+  {
+    from: 'relay.ts',
     to: 'live/live-census.ts',
     owner: 'POD-8167',
     why: 'SessionRegistry and its MemberAccessFollower count themselves; relay.ts moves under live/',
@@ -104,6 +116,12 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
     name: 'daemonConnectionSeq',
     reason:
       'a process-local connection number for the device half of a machine principal; never persisted',
+  },
+  {
+    file: 'machine-role-required.ts',
+    name: 'thrown',
+    reason:
+      'how many machine_role_required this process threw, for the live census: per process by nature',
   },
   {
     file: 'trpc.ts',

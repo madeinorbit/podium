@@ -301,7 +301,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
             CAP_MACHINE_QUERIES_V1,
             CAP_REPO_ROOT_CHECK,
           ])
-          await registry.modules.hosts.onHostMetrics(machineId, {
+          await registry.modules.hostMetrics.onHostMetrics(machineId, {
             hostname: 'machine.example.com',
             sampledAt: '2026-12-01T00:00:00.000Z',
             memory: { totalBytes: 0, availableBytes: 0, swapTotalBytes: 0, swapFreeBytes: 0 },

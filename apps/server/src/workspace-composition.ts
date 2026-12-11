@@ -18,6 +18,7 @@ import type { BlobStore } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { type AuthorityPort, FeedIdentityRegistry } from '@podium/sync'
+import type { ApiPortGroups } from './api-ports'
 import { type ApiServices, composeApiServices } from './api-services'
 import { DataEvents } from './data-events'
 import { FeedPosition } from './gateway/feed-position'
@@ -27,6 +28,7 @@ import { openServerIdentity, type ServerIdentity } from './identity/server-ident
 import { composeWorkspaceLedger, type LedgerComposition } from './ledger-composition'
 import type { EffectExecutorRegistry } from './modules/effects/registry'
 import { issueCreator } from './modules/issues/service/creation'
+import type { ServerCapabilities } from './server-mode'
 import type { ServerProcess } from './server-process-context'
 import type { SessionStore } from './store'
 import type { SyncDeltaPorts } from './sync/route-support'
@@ -46,6 +48,14 @@ export interface DataComposition {
    * `ledger`. A live composition passes the same set to its registry.
    */
   readonly services: ApiServices
+  /**
+   * THE PORTS OF {@link services} (POD-8187, `api-ports.ts`): open, so that one called in a
+   * process without the `machine` role throws `machine_role_required`; a live composition
+   * binds them to its registry's live parts.
+   */
+  readonly ports: ApiPortGroups
+  /** The installation's capabilities (hosted or self-hosted), as this process serves them. */
+  readonly capabilities: ServerCapabilities
   /** The workspace's user files (POD-6963 design 2.1), on the state directory or a bucket. */
   readonly issueCreator: ReturnType<typeof issueCreator>
   readonly files: BlobStore
@@ -85,6 +95,10 @@ export type DataProcess = Pick<
   | 'claimedPublicUrl'
   | 'runs'
   | 'rehearsal'
+  | 'logWriters'
+  | 'machineQueryPipe'
+  | 'installation'
+  | 'role'
 >
 
 /**
@@ -162,13 +176,37 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
   const events = new DataEvents()
   // WHAT A REQUEST MAY REACH (POD-8186), on this composition's ledger: a live composition takes
   // the same set and registers the families it still serves on it.
-  const services = await composeApiServices({ store, ledger, serving, now: Date.now })
+  const { services, ports } = await composeApiServices({
+    store,
+    ledger,
+    effectExecutors,
+    serving,
+    now: Date.now,
+    events,
+    files,
+    capabilities: process.capabilities,
+    logIngest: process.logWriters.logs,
+    ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
+    hostMachine: store.hostMachine,
+    servesHub: process.role.hub,
+    // The installation's id where this workspace is the installation's, as the live
+    // composition reads it; the database's otherwise.
+    installationId: async () => {
+      const facts = process.installation.peek()
+      return facts?.workspaceId === id
+        ? facts.identity.installationId
+        : (await store.secrets.installationIdentity()).installationId
+    },
+    memberCredentials: credentials,
+  })
   return {
     id,
     store,
     ledger,
     effectExecutors,
     services,
+    ports,
+    capabilities: process.capabilities,
     files,
     issueCreator: issueCreator(store),
     identity,

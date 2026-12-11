@@ -46,7 +46,7 @@ export function layoutFamilyProcedures() {
     /** Bootstrap snapshot for the calling principal (tRPC read path). */
     get: t.procedure.query(async ({ ctx }) => {
       const { actor } = await authorizeWrite(ctx, layoutSetContract.name)
-      return await familyState(ctx).modules.layout.getSnapshot(actor)
+      return await familyState(ctx).services.layout.getSnapshot(actor)
     }),
 
     // THIN ADAPTERS ONTO `sync.submit` (POD-6350) until POD-6359 removes them:

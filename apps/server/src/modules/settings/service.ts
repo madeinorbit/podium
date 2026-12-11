@@ -15,7 +15,6 @@ import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
 import { ModelCatalog, type ModelCatalogSnapshot } from '../../model-catalog'
 import type { SessionStore } from '../../store'
-import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { SettingsAuditOutcome } from '../../store/settings-audit'
 import type { EventBus } from '../bus'
 import { recordSettingsCommand, type SettingsAuditPort } from './audit'
@@ -127,9 +126,9 @@ export class SettingsPatchRefused extends Error {
 
 /**
  * Settings + model catalog — peeled off SessionRegistry
- * (issue #13 Phase 2). setSettings persists first, then emits 'settings.changed'
- * on the bus; reactions (notification replay, auto-continue re-arm) live with
- * their subscribers, not here.
+ * (issue #13 Phase 2). It writes rows and announces nothing: a reaction to a changed
+ * setting (the notification replay, the hibernation policy) follows the preference
+ * record's change in the machine process (POD-8187, `live/settings-follower.ts`).
  */
 export class SettingsService {
   private readonly now: () => number
@@ -141,7 +140,6 @@ export class SettingsService {
   constructor(
     private readonly store: SettingsStore,
     private readonly secrets: SecretStore,
-    private readonly bus: EventBus,
     options: SettingsServiceOptions,
   ) {
     this.audit = options.audit
@@ -270,65 +268,18 @@ export class SettingsService {
    * not by the caller — a transport that partitioned the payload itself would be
    * a second answer to "which tier is this key in", and the two would drift.
    *
-   * The `settings.changed` event carries this writer's RESOLVED pair. The notify
-   * replay and auto-continue re-arm react to personal leaves, so an instance-only
-   * pair would make those changes invisible; {@link emitSettingsChanged} records
-   * the future per-user fan-out boundary explicitly.
+   * Nothing is announced (POD-8187): a reaction to a changed setting follows the
+   * preference record's change in the machine process (`live/settings-follower.ts`).
    */
   async setSettingsFor(userId: UserId, settings: PodiumSettings): Promise<PodiumSettings> {
     const previous = await this.store.getSettingsFor(userId)
     await this.assertNoSecretChange(previous, settings)
     await this.store.setSettingsFor(userId, settings, new Date(this.now()).toISOString())
     const next = await this.store.getSettingsFor(userId)
-    await this.emitSettingsChanged(previous, next, userId)
     // The CALLER is served what it now resolves to, not the shared blob: a client
     // that posted its own preferences must get them back, or the next render
     // would show it the instance defaults and look like the save was lost.
     return next
-  }
-
-  /**
-   * `settings.changed`, CARRYING THE WRITER'S RESOLVED VIEW (POD-1213).
-   *
-   * The subscribers are the notify service's replay to newly configured external
-   * targets and the registry's auto-continue re-arm, and both react to leaves
-   * that are now PERSONAL (`notifications.*`, `autoContinue.enabled`). Emitting
-   * the instance blob's before/after pair would make those changes invisible to
-   * them — the blob does not move when a personal leaf does — so a user turning
-   * auto-continue on would silently arm nothing. `relay.test.ts` has that case
-   * and it went red on the first attempt, which is how this is known rather than
-   * assumed.
-   *
-   * One shared password means one writer and one reader today, so the writer's
-   * view IS every reader's view. When that stops being true these subscribers
-   * need a per-user reaction rather than a broadcast, and this is the seam where
-   * that change lands — recorded here rather than left for someone to discover
-   * from a notification that went to the wrong person.
-   *
-   * Emitted only on an actual difference: the shipped clients round-trip the
-   * whole blob on every edit, so an unchanged save must not make every
-   * subscriber re-run.
-   */
-  private async emitSettingsChanged(
-    previous: PodiumSettings,
-    next: PodiumSettings,
-    member: UserId,
-  ): Promise<void> {
-    if (JSON.stringify(previous) === JSON.stringify(next)) return
-    // AFTER THE COMMIT inside a unit of work [POD-6349]. Subscribers reach the
-    // network (notify replays to targets) and
-    // the sessions (auto-continue re-arms), so from inside a unit of work they
-    // would act on a change that can still roll back. Their recovery is the row:
-    // each one reads the current settings at boot. With no span open the event
-    // fires here and is awaited, as before.
-    if (spanOpen()) {
-      afterCommit(
-        async () => await this.bus.emitSettled('settings.changed', { previous, next, member }),
-        'settings-changed',
-      )
-      return
-    }
-    await this.bus.emitSettled('settings.changed', { previous, next, member })
   }
 
   // -------------------------------------------------------------------------
@@ -386,7 +337,6 @@ export class SettingsService {
           'use settings.setSecret / settings.clearSecret, which are online-only and never queued (ADR 1 D6)',
       )
     }
-    const previous = await this.store.getSettingsFor(actor)
     const patch = decodeSettingsPreferencePatch(values)
     const at = new Date(this.now()).toISOString()
     const tiers = new Set(Object.keys(patch).map((path) => classifySettingsPath(path)?.tier))
@@ -403,7 +353,6 @@ export class SettingsService {
             })
           ).result
         : await this.store.applyPreferencePatch(actor, patch, at)
-    await this.emitSettingsChanged(previous, next, actor)
     return next
   }
 

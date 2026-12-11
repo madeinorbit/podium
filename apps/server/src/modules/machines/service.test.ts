@@ -37,6 +37,7 @@ import { localRefreshOf } from '../local-refresh'
 import { machinesForPrincipal } from '../sessions/command-ctx'
 import type { Send } from '../sessions/session'
 import { sha256 } from './enrollment'
+import { HostSetup } from './host-setup'
 import {
   disclosedBindingFacts,
   type MachinesDeps,
@@ -1763,10 +1764,16 @@ describe('adoption of an unowned machine (POD-1494)', () => {
         tokenHash: sha256('host-tok'),
         ownerUserId: null,
       })
-      expect(await svc.grantHostMachineIfUnowned(asUserId(ALICE))).toBe(true)
+      // The request half of the host setup (POD-8187: `HostSetup`, an api service).
+      const setup = new HostSetup({
+        store,
+        hostMachine: store.hostMachine,
+        installationId: async () => undefined,
+      })
+      expect(await setup.grantHostMachineIfUnowned(asUserId(ALICE))).toBe(true)
       expect(await store.machines.custodian(store.hostMachine!.id)).toBe(ALICE)
       // Idempotent and never a takeover: an owned row is left exactly as it is.
-      expect(await svc.grantHostMachineIfUnowned(asUserId(BOB))).toBe(false)
+      expect(await setup.grantHostMachineIfUnowned(asUserId(BOB))).toBe(false)
       expect(await store.machines.custodian(store.hostMachine!.id)).toBe(ALICE)
     } finally {
       rmSync(dir, { recursive: true, force: true })

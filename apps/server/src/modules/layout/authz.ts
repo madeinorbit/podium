@@ -13,7 +13,7 @@ import type { UserId, UserRole } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { Context } from '../../trpc'
-import { mods } from '../../trpc'
+import { familyState } from '../derived-family'
 
 export interface LayoutAuthzDeps {
   readonly principal: CommandPrincipal
@@ -53,11 +53,13 @@ export function layoutAuthzFailure(name: string, deps: LayoutAuthzDeps): TRPCErr
 export async function layoutAuthzDeps(ctx: Context): Promise<LayoutAuthzDeps> {
   // The capability's own workspace must be this registry's, and its human a
   // member here (POD-7558).
-  const principal = await mods(ctx).sessions.principalFor(ctx.capability)
+  // From rows (POD-8187): the api services' principals and the data composition's store.
+  const state = familyState(ctx)
+  const principal = await state.services.sessionPrincipals.principalFor(ctx.capability)
   const user = onBehalfOfUser(principal)
   return {
     principal,
-    role: user === null ? undefined : await ctx.registry.sessionStore.users.roleOf(user),
+    role: user === null ? undefined : await state.store.users.roleOf(user),
   }
 }
 

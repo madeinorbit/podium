@@ -212,7 +212,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     it('refuses host enrollment with a typed precondition', async () => {
       const admin = await server.registry.sessionStore.users.earliestAdmin()
       await expect(
-        server.registry.modules.machines.completeHostSetup(asUserId(admin!.id), true),
+        server.registry.services.hostSetup.completeHostSetup(asUserId(admin!.id), true),
       ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' })
     })
 

@@ -318,8 +318,8 @@ describe('the log writers are the process’s', () => {
 
     const onA = vi.fn()
     const onB = vi.fn()
-    a.modules.bus.on('client.crashed', onA)
-    b.modules.bus.on('client.crashed', onB)
+    a.dataEvents.on('client.crashed', onA)
+    b.dataEvents.on('client.crashed', onB)
     b.modules.logs.crash({
       origin: { role: 'web', v: '0.1.3' },
       err: { name: 'TypeError', message: 'boom' },

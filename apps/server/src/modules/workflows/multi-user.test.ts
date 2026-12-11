@@ -18,19 +18,19 @@
  * succeeding for the principal who should be allowed.
  */
 
-import { asIssueId, asMachineId, asSessionId, type SessionId } from '@podium/model'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkflowOwnershipPort, WorkflowUserRef } from '@podium/commands'
+import { asIssueId, asMachineId, asSessionId, type SessionId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { openTestStore } from '../../test-support/open-test-store'
+import { storeSql } from '../../test-support/store-sql'
 import type { WorkflowMachineAccess } from './handlers/context'
 import { type WorkflowCaller, WorkflowService } from './service'
 import { driveWorkflows } from './test-support'
-import { openTestStore } from '../../test-support/open-test-store'
-import { storeSql } from '../../test-support/store-sql'
-import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 
 const NOW = '2026-07-30T00:00:00.000Z'
 const ALICE = 'user:alice'
@@ -167,7 +167,7 @@ async function makeHarness(policy: Policy) {
     {
       store: store.workflows,
       now: () => NOW,
-      session: (id) => SESSIONS.get(id),
+      session: async (id) => SESSIONS.get(id),
       readSession: async (id) => SESSIONS.get(id),
       issue: () => undefined,
       repoIdForPath: async (path) =>
@@ -220,7 +220,7 @@ describe('ownership resolved per pass', () => {
       {
         store: store.workflows,
         now: () => NOW,
-        session: (id) => SESSIONS.get(id),
+        session: async (id) => SESSIONS.get(id),
         readSession: async (id) => SESSIONS.get(id),
         issue: () => undefined,
         repoIdForPath: async () => null,
@@ -262,9 +262,9 @@ describe('ownership resolved per pass', () => {
     policy.own(created.workflow.id, ALICE)
     policy.grant(BOB, created.workflow.id, 'read')
 
-    expect((await h.service.get({ id: created.workflow.id }, policy.caller(null, BOB))).workflow.id).toBe(
-      created.workflow.id,
-    )
+    expect(
+      (await h.service.get({ id: created.workflow.id }, policy.caller(null, BOB))).workflow.id,
+    ).toBe(created.workflow.id)
     const afterFirstRead = resolves
 
     // THE DRIFT DIRECTION THAT MATTERS (rule 49): a remembered grant PERMITS
@@ -301,7 +301,7 @@ describe('ownership resolved per pass', () => {
     expect(
       await thrown(() => h.service.get({ id: created.workflow.id }, policy.caller(null, ALICE))),
     ).toBe(`unknown workflow: ${created.workflow.id}`)
-    expect((await h.service.list({}, policy.caller(null, ALICE)))).toEqual([])
+    expect(await h.service.list({}, policy.caller(null, ALICE))).toEqual([])
   })
 
   it('asks for the entities the pass is about to decide on', async () => {
@@ -339,7 +339,7 @@ describe('workflows under two humans', () => {
 
   /** Alice's task workflow, owned by Alice. */
   const alicesWorkflow = async () => {
-    const created = (await h.service.create(
+    const created = await h.service.create(
       {
         name: 'Alice work',
         description: '',
@@ -349,7 +349,7 @@ describe('workflows under two humans', () => {
         steps: [],
       },
       policy.caller(asSessionId('a1'), ALICE),
-    ))
+    )
     policy.own(created.workflow.id, ALICE)
     return created
   }
@@ -384,18 +384,22 @@ describe('workflows under two humans', () => {
     // no-agent-scope path, so the refusal above is ownership deciding and not
     // the human path being closed to everyone.
     expect(
-      (await h.service.revise(
-        { workflowId: created.workflow.id, instructions: 'v2', steps: [] },
-        policy.caller(null, ALICE),
-      )).version,
+      (
+        await h.service.revise(
+          { workflowId: created.workflow.id, instructions: 'v2', steps: [] },
+          policy.caller(null, ALICE),
+        )
+      ).version,
     ).toBe(2)
     // …and Alice's own AGENT writes it too, which is the arm the scope check
     // also has to pass.
     expect(
-      (await h.service.revise(
-        { workflowId: created.workflow.id, instructions: 'v3', steps: [] },
-        policy.caller(asSessionId('a1'), ALICE),
-      )).version,
+      (
+        await h.service.revise(
+          { workflowId: created.workflow.id, instructions: 'v3', steps: [] },
+          policy.caller(asSessionId('a1'), ALICE),
+        )
+      ).version,
     ).toBe(3)
   })
 
@@ -406,7 +410,7 @@ describe('workflows under two humans', () => {
         h.service.get({ id: created.workflow.id }, policy.caller(asSessionId('b1'), BOB)),
       ),
     ).toBe(`unknown workflow: ${created.workflow.id}`)
-    expect((await h.service.list({}, policy.caller(asSessionId('b1'), BOB)))).toEqual([])
+    expect(await h.service.list({}, policy.caller(asSessionId('b1'), BOB))).toEqual([])
     // ADR 9 D2: sharing is EXPLICIT and it is an edge. A read grant opens the
     // read and nothing else — the write stays refused, which is what makes this
     // a grant rather than a transfer.
@@ -417,9 +421,9 @@ describe('workflows under two humans', () => {
     // workflow with a colleague does not silently widen every agent they have
     // running, which is the whole point of the intersection being an
     // intersection. That is asserted rather than assumed:
-    expect((await h.service.get({ id: created.workflow.id }, policy.caller(null, BOB))).workflow.id).toBe(
-      created.workflow.id,
-    )
+    expect(
+      (await h.service.get({ id: created.workflow.id }, policy.caller(null, BOB))).workflow.id,
+    ).toBe(created.workflow.id)
     expect(
       await thrown(() =>
         h.service.get({ id: created.workflow.id }, policy.caller(asSessionId('b1'), BOB)),
@@ -445,23 +449,23 @@ describe('workflows under two humans', () => {
     const created = await alicesWorkflow()
     policy.grant(ALICE, created.workflow.id, 'read')
     const admin = policy.caller(null, ALICE, 'admin')
-    const published = (await h.service.publish({ revisionId: created.revision.id }, admin))
-    const binding = (await h.service.assign(
+    const published = await h.service.publish({ revisionId: created.revision.id }, admin)
+    const binding = await h.service.assign(
       { targetKind: 'issue', targetId: 'issue-a', revisionId: published.id },
       admin,
-    ))
+    )
     policy.own(`${binding.targetKind}:${binding.targetId}`, ALICE)
-    const run = (await h.service.startRun({
+    const run = await h.service.startRun({
       sessionId: asSessionId('a1'),
       cwd: '/repo-a/wt',
       issueId: asIssueId('issue-a'),
       revisionId: published.id,
-    }))
+    })
     policy.own(run.id, ALICE)
 
     const bob = () => policy.caller(asSessionId('b1'), BOB)
-    expect((await h.service.runs({}, bob()))).toEqual([])
-    expect((await h.service.bindings(bob()))).toEqual([])
+    expect(await h.service.runs({}, bob())).toEqual([])
+    expect(await h.service.bindings(bob())).toEqual([])
     // …and a named run id tells Bob nothing either.
     expect(await thrown(() => h.service.status({ runId: run.id }, bob()))).toBe(
       'no active workflow run for this session',
@@ -469,13 +473,13 @@ describe('workflows under two humans', () => {
 
     // THE COUNTERFACTUAL for all three: Alice sees her own. Without this the
     // assertions above would pass against a surface that lists nothing at all.
-    expect((await h.service.runs({}, policy.caller(asSessionId('a1'), ALICE))).map((r) => r.id)).toEqual([
-      run.id,
-    ])
-    expect((await h.service.bindings(policy.caller(asSessionId('a1'), ALICE)))).toHaveLength(1)
-    expect((await h.service.status({ runId: run.id }, policy.caller(asSessionId('a1'), ALICE))).id).toBe(
-      run.id,
-    )
+    expect(
+      (await h.service.runs({}, policy.caller(asSessionId('a1'), ALICE))).map((r) => r.id),
+    ).toEqual([run.id])
+    expect(await h.service.bindings(policy.caller(asSessionId('a1'), ALICE))).toHaveLength(1)
+    expect(
+      (await h.service.status({ runId: run.id }, policy.caller(asSessionId('a1'), ALICE))).id,
+    ).toBe(run.id)
   })
 
   it('closes the ambient global-scope write path, for a member of either account', async () => {
@@ -486,14 +490,14 @@ describe('workflows under two humans', () => {
       instructions: '',
       steps: [],
     }
-    expect(await thrown(() => h.service.create(global, policy.caller(asSessionId('a1'), ALICE)))).toBe(
-      'approval required to create a global workflow',
-    )
-    expect(await thrown(() => h.service.create(global, policy.caller(asSessionId('b1'), BOB)))).toBe(
-      'approval required to create a global workflow',
-    )
+    expect(
+      await thrown(() => h.service.create(global, policy.caller(asSessionId('a1'), ALICE))),
+    ).toBe('approval required to create a global workflow')
+    expect(
+      await thrown(() => h.service.create(global, policy.caller(asSessionId('b1'), BOB))),
+    ).toBe('approval required to create a global workflow')
     // An ADMIN may. The library is admin-grade to WRITE, not unwritable.
-    const created = (await h.service.create(global, policy.caller(null, ALICE, 'admin')))
+    const created = await h.service.create(global, policy.caller(null, ALICE, 'admin'))
     expect(created.workflow.scope).toBe('global')
     // …and a member still cannot revise what the admin created, which is the
     // half the shipped `assertWorkflowWrite` left wide open.
@@ -513,7 +517,7 @@ describe('workflows under two humans', () => {
    * reaper to write and none to forget.
    */
   it('stops an IN-FLIGHT run advancing once its delegating human is revoked', async () => {
-    const created = (await h.service.create(
+    const created = await h.service.create(
       {
         name: 'Long run',
         description: '',
@@ -526,27 +530,29 @@ describe('workflows under two humans', () => {
         ],
       },
       policy.caller(asSessionId('a1'), ALICE),
-    ))
+    )
     policy.own(created.workflow.id, ALICE)
-    const run = (await h.service.startRun({
+    const run = await h.service.startRun({
       sessionId: asSessionId('a1'),
       cwd: '/repo-a/wt',
       issueId: asIssueId('issue-a'),
       revisionId: created.revision.id,
-    }))
+    })
     policy.own(run.id, ALICE)
     // The run is live and advancing normally.
     expect(
-      (await h.service.checkpoint(
-        {
-          runId: run.id,
-          stepId: 'one',
-          status: 'complete',
-          summary: '',
-          evidence: { summary: '', tests: [], artifacts: [] },
-        },
-        policy.caller(asSessionId('a1'), ALICE),
-      )).message,
+      (
+        await h.service.checkpoint(
+          {
+            runId: run.id,
+            stepId: 'one',
+            status: 'complete',
+            summary: '',
+            evidence: { summary: '', tests: [], artifacts: [] },
+          },
+          policy.caller(asSessionId('a1'), ALICE),
+        )
+      ).message,
     ).toBe('Step complete. Next: Two')
 
     // Alice is revoked. NOTHING is done to the run — no reaper runs, no flag is
@@ -601,16 +607,18 @@ describe('workflows under two humans', () => {
     // The counterfactual: a NON-revoked admin reaches the same run, so the
     // refusal above is revocation and not admins being locked out of runs.
     expect(
-      (await h.service.checkpoint(
-        {
-          runId: run.id,
-          stepId: 'two',
-          status: 'complete',
-          summary: '',
-          evidence: { summary: '', tests: [], artifacts: [] },
-        },
-        policy.caller(null, BOB, 'admin'),
-      )).message,
+      (
+        await h.service.checkpoint(
+          {
+            runId: run.id,
+            stepId: 'two',
+            status: 'complete',
+            summary: '',
+            evidence: { summary: '', tests: [], artifacts: [] },
+          },
+          policy.caller(null, BOB, 'admin'),
+        )
+      ).message,
     ).toBe('Workflow complete.')
     // …and the refusal is the same string an unknown run gives, so a revoked
     // principal cannot use its own revocation as an existence oracle.
@@ -628,7 +636,7 @@ describe('workflows under two humans', () => {
    * where refusing must stay distinguishable from the machine being down.
    */
   it('DENIES assigning a step onto a machine the principal may not use, distinguishably from offline', async () => {
-    const created = (await h.service.create(
+    const created = await h.service.create(
       {
         name: 'Placement',
         description: '',
@@ -638,14 +646,14 @@ describe('workflows under two humans', () => {
         steps: [{ id: 'one', title: 'One', instructions: '', completionGuidance: '' }],
       },
       policy.caller(asSessionId('a1'), ALICE),
-    ))
+    )
     policy.own(created.workflow.id, ALICE)
-    const run = (await h.service.startRun({
+    const run = await h.service.startRun({
       sessionId: asSessionId('a1'),
       cwd: '/repo-a/wt',
       issueId: asIssueId('issue-a'),
       revisionId: created.revision.id,
-    }))
+    })
     policy.own(run.id, ALICE)
 
     // a2 sits on m-bob, which Alice holds no `use` on.
@@ -672,10 +680,12 @@ describe('workflows under two humans', () => {
     expect((await h.store.workflows.getRunSteps(run.id))[0]?.assignedSessionId).toBe(null)
     // THE COUNTERFACTUAL: her own reachable machine works.
     expect(
-      (await h.service.assignStep(
-        { runId: run.id, stepId: 'one', sessionId: asSessionId('a1') },
-        policy.caller(asSessionId('a1'), ALICE),
-      )).message,
+      (
+        await h.service.assignStep(
+          { runId: run.id, stepId: 'one', sessionId: asSessionId('a1') },
+          policy.caller(asSessionId('a1'), ALICE),
+        )
+      ).message,
     ).toBe('Step assigned to a1.')
   })
 
@@ -690,7 +700,7 @@ describe('workflows under two humans', () => {
       actor: 'operator',
       now: NOW,
     })
-    const created = (await h.service.create(
+    const created = await h.service.create(
       {
         name: 'Pinned placement',
         description: '',
@@ -698,27 +708,35 @@ describe('workflows under two humans', () => {
         scopeRef: 'issue-a',
         instructions: '',
         steps: [
-          { id: 'one', title: 'One', instructions: '', completionGuidance: '', agentProfile: 'alice-box' },
+          {
+            id: 'one',
+            title: 'One',
+            instructions: '',
+            completionGuidance: '',
+            agentProfile: 'alice-box',
+          },
         ],
       },
       policy.caller(asSessionId('a1'), ALICE),
-    ))
+    )
     policy.own(created.workflow.id, ALICE)
-    const run = (await h.service.startRun({
+    const run = await h.service.startRun({
       sessionId: asSessionId('a1'),
       cwd: '/repo-a/wt',
       issueId: asIssueId('issue-a'),
       revisionId: created.revision.id,
-    }))
+    })
     policy.own(run.id, ALICE)
     // Alice may launch it today.
     policy.setActing(ALICE)
     expect(
-      (await h.service.agentProfileForStep({
-        runId: run.id,
-        stepId: 'one',
-        caller: policy.caller(null, ALICE, 'admin'),
-      }))?.machineId,
+      (
+        await h.service.agentProfileForStep({
+          runId: run.id,
+          stepId: 'one',
+          caller: policy.caller(null, ALICE, 'admin'),
+        })
+      )?.machineId,
     ).toBe('m-alice')
     // BOB may not — the same pinned profile, a different effective principal.
     // This is the apply-time half: authorization is re-taken every time work is
@@ -749,7 +767,7 @@ describe('run history records the attribution PAIR', () => {
   it('names WHICH agent acted and WHICH human it acted for, and they differ per row', async () => {
     const policy = twoUserPolicy()
     const h = await makeHarness(policy)
-    const created = (await h.service.create(
+    const created = await h.service.create(
       {
         name: 'Shared history',
         description: '',
@@ -759,22 +777,22 @@ describe('run history records the attribution PAIR', () => {
         steps: [{ id: 'one', title: 'One', instructions: '', completionGuidance: '' }],
       },
       policy.caller(asSessionId('a1'), ALICE),
-    ))
+    )
     policy.own(created.workflow.id, ALICE)
-    const run = (await h.service.startRun({
+    const run = await h.service.startRun({
       sessionId: asSessionId('a1'),
       cwd: '/repo-a/wt',
       issueId: asIssueId('issue-a'),
       revisionId: created.revision.id,
-    }))
+    })
     policy.own(run.id, ALICE)
     // Bob, an admin, skips a step on Alice's run. ONE row must carry BOTH: the
     // session that acted (a1's coordinator seat is Alice's, but the actor here
     // is the operator channel Bob came in on) and the human accountable for it.
-    ;(await h.service.skip(
+    await h.service.skip(
       { runId: run.id, stepId: 'one', reason: 'bob intervened' },
       policy.caller(null, BOB, 'admin'),
-    ))
+    )
 
     // `workflow_events` has no reader on the repository (POD-730 §9: the table
     // is write-only and reachable only by raw SQL), so the history is read the
@@ -811,7 +829,7 @@ describe('the ownership port is consulted, not assumed', () => {
   it('says YES for an owner before any of its NOs are believed', async () => {
     const policy = twoUserPolicy()
     const h = await makeHarness(policy)
-    const created = (await h.service.create(
+    const created = await h.service.create(
       {
         name: 'Probe',
         description: '',
@@ -821,13 +839,13 @@ describe('the ownership port is consulted, not assumed', () => {
         steps: [],
       },
       policy.caller(asSessionId('a1'), ALICE),
-    ))
+    )
     policy.own(created.workflow.id, ALICE)
     expect(
-      (await h.service.get({ id: created.workflow.id }, policy.caller(asSessionId('a1'), ALICE))).workflow
-        .name,
+      (await h.service.get({ id: created.workflow.id }, policy.caller(asSessionId('a1'), ALICE)))
+        .workflow.name,
     ).toBe('Probe')
-    expect((await h.service.list({}, policy.caller(asSessionId('a1'), ALICE)))).toHaveLength(1)
+    expect(await h.service.list({}, policy.caller(asSessionId('a1'), ALICE))).toHaveLength(1)
   })
 
   /**
@@ -838,7 +856,7 @@ describe('the ownership port is consulted, not assumed', () => {
   it('fails closed on a row nobody owns, for a member — and an admin can still reach it', async () => {
     const policy = twoUserPolicy()
     const h = await makeHarness(policy)
-    const created = (await h.service.create(
+    const created = await h.service.create(
       {
         name: 'Legacy',
         description: '',
@@ -848,7 +866,7 @@ describe('the ownership port is consulted, not assumed', () => {
         steps: [],
       },
       policy.caller(null, ALICE, 'admin'),
-    ))
+    )
     // Deliberately NOT recorded as owned — the pre-migration row.
     expect(
       await thrown(() =>
@@ -856,7 +874,8 @@ describe('the ownership port is consulted, not assumed', () => {
       ),
     ).toBe(`unknown workflow: ${created.workflow.id}`)
     expect(
-      (await h.service.get({ id: created.workflow.id }, policy.caller(null, ALICE, 'admin'))).workflow.id,
+      (await h.service.get({ id: created.workflow.id }, policy.caller(null, ALICE, 'admin')))
+        .workflow.id,
     ).toBe(created.workflow.id)
   })
 })

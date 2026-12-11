@@ -111,12 +111,6 @@ export interface InstanceDeps {
   readonly capabilities?: ServerCapabilities | undefined
   /** Whether this server owns an install. Omitted only in standalone service fixtures. */
   readonly hostMachine?: HostMachine
-  readonly onSettingsChanged?:
-    | ((
-        previous: import('@podium/runtime').PodiumSettings,
-        next: import('@podium/runtime').PodiumSettings,
-      ) => void)
-    | undefined
   readonly settings?: SettingsRepository | undefined
   readonly emitter?: Pick<TelemetryEmitter, 'buildUsageReport' | 'recordGithubStar'> | undefined
   /**
@@ -848,10 +842,9 @@ export class InstanceService {
     values: Parameters<SettingsRepository['updateDeployment']>[0],
     firstConsentIdentity?: { installId: string; since: number },
   ): Promise<void> {
-    const store = this.requireSettings()
-    const previous = await store.getSettings()
-    await store.updateDeployment(values, firstConsentIdentity)
-    this.deps.onSettingsChanged?.(previous, await store.getSettings())
+    // Announced to nobody (POD-8187): the machine process follows the instance preferences
+    // record this write changes (`live/settings-follower.ts`).
+    await this.requireSettings().updateDeployment(values, firstConsentIdentity)
   }
 
   telemetryState() {

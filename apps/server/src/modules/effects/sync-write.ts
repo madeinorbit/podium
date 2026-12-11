@@ -100,7 +100,7 @@ const resultOf = (row: EffectRow): EffectCommandResult => ({
 
 export interface EffectCommandDeps {
   readonly repo: EffectCommandRepository
-  readonly executors: EffectExecutorRegistry
+  readonly executors: Pick<EffectExecutorRegistry, 'get'>
   readonly now: () => number
   /** The workspace's store: a machine command's record is created and cancelled with it. */
   readonly store: SessionStore
@@ -195,9 +195,13 @@ async function commandRecordTarget(
     : await request.allowed(row.target, principal, requestContext(deps))
 }
 
+// The modules are read only when a kind's request check reads them: `machine_role_required`
+// without the machine process.
 const requestContext = (deps: Pick<EffectCommandDeps, 'store' | 'modules'>) => ({
   store: deps.store,
-  modules: deps.modules(),
+  get modules() {
+    return deps.modules()
+  },
 })
 
 /**
