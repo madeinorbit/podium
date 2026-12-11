@@ -1070,12 +1070,67 @@ export class ServerTransferService {
     )
   }
 
+  /**
+   * TELL EVERY PROBED MACHINE WHERE THE SERVER WENT (POD-8122): one commit per machine, never
+   * a second one sent blind. The journal names the machine `commit-sent` BEFORE its commit goes
+   * out. A commit answered is `committed`; one the daemon refused, or that never went out, is
+   * cleared and the move stops uncertain as before. One whose answer was lost stays
+   * `commit-sent`, and a later pass (the operator's recovery, or a restart) learns what the
+   * daemon did before it sends anything: the daemon offers no endpoint inspect, but a daemon
+   * that commits answers and then closes its link to this server at once. So no link here means
+   * it left (recorded, nothing sent); a link still here means it did not switch, and the pass
+   * puts it back in a known state (resume, then probe) before a fresh commit.
+   */
   private async commitEndpointHandoff(record: TransferRecord): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
     if (!endpoint) return record
     const committed = new Set(record.endpointCommittedMachineIds ?? [])
+    const sent = new Set(record.endpointCommitSentMachineIds ?? [])
+    const left = new Set(record.endpointLeftMachineIds ?? [])
+    const save = () => {
+      record = {
+        ...record,
+        endpointCommitSentMachineIds: [...sent],
+        endpointCommittedMachineIds: [...committed],
+        endpointLeftMachineIds: [...left],
+      }
+      this.journal.updateRecord(record)
+    }
+    const uncertain = (machineId: MachineId, leg: string, error: string) =>
+      fail(
+        TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+        `machine ${machineId} did not confirm the endpoint switch (${leg}): ${error}`,
+      )
     for (const machineId of record.quiescedMachineIds ?? []) {
-      if (committed.has(machineId)) continue
+      if (committed.has(machineId) || left.has(machineId)) continue
+      if (sent.has(machineId)) {
+        if (!endpoint.linkedHere(machineId)) {
+          sent.delete(machineId)
+          left.add(machineId)
+          save()
+          continue
+        }
+        const resumed = await endpoint.resumeMachine(record.transferId, machineId)
+        if (!resumed.ok) throw uncertain(machineId, 'resume', resumed.error)
+        const manifest = record.manifest
+        const reachabilityToken = record.reachabilityToken
+        if (!manifest || !reachabilityToken)
+          throw uncertain(machineId, 'probe', 'the move has no manifest or reachability token')
+        const probed = await endpoint.probeMachine(
+          {
+            transferId: record.transferId,
+            manifestDigest: manifest.digest,
+            publicUrl: record.publicUrl,
+            reachabilityToken,
+            targetMachineId: record.targetMachineId,
+          },
+          machineId,
+        )
+        if (!probed.ok) throw uncertain(machineId, 'probe', probed.error)
+      } else {
+        sent.add(machineId)
+        save()
+      }
       const result = await endpoint.commitMachine(
         {
           transferId: record.transferId,
@@ -1085,14 +1140,17 @@ export class ServerTransferService {
         machineId,
       )
       if (!result.ok) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
-          `machine ${machineId} did not confirm the endpoint switch: ${result.error ?? 'commit failed'}`,
-        )
+        // Refused or never sent: the daemon did not switch, and may be asked again. Lost: it
+        // stays `commit-sent` for the next pass to read.
+        if (result.answer !== 'unknown') {
+          sent.delete(machineId)
+          save()
+        }
+        throw uncertain(machineId, 'commit', result.error)
       }
+      sent.delete(machineId)
       committed.add(machineId)
-      record = { ...record, endpointCommittedMachineIds: [...committed] }
-      this.journal.updateRecord(record)
+      save()
     }
     endpoint.relocateClients({
       transferId: record.transferId,

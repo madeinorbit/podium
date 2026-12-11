@@ -237,6 +237,7 @@ import type { PersonMemoryService } from './modules/person-memory/service'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaReports } from './modules/quota-history/reports'
 import { sessionRecordLiveFor } from './modules/records/session-record-live'
+import { serverMoveLegs as createServerMoveLegs } from './modules/server-transfer/legs'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerTransferService } from './modules/server-transfer/service'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
@@ -1536,7 +1537,20 @@ export class SessionRegistry {
       // hold the machine's link is refused like an offline one.
       linked: (machineId) => machines.linkedHere(machineId),
     })
-    machineLinkClosed = (machineId) => requestBroker.linkClosed(machineId)
+    // THE SERVER MOVE'S OWN TRANSPORT (POD-8122): its ten legs go over this process's links
+    // only, never the broker; its two answer frames reach it through the `serverMove` port.
+    const serverMoveLegs = createServerMoveLegs({
+      send: (machineId, msg) => machines.toMachine(machineId, msg),
+      linked: (machineId) => machines.linkedHere(machineId),
+      sourceMachineId: () =>
+        options.serverPlacement?.kind === 'fleet'
+          ? asMachineId(options.serverPlacement.machineId)
+          : undefined,
+    })
+    machineLinkClosed = (machineId) => {
+      requestBroker.linkClosed(machineId)
+      serverMoveLegs.linkClosed(machineId)
+    }
     // config.json writes made by THIS process, published beside settings.changed.
     // Held so shutdown detaches it: the seam is a MODULE-level subscriber list in
     // @podium/runtime, so a relay that came and went without unsubscribing would
@@ -1863,7 +1877,6 @@ export class SessionRegistry {
       broker: requestBroker,
       memory,
       toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
-      serverPlacement: options.serverPlacement,
       defaultMachine: async () => await machines.defaultMachine(),
       resolveMachine: async (requested, cwd) => await machines.resolveMachine(requested, cwd),
       linkedHere: (machineId) => machines.linkedHere(machineId),
@@ -3362,7 +3375,7 @@ export class SessionRegistry {
       targetVersion: options.targetVersion,
       feedIdentity: async () => await feedPosition.identity(),
       machines,
-      rpc,
+      serverMoveLegs,
       daemonLinks: this.daemonLinks,
       clients: clientRegistry,
       clientRelocationCodes: options.clientRelocationCodes,
@@ -4257,6 +4270,7 @@ export class SessionRegistry {
         machineQueries: {
           onAnswer: (machineId, msg) => this.modules.machineQueries.onAnswer(machineId, msg),
         },
+        serverMove: { onResult: (machineId, msg) => serverMoveLegs.onResult(machineId, msg) },
         machineReports: {
           // Returned, so a routed frame settles once it is handled (production does not wait).
           onState: (machineId, msg) => this.machineReports.onState(machineId, msg),

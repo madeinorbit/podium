@@ -28,6 +28,7 @@ import {
   checkPrincipalFree,
   checkProjectionSqlIdentifiers,
   checkRepositoryDbCapture,
+  checkServerMoveTransportPrivate,
   checkSessionBindingFieldAccess,
   checkSqlRawLiteral,
   checkStoreBoundaryLedger,
@@ -379,6 +380,37 @@ describe('harness classifier manifest boundary', () => {
         ['im', `port { claudeTranscriptClassifierRules } from './claude-code-classifier.js'`].join(
           '',
         ),
+      ),
+    ).toEqual([])
+  })
+})
+
+describe('the server move transport is private to its module (POD-8122)', () => {
+  const importing = (specifier: string) =>
+    ['im', `port { serverMoveTransport } from '${specifier}'`].join('')
+  it('refuses an import from outside the module and allows the module its own', () => {
+    expect(
+      checkServerMoveTransportPrivate(
+        'apps/server/src/relay.ts',
+        importing('./modules/server-transfer/transport'),
+      ).map((v) => v.rule),
+    ).toEqual(['server-move-transport-private'])
+    expect(
+      checkServerMoveTransportPrivate(
+        'apps/server/src/modules/machines/rpc.ts',
+        importing('../server-transfer/transport.js'),
+      ).map((v) => v.rule),
+    ).toEqual(['server-move-transport-private'])
+    expect(
+      checkServerMoveTransportPrivate(
+        'apps/server/src/modules/server-transfer/legs.ts',
+        importing('./transport'),
+      ),
+    ).toEqual([])
+    expect(
+      checkServerMoveTransportPrivate(
+        'apps/server/src/relay.ts',
+        importing('./modules/server-transfer/legs'),
       ),
     ).toEqual([])
   })

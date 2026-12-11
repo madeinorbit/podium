@@ -7,19 +7,9 @@ import type {
   DesktopResultMessage,
   DirListResultMessage,
   ObservationInputOrigin,
-  ServerBindHost,
-  ServerEndpointResultMessage,
-  ServerTransferManifest,
-  ServerTransferManifestEntry,
-  ServerTransferResultMessage,
   SessionPosture,
 } from '@podium/protocol'
-import {
-  CAP_DESKTOP_HOME_V1,
-  CAP_DESKTOP_V1,
-  CAP_REPO_ROOT_CHECK,
-  SERVER_TRANSFER_MAX_CHUNK_BYTES,
-} from '@podium/protocol'
+import { CAP_DESKTOP_HOME_V1, CAP_DESKTOP_V1, CAP_REPO_ROOT_CHECK } from '@podium/protocol'
 import type {
   ControlMessage,
   DaemonMessage,
@@ -40,8 +30,7 @@ import {
 } from '../daemon-request'
 import type { MemoryService } from '../memory/service'
 import type { MemoryReader } from '../memory/types'
-import type { ServerPlacement } from '../updates/service'
-import { isRefusedSend, REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
+import { isRefusedSend, REPO_ROOT_UNCHECKED } from './refused-send'
 
 const FILE_RPC_TIMEOUT_MS = 10_000
 /** The refusal for a root under no registered repository (the allowlist's words). */
@@ -69,8 +58,6 @@ interface DaemonRpcDeps {
   broker?: DaemonRequestPort
   memory: Pick<MemoryService, 'transcriptPathHint'>
   toMachine(machineId: MachineId, msg: ControlMessage): void | Promise<void>
-  /** Explicit deployment placement; absence refuses local-machine operations. */
-  serverPlacement?: ServerPlacement
   defaultMachine(): MachineId | Promise<MachineId>
   resolveMachine(requested: string | undefined, cwd: string): string | Promise<string>
   daemonSupports?(machineId: MachineId, capability: string): boolean
@@ -106,8 +93,6 @@ const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
 const DESKTOP_TIMEOUT_MS = 25_000
-const SERVER_TRANSFER = daemonRequestKind<Payload<ServerTransferResultMessage>>('st')
-const SERVER_ENDPOINT = daemonRequestKind<Payload<ServerEndpointResultMessage>>('sm')
 // AGENT RUNTIME CONTRACT (POD-1761 W3). Correlated verbs against a flagged
 // session's driver. They are ordinary RPC families because that is exactly what
 // they are — nothing about the contract needed a new transport, which is the
@@ -143,10 +128,6 @@ const payloadOf = <M extends { type: string; requestId: string }>(msg: M): Paylo
 const RPC_REPLY_SETTLERS: { [K in RpcDaemonFrameType]: ReplySettler<K> } = {
   dirListResult: (broker, machineId, msg) =>
     void broker.settle(DIR_LIST, msg.requestId, machineId, payloadOf(msg)),
-  serverTransferResult: (broker, machineId, msg) =>
-    void broker.settle(SERVER_TRANSFER, msg.requestId, machineId, payloadOf(msg)),
-  serverEndpointResult: (broker, machineId, msg) =>
-    void broker.settle(SERVER_ENDPOINT, msg.requestId, machineId, payloadOf(msg)),
   desktopResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
   runtimeStageAttachmentResult: (broker, machineId, msg) =>
@@ -173,7 +154,6 @@ const RPC_REPLY_SETTLERS: { [K in RpcDaemonFrameType]: ReplySettler<K> } = {
  */
 export class DaemonRpcService {
   private readonly broker: DaemonRequestPort
-  private readonly serverTransferDigests = new Map<string, string>()
 
   constructor(private readonly deps: DaemonRpcDeps) {
     this.broker =
@@ -209,19 +189,6 @@ export class DaemonRpcService {
       machineId,
       ...(onOffline ? { onOffline } : {}),
     })
-  }
-
-  /**
-   * A family whose frame goes only over a live, judged link (a login file, a
-   * server promotion, a context read) was refused at the send when the machine had
-   * no link; its callers handle that refusal. Kept: `not-sent` rejects with the
-   * same `RefusedSendError`. A link lost while it waited answers the timeout value.
-   */
-  private refusedOffline<T>(machineId: MachineId, onTimeout: () => T) {
-    return (cause: OfflineCause): T => {
-      if (cause === 'not-sent') throw new RefusedSendError(`no daemon is connected to ${machineId}`)
-      return onTimeout()
-    }
   }
 
   /**
@@ -494,371 +461,6 @@ export class DaemonRpcService {
         path,
         repoRoot,
       }),
-    )
-  }
-
-  serverEndpointProbe(
-    input: {
-      transferId: string
-      manifestDigest: string
-      publicUrl: string
-      reachabilityToken: string
-      targetMachineId: MachineId
-    },
-    machineId: MachineId,
-  ): Promise<Payload<ServerEndpointResultMessage>> {
-    return this.request(
-      SERVER_ENDPOINT,
-      20_000,
-      () => ({
-        transferId: input.transferId,
-        operation: 'probe',
-        ok: false,
-        error: 'target endpoint probe timed out',
-      }),
-      (requestId) => ({ type: 'serverEndpointProbeRequest', requestId, ...input }),
-      machineId,
-    )
-  }
-
-  serverEndpointCommit(
-    input: { transferId: string; publicUrl: string; targetMachineId: MachineId },
-    machineId: MachineId,
-  ): Promise<Payload<ServerEndpointResultMessage>> {
-    return this.request(
-      SERVER_ENDPOINT,
-      20_000,
-      () => ({
-        transferId: input.transferId,
-        operation: 'commit',
-        ok: false,
-        error: 'endpoint commit timed out',
-      }),
-      (requestId) => ({ type: 'serverEndpointCommitRequest', requestId, ...input }),
-      machineId,
-    )
-  }
-
-  serverEndpointResume(
-    transferId: string,
-    machineId: MachineId,
-  ): Promise<Payload<ServerEndpointResultMessage>> {
-    return this.request(
-      SERVER_ENDPOINT,
-      10_000,
-      () => ({ transferId, operation: 'resume', ok: false, error: 'endpoint resume timed out' }),
-      (requestId) => ({ type: 'serverEndpointResumeRequest', requestId, transferId }),
-      machineId,
-    )
-  }
-
-  /** Stage a portable server snapshot on a named target daemon. */
-  async serverTransferPrepare(
-    input:
-      | {
-          transferId: string
-          manifest: ServerTransferManifest
-          manifestDigest: string
-          publicUrl: string
-          bindHost: ServerBindHost
-          port: number
-          reachabilityToken: string
-        }
-      | {
-          transferId: string
-          sourceMachineId?: MachineId
-          manifest: ServerTransferManifestEntry[]
-          manifestDigest: string
-          totalBytes: number
-        },
-    machineId: MachineId,
-  ): Promise<Payload<ServerTransferResultMessage>> {
-    if (!('publicUrl' in input) || Array.isArray(input.manifest))
-      return await Promise.resolve({
-        transferId: input.transferId,
-        operation: 'prepare',
-        ok: false,
-        state: 'aborted',
-        error: 'full identity-bound transfer manifest is required',
-        errorCode: 'invalid-request',
-      })
-    const manifest = input.manifest as ServerTransferManifest
-    const placement = this.deps.serverPlacement
-    if (placement?.kind !== 'fleet')
-      return {
-        transferId: input.transferId,
-        operation: 'prepare',
-        ok: false,
-        state: 'aborted',
-        error: 'server is external or its placement is unavailable; no source machine for transfer',
-        errorCode: 'identity-mismatch',
-      }
-    const sourceMachineId = placement.machineId
-    if (
-      manifest.transferId !== input.transferId ||
-      manifest.sourceMachineId !== sourceMachineId ||
-      manifest.targetMachineId !== machineId ||
-      manifest.sourceMachineId === manifest.targetMachineId
-    )
-      return await Promise.resolve({
-        transferId: input.transferId,
-        operation: 'prepare',
-        ok: false,
-        state: 'aborted',
-        error: 'transfer/source/target manifest binding does not match RPC routing',
-        errorCode: 'identity-mismatch',
-      })
-    this.serverTransferDigests.set(machineId + ':' + input.transferId, input.manifestDigest)
-    return await this.request(
-      SERVER_TRANSFER,
-      120_000,
-      () => ({
-        transferId: input.transferId,
-        operation: 'prepare',
-        ok: false,
-        state: 'aborted',
-        error: 'target prepare timed out',
-        errorCode: 'timeout',
-      }),
-      (requestId) => ({
-        type: 'serverTransferPrepareRequest',
-        requestId,
-        transferId: input.transferId,
-        manifest,
-        manifestDigest: input.manifestDigest,
-        publicUrl: input.publicUrl,
-        bindHost: input.bindHost,
-        port: input.port,
-        reachabilityToken: input.reachabilityToken,
-      }),
-      machineId,
-    )
-  }
-
-  /** Split source reads into bounded, contiguous, retry-safe wire chunks. */
-  async serverTransferChunk(
-    input: {
-      transferId: string
-      path: string
-      offset: number
-      data: Buffer
-      manifestDigest?: string
-    },
-    machineId: MachineId,
-  ): Promise<Payload<ServerTransferResultMessage>> {
-    const manifestDigest =
-      input.manifestDigest ?? this.serverTransferDigests.get(machineId + ':' + input.transferId)
-    if (!manifestDigest)
-      return {
-        transferId: input.transferId,
-        operation: 'chunk',
-        ok: false,
-        state: 'staging',
-        error: 'transfer manifest digest is unavailable',
-        errorCode: 'invalid-request',
-      }
-    let response: Payload<ServerTransferResultMessage> | undefined
-    for (let start = 0; start < input.data.length; start += SERVER_TRANSFER_MAX_CHUNK_BYTES) {
-      const data = input.data.subarray(start, start + SERVER_TRANSFER_MAX_CHUNK_BYTES)
-      response = await this.request(
-        SERVER_TRANSFER,
-        30_000,
-        () => ({
-          transferId: input.transferId,
-          operation: 'chunk',
-          ok: false,
-          state: 'staging',
-          error: 'target chunk timed out',
-          errorCode: 'timeout',
-        }),
-        (requestId) => ({
-          type: 'serverTransferChunkRequest',
-          requestId,
-          transferId: input.transferId,
-          manifestDigest,
-          path: input.path,
-          offset: input.offset + start,
-          data: data.toString('base64'),
-          expectedLength: data.length,
-        }),
-        machineId,
-      )
-      if (!response.ok) return response
-    }
-    return (
-      response ?? {
-        transferId: input.transferId,
-        operation: 'chunk',
-        ok: false,
-        state: 'staging',
-        error: 'empty transfer chunk',
-        errorCode: 'invalid-request',
-      }
-    )
-  }
-
-  /** Ask the target to hash every staged file before the source is fenced. */
-  async serverTransferValidate(
-    transferId: string,
-    manifestDigest: string,
-    machineId: MachineId,
-  ): Promise<Payload<ServerTransferResultMessage>> {
-    this.serverTransferDigests.set(machineId + ':' + transferId, manifestDigest)
-    return await this.request(
-      SERVER_TRANSFER,
-      120_000,
-      () => ({
-        transferId,
-        operation: 'validate',
-        ok: false,
-        state: 'staging',
-        error: 'target validation timed out',
-        errorCode: 'timeout',
-      }),
-      (requestId) => ({
-        type: 'serverTransferValidateRequest',
-        requestId,
-        transferId,
-        manifestDigest,
-      }),
-      machineId,
-    )
-  }
-
-  /** Promote a validated target and switch its persisted mode to server. */
-  async serverTransferPromote(
-    transferId: string,
-    manifestDigest: string,
-    publicUrl: string,
-    bindHost: ServerBindHost,
-    machineId: MachineId,
-    port: number,
-    // SECRET when it holds a key: the request is built here and sent, never logged or kept.
-    vault: { vaultDataKey?: string | null; vaultCheck?: string } = {},
-  ): Promise<Payload<ServerTransferResultMessage>> {
-    this.serverTransferDigests.set(machineId + ':' + transferId, manifestDigest)
-    const onTimeout = () => ({
-      transferId,
-      operation: 'promote' as const,
-      ok: false,
-      state: 'uncertain' as const,
-      error: 'target promotion timed out; inspect the target before retrying',
-      errorCode: 'uncertain-commit' as const,
-    })
-    return await this.request(
-      SERVER_TRANSFER,
-      120_000,
-      onTimeout,
-      (requestId) => ({
-        type: 'serverTransferPromoteRequest',
-        requestId,
-        transferId,
-        manifestDigest,
-        publicUrl,
-        bindHost,
-        port,
-        targetMode: 'server',
-        idempotencyKey: transferId,
-        ...vault,
-      }),
-      machineId,
-      this.refusedOffline(machineId, onTimeout),
-    )
-  }
-
-  /** Remove a target stage. A promoted transfer is deliberately not abortable. */
-  async serverTransferAbort(
-    transferId: string,
-    reason: string | undefined,
-    machineId: MachineId,
-  ): Promise<Payload<ServerTransferResultMessage>> {
-    const manifestDigest = this.serverTransferDigests.get(machineId + ':' + transferId)
-    if (!manifestDigest)
-      return await Promise.resolve({
-        transferId,
-        operation: 'abort',
-        ok: false,
-        state: 'aborted',
-        error: 'transfer manifest digest is unavailable',
-        errorCode: 'invalid-request',
-      })
-
-    return await this.request(
-      SERVER_TRANSFER,
-      30_000,
-      () => ({
-        transferId,
-        operation: 'abort',
-        ok: false,
-        state: 'aborted',
-        error: 'target abort timed out',
-        errorCode: 'timeout',
-      }),
-      (requestId) => ({
-        type: 'serverTransferAbortRequest',
-        requestId,
-        transferId,
-        ...(reason ? { reason } : {}),
-        manifestDigest,
-      }),
-      machineId,
-    )
-  }
-
-  /** Acknowledge durable promoted proof so the retained target daemon may retire. */
-  async serverTransferAcknowledge(
-    transferId: string,
-    manifestDigest: string,
-    machineId: MachineId,
-  ): Promise<Payload<ServerTransferResultMessage>> {
-    this.serverTransferDigests.set(machineId + ':' + transferId, manifestDigest)
-    return await this.request(
-      SERVER_TRANSFER,
-      10_000,
-      () => ({
-        transferId,
-        operation: 'acknowledge',
-        manifestDigest,
-        ok: false,
-        state: 'promoted',
-        errorCode: 'timeout',
-        error: 'target acknowledgement timed out after serving proof was durable',
-      }),
-      (requestId) => ({
-        type: 'serverTransferAcknowledgeRequest',
-        requestId,
-        transferId,
-        manifestDigest,
-      }),
-      machineId,
-    )
-  }
-
-  /** Read target-side recovery state through the same authenticated machine broker. */
-  async inspectServerTransfer(
-    transferId: string | undefined,
-    machineId: MachineId,
-    manifestDigest?: string,
-  ): Promise<Payload<ServerTransferResultMessage>> {
-    return await this.request(
-      SERVER_TRANSFER,
-      10_000,
-      () => ({
-        ...(transferId ? { transferId } : {}),
-        operation: 'status',
-        ...(manifestDigest ? { manifestDigest } : {}),
-        ok: false,
-        state: 'idle',
-        errorCode: 'timeout',
-        error: 'target status timed out',
-      }),
-      (requestId) => ({
-        type: 'serverTransferInspectRequest',
-        requestId,
-        ...(transferId ? { transferId } : {}),
-        ...(manifestDigest ? { manifestDigest } : {}),
-      }),
-      machineId,
     )
   }
 

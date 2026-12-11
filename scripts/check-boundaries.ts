@@ -4951,6 +4951,28 @@ export function checkHarnessClassifierBoundary(file: string, source: string): Vi
   return violations
 }
 
+/**
+ * THE SERVER MOVE'S TRANSPORT IS ITS OWN (POD-8122). `apps/server/src/modules/server-transfer/
+ * transport.ts` sends the ten request frames of a server move and nothing else: it is the one
+ * request transport besides machine commands and machine queries, kept because the database
+ * that holds command rows is what a move carries. No file outside its module may import it, so
+ * no other feature can grow a second request broker on it.
+ */
+export const SERVER_MOVE_TRANSPORT_RULE = 'server-move-transport-private'
+const SERVER_MOVE_MODULE = 'apps/server/src/modules/server-transfer/'
+
+export function checkServerMoveTransportPrivate(file: string, source: string): Violation[] {
+  if (file.startsWith(SERVER_MOVE_MODULE)) return []
+  return extractImports(source)
+    .filter((ref) => /(^|\/)server-transfer\/transport(\.[jt]s)?$/.test(ref.specifier))
+    .map((ref) => ({
+      file,
+      specifier: ref.specifier,
+      rule: SERVER_MOVE_TRANSPORT_RULE,
+      message: `${file}: the server move's transport is private to ${SERVER_MOVE_MODULE} (POD-8122); a request to a machine is a machine command or a machine query`,
+    }))
+}
+
 // ---------------------------------------------------------------------------
 // UI storage ownership (POD-329) — the only places that may call localStorage /
 // AsyncStorage method APIs are the ui-state module and the replica persistence
@@ -5169,6 +5191,7 @@ export function checkManifestFile(
   const violations: Violation[] = [
     ...findHarnessBranching(file, source, harnessLiterals),
     ...checkHarnessClassifierBoundary(file, source),
+    ...checkServerMoveTransportPrivate(file, source),
     // POD-333 — the deleted compatibility shims stay deleted: neither the file
     // nor an import that resolves to it may come back.
     ...findRetiredFile(file),

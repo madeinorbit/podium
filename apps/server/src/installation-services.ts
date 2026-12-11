@@ -28,18 +28,17 @@ import { prepareSourceDaemonCutover } from '@podium/runtime/transfer-lifecycle'
 import { clientRelocations } from './client-relocation'
 import type { ClientRegistry } from './gateway/client-registry'
 import type { DaemonLinks } from './gateway/daemon-link-kind'
-import type { DaemonRpcService } from './modules/machines/rpc'
 import type { MachinesService } from './modules/machines/service'
 import type { TranscriptLake } from './modules/memory/lake'
 import type { OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
+import type { ServerMoveLegs } from './modules/server-transfer/legs'
 import {
   restartSourceAfterRecovery,
   retireSourceAfterTransfer,
 } from './modules/server-transfer/lifecycle'
 import { serverMoveOperationKind } from './modules/server-transfer/operation'
 import type { PortableStateFence } from './modules/server-transfer/portable-fence'
-import { serverTransferRpcAdapter } from './modules/server-transfer/rpc-adapter'
 import {
   ServerTransferService,
   type ServerTransferTargetState,
@@ -60,7 +59,8 @@ export interface InstallationServiceParts {
   /** The feed identity the target continues from. */
   feedIdentity(): Promise<{ readonly feedId: string; readonly epoch: string }>
   readonly machines: MachinesService
-  readonly rpc: DaemonRpcService
+  /** The move's ten legs on its own transport (POD-8122), built by the machine process. */
+  readonly serverMoveLegs: ServerMoveLegs
   readonly daemonLinks: DaemonLinks
   /** The client sockets of this process: a move tells each where the server went. */
   readonly clients: ClientRegistry
@@ -87,7 +87,7 @@ export type BuildInstallationServices = (parts: InstallationServiceParts) => Ins
 
 /** Build the installation's services on a workspace's parts, and register its operation kinds. */
 export const buildInstallationServices: BuildInstallationServices = (parts) => {
-  const { store, machines, rpc } = parts
+  const { store, machines, serverMoveLegs } = parts
   // Plaintext claims live only until this source tells its already-authenticated
   // browser sockets to leave. Their hashes enter the final portable snapshot.
   const relocations = clientRelocations({
@@ -163,7 +163,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
         source.deliveryCaps?.includes(SERVER_MOVE_CAPABILITY) === true
       )
     },
-    rpc: serverTransferRpcAdapter(rpc),
+    rpc: serverMoveLegs.rpc,
     // Credential management design §7: the data key moves in promotion, only to a
     // target the server itself judged not `plain`.
     // Read through at each use: the store opens its vault at boot, after which
@@ -204,24 +204,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
           throw new Error('target candidate reachability proof does not match the move')
         }
       },
-      probeMachine: async (input, machineId) => {
-        const result = await rpc.serverEndpointProbe(input, machineId)
-        return result.ok && result.operation === 'probe' && result.transferId === input.transferId
-          ? { ok: true }
-          : { ok: false, error: result.error ?? 'endpoint probe was refused' }
-      },
-      commitMachine: async (input, machineId) => {
-        const result = await rpc.serverEndpointCommit(input, machineId)
-        return result.ok && result.operation === 'commit' && result.transferId === input.transferId
-          ? { ok: true }
-          : { ok: false, error: result.error ?? 'endpoint commit was refused' }
-      },
-      resumeMachine: async (transferId, machineId) => {
-        const result = await rpc.serverEndpointResume(transferId, machineId)
-        return result.ok && result.operation === 'resume' && result.transferId === transferId
-          ? { ok: true }
-          : { ok: false, error: result.error ?? 'endpoint resume was refused' }
-      },
+      ...serverMoveLegs.endpoints,
       prepareClientRelocations: relocations.prepare,
       cancelClientRelocations: relocations.cancel,
       relocateClients: (input) => {

@@ -35,6 +35,7 @@ export const DAEMON_PORT_IDS = [
   'machineCommands',
   'machineReports',
   'machineQueries',
+  'serverMove',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
@@ -93,8 +94,6 @@ export const DAEMON_FRAME_PORTS = {
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   dirListResult: ['rpc'],
   desktopResult: ['rpc'],
-  serverTransferResult: ['rpc'],
-  serverEndpointResult: ['rpc'],
   // AGENT RUNTIME CONTRACT (POD-1761 W3). Six runtime request flows; their
   // correlated receipts settle by `requestId` through the one correlator. The
   // interrupt flow completes through the event stream rather than a receipt.
@@ -125,6 +124,9 @@ export const DAEMON_FRAME_PORTS = {
   machineReports: ['machineReports'],
   // ---- machine queries (POD-8022): the one answer of every kind, by the transport's machine ----
   machineQueryAnswer: ['machineQueries'],
+  // ---- the server move's own transport (POD-8122): the answers of its ten legs ----
+  serverTransferResult: ['serverMove'],
+  serverEndpointResult: ['serverMove'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -189,6 +191,8 @@ export const MACHINE_SCOPE_CARRIER = {
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
   desktopResult: 'request-correlated',
+  // Settle only a leg of the server move sent to the ANSWERING machine (POD-8122).
+  serverTransferResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',
   // A command is read and written only under the AUTHENTICATED machine: a mark or a report
   // never names its machine, so one machine cannot move another's commands.

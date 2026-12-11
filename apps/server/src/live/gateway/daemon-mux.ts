@@ -166,8 +166,6 @@ const DISPATCH: Dispatcher = {
   dirListResult: toRpc,
   desktopResult: toRpc,
 
-  serverTransferResult: toRpc,
-  serverEndpointResult: toRpc,
   // AGENT RUNTIME CONTRACT (POD-1761 W3) — six request flows, one
   // correlator; interrupt completes through the event stream, not a receipt.
   runtimeStageAttachmentResult: toRpc,
@@ -209,6 +207,12 @@ const DISPATCH: Dispatcher = {
   // ---- machine queries (POD-8022): matched to the query sent to the AUTHENTICATED machine ----
   machineQueryAnswer: (ports, principal, msg) =>
     ports.machineQueries.onAnswer(principal.machine, msg),
+
+  // ---- the server move's own transport (POD-8122): settled only for the ANSWERING machine ----
+  serverTransferResult: (ports, principal, msg) =>
+    ports.serverMove.onResult(principal.machine, msg),
+  serverEndpointResult: (ports, principal, msg) =>
+    ports.serverMove.onResult(principal.machine, msg),
 }
 
 /** Bus emits the mux owns (machine reachability is a gateway fact, not a session one). */

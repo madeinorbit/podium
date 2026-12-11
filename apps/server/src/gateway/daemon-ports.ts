@@ -212,6 +212,17 @@ export interface MachineQueriesDaemonPort {
   onAnswer(machineId: MachineId, msg: DaemonFrame<'machineQueryAnswer'>): void
 }
 
+/**
+ * The server move's own transport (POD-8122, modules/server-transfer/transport.ts): the answer
+ * of one of its ten legs, by the transport's machine. It settles only a leg sent to that machine.
+ */
+export interface ServerMoveDaemonPort {
+  onResult(
+    machineId: MachineId,
+    msg: DaemonFrame<'serverTransferResult'> | DaemonFrame<'serverEndpointResult'>,
+  ): void
+}
+
 export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
@@ -225,4 +236,5 @@ export interface DaemonFeaturePorts {
   machineCommands: MachineCommandsDaemonPort
   machineReports: MachineReportsDaemonPort
   machineQueries: MachineQueriesDaemonPort
+  serverMove: ServerMoveDaemonPort
 }

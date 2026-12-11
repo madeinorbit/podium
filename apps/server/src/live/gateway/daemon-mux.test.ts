@@ -72,6 +72,7 @@ function fakePorts() {
     machineCommands: proxyFor('machineCommands'),
     machineReports: proxyFor('machineReports'),
     machineQueries: proxyFor('machineQueries'),
+    serverMove: proxyFor('serverMove'),
   } as unknown as DaemonFeaturePorts
   return { ports, calls }
 }
@@ -326,8 +327,12 @@ describe('machine scope and the writer class', () => {
     // 8 once an answer the driver applies became the machine command `session.answer`
     // (POD-8064): the answer's reply is gone. 7 once an issue's rebase, pull request and merge
     // became machine commands (POD-8067): the git request's reply `repoOpResult` is gone.
-    expect(rpcFrames.length).toBe(7)
+    // 5 once a server move's ten legs went to its own transport (POD-8122): its two answers
+    // reach the `serverMove` port, not the correlator.
+    expect(rpcFrames.length).toBe(5)
     for (const gone of [
+      'serverTransferResult',
+      'serverEndpointResult',
       'repoOpResult',
       'transcriptReadResult',
       'usageResult',
@@ -351,6 +356,19 @@ describe('machine scope and the writer class', () => {
       expect(rpcCall?.method, `'${type}' did not reach the correlator`).toBe('settleDaemonReply')
       expect(rpcCall?.args[0]).toBe(PRINCIPAL.machine)
       expect(rpcCall?.args[1]).toBe(frame)
+    }
+  })
+
+  it("routes a server move's two answers to its own transport, with the answering machine", () => {
+    for (const type of ['serverTransferResult', 'serverEndpointResult'] as const) {
+      const { ports, calls } = fakePorts()
+      const frame = sampleFrame(type)
+      muxWith(ports).routeDaemonFrame(PRINCIPAL, frame)
+      expect(calls.filter((c) => c.port === 'rpc')).toEqual([])
+      const moveCalls = calls.filter((c) => c.port === 'serverMove')
+      expect(moveCalls, `'${type}' must reach the server move once`).toHaveLength(1)
+      expect(moveCalls[0]?.method).toBe('onResult')
+      expect(moveCalls[0]?.args).toEqual([PRINCIPAL.machine, frame])
     }
   })
 
