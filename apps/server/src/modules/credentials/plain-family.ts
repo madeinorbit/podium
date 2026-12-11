@@ -10,9 +10,9 @@ import { assembleCodexServerAiMarker, type CodexServerAiMarker } from './server-
 
 export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
   family: 'credentials',
-  // The credential rows are the store's. The health, plan and native login members read the
-  // machine process's links: read when a command uses them (POD-8187), so `add`, `rename` and
-  // `share` run in any process.
+  // The credential rows are the store's. The health and native login members read the machine
+  // process's links: read when a command uses them (POD-8187), so `add`, `rename`, `share` and
+  // the ChatGPT sign-in run in any process.
   service: (state): CredentialsState => ({
     store: state.store,
     callerUserId: asUserId(state.caller.userId),
@@ -21,8 +21,10 @@ export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
     },
     // Rows only: an unshare's stops are saved in its own transaction, in any process (POD-8188).
     stops: new DurableStops({ store: state.store }),
-    get chatgpt() {
-      return state.modules.chatgptPlan
+    // Rows only (POD-8189): a sign-in with ChatGPT and its machine's listener, in any process.
+    chatgpt: state.services.chatgptSignIn,
+    get chatgptKeeper() {
+      return state.modules.chatgptPlan.keeper
     },
     signInStore: state.store,
     get native() {

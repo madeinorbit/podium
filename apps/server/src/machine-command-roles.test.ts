@@ -32,6 +32,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/credentials/removal-commands.ts'),
   join(SRC, 'modules/desktop/sign-ins.ts'),
   join(SRC, 'modules/credentials/sign-in-attempts.ts'),
+  join(SRC, 'modules/credentials/chatgpt-plan/listen-command.ts'),
   join(SRC, 'modules/sessions/session-remove-command.ts'),
 ]
 
@@ -162,6 +163,18 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
     expect(kind?.recheck).toBe('use')
     expect(kind?.status).toBeUndefined()
     expect(machineCommandKinds.endedHandlers('home.ensure')).toHaveLength(1)
+  })
+
+  it('loading the data composition defines chatgpt.listen with its end (POD-8189)', async () => {
+    await import('./workspace-composition')
+    const { machineCommandKinds } = await import('./modules/machine-commands')
+    const kind = machineCommandKinds.get('chatgpt.listen')
+    expect(kind).toBeDefined()
+    // The sign-in attempt is the natural record: no status record, and the owner's use of the
+    // machine is checked again at hand-over.
+    expect(kind?.recheck).toBe('use')
+    expect(kind?.status).toBeUndefined()
+    expect(machineCommandKinds.endedHandlers('chatgpt.listen')).toHaveLength(1)
   })
 })
 

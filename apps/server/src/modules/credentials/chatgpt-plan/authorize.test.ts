@@ -12,16 +12,20 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addSink, type LogRecord } from '@podium/logger'
 import { asMachineId, asUserId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../../store'
-import { CHATGPT_ATTEMPT_OUTCOME_KEPT_MS } from '../../../store/chatgpt-sign-in-attempts'
+import {
+  CHATGPT_ATTEMPT_OUTCOME_KEPT_MS,
+  signInStateHash,
+} from '../../../store/chatgpt-sign-in-attempts'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { credentialStorageRows } from '../../../test-support/credential-storage-rows'
+import { endCommandAsMachine } from '../../../test-support/machine-command-end'
 import { openTestStore } from '../../../test-support/open-test-store'
 import { countStatements } from '../../../test-support/statement-count'
 import { workspaceRows } from '../../../test-support/store-sql'
+import { commandEndedContext, expireDueCommands, getMachineCommand } from '../../machine-commands'
 import { VaultLockedError, withSecret } from '../vault'
 import { CHATGPT_ATTEMPT_EXPIRY } from './attempt-expiry-refs'
 import {
@@ -37,13 +41,18 @@ import {
   SignInRefused,
 } from './authorize'
 import { FAKE_ACCOUNT, FAKE_CLIENT_ID, fakeOpenAi } from './fake-openai'
-import { ChatgptPlanKeeper } from './keeper'
+import {
+  CHATGPT_LISTEN_START_BY_MS,
+  chatgptListenCommandId,
+  chatgptListenEnded,
+} from './listen-command'
 import { parseTokenSet } from './openai'
-import { type ChatgptLoopbackPort, ChatgptPlanService } from './service'
+import { ChatgptSignInFlow, LoopbackUnavailable } from './service'
 
 const OWNER = asUserId('user:chatgpt-owner')
 const OTHER = asUserId('user:chatgpt-other')
 const MACHINE = asMachineId('machine:chatgpt-listener')
+const ELSEWHERE = asMachineId('machine:chatgpt-elsewhere')
 const HOST_ID =
   'urn:ietf:params:oauth:jwk-thumbprint:sha-256:FAKEhostThumbprint00000000000000000000000000'
 const T0 = Date.parse('2026-11-16T12:00:00Z')
@@ -91,18 +100,20 @@ describe('ChatGPT sign-in', () => {
         },
       })
     const signIn = another()
+    await store.machines.upsertMachine({
+      id: MACHINE,
+      name: 'Listener',
+      hostname: 'listener.invalid',
+      tokenHash: 'hash-listener',
+      ownerUserId: OWNER,
+    })
     return {
       store,
       openai,
       signIn,
       another,
-      anotherPlan: (loopback?: ChatgptLoopbackPort) =>
-        new ChatgptPlanService(
-          another(),
-          new ChatgptPlanKeeper({ store: opened, fetch: openai.fetch, now: () => now }),
-          opened.chatgptSignInAttempts,
-          loopback,
-        ),
+      /** The sign-in of another server process (an api process included). */
+      flow: () => new ChatgptSignInFlow(another(), opened),
       renewed,
       advance: (ms: number) => {
         now += ms
@@ -132,153 +143,291 @@ describe('ChatGPT sign-in', () => {
     ...more,
   })
 
-  const listeningPort = () => ({
-    canListen: () => 'ok' as const,
-    listen: vi.fn(async () => ({ listening: true, listenerId: 'ol-shared' })),
-    cancel: vi.fn(),
-  })
+  /** The `chatgpt.listen` row of an attempt, as stored. */
+  const listenRow = async (store: SessionStore, attemptId: string) =>
+    await store.machineCommands.get(chatgptListenCommandId(attemptId))
 
-  describe('machine listeners live on the attempt row', () => {
-    it('saves the acknowledged listener and completes as its owner in another module', async () => {
-      const { store, anotherPlan, openai } = await setup()
-      const loopback = listeningPort()
-      const started = await anotherPlan(loopback).start({ ownerUserId: OWNER, machineId: MACHINE })
+  const pastedAddress = (state: string, code = 'FAKE-pasted-code') => {
+    const pasted = new URL('http://127.0.0.1:1455/auth/callback')
+    pasted.searchParams.set('state', state)
+    pasted.searchParams.set('code', code)
+    pasted.searchParams.set('client_id', FAKE_CLIENT_ID)
+    return pasted.toString()
+  }
+
+  /** Start on the machine through `flow`, with the fake OpenAI primed for its nonce. */
+  async function beginOnMachine(
+    flow: ChatgptSignInFlow,
+    openai: ReturnType<typeof fakeOpenAi>,
+    machineId = MACHINE,
+  ) {
+    const started = await flow.start({ ownerUserId: OWNER, machineId })
+    const url = new URL(started.authorizeUrl)
+    openai.state.nonce = url.searchParams.get('nonce') ?? ''
+    return { ...started, url, state: url.searchParams.get('state') ?? '' }
+  }
+
+  describe('a machine listens through a chatgpt.listen command (POD-8189)', () => {
+    it('start saves the attempt and its command in one transaction; the command holds no secret', async () => {
+      const { store, flow, openai, now } = await setup()
+      const started = await beginOnMachine(flow(), openai)
       expect(started.via).toBe('machine')
-      expect(await store.chatgptSignInAttempts.get(started.attemptId)).toMatchObject({
-        listenerMachineId: MACHINE,
-        listenerId: 'ol-shared',
+      const attempt = await store.chatgptSignInAttempts.get(started.attemptId)
+      const row = await listenRow(store, started.attemptId)
+      expect(row).toMatchObject({
+        machineId: MACHINE,
+        kind: 'chatgpt.listen',
+        partition: `chatgpt-listen:${MACHINE}:1455`,
+        onBehalfOf: OWNER,
+        startBy: now() + CHATGPT_LISTEN_START_BY_MS,
       })
-      const url = new URL(started.authorizeUrl)
-      openai.state.nonce = url.searchParams.get('nonce') ?? ''
-      const receiver = anotherPlan()
-      const complete = vi.spyOn(receiver.signIn, 'complete')
-      await receiver.onOauthLoopbackCallback(
-        MACHINE,
-        'ol-shared',
-        callback(url.searchParams.get('state') ?? ''),
+      expect(JSON.parse(row?.bodyJson ?? 'null')).toEqual({
+        attemptId: started.attemptId,
+        port: 1455,
+        stateHash: signInStateHash(started.state),
+        notAfter: attempt?.expiresAt,
+      })
+      // Acceptance 2: no row of the command table holds the state or a code. The search first
+      // proves it finds the state where it is (the authorize address).
+      expect(started.authorizeUrl).toContain(started.state)
+      const commands = JSON.stringify(
+        await workspaceRows(store, 'machine_commands', store.workspaceId),
       )
-      expect(complete).toHaveBeenCalledWith({
+      expect(commands).toContain(signInStateHash(started.state))
+      expect(commands).not.toContain(started.state)
+      expect(commands).not.toContain('FAKE-code')
+      // The expiry of a listener its machine never takes is scheduled with it.
+      expect(await store.machineCommands.nextStartBy()).toBe(now() + CHATGPT_LISTEN_START_BY_MS)
+    })
+
+    it('a second start while the first listens on 1455 takes another port', async () => {
+      const { store, flow, openai } = await setup()
+      const first = await beginOnMachine(flow(), openai)
+      const second = await beginOnMachine(flow(), openai)
+      const port = JSON.parse((await listenRow(store, second.attemptId))?.bodyJson ?? 'null').port
+      expect(port).not.toBe(1455)
+      expect(port).toBeGreaterThanOrEqual(49_152)
+      expect(second.url.searchParams.get('redirect_uri')).toBe(
+        `http://127.0.0.1:${port}/auth/callback`,
+      )
+      expect((await listenRow(store, first.attemptId))?.partition).toBe(
+        `chatgpt-listen:${MACHINE}:1455`,
+      )
+    })
+
+    it('a machine not in the workspace refuses the start and saves nothing', async () => {
+      const { store, flow, rows } = await setup()
+      await expect(
+        flow().start({ ownerUserId: OWNER, machineId: asMachineId('machine:nowhere') }),
+      ).rejects.toBeInstanceOf(LoopbackUnavailable)
+      expect(await rows()).toEqual([])
+      expect(await workspaceRows(store, 'machine_commands', store.workspaceId)).toEqual([])
+    })
+
+    it('the relayed return completes as the owner in another process; a second delivery is answered and changes nothing', async () => {
+      const { store, flow, openai } = await setup()
+      const started = await beginOnMachine(flow(), openai)
+      const receiver = flow()
+      const complete = vi.spyOn(receiver.signIn, 'complete')
+      const commandId = chatgptListenCommandId(started.attemptId)
+      await receiver.onOauthLoopbackCallback(MACHINE, commandId, callback(started.state))
+      expect(complete).toHaveBeenCalledExactlyOnceWith({
         attemptId: started.attemptId,
         actorUserId: OWNER,
-        callback: callback(url.searchParams.get('state') ?? ''),
+        callback: callback(started.state),
       })
-      expect(await receiver.status(started.attemptId, OWNER)).toMatchObject({ state: 'signed-in' })
+      expect(await flow().status(started.attemptId, OWNER)).toMatchObject({ state: 'signed-in' })
+      const after = await workspaceRows(store, 'chatgpt_sign_in_attempts', store.workspaceId)
+      // Acceptance 6: the link dropped before the acknowledgement; the machine sends it again.
+      await expect(
+        receiver.onOauthLoopbackCallback(MACHINE, commandId, callback(started.state)),
+      ).resolves.toBeUndefined()
+      expect(await workspaceRows(store, 'chatgpt_sign_in_attempts', store.workspaceId)).toEqual(
+        after,
+      )
       expect(openai.state.tokenForms).toHaveLength(1)
     })
 
-    it('warns and leaves the row waiting for another machine, listener, unknown or missing state', async () => {
-      const { anotherPlan, rows, openai } = await setup()
-      const plan = anotherPlan(listeningPort())
-      const started = await plan.start({ ownerUserId: OWNER, machineId: MACHINE })
-      const state = new URL(started.authorizeUrl).searchParams.get('state') ?? ''
-      const before = await rows()
-      const records: LogRecord[] = []
-      const remove = addSink({
-        name: 'chatgpt-listener-warnings',
-        minLevel: 'warn',
-        write: (record) => {
-          records.push(record)
-        },
+    it('a return from another machine, for an unknown command or with another state changes nothing', async () => {
+      const { store, flow, rows, openai } = await setup()
+      await store.machines.upsertMachine({
+        id: ELSEWHERE,
+        name: 'Elsewhere',
+        hostname: 'elsewhere.invalid',
+        tokenHash: 'hash-elsewhere',
+        ownerUserId: OWNER,
       })
-      try {
-        for (const [machineId, listenerId, fields] of [
-          [asMachineId('machine:another-listener'), 'ol-shared', callback(state)],
-          [MACHINE, 'ol-wrong', callback(state)],
-          [MACHINE, 'ol-shared', callback('FAKE-unknown-state')],
-          [MACHINE, 'ol-shared', callback(state, { state: undefined })],
-        ] as const) {
-          const warnings = records.length
-          await plan.onOauthLoopbackCallback(machineId, listenerId, fields)
-          expect(records.slice(warnings)).toEqual([
-            expect.objectContaining({
-              level: 'warn',
-              msg: 'dropped a sign-in callback no listener of this machine expects',
-              machineId,
-              requestId: listenerId,
-            }),
-          ])
-          expect(await rows()).toEqual(before)
-        }
-        expect(await plan.status(started.attemptId, OWNER)).toEqual({ state: 'waiting' })
-        expect(openai.state.tokenForms).toHaveLength(0)
-      } finally {
-        remove()
+      const plan = flow()
+      const started = await beginOnMachine(plan, openai)
+      const commandId = chatgptListenCommandId(started.attemptId)
+      const before = await rows()
+      for (const [machineId, id, fields] of [
+        [ELSEWHERE, commandId, callback(started.state)],
+        [MACHINE, 'chatgpt-listen:nothing', callback(started.state)],
+        [MACHINE, commandId, callback('FAKE-unknown-state')],
+        [MACHINE, commandId, callback(started.state, { state: undefined })],
+      ] as const) {
+        await expect(plan.onOauthLoopbackCallback(machineId, id, fields)).resolves.toBeUndefined()
+        expect(await rows()).toEqual(before)
       }
+      expect(await plan.status(started.attemptId, OWNER)).toEqual({ state: 'waiting' })
+      expect(openai.state.tokenForms).toHaveLength(0)
     })
 
-    it('a paste in another module cancels the machine and listener saved by the starter', async () => {
-      const { anotherPlan, openai } = await setup()
-      const starter = listeningPort()
-      const started = await anotherPlan(starter).start({ ownerUserId: OWNER, machineId: MACHINE })
-      const url = new URL(started.authorizeUrl)
-      openai.state.nonce = url.searchParams.get('nonce') ?? ''
-      const receiver = listeningPort()
-      const plan = anotherPlan(receiver)
-      const pasted = new URL('http://127.0.0.1:1455/auth/callback')
-      pasted.searchParams.set('state', url.searchParams.get('state') ?? '')
-      pasted.searchParams.set('code', 'FAKE-pasted-code')
-      pasted.searchParams.set('client_id', FAKE_CLIENT_ID)
+    it('acceptance 7: a paste in another process completes and cancels the listener in its claim', async () => {
+      const { store, flow, openai } = await setup()
+      const started = await beginOnMachine(flow(), openai)
       expect(
-        await plan.completePasted({
+        await flow().completePasted({
           attemptId: started.attemptId,
           actorUserId: OWNER,
-          pastedUrl: pasted.toString(),
+          pastedUrl: pastedAddress(started.state),
         }),
       ).toMatchObject({ state: 'signed-in' })
-      expect(receiver.listen).not.toHaveBeenCalled()
-      expect(receiver.cancel).toHaveBeenCalledExactlyOnceWith(MACHINE, 'ol-shared')
-      expect(starter.cancel).not.toHaveBeenCalled()
+      expect(await listenRow(store, started.attemptId)).toMatchObject({ state: 'cancelled' })
+      expect((await store.chatgptSignInAttempts.get(started.attemptId))?.listenerEnd).toBeNull()
     })
 
-    it('a machine callback and a paste race through the same single claim', async () => {
-      const { anotherPlan, openai } = await setup()
-      const starter = anotherPlan(listeningPort())
-      const started = await starter.start({ ownerUserId: OWNER, machineId: MACHINE })
-      const url = new URL(started.authorizeUrl)
-      openai.state.nonce = url.searchParams.get('nonce') ?? ''
-      const state = url.searchParams.get('state') ?? ''
-      const pasted = new URL('http://127.0.0.1:1455/auth/callback')
-      pasted.searchParams.set('state', state)
-      pasted.searchParams.set('code', 'FAKE-racing-code')
-      pasted.searchParams.set('client_id', FAKE_CLIENT_ID)
-      const receiver = anotherPlan(listeningPort())
+    it('a refused paste leaves the listener listening', async () => {
+      const { store, flow, openai } = await setup()
+      const started = await beginOnMachine(flow(), openai)
+      await expect(
+        flow().completePasted({
+          attemptId: started.attemptId,
+          actorUserId: OWNER,
+          pastedUrl: pastedAddress('FAKE-not-the-state'),
+        }),
+      ).rejects.toBeInstanceOf(SignInRefused)
+      expect(await listenRow(store, started.attemptId)).toMatchObject({ state: 'waiting' })
+    })
+
+    it('a machine return and a paste race through the same single claim', async () => {
+      const { flow, openai } = await setup()
+      const starter = flow()
+      const started = await beginOnMachine(starter, openai)
+      const receiver = flow()
+      const commandId = chatgptListenCommandId(started.attemptId)
       const outcomes = await Promise.allSettled([
-        receiver.onOauthLoopbackCallback(MACHINE, 'ol-shared', callback(state)),
+        receiver.onOauthLoopbackCallback(MACHINE, commandId, callback(started.state)),
         starter.completePasted({
           attemptId: started.attemptId,
           actorUserId: OWNER,
-          pastedUrl: pasted.toString(),
+          pastedUrl: pastedAddress(started.state, 'FAKE-racing-code'),
         }),
       ])
       for (const outcome of outcomes) {
         if (outcome.status === 'rejected') expect(outcome.reason).toBeInstanceOf(SignInRefused)
       }
       expect(await receiver.status(started.attemptId, OWNER)).toMatchObject({ state: 'signed-in' })
-      await receiver.onOauthLoopbackCallback(MACHINE, 'ol-shared', callback(state))
       expect(openai.state.tokenForms).toHaveLength(1)
     })
 
-    it('pins saving at one statement and resolving a relay at one read before complete', async () => {
-      const { store, signIn, anotherPlan, openai } = await setup()
-      const { attemptId, state } = await begin(signIn, openai)
-      const saved = await countStatements(store, () =>
-        store.chatgptSignInAttempts.saveListener(attemptId, MACHINE, 'ol-shared'),
-      )
-      expect(saved.result).toBe(true)
-      expect(saved.statements).toBe(1)
-      expect([...saved.byQuery.keys()][0]).toMatch(/^update "?chatgpt_sign_in_attempts/i)
-      const plan = anotherPlan()
+    it('acceptance 3: a machine that never connects lets the command expire in the worker; the status names it; a paste completes', async () => {
+      const { store, flow, openai, now } = await setup()
+      const started = await beginOnMachine(flow(), openai)
+      // One millisecond before its start-by nothing expires; after it, the worker's job ends it
+      // with no live composition anywhere.
+      await expireDueCommands(store, 10, { now: () => now() + CHATGPT_LISTEN_START_BY_MS - 1 })
+      expect(await listenRow(store, started.attemptId)).toMatchObject({ state: 'waiting' })
+      expect(await flow().status(started.attemptId, OWNER)).toEqual({ state: 'waiting' })
+      await expireDueCommands(store, 10, { now: () => now() + CHATGPT_LISTEN_START_BY_MS + 1 })
+      expect(await listenRow(store, started.attemptId)).toMatchObject({ state: 'expired' })
+      expect(await flow().status(started.attemptId, OWNER)).toEqual({
+        state: 'waiting',
+        notice: 'Listener is not connected; paste the address the browser shows.',
+      })
+      expect(
+        await flow().completePasted({
+          attemptId: started.attemptId,
+          actorUserId: OWNER,
+          pastedUrl: pastedAddress(started.state),
+        }),
+      ).toMatchObject({ state: 'signed-in' })
+    })
+
+    it('acceptance 4 and 5: the end the machine reported is in the status until a paste completes', async () => {
+      const { store, flow, openai } = await setup()
+      for (const [end, words] of [
+        [
+          { state: 'failed', reason: 'interrupted' },
+          'Listener stopped listening (the machine restarted while waiting for the browser). Paste the address the browser shows, or start again.',
+        ],
+        [
+          {
+            state: 'failed',
+            reason: 'port-in-use',
+            result: { message: 'Port 1455 on this machine is in use by another program.' },
+          },
+          'Listener stopped listening (Port 1455 on this machine is in use by another program). Paste the address the browser shows, or start again.',
+        ],
+        [
+          { state: 'failed', reason: 'timed-out' },
+          'Listener stopped listening (the time ran out). Paste the address the browser shows, or start again.',
+        ],
+      ] as const) {
+        const started = await beginOnMachine(flow(), openai)
+        await endCommandAsMachine(store, chatgptListenCommandId(started.attemptId), end)
+        expect(await flow().status(started.attemptId, OWNER)).toEqual({
+          state: 'waiting',
+          notice: words,
+        })
+        expect(
+          await flow().completePasted({
+            attemptId: started.attemptId,
+            actorUserId: OWNER,
+            pastedUrl: pastedAddress(started.state),
+          }),
+        ).toMatchObject({ state: 'signed-in' })
+      }
+    })
+
+    it('the end handler: a missing attempt, the same end twice and a completed attempt write nothing and never throw', async () => {
+      const { store, flow, openai, rows } = await setup()
+      const started = await beginOnMachine(flow(), openai)
+      const id = chatgptListenCommandId(started.attemptId)
+      await endCommandAsMachine(store, id, { state: 'failed', reason: 'interrupted' })
+      const ended = await getMachineCommand(store, id)
+      if (!ended) throw new Error('no command')
+      const ctx = commandEndedContext(store)
+      const before = await rows()
+      // The same end again.
+      await chatgptListenEnded(ended, ctx)
+      expect(await rows()).toEqual(before)
+      // An attempt row that is gone.
+      await expect(
+        chatgptListenEnded(
+          { ...ended, body: { ...(ended.body as object), attemptId: 'gone' } },
+          ctx,
+        ),
+      ).resolves.toBeUndefined()
+      expect(await rows()).toEqual(before)
+      // A completed attempt keeps its outcome.
+      await flow().completePasted({
+        attemptId: started.attemptId,
+        actorUserId: OWNER,
+        pastedUrl: pastedAddress(started.state),
+      })
+      const done = await rows()
+      await chatgptListenEnded({ ...ended, reason: 'timed-out' }, ctx)
+      expect(await rows()).toEqual(done)
+      // Nothing was parked for a later try.
+      expect(await workspaceRows(store, 'machine_reports_parked', store.workspaceId)).toEqual([])
+    })
+
+    it('pins resolving a relayed return at two reads before complete', async () => {
+      const { store, flow, openai } = await setup()
+      const started = await beginOnMachine(flow(), openai)
+      const plan = flow()
       const complete = vi.spyOn(plan.signIn, 'complete').mockResolvedValueOnce({ state: 'waiting' })
       const relay = await countStatements(store, () =>
-        plan.onOauthLoopbackCallback(MACHINE, 'ol-shared', callback(state)),
+        plan.onOauthLoopbackCallback(
+          MACHINE,
+          chatgptListenCommandId(started.attemptId),
+          callback(started.state),
+        ),
       )
-      expect(relay.statements).toBe(1)
-      expect([...relay.byQuery.keys()][0]).toMatch(/^select .*from "?chatgpt_sign_in_attempts/i)
-      expect(complete).toHaveBeenCalledExactlyOnceWith({
-        attemptId,
-        actorUserId: OWNER,
-        callback: callback(state),
-      })
+      expect(relay.statements).toBe(2)
+      expect(complete).toHaveBeenCalledOnce()
       complete.mockRestore()
     })
   })
@@ -786,11 +935,8 @@ describe('ChatGPT sign-in', () => {
       expect(await rows()).toEqual(before)
     })
 
-    it('a discarded attempt is gone; a vault that cannot seal refuses at start and saves nothing', async () => {
-      const { signIn, openai, rows, store } = await setup()
-      const a = await begin(signIn, openai)
-      await signIn.discard(a.attemptId)
-      expect(await rows()).toEqual([])
+    it('a vault that cannot seal refuses at start and saves nothing', async () => {
+      const { signIn, rows, store } = await setup()
       vi.spyOn(store.vault, 'seal').mockRejectedValueOnce(new VaultLockedError('locked (fake)'))
       await expect(signIn.start({ ownerUserId: OWNER, port: 1455 })).rejects.toBeInstanceOf(
         VaultLockedError,

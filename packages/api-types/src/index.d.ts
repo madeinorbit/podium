@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, TranscriptItem, EffectRecordWire, AgentKind, CredentialId, AgentPhase, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, EffectRecordWire, AgentKind, CredentialId, TranscriptItem, UpdateChannel, MachinePresenceSource, AgentPhase, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as _podium_protocol from '@podium/protocol';
@@ -453,153 +453,19 @@ interface IssueSearchPage {
     next: string | null;
 }
 
-interface WaveMachine {
-    id: string;
-    name?: string;
-    channel?: UpdateChannel;
-    version: string;
-    state: ConvergenceState;
-    online: boolean;
-    /** Busy is only a canary preference; sessions survive the restart. */
-    busy: boolean;
-    detail?: string;
-    reason?: MachineFailureReason;
-    /**
-     * How far this machine's current phase has got, as its last heartbeat said
-     * (POD-2101). Absent for a daemon that predates progress reporting, or for a
-     * delivery whose length nothing declared — never a manufactured zero.
-     */
-    percent?: number;
-    /** The phase that percentage is about — `downloading`, and nothing else now. */
-    phaseDetail?: string;
-    /**
-     * Whether this daemon owns a packaged install that a fleet grant can replace.
-     * Absent for older reports and therefore deliberately eligible: uncertainty
-     * must stay visible rather than silently dropping a machine from a wave.
-     */
-    installKind?: string;
-    /**
-     * How this machine can take delivery, as its daemon reported at handshake
-     * (`deliveryCaps` in apps/daemon/src/build-report.ts): an INSTALLED machine
-     * offers `update.delivery.feed`, and a machine running from SOURCE offers no
-     * delivery at all — it has no install directory to swap. Absent for a machine
-     * that has never reported a build.
-     */
-    deliveryCaps?: readonly string[];
-    /**
-     * Which compatibility-window presence path owns this row. Supervisor reports
-     * are authoritative: an empty capability list is an explicit inability to
-     * take delivery, while an old daemon's absent/empty list remains unknown.
-     */
-    presenceSource?: MachinePresenceSource;
-    /** Display-only explanation for an explicit lack of delivery capability. */
-    deliveryUnavailableReason?: string;
-    /**
-     * WHICH BYTES THIS MACHINE COULD EVEN RUN (POD-2783), in the release
-     * manifest's own vocabulary — `darwin-aarch64`, `linux-x86_64` — derived from
-     * the os/arch its daemon reported at handshake through `platformTargetFor`,
-     * which is the same function the mint keys the manifest by.
-     *
-     * Absent for a machine that has never reported an inventory, and absent means
-     * ELIGIBLE for the reason absent `deliveryCaps` does: a machine that has not
-     * said what it is must stay visible rather than be silently stranded.
-     */
-    platform?: string;
-    /**
-     * DOES THIS SERVER'S OWN COORDINATOR RUN HERE (POD-3170)?
-     *
-     * True for exactly one machine — the host whose parent supervises the process
-     * planning this round. Replacing it is not one machine's update among several:
-     * it takes down the socket every other grant went out on, the artifact route
-     * every other machine is downloading from, and the in-memory grant bookkeeping
-     * that would let the successor notice. See {@link decideWave}.
-     *
-     * Absent means "not the coordinator", which is the safe direction: a fleet
-     * whose composition root never states this simply plans as it did before.
-     */
-    coordinator?: boolean;
-}
-
-/** What one channel's last release-target lookup produced. */
-type ChannelCheckOutcome = {
-    status: 'ok';
-} | {
-    status: 'unavailable';
-    reason: string;
-};
 /**
- * One channel's refresh bookkeeping — the answer to "when did this instance last
- * ask, and what did it hear?".
+ * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the sign-in, the keeper,
+ * and the machine that listens for the browser's return.
  *
- * Without it a boot-time failure is indistinguishable from a target that was
- * checked a minute ago and genuinely has nothing published, which is exactly the
- * state Settings has to be able to describe ("checked 2 h ago"). Spec §9.2 makes
- * the cadence part of the contract: shown, not implied.
+ * - THE SIGN-IN ({@link ChatgptSignInFlow}) reads and writes rows only, so any server process
+ *   serves it, an `api` process included (POD-8189): it is an api service
+ *   (`ApiServices.chatgptSignIn`, built by {@link composeChatgptSignIn}). A machine's listener is
+ *   the machine command `chatgpt.listen` (`listen-command.ts`), created with the attempt.
+ * - THE KEEPER ({@link ChatgptPlanService}, `registry.modules.chatgptPlan`) issues and renews the
+ *   plan's tokens for the machine process.
  */
-interface ChannelCheckRecord {
-    channel: UpdateChannel;
-    checkedAt: number;
-    outcome: ChannelCheckOutcome;
-}
-/** The one decision an explicit per-machine Apply can produce. */
-type MachineApplyOutcome = {
-    result: 'granted';
-    version: string;
-} | {
-    result: 'already-current';
-    version: string;
-} | {
-    result: 'source-checkout';
-} | {
-    result: 'offline';
-} | {
-    result: 'unknown-machine';
-} | {
-    result: 'no-target';
-    reason: string;
-} | {
-    result: 'in-flight';
-    state: ConvergenceState;
-} | {
-    result: 'legacy-instance-trust';
-    version: string;
-}
-/**
- * THE TWO ANSWERS THAT ARE NOT ABOUT TODAY (POD-2783).
- *
- * A release's platform list is fixed when it is minted, from the fleet as it
- * stood then, so a machine that enrolled afterwards can never take that
- * release however many times a human presses Apply. `platform-not-published`
- * is the harder version: Podium builds nothing for that platform at all.
- * Both carry the platform, because a row that says "no" without saying what
- * it is is the sentence this issue exists to delete.
- */
- | {
-    result: 'platform-not-in-release';
-    platform: string;
-} | {
-    result: 'platform-not-published';
-    platform: string;
-};
 
-/** A transcript window slice as served to the chat view. */
-interface TranscriptSlice {
-    /** The cursor source changed; replace the held window instead of appending. */
-    reset?: boolean;
-    items: TranscriptItem[];
-    head?: string;
-    tail?: string;
-    hasMore: boolean;
-    /** The session's machine has no live daemon socket, so this page is the best
-     *  the server could do without it (POD-4808). Present whenever the machine is
-     *  offline — even when the lake served mirrored history — so an empty page
-     *  does not read as "done" and a live-looking session still names its machine.
-     *  The name is resolved server-side from the machines table (the same presence
-     *  source as requireOnlineSession), never matched from text. */
-    offline?: {
-        machineName: string;
-    };
-}
+type ChatgptSignInVia = 'machine' | 'paste';
 
 /** What the command line app reads of one record. */
 interface CommandRecordReply {
@@ -627,6 +493,22 @@ type ReclaimDiskEstimateState = {
     recoverableBytes: number;
     measuredAt: string;
 };
+
+interface SessionSpawnResult {
+    sessionId: SessionId;
+    agentId: string;
+    harness: AgentKind;
+    model: string | null;
+    effort: string | null;
+    machine: string;
+    machineId: MachineId;
+    /** The credential the session runs on; `null`: none, the harness's own login. */
+    credentialId: CredentialId | null;
+    /** The task prompt as its spawner's message, when a session spawned this one
+     *  and the prompt is queued rather than launched with the process (POD-4778):
+     *  the id the spawner checks with `podium mail status`. */
+    promptMessageId?: string;
+}
 
 interface LinearIssue {
     identifier: string;
@@ -855,6 +737,41 @@ interface MemoryPreview {
     readonly budgetTokens: number;
 }
 
+/**
+ * A SESSION'S TRANSCRIPT, READ FROM ITS MACHINE OR FROM THE LAKE (POD-8163).
+ *
+ * One read for the chat view (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
+ * `sessions.recap`), the answer synthesis and delivery, and the credential switch's tail. It
+ * reads the session's row, never a resident session, and asks the session's machine the
+ * `transcript.read` machine query: over this process's link where it holds one, through the
+ * link holder otherwise (POD-8030). Any process serves it; nothing of it waits in memory past
+ * the kind's time limit.
+ *
+ * Where the page comes from, in order (POD-4783, docs/spec/search-v1.md §2.2):
+ * 1. a session whose lake holds an archived predecessor file: the lake, because only it can
+ *    answer a cursor across the whole chain;
+ * 2. the machine, when it holds a link: its native file is fresher than the mirror;
+ * 3. the lake, when the machine is offline, refuses, or answers an empty page.
+ * A machine without a link marks the page `offline` with its name, so an empty page does not
+ * read as "done" (POD-4808).
+ */
+
+/** A page of a session's transcript as the server answers it. */
+interface TranscriptSlice {
+    /** The client's buffer is replaced: a retired cursor was read as a first page. */
+    reset?: boolean;
+    items: TranscriptItem[];
+    head?: string;
+    tail?: string;
+    hasMore: boolean;
+    /** The session's machine has no live link, so this page is the best the server could do
+     *  without it (POD-4808). Present whenever the machine is offline — even when the lake
+     *  served mirrored history. The name is the machine row's. */
+    offline?: {
+        machineName: string;
+    };
+}
+
 /** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
 
 declare const TunnelHealthReport: z.ZodObject<{
@@ -943,23 +860,136 @@ type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED
 /** Connect itself could not be reached or refused the request. Never a failed check. */
  | 'CONNECT_UNAVAILABLE';
 
-type OperationActionResult = Record<string, unknown>;
-
-interface SessionSpawnResult {
-    sessionId: SessionId;
-    agentId: string;
-    harness: AgentKind;
-    model: string | null;
-    effort: string | null;
-    machine: string;
-    machineId: MachineId;
-    /** The credential the session runs on; `null`: none, the harness's own login. */
-    credentialId: CredentialId | null;
-    /** The task prompt as its spawner's message, when a session spawned this one
-     *  and the prompt is queued rather than launched with the process (POD-4778):
-     *  the id the spawner checks with `podium mail status`. */
-    promptMessageId?: string;
+interface WaveMachine {
+    id: string;
+    name?: string;
+    channel?: UpdateChannel;
+    version: string;
+    state: ConvergenceState;
+    online: boolean;
+    /** Busy is only a canary preference; sessions survive the restart. */
+    busy: boolean;
+    detail?: string;
+    reason?: MachineFailureReason;
+    /**
+     * How far this machine's current phase has got, as its last heartbeat said
+     * (POD-2101). Absent for a daemon that predates progress reporting, or for a
+     * delivery whose length nothing declared — never a manufactured zero.
+     */
+    percent?: number;
+    /** The phase that percentage is about — `downloading`, and nothing else now. */
+    phaseDetail?: string;
+    /**
+     * Whether this daemon owns a packaged install that a fleet grant can replace.
+     * Absent for older reports and therefore deliberately eligible: uncertainty
+     * must stay visible rather than silently dropping a machine from a wave.
+     */
+    installKind?: string;
+    /**
+     * How this machine can take delivery, as its daemon reported at handshake
+     * (`deliveryCaps` in apps/daemon/src/build-report.ts): an INSTALLED machine
+     * offers `update.delivery.feed`, and a machine running from SOURCE offers no
+     * delivery at all — it has no install directory to swap. Absent for a machine
+     * that has never reported a build.
+     */
+    deliveryCaps?: readonly string[];
+    /**
+     * Which compatibility-window presence path owns this row. Supervisor reports
+     * are authoritative: an empty capability list is an explicit inability to
+     * take delivery, while an old daemon's absent/empty list remains unknown.
+     */
+    presenceSource?: MachinePresenceSource;
+    /** Display-only explanation for an explicit lack of delivery capability. */
+    deliveryUnavailableReason?: string;
+    /**
+     * WHICH BYTES THIS MACHINE COULD EVEN RUN (POD-2783), in the release
+     * manifest's own vocabulary — `darwin-aarch64`, `linux-x86_64` — derived from
+     * the os/arch its daemon reported at handshake through `platformTargetFor`,
+     * which is the same function the mint keys the manifest by.
+     *
+     * Absent for a machine that has never reported an inventory, and absent means
+     * ELIGIBLE for the reason absent `deliveryCaps` does: a machine that has not
+     * said what it is must stay visible rather than be silently stranded.
+     */
+    platform?: string;
+    /**
+     * DOES THIS SERVER'S OWN COORDINATOR RUN HERE (POD-3170)?
+     *
+     * True for exactly one machine — the host whose parent supervises the process
+     * planning this round. Replacing it is not one machine's update among several:
+     * it takes down the socket every other grant went out on, the artifact route
+     * every other machine is downloading from, and the in-memory grant bookkeeping
+     * that would let the successor notice. See {@link decideWave}.
+     *
+     * Absent means "not the coordinator", which is the safe direction: a fleet
+     * whose composition root never states this simply plans as it did before.
+     */
+    coordinator?: boolean;
 }
+
+/** What one channel's last release-target lookup produced. */
+type ChannelCheckOutcome = {
+    status: 'ok';
+} | {
+    status: 'unavailable';
+    reason: string;
+};
+/**
+ * One channel's refresh bookkeeping — the answer to "when did this instance last
+ * ask, and what did it hear?".
+ *
+ * Without it a boot-time failure is indistinguishable from a target that was
+ * checked a minute ago and genuinely has nothing published, which is exactly the
+ * state Settings has to be able to describe ("checked 2 h ago"). Spec §9.2 makes
+ * the cadence part of the contract: shown, not implied.
+ */
+interface ChannelCheckRecord {
+    channel: UpdateChannel;
+    checkedAt: number;
+    outcome: ChannelCheckOutcome;
+}
+/** The one decision an explicit per-machine Apply can produce. */
+type MachineApplyOutcome = {
+    result: 'granted';
+    version: string;
+} | {
+    result: 'already-current';
+    version: string;
+} | {
+    result: 'source-checkout';
+} | {
+    result: 'offline';
+} | {
+    result: 'unknown-machine';
+} | {
+    result: 'no-target';
+    reason: string;
+} | {
+    result: 'in-flight';
+    state: ConvergenceState;
+} | {
+    result: 'legacy-instance-trust';
+    version: string;
+}
+/**
+ * THE TWO ANSWERS THAT ARE NOT ABOUT TODAY (POD-2783).
+ *
+ * A release's platform list is fixed when it is minted, from the fleet as it
+ * stood then, so a machine that enrolled afterwards can never take that
+ * release however many times a human presses Apply. `platform-not-published`
+ * is the harder version: Podium builds nothing for that platform at all.
+ * Both carry the platform, because a row that says "no" without saying what
+ * it is is the sentence this issue exists to delete.
+ */
+ | {
+    result: 'platform-not-in-release';
+    platform: string;
+} | {
+    result: 'platform-not-published';
+    platform: string;
+};
+
+type OperationActionResult = Record<string, unknown>;
 
 /**
  * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
@@ -1001,16 +1031,6 @@ interface AgentConcurrencyHistoryResult {
     peak: number;
     buckets: AgentConcurrencyBucket[];
 }
-
-/**
- * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the
- * sign-in, the keeper, and the daemon that listens for the browser's return.
- * The credential commands reach it as `CredentialsState.chatgpt`; the
- * composition root builds it with {@link composeChatgptPlan}
- * (`registry.modules.chatgptPlan`).
- */
-
-type ChatgptSignInVia = 'machine' | 'paste';
 
 type NativeLoginAttemptStatus = NativeLoginAttemptState;
 interface NativeLoginAttempt {
@@ -1221,7 +1241,8 @@ interface IssueCollaborator {
 
 /**
  * ONE ACCOUNT'S TOKEN USAGE: the hour×model buckets for the last 7 days,
- * harvested from the answering machine's transcripts.
+ * harvested from the answering machine's transcripts, asked of it as the `usage.read`
+ * machine query (POD-8163): any process serves it.
  *
  * Two readers ask the same question, so it is answered here once:
  * - `usage.summary`, a request (the CLI, and any caller without topics);
@@ -2188,10 +2209,11 @@ type Output_credentials_chatgptSignInComplete = ({
     state: "signed-in";
     updated: boolean;
 }) | ({
+    notice?: string;
+    state: "waiting";
+}) | ({
     reason: string;
     state: "failed";
-}) | ({
-    state: "waiting";
 });
 type Output_credentials_chatgptSignInStart = {
     attemptId: string;
@@ -2206,13 +2228,14 @@ type Output_credentials_chatgptSignInStatus = ({
     state: "signed-in";
     updated: boolean;
 }) | ({
+    notice?: string;
+    state: "waiting";
+}) | ({
     readonly reason: "Sign in with ChatGPT is not available on this server.";
     readonly state: "failed";
 }) | ({
     reason: string;
     state: "failed";
-}) | ({
-    state: "waiting";
 });
 type Output_credentials_signInStatus = ({
     credentialId: _podium_model.CredentialId;
@@ -5577,6 +5600,11 @@ type Output_sessions_contextRead = ({
 type Output_sessions_interrupt = ({
     ok: boolean;
     reason: string;
+    requested?: undefined;
+}) | ({
+    ok: boolean;
+    reason?: undefined;
+    requested: string;
 }) | ({
     ok: false;
     reason: string;
@@ -5584,10 +5612,7 @@ type Output_sessions_interrupt = ({
 }) | ({
     ok: true;
     reason?: undefined;
-    requested: "keystroke" | "protocol" | "retraction";
-}) | ({
-    readonly ok: true;
-    readonly requested: "retraction";
+    requested: "protocol" | "retraction";
 });
 type Output_sessions_resurrect = ({
     ok: boolean;
@@ -6468,7 +6493,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             };
             output: {
                 ok: true;
-                providerRevocation?: "confirmed" | "not-confirmed" | undefined;
+                providerRevocation?: any;
             };
             meta: unknown;
         }>;

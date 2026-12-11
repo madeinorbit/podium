@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "952f90d1-fe05-405e-8d60-78e9edb439ed",
+  "id": "74f981eb-538d-476c-8db1-ec833362ed97",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2273,20 +2273,7 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "listener_machine_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "chatgpt_sign_in_attempts"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "listener_id",
+      "name": "listener_end",
       "entityType": "columns",
       "schema": "public",
       "table": "chatgpt_sign_in_attempts"

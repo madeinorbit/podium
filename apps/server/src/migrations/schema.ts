@@ -2891,9 +2891,13 @@ export const chatgptSignInAttempts = sqliteTable(
     claimedAt: integer('claimed_at'),
     /** The `ChatgptSignInStatus` the attempt ended with. */
     outcomeJson: text('outcome_json'),
-    /** The machine listener of the attempt (POD-8000). */
-    listenerMachineId: text('listener_machine_id').$type<MachineId>(),
-    listenerId: text('listener_id'),
+    /**
+     * How the machine's listener of a still waiting attempt ended (POD-8189): the reason of its
+     * `chatgpt.listen` command (`port-in-use`, `timed-out`, `interrupted`, `expired`, ...), or
+     * null while it listens or when the attempt names no machine. The attempt itself goes on:
+     * a paste still completes it.
+     */
+    listenerEnd: text('listener_end'),
     createdAt: integer('created_at').notNull(),
     /** Created plus ten minutes: a completion after it is refused. */
     expiresAt: integer('expires_at').notNull(),

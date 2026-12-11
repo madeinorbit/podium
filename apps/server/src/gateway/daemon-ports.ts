@@ -188,6 +188,11 @@ export interface MachineCommandsDaemonPort {
     machineId: MachineId,
     msg: DaemonFrame<'machineCommandFileWrite'>,
   ): void | Promise<void>
+  /** A ChatGPT sign-in's return of a `chatgpt.listen` command (POD-8189), by machine. */
+  onOauthLoopbackCallback(
+    machineId: MachineId,
+    msg: DaemonFrame<'oauthLoopbackCallback'>,
+  ): void | Promise<void>
 }
 
 /**

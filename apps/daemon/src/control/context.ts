@@ -230,6 +230,8 @@ export interface DaemonContext {
   activity?: import('../session-activity').SessionActivityKeeper
   /** A `session.run` command's server call for its secret and instructions (POD-7680). */
   sessionStartMaterial?: import('../runtime/session-start-material').SessionStartMaterialClient
+  /** The relayed ChatGPT sign-in returns that wait for the server's acknowledgement (POD-8189). */
+  chatgptCallbacks?: import('../machine-commands/chatgpt-listen').ChatgptCallbackRelay
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

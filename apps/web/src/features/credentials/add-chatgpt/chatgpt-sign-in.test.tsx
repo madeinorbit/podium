@@ -91,6 +91,28 @@ describe('Sign in with ChatGPT', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
+  it('the machine stopped listening: its notice replaces the wait, and the paste still finishes (POD-8189)', async () => {
+    const notice =
+      'Desk stopped listening (the machine restarted). Paste the address the browser shows, or start again.'
+    const commands = fakeServer({ via: 'machine' })
+    // The server says so on every poll until the attempt ends.
+    commands.chatgptSignInStatus.query.mockImplementation(
+      async (): Promise<ChatgptStatus> => ({ state: 'waiting', notice }),
+    )
+    show(commands)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with ChatGPT' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(notice))
+    expect(screen.queryByText(/Waiting for you to finish signing in/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Paste the address instead' }))
+    fireEvent.change(screen.getByLabelText('Address from the browser'), {
+      target: { value: 'http://127.0.0.1:1455/auth/callback?code=c&state=s' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }))
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toContain('Signed in as person@example.test'),
+    )
+  })
+
   it('paste instead: with no machine of mine, the person pastes the address the browser ended on', async () => {
     const commands = fakeServer({ via: 'paste' })
     show(commands, [])

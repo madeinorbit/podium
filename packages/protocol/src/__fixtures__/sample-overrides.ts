@@ -48,6 +48,7 @@ import type { z } from 'zod'
 import { DesktopPerson, DesktopStreamPath } from '../messages/desktop'
 import { HomeCredentialId } from '../messages/homes'
 import {
+  ChatgptListenCommandBody,
   HandoffMoveId,
   HomeEnsureCommandBody,
   PeekSha,
@@ -109,6 +110,16 @@ export const SAMPLE_OVERRIDES = new Map<z.ZodTypeAny, SampleOverride>([
       attemptId: 'signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72',
       homeId: 'cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code',
       harness: 'claude-code',
+    }),
+  ],
+  // A ChatGPT sign-in's listener (POD-8189): the state's SHA-256 is 64 hex characters.
+  [
+    ChatgptListenCommandBody,
+    () => ({
+      attemptId: 'chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73',
+      port: 1455,
+      stateHash: 'a'.repeat(64),
+      notAfter: 1_796_995_600_000,
     }),
   ],
   // A lowercase slug (POD-6107): the path-derived "AgentProfileName" fails the regex.

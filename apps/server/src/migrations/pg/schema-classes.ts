@@ -55,7 +55,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'leases_json',
   },
   chatgpt_sign_in_attempts: {
-    text: 'workspace_id id owner_user_id label state_hash redirect_uri sealed_key_id phase listener_machine_id listener_id',
+    text: 'workspace_id id owner_user_id label state_hash redirect_uri sealed_key_id phase listener_end',
     json: 'returning_json outcome_json',
   },
   machine_moves: {

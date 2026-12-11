@@ -29,6 +29,7 @@ import type { MessageDeliveryDeps } from './modules/messages/service'
 import type { SessionLifecycle } from './modules/sessions/lifecycle'
 import type { SessionSpawnResult } from './modules/sessions/session-start'
 import type { RegistryModules } from './relay'
+import type { CredentialRecord } from './store/credentials'
 
 /** The tasks that resolve a port (design POD-8105, section 8.1), and the owners outside it. */
 export type ApiPortOwner =
@@ -40,6 +41,7 @@ export type ApiPortOwner =
   | 'POD-8064'
   | 'POD-8066'
   | 'POD-8076'
+  | 'POD-8106'
   | 'POD-8127'
   | 'POD-8131'
   | 'POD-8161'
@@ -200,6 +202,14 @@ export interface ModelCallPorts {
   readonly complete: NonNullable<IssueDeps['complete']>
 }
 
+/**
+ * What follows a sign-in again to an existing credential (POD-8189's ChatGPT sign-in, served in
+ * any process): its notices resolve and its running sessions restart (`CredentialHealth`).
+ */
+export interface CredentialRenewalPorts {
+  afterRenew(record: Pick<CredentialRecord, 'id'>): Promise<void>
+}
+
 /** The fleet's update target (`UpdatesService`), the machine process's in memory. */
 export interface UpdateTargetPorts {
   refreshTarget(channel: UpdateChannel): Promise<unknown>
@@ -229,6 +239,7 @@ export interface ApiPortGroups {
   readonly daemonRpc: OpenPorts<DaemonRpcPorts>
   readonly answers: OpenPorts<AnswerPorts>
   readonly modelCalls: OpenPorts<ModelCallPorts>
+  readonly credentialRenewals: OpenPorts<CredentialRenewalPorts>
   readonly updateTarget: OpenPorts<UpdateTargetPorts>
   readonly effectKinds: OpenPorts<EffectKindPorts>
 }
@@ -288,6 +299,9 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
       answerSessionQuestion: true,
     }),
     modelCalls: openPorts<ModelCallPorts>('modelCalls', workspaceId, { complete: true }),
+    credentialRenewals: openPorts<CredentialRenewalPorts>('credentialRenewals', workspaceId, {
+      afterRenew: true,
+    }),
     updateTarget: openPorts<UpdateTargetPorts>('updateTarget', workspaceId, {
       refreshTarget: true,
     }),
@@ -595,6 +609,13 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8161',
     "the credential keeper: Podium's own model call (issues: the assistant)",
     'a model call through a credential row (owner to be confirmed by POD-6951)',
+  ),
+  row(
+    'credentialRenewals',
+    'afterRenew',
+    'POD-8106',
+    "the credential health service: a renewed credential's notices and its running sessions' restart (credentials: a ChatGPT sign-in again)",
+    'the restart and the notices written as rows by the renewal',
   ),
   row(
     'updateTarget',

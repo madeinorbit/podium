@@ -94,7 +94,11 @@ export interface ChatgptCallback {
 }
 
 export type ChatgptSignInStatus =
-  | { state: 'waiting' }
+  | {
+      state: 'waiting'
+      /** The machine stopped listening (POD-8189): what the person does now. */
+      notice?: string
+    }
   | {
       state: 'signed-in'
       credentialId: CredentialId
@@ -142,7 +146,7 @@ export function parseCallbackAddress(pasted: string): ChatgptCallback | { invali
 }
 
 export type SignInStore = SecretDeps &
-  Pick<SessionStore, 'secrets' | 'settingsAudit' | 'chatgptSignInAttempts'>
+  Pick<SessionStore, 'secrets' | 'settingsAudit' | 'chatgptSignInAttempts' | 'transact'>
 
 export interface ChatgptSignInDeps {
   store: SignInStore
@@ -203,12 +207,24 @@ export class ChatgptSignIn {
    * `credentialId`, sign in again to that credential (its owner's, checked by
    * the caller) with its stored client id.
    */
-  async start(i: {
-    ownerUserId: UserId
-    label?: string
-    port: number
-    credentialId?: CredentialId
-  }): Promise<{ attemptId: string; authorizeUrl: string }> {
+  async start(
+    i: {
+      ownerUserId: UserId
+      label?: string
+      port: number
+      credentialId?: CredentialId
+    },
+    /**
+     * More rows of the start, written in the insert's transaction (POD-8189: the machine's
+     * `chatgpt.listen`). A throw takes the attempt back with it.
+     */
+    alsoSave?: (saved: {
+      attemptId: string
+      stateHash: string
+      expiresAt: number
+      now: number
+    }) => Promise<void>,
+  ): Promise<{ attemptId: string; authorizeUrl: string }> {
     const returning = i.credentialId ? await this.returningOf(i.credentialId) : undefined
     const id = `chatgpt_${randomUUID()}`
     const state = random(32)
@@ -237,28 +253,38 @@ export class ChatgptSignIn {
     }
     const createdAt = this.now()
     const expiresAt = createdAt + CHATGPT_SIGN_IN_TTL_MS
-    await this.deps.store.chatgptSignInAttempts.insert({
-      id,
-      ownerUserId: i.ownerUserId,
-      label: i.label?.trim() || undefined,
-      state,
-      redirectUri,
-      returningJson: returning ? JSON.stringify(returning.attempt) : undefined,
-      sealed,
-      createdAt,
-      expiresAt,
-      deleteAt: expiresAt + CHATGPT_ATTEMPT_OUTCOME_KEPT_MS,
+    await this.deps.store.transact(async () => {
+      await this.deps.store.chatgptSignInAttempts.insert({
+        id,
+        ownerUserId: i.ownerUserId,
+        label: i.label?.trim() || undefined,
+        state,
+        redirectUri,
+        returningJson: returning ? JSON.stringify(returning.attempt) : undefined,
+        sealed,
+        createdAt,
+        expiresAt,
+        deleteAt: expiresAt + CHATGPT_ATTEMPT_OUTCOME_KEPT_MS,
+      })
+      await alsoSave?.({
+        attemptId: id,
+        stateHash: signInStateHash(state),
+        expiresAt,
+        now: createdAt,
+      })
     })
     return { attemptId: id, authorizeUrl: `${OPENAI_AUTHORIZE_URL}?${params.toString()}` }
   }
 
-  /** Forget an attempt that never reached the browser (its listener could not open). */
-  async discard(attemptId: string): Promise<void> {
-    await this.deps.store.chatgptSignInAttempts.discard(attemptId)
-  }
-
-  /** Where an attempt stands, for its owner; unknown attempts read as failed. One read. */
-  async status(attemptId: string, ownerUserId: UserId): Promise<ChatgptSignInStatus> {
+  /**
+   * Where an attempt stands, for its owner; unknown attempts read as failed. One read, and for a
+   * waiting attempt whose machine stopped listening, what `notice` reads for it (POD-8189).
+   */
+  async status(
+    attemptId: string,
+    ownerUserId: UserId,
+    notice?: (row: ChatgptAttemptRow) => Promise<string | undefined>,
+  ): Promise<ChatgptSignInStatus> {
     const now = this.now()
     const row = await this.deps.store.chatgptSignInAttempts.get(attemptId)
     if (!row || row.ownerUserId !== ownerUserId || now >= row.deleteAt) {
@@ -271,10 +297,11 @@ export class ChatgptSignIn {
         return now - (row.claimedAt ?? row.createdAt) < CHATGPT_CLAIM_STALE_MS
           ? { state: 'waiting' }
           : { state: 'failed', reason: INTERRUPTED_REASON }
-      case 'waiting':
-        return now >= row.expiresAt
-          ? { state: 'failed', reason: expiredReason }
-          : { state: 'waiting' }
+      case 'waiting': {
+        if (now >= row.expiresAt) return { state: 'failed', reason: expiredReason }
+        const said = notice ? await notice(row) : undefined
+        return said === undefined ? { state: 'waiting' } : { state: 'waiting', notice: said }
+      }
     }
   }
 
@@ -288,6 +315,8 @@ export class ChatgptSignIn {
     attemptId: string
     callback: ChatgptCallback
     actorUserId: UserId
+    /** More rows of the claim, in its transaction (POD-8189: a paste cancels the listener). */
+    alsoOnClaim?: () => Promise<void>
   }): Promise<ChatgptSignInStatus> {
     const attempts = this.deps.store.chatgptSignInAttempts
     const now = this.now()
@@ -303,7 +332,11 @@ export class ChatgptSignIn {
       )
     }
     // The single completion, in any process: of two claims at once, one gets the row.
-    const claimed = await attempts.claim(i.attemptId, now)
+    const claimed = await this.deps.store.transact(async () => {
+      const row = await attempts.claim(i.attemptId, now)
+      if (row) await i.alsoOnClaim?.()
+      return row
+    })
     if (!claimed) throw new SignInRefused(completedReason)
     // Outside any transaction: the exchange calls OpenAI.
     let outcome: ChatgptSignInStatus

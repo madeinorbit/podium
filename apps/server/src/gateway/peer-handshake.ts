@@ -32,7 +32,6 @@ import {
   CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
-  CAP_OAUTH_LOOPBACK,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
@@ -139,8 +138,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // Credential management §8: this server sends a session's credential in
       // `access`, only to a daemon that accepted this.
       CAP_SESSION_ACCESS,
-      // Credential management §11: a machine can relay the browser's ChatGPT return.
-      CAP_OAUTH_LOOPBACK,
       // POD-7526: this server sends `desktopRequest` only to a daemon that accepted this.
       CAP_DESKTOP_V1,
       CAP_DESKTOP_STREAM_V1,

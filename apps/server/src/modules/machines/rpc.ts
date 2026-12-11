@@ -1,4 +1,3 @@
-import { createLogger } from '@podium/logger'
 import type { MachineId, SessionId } from '@podium/model'
 import { asMachineId, machinePathsEqual } from '@podium/model'
 import type {
@@ -8,8 +7,6 @@ import type {
   DesktopResultMessage,
   DirListResultMessage,
   InteractionAnswerOutcome,
-  OauthLoopbackCallbackMessage,
-  OauthLoopbackResultMessage,
   ObservationInputOrigin,
   RepoChangeOp,
   ServerBindHost,
@@ -79,12 +76,6 @@ export interface OpResult {
 
 interface DaemonRpcDeps {
   broker?: DaemonRequestPort
-  /** A browser return belongs to a stored sign-in attempt, independent of this request broker. */
-  onOauthLoopbackCallback?(
-    machineId: MachineId,
-    requestId: string,
-    callback: Payload<OauthLoopbackCallbackMessage>,
-  ): Promise<void>
   memory: Pick<MemoryService, 'transcriptPathHint'>
   toMachine(machineId: MachineId, msg: ControlMessage): void | Promise<void>
   /** Explicit deployment placement; absence refuses local-machine operations. */
@@ -131,9 +122,6 @@ const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
 const DESKTOP_TIMEOUT_MS = 25_000
-/** Sign in with ChatGPT's loopback listener (credential management §11). */
-const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
-const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
 const SERVER_TRANSFER = daemonRequestKind<Payload<ServerTransferResultMessage>>('st')
 const SERVER_ENDPOINT = daemonRequestKind<Payload<ServerEndpointResultMessage>>('sm')
 // AGENT RUNTIME CONTRACT (POD-1761 W3). Five correlated verbs against a flagged
@@ -145,11 +133,10 @@ const RUNTIME_STAGE_ATTACHMENT =
 const RUNTIME_SEND = daemonRequestKind<TurnReceipt>('rs')
 const RUNTIME_LIFECYCLE = daemonRequestKind<Payload<RuntimeLifecycleResultMessage>>('rl')
 const RUNTIME_ANSWER = daemonRequestKind<InteractionAnswerOutcome>('ra')
-const log = createLogger('server:daemon-rpc')
 
 /** How ONE reply frame settles: pick the family, project the payload, hand both
  *  to the correlator along with the machine that answered. */
-type ReplySettler<K extends SettledFrameType> = (
+type ReplySettler<K extends RpcDaemonFrameType> = (
   broker: DaemonRequestPort,
   machineId: MachineId,
   msg: Extract<DaemonMessage, { type: K }>,
@@ -170,10 +157,7 @@ const payloadOf = <M extends { type: string; requestId: string }>(msg: M): Paylo
  * minus the twenty-three methods. Every row is a projection and nothing else:
  * no map, no timer, no delete. Settling belongs to the broker.
  */
-/** The loopback callback is not a reply: `settleDaemonReply` hands it to its listener. */
-type SettledFrameType = Exclude<RpcDaemonFrameType, 'oauthLoopbackCallback'>
-
-const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
+const RPC_REPLY_SETTLERS: { [K in RpcDaemonFrameType]: ReplySettler<K> } = {
   repoOpResult: (broker, machineId, msg) =>
     void broker.settle(REPO_OP, msg.requestId, machineId, { ok: msg.ok, output: msg.output }),
   dirListResult: (broker, machineId, msg) =>
@@ -182,8 +166,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(SERVER_TRANSFER, msg.requestId, machineId, payloadOf(msg)),
   serverEndpointResult: (broker, machineId, msg) =>
     void broker.settle(SERVER_ENDPOINT, msg.requestId, machineId, payloadOf(msg)),
-  oauthLoopbackResult: (broker, machineId, msg) =>
-    void broker.settle(OAUTH_LOOPBACK, msg.requestId, machineId, payloadOf(msg)),
   desktopResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
   runtimeStageAttachmentResult: (broker, machineId, msg) =>
@@ -496,48 +478,6 @@ export class DaemonRpcService {
       }),
       machineId,
     )
-  }
-
-  /**
-   * Ask one daemon to listen on `127.0.0.1:<port>` for a ChatGPT sign-in's
-   * callback (credential management §11). Answers whether it listens and its
-   * listener id; the ChatGPT module saves that identity on the attempt row.
-   */
-  async oauthLoopbackListen(
-    machineId: MachineId,
-    i: { port: number; state: string; ttlMs: number },
-  ): Promise<{ listening: boolean; error?: string; listenerId?: string }> {
-    let requestId: string | undefined
-    const answer = await this.request(
-      OAUTH_LOOPBACK,
-      OAUTH_LOOPBACK_ACK_TIMEOUT_MS,
-      () => ({
-        listening: false,
-        error: 'This machine did not answer. Its Podium may be too old to listen for a sign-in.',
-      }),
-      (id) => {
-        requestId = id
-        return {
-          type: 'oauthLoopbackRequest',
-          requestId: id,
-          port: i.port,
-          path: '/auth/callback',
-          state: i.state,
-          ttlMs: i.ttlMs,
-        }
-      },
-      machineId,
-    )
-    return answer.listening && requestId ? { ...answer, listenerId: requestId } : answer
-  }
-
-  /** Close a listener the server no longer needs; a no-op once it has closed. */
-  oauthLoopbackCancel(machineId: MachineId, listenerId: string): void {
-    try {
-      this.deps.toMachine(machineId, { type: 'oauthLoopbackCancel', requestId: listenerId })
-    } catch (err) {
-      log.warn('could not cancel a sign-in listener', { err, machineId })
-    }
   }
 
   /** The recorded segment path for a session's conversation, shaped for message
@@ -1085,13 +1025,7 @@ export class DaemonRpcService {
    * writing it twenty-three times, which is how it came to be missing.
    */
   settleDaemonReply(machineId: MachineId, msg: RpcDaemonFrame): void {
-    if (msg.type === 'oauthLoopbackCallback') {
-      void this.deps
-        .onOauthLoopbackCallback?.(machineId, msg.requestId, payloadOf(msg))
-        .catch((err: unknown) => log.warn('could not relay a sign-in callback', { err, machineId }))
-      return
-    }
-    const settle = RPC_REPLY_SETTLERS[msg.type] as ReplySettler<SettledFrameType>
+    const settle = RPC_REPLY_SETTLERS[msg.type] as ReplySettler<RpcDaemonFrameType>
     settle(this.broker, machineId, msg)
   }
 }

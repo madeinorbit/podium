@@ -21,7 +21,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import type { MachineId, UserId, WorkspaceId } from '@podium/model'
+import type { UserId, WorkspaceId } from '@podium/model'
 import { asc, eq, gt, lte, sql } from 'drizzle-orm'
 import { CHATGPT_ATTEMPT_EXPIRY } from '../modules/credentials/chatgpt-plan/attempt-expiry-refs'
 import { scheduleJob } from '../modules/jobs/schedule'
@@ -71,18 +71,15 @@ export interface ChatgptAttemptRow {
   readonly phase: ChatgptAttemptPhase
   readonly claimedAt: number | null
   readonly outcomeJson: string | null
-  readonly listenerMachineId: MachineId | null
-  readonly listenerId: string | null
+  /**
+   * How the machine's `chatgpt.listen` of a still waiting attempt ended (POD-8189), its reason;
+   * null while it listens, or for an attempt without a machine.
+   */
+  readonly listenerEnd: string | null
   readonly createdAt: number
   readonly expiresAt: number
   readonly deleteAt: number
 }
-
-/** Only the identity needed to route a machine's callback to its owner. */
-export type ChatgptAttemptListener = Pick<
-  ChatgptAttemptRow,
-  'id' | 'ownerUserId' | 'listenerMachineId' | 'listenerId'
->
 
 /** What a new attempt saves. */
 export interface NewChatgptAttempt {
@@ -111,8 +108,7 @@ const columns = (t: StoreTables) => ({
   phase: t.chatgptSignInAttempts.phase,
   claimedAt: t.chatgptSignInAttempts.claimedAt,
   outcomeJson: t.chatgptSignInAttempts.outcomeJson,
-  listenerMachineId: t.chatgptSignInAttempts.listenerMachineId,
-  listenerId: t.chatgptSignInAttempts.listenerId,
+  listenerEnd: t.chatgptSignInAttempts.listenerEnd,
   createdAt: t.chatgptSignInAttempts.createdAt,
   expiresAt: t.chatgptSignInAttempts.expiresAt,
   deleteAt: t.chatgptSignInAttempts.deleteAt,
@@ -153,47 +149,11 @@ const attemptById = prepared((db, t) =>
     .prepare(),
 )
 
-const discardWaiting = prepared((db, t) =>
-  db
-    .delete(t.chatgptSignInAttempts)
-    .where(
-      inWorkspace(
-        t.chatgptSignInAttempts,
-        eq(t.chatgptSignInAttempts.id, param(t.chatgptSignInAttempts.id, 'id')),
-        eq(t.chatgptSignInAttempts.phase, 'waiting'),
-      ),
-    )
-    .prepare(),
-)
-
-const listenerByStateHash = prepared((db, t) =>
-  db
-    .select({
-      id: t.chatgptSignInAttempts.id,
-      ownerUserId: t.chatgptSignInAttempts.ownerUserId,
-      listenerMachineId: t.chatgptSignInAttempts.listenerMachineId,
-      listenerId: t.chatgptSignInAttempts.listenerId,
-    })
-    .from(t.chatgptSignInAttempts)
-    .where(
-      inWorkspace(
-        t.chatgptSignInAttempts,
-        eq(
-          t.chatgptSignInAttempts.stateHash,
-          param(t.chatgptSignInAttempts.stateHash, 'stateHash'),
-        ),
-      ),
-    )
-    .prepare(),
-)
-
-const saveWaitingListener = prepared((db, t) =>
+// The listener of a waiting attempt stopped (POD-8189): a claimed or ended attempt keeps its row.
+const noteWaitingListenerEnd = prepared((db, t) =>
   db
     .update(t.chatgptSignInAttempts)
-    .set({
-      listenerMachineId: sql.placeholder('machineId'),
-      listenerId: sql.placeholder('listenerId'),
-    })
+    .set({ listenerEnd: sql.placeholder('end') })
     .where(
       inWorkspace(
         t.chatgptSignInAttempts,
@@ -291,8 +251,7 @@ type SavedRow = {
   phase: ChatgptAttemptPhase
   claimedAt: number | null
   outcomeJson: string | null
-  listenerMachineId: MachineId | null
-  listenerId: string | null
+  listenerEnd: string | null
   createdAt: number
   expiresAt: number
   deleteAt: number
@@ -367,19 +326,12 @@ export class ChatgptSignInAttemptsRepository {
     return row ? attemptOf(row) : undefined
   }
 
-  /** Resolve a relayed state through its workspace's unique hash. One read, no secrets. */
-  async listenerForState(state: string): Promise<ChatgptAttemptListener | undefined> {
-    return await listenerByStateHash(this.db).get({ stateHash: signInStateHash(state) })
-  }
-
-  /** Save an acknowledged listener only while its attempt waits. One guarded statement. */
-  async saveListener(id: string, machineId: MachineId, listenerId: string): Promise<boolean> {
-    return (await saveWaitingListener(this.db).all({ id, machineId, listenerId })).length > 0
-  }
-
-  /** Delete a waiting attempt (its listener never opened). One statement; others are kept. */
-  async discard(id: string): Promise<void> {
-    await discardWaiting(this.db).run({ id })
+  /**
+   * Write how the machine's listener of a WAITING attempt ended (POD-8189). One guarded
+   * statement; `false` when the attempt is gone or no longer waiting (nothing changed).
+   */
+  async noteListenerEnd(id: string, end: string): Promise<boolean> {
+    return (await noteWaitingListenerEnd(this.db).all({ id, end })).length > 0
   }
 
   /**

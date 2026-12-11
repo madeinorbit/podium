@@ -76,7 +76,9 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `session.remove` ends a deleted session's process and, for a standalone delete, retires its
  * binding (POD-8066);
  * `handoff.prepare`, `handoff.export`, `handoff.import`, `handoff.commit` and `handoff.abort` are
- * the legs of moving a session to another machine (POD-8072).
+ * the legs of moving a session to another machine (POD-8072);
+ * `chatgpt.listen` listens on the machine's loopback address for the browser's return of a
+ * "sign in with ChatGPT" (POD-8189).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -127,6 +129,7 @@ export const MACHINE_COMMAND_KINDS = [
   'handoff.import',
   'handoff.commit',
   'handoff.abort',
+  'chatgpt.listen',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -923,6 +926,45 @@ export const HomeEnsureCommandResult = z.object({
   error: z.string().max(2000).optional(),
 })
 export type HomeEnsureCommandResult = z.infer<typeof HomeEnsureCommandResult>
+
+/**
+ * THE BODY OF A `chatgpt.listen` COMMAND (POD-8189; credential management §11): listen on
+ * `127.0.0.1:<port>/auth/callback` for the browser's return of the sign-in attempt `attemptId`,
+ * relay the one return whose `state` hashes (SHA-256, hex) to `stateHash` as an
+ * `oauthLoopbackCallback`, and end once the server acknowledged it. No secret: the state itself
+ * never travels to the machine. At `notAfter` (the attempt's own end, epoch milliseconds) a
+ * listener that relayed nothing ends `failed` `timed-out`.
+ */
+export const ChatgptListenCommandBody = z.object({
+  attemptId: z.string().min(1).max(128),
+  port: z.number().int().min(1024).max(65_535),
+  stateHash: z.string().regex(/^[0-9a-f]{64}$/),
+  notAfter: z.number().int().positive(),
+})
+export type ChatgptListenCommandBody = z.infer<typeof ChatgptListenCommandBody>
+
+/**
+ * How a `chatgpt.listen` ended: `relayed` when the return reached the server; `message`, the
+ * sentence for a person, when it could not listen. Never the code or the state.
+ */
+export const ChatgptListenCommandResult = z.object({
+  relayed: z.literal(true).optional(),
+  message: z.string().max(300).optional(),
+})
+export type ChatgptListenCommandResult = z.infer<typeof ChatgptListenCommandResult>
+
+/**
+ * The reasons a `chatgpt.listen` fails with: its port is taken by another program; it could not
+ * listen for another cause; the attempt's end passed with no return; the machine restarted while
+ * it listened.
+ */
+export const CHATGPT_LISTEN_REASONS = [
+  'port-in-use',
+  'listen-failed',
+  'timed-out',
+  'interrupted',
+] as const
+export type ChatgptListenReason = (typeof CHATGPT_LISTEN_REASONS)[number]
 
 /** How long a `home.ensure` may run on the daemon before it ends itself `failed` `timed-out`. */
 export const HOME_ENSURE_LIMIT_MS = 30_000

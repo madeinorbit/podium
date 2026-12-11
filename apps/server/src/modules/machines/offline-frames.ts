@@ -48,8 +48,9 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   sessionResumeRefConflict: 'drop',
   // The daemon offers its open sign-in links again after every connect.
   sessionOpenUrlDismiss: 'drop',
-  // The daemon closes a sign-in listener at its own deadline; a restarted daemon has none.
-  oauthLoopbackCancel: 'drop',
+  // The daemon sends a relayed sign-in return again after every connect until it is
+  // acknowledged (POD-8189).
+  oauthLoopbackCallbackAck: 'drop',
   // The daemon ends the agent's waiting call at its own timeout; an answer queued for
   // a restarted daemon could meet a new call under a reused id.
   agentRelayResult: 'drop',
@@ -91,7 +92,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   machineReportsSaved: 'refuse',
   machineSessionsHeldRequest: 'refuse',
   // Requests: each carries a request id its caller waits on.
-  oauthLoopbackRequest: 'refuse',
   repoOpRequest: 'refuse',
   dirListRequest: 'refuse',
   serverTransferPrepareRequest: 'refuse',

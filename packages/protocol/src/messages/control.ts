@@ -22,7 +22,7 @@ import {
   MachineSettingSetMessage,
   MachineSettingsConfirmMessage,
 } from './machine-settings'
-import { OauthLoopbackCancelMessage, OauthLoopbackRequestMessage } from './oauth-loopback'
+import { OauthLoopbackCallbackAckMessage } from './oauth-loopback'
 import {
   RuntimeAnswerRequestMessage,
   RuntimeEventAckMessage,
@@ -61,8 +61,7 @@ import { UpdateGrantMessage } from './update'
 
 // ---- Server -> daemon control frames ----
 export const ControlMessage = z.discriminatedUnion('type', [
-  OauthLoopbackRequestMessage,
-  OauthLoopbackCancelMessage,
+  OauthLoopbackCallbackAckMessage,
   RepoOpRequestMessage,
   AgentRelayResultMessage,
   UpdateGrantMessage,

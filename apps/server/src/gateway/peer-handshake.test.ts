@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import {
   BINARY_ENVELOPE_MAX_MESSAGE_BYTES,
-  CAP_OAUTH_LOOPBACK,
+  CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
@@ -246,13 +246,13 @@ describe('the daemon socket speaks the permanent envelope', () => {
         machines: reg.modules.machines,
         connectionId: 'caps-negotiated',
       }),
-      hello([CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK, 'future.daemon.cap']),
+      hello([CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS, 'future.daemon.cap']),
     )
     expect(negotiated).toMatchObject({
       kind: 'established',
-      offeredCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK, 'future.daemon.cap'],
-      acceptedCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK],
-      reply: { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK] },
+      offeredCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS, 'future.daemon.cap'],
+      acceptedCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS],
+      reply: { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS] },
     })
 
     const unoffered = await receiveDaemonFrame(

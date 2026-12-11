@@ -108,6 +108,8 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:credentials.share',
   // A sign-in taken back, with the stops of the sessions that ran on it (POD-8188).
   'trpc:credentials.unshare',
+  // A ChatGPT sign-in's status, from its attempt and its listener's rows (POD-8189).
+  'trpc:credentials.chatgptSignInStatus',
   'trpc:settings.secretPresence',
   'trpc:search.query',
   'trpc:conversations.search',
@@ -402,8 +404,10 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('credentials', [
     [['list', 'serverAiStatus'], spec('b', 'POD-8162')],
     [['signInStatus'], spec('b', 'POD-8111', 'POD-8106')],
-    [['chatgptSignInStatus'], spec('b', 'POD-8189')],
+    // The attempt row and its listener's command row (POD-8189).
+    [['chatgptSignInStatus'], A],
     [['signInStart', 'signInCancel', 'login', 'renew'], spec('c', 'POD-8106', 'POD-8027')],
+    // The attempt and its `chatgpt.listen` in one transaction; a paste cancels it (POD-8189).
     [['chatgptSignInStart', 'chatgptSignInComplete'], spec('c', 'POD-8189')],
     [['rename', 'share'], A],
     // A pasted key is verified by the registry's credential health service (POD-8187 harness).

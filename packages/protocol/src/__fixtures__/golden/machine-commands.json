@@ -348,6 +348,55 @@
       "encoded": "{\"id\":\"id\",\"for\":\"start\",\"sessionId\":\"sessionId\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"sourceRepoPath\":\"sourceRepoPath\",\"targetMachineId\":\"targetMachineId\",\"targetRepoPath\":\"targetRepoPath\",\"commit\":\"commit\",\"candidates\":[\"candidates[0]\"],\"retryOf\":\"retryOf\",\"startByMs\":1}"
     },
     {
+      "schema": "ChatgptListenCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "attemptId": "chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73",
+        "port": 1455,
+        "stateHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "notAfter": 1796995600000
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73\",\"port\":1455,\"stateHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notAfter\":1796995600000}"
+    },
+    {
+      "schema": "ChatgptListenCommandBody",
+      "variant": "full",
+      "wire": {
+        "attemptId": "chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73",
+        "port": 1455,
+        "stateHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "notAfter": 1796995600000
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73\",\"port\":1455,\"stateHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notAfter\":1796995600000}"
+    },
+    {
+      "schema": "ChatgptListenCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "ChatgptListenCommandResult",
+      "variant": "full",
+      "wire": {
+        "relayed": true,
+        "message": "message"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"relayed\":true,\"message\":\"message\"}"
+    },
+    {
       "schema": "DesktopClearSignInsCommandBody",
       "variant": "minimal",
       "wire": {

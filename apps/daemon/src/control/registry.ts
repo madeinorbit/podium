@@ -17,7 +17,6 @@ import type { ControlHandlers, DaemonContext } from './context'
 import { execHandlers } from './exec'
 import { fileHandlers } from './files'
 import { machineSettingsHandlers } from './machine-settings'
-import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
 import { topicHandlers } from './topics'
@@ -64,12 +63,9 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   sessionAccessRefresh: (ctx, msg) => ctx.access.remember(msg.sessionId, msg.access),
   // A run's start material (POD-7680): the secret and the instructions, to the run that asked.
   sessionStartMaterial: (ctx, msg) => ctx.sessionStartMaterial?.answer(msg),
-  // Sign in with ChatGPT (credential management §11): listen on this
-  // computer's loopback address and relay the callback's fields, never a token.
-  oauthLoopbackRequest: (ctx, msg) => {
-    void startOauthLoopback(msg, (frame) => ctx.send(frame))
-  },
-  oauthLoopbackCancel: (_ctx, msg) => cancelOauthLoopback(msg.requestId),
+  // Sign in with ChatGPT (POD-8189): the server applied a `chatgpt.listen` command's relayed
+  // return; the command ends.
+  oauthLoopbackCallbackAck: (ctx, msg) => ctx.chatgptCallbacks?.answer(msg),
   updateGrant: (ctx, msg) => {
     void ctx.applyUpdateGrant(msg)
   },

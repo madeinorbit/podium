@@ -598,6 +598,18 @@ APPROVED_CONTRACT_STEPS.set(
 )
 
 APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261211125242_chatgpt-listen-command/migration.sql',
+  {
+    reason:
+      'POD-8189 brief (design point 7, coordinator POD-6951): a ChatGPT sign-in listener is the machine command `chatgpt.listen`, whose id is derived from the attempt id, so the attempt no longer stores the listener the old request returned; no code reads or writes the two columns since this release. A waiting attempt keeps working: a paste completes it, and its listener read as stopped.',
+    admits: [
+      { kind: 'drop-column', table: 'chatgpt_sign_in_attempts', column: 'listener_machine_id' },
+      { kind: 'drop-column', table: 'chatgpt_sign_in_attempts', column: 'listener_id' },
+    ],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
   'apps/server/src/migrations/drizzle/20261204203116_housekeeping-jobs/migration.sql',
   {
     reason:

@@ -41,7 +41,8 @@ import { type CredentialRecord, newCredentialId } from '../../store/credentials'
 import type { GrantRow } from '../../store/grants'
 import type { PlainTargetCheck } from '../plain-command/entry'
 import { SignInRefused } from './chatgpt-plan/authorize'
-import { type ChatgptPlanService, LoopbackUnavailable } from './chatgpt-plan/service'
+import type { ChatgptPlanKeeper } from './chatgpt-plan/keeper'
+import { type ChatgptSignInFlow, LoopbackUnavailable } from './chatgpt-plan/service'
 import type { DurableStops } from './durable-stops'
 import { type CredentialEvent, recordCredentialEvent } from './events'
 import { pastedIdentity } from './fingerprint'
@@ -69,7 +70,9 @@ export interface CredentialsState {
    */
   readonly stops: Pick<DurableStops, 'credentialAccessWithdrawn'>
   /** Sign in with ChatGPT and its keeper (Task 14). Absent: not offered here. */
-  readonly chatgpt?: ChatgptPlanService
+  readonly chatgpt?: ChatgptSignInFlow
+  /** The plan's keeper (OpenAI's revocation at removal): the machine process's. */
+  readonly chatgptKeeper?: Pick<ChatgptPlanKeeper, 'revoke'>
   /**
    * The workspace store a sign-in on a machine moves on in (POD-8117: its attempt row, its
    * `home.ensure`, its terminal's rows). Absent: signing in on a machine is not offered here.
@@ -120,7 +123,7 @@ function pasted(type: string): type is CredentialTypeId {
 }
 
 /** The ChatGPT module, or a refusal when this server was built without it. */
-function chatgptOf(state: CredentialsState): ChatgptPlanService {
+function chatgptOf(state: CredentialsState): ChatgptSignInFlow {
   if (!state.chatgpt) {
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
@@ -335,8 +338,8 @@ export const CREDENTIAL_COMMANDS_TRPC = {
         record.status !== 'revoked' &&
         isCredentialTypeId(record.type) &&
         CREDENTIAL_TYPES[record.type].revocation === 'provider-call' &&
-        state.chatgpt
-          ? await state.chatgpt.keeper.revoke(record.id)
+        state.chatgptKeeper
+          ? await state.chatgptKeeper.revoke(record.id)
           : undefined
       await state.health.removeEverywhere(record.id, state.callerUserId)
       return {

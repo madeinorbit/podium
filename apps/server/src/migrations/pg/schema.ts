@@ -368,9 +368,7 @@ export const chatgptSignInAttempts = pgTable(
     claimedAt: int8('claimed_at').$type<SqliteRow<'chatgptSignInAttempts'>['claimedAt']>(),
     outcomeJson:
       jsonText('outcome_json').$type<SqliteRow<'chatgptSignInAttempts'>['outcomeJson']>(),
-    listenerMachineId:
-      textC('listener_machine_id').$type<SqliteRow<'chatgptSignInAttempts'>['listenerMachineId']>(),
-    listenerId: textC('listener_id').$type<SqliteRow<'chatgptSignInAttempts'>['listenerId']>(),
+    listenerEnd: textC('listener_end').$type<SqliteRow<'chatgptSignInAttempts'>['listenerEnd']>(),
     createdAt: int8('created_at')
       .notNull()
       .$type<SqliteRow<'chatgptSignInAttempts'>['createdAt']>(),

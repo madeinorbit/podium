@@ -1,15 +1,11 @@
 /**
  * Acceptance 4 of epic Task 14: the token set never passes through a daemon.
- * The loopback messages carry the callback's query fields and nothing else.
+ * The loopback messages carry the callback's query fields and nothing else; the
+ * acknowledgement names the command only (POD-8189).
  */
 
 import { describe, expect, it } from 'vitest'
-import {
-  OauthLoopbackCallbackMessage,
-  OauthLoopbackCancelMessage,
-  OauthLoopbackRequestMessage,
-  OauthLoopbackResultMessage,
-} from './oauth-loopback'
+import { OauthLoopbackCallbackAckMessage, OauthLoopbackCallbackMessage } from './oauth-loopback'
 
 const shapeKeys = (schema: { shape: Record<string, unknown> }) => Object.keys(schema.shape).sort()
 
@@ -19,9 +15,9 @@ describe('oauthLoopback messages (credential management §11)', () => {
       [
         'clientId',
         'code',
+        'commandId',
         'error',
         'errorDescription',
-        'requestId',
         'scope',
         'state',
         'type',
@@ -29,7 +25,7 @@ describe('oauthLoopback messages (credential management §11)', () => {
     )
     const ok = OauthLoopbackCallbackMessage.safeParse({
       type: 'oauthLoopbackCallback',
-      requestId: 'ol1',
+      commandId: 'chatgpt-listen:chatgpt_1',
       code: 'FAKE-code',
       state: 'FAKE-state',
     })
@@ -47,7 +43,7 @@ describe('oauthLoopback messages (credential management §11)', () => {
   ])('a callback with %s is refused', (key) => {
     const parsed = OauthLoopbackCallbackMessage.safeParse({
       type: 'oauthLoopbackCallback',
-      requestId: 'ol1',
+      commandId: 'chatgpt-listen:chatgpt_1',
       code: 'FAKE-code',
       state: 'FAKE-state',
       [key]: 'FAKE-token-value',
@@ -55,29 +51,7 @@ describe('oauthLoopback messages (credential management §11)', () => {
     expect(parsed.success).toBe(false)
   })
 
-  it('the request and its result carry no token field', () => {
-    expect(shapeKeys(OauthLoopbackRequestMessage)).toEqual(
-      ['path', 'port', 'requestId', 'state', 'ttlMs', 'type'].sort(),
-    )
-    expect(shapeKeys(OauthLoopbackCancelMessage)).toEqual(['requestId', 'type'])
-    expect(shapeKeys(OauthLoopbackResultMessage)).toEqual(
-      ['error', 'listening', 'requestId', 'type'].sort(),
-    )
-  })
-
-  it('listens only on the callback path OpenAI returns to', () => {
-    const base = {
-      type: 'oauthLoopbackRequest',
-      requestId: 'ol1',
-      port: 1455,
-      state: 'FAKE-state',
-      ttlMs: 600_000,
-    }
-    expect(OauthLoopbackRequestMessage.safeParse({ ...base, path: '/auth/callback' }).success).toBe(
-      true,
-    )
-    expect(OauthLoopbackRequestMessage.safeParse({ ...base, path: '/callback' }).success).toBe(
-      false,
-    )
+  it('the acknowledgement names the command and nothing else', () => {
+    expect(shapeKeys(OauthLoopbackCallbackAckMessage)).toEqual(['commandId', 'type'])
   })
 })

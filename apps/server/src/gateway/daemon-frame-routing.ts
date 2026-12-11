@@ -93,10 +93,6 @@ export const DAEMON_FRAME_PORTS = {
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   repoOpResult: ['rpc'],
   dirListResult: ['rpc'],
-  // Sign in with ChatGPT (credential management §11): the listener's answer, and
-  // the callback it relays, which goes to the listener the rpc module opened.
-  oauthLoopbackResult: ['rpc'],
-  oauthLoopbackCallback: ['rpc'],
   desktopResult: ['rpc'],
   serverTransferResult: ['rpc'],
   serverEndpointResult: ['rpc'],
@@ -124,6 +120,8 @@ export const DAEMON_FRAME_PORTS = {
   // A chunk of a running command's file (POD-8060): a server call, by machine.
   machineCommandFileRead: ['machineCommands'],
   machineCommandFileWrite: ['machineCommands'],
+  // A ChatGPT sign-in's return a `chatgpt.listen` command relays (POD-8189), by machine.
+  oauthLoopbackCallback: ['machineCommands'],
   // ---- machine reports (POD-7725): every report a machine makes, and its handshake ----
   machineReportsState: ['machineReports'],
   machineReports: ['machineReports'],
@@ -203,6 +201,8 @@ export const MACHINE_SCOPE_CARRIER = {
   // Answered only for a command of the AUTHENTICATED machine (POD-8060).
   machineCommandFileRead: 'principal',
   machineCommandFileWrite: 'principal',
+  // Applied only for a `chatgpt.listen` of the AUTHENTICATED machine (POD-8189).
+  oauthLoopbackCallback: 'principal',
   // A machine report is filed under the AUTHENTICATED machine (POD-7725): a batch never names
   // its machine, and a session report is checked against it.
   machineReportsState: 'principal',

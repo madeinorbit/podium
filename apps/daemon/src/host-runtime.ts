@@ -202,6 +202,7 @@ import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
 import { registerLogLevelSetting } from './log-level-setting'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
+import { ChatgptCallbackRelay, chatgptListenCommand } from './machine-commands/chatgpt-listen'
 import { registerHomeEnsureCommandKind } from './machine-commands/home-ensure'
 import type { CommandKinds } from './machine-commands/kinds'
 import { registerRemovalCommandKinds } from './machine-commands/removals'
@@ -2373,6 +2374,14 @@ export async function createDaemonHostRuntime(args: {
     // Making a parked session run again is one machine command this daemon runs (POD-7680).
     const startMaterial = new SessionStartMaterialClient({ send })
     ctx.sessionStartMaterial = startMaterial
+    // Listening for a ChatGPT sign-in's return (POD-8189): its relay waits for the server's
+    // acknowledgement and sends again on every new link.
+    const chatgptCallbacks = new ChatgptCallbackRelay({ send })
+    ctx.chatgptCallbacks = chatgptCallbacks
+    args.machineCommandKinds?.register(
+      'chatgpt.listen',
+      chatgptListenCommand({ relay: chatgptCallbacks }),
+    )
     const held = heldSessions
     args.machineCommandKinds?.register(
       'session.run',
@@ -2713,6 +2722,8 @@ export async function createDaemonHostRuntime(args: {
     metricsSampling.linkUp(args.topicsAccepted?.() === true)
     // A run's start that waits for its material asks again on the new link (POD-7680).
     ctx.sessionStartMaterial?.linkUp()
+    // A relayed sign-in return the server has not acknowledged goes again (POD-8189).
+    ctx.chatgptCallbacks?.linkUp()
     startConnectedServices()
     pushHostMetrics()
     const convergedVersion = reconcilePendingUpdate({

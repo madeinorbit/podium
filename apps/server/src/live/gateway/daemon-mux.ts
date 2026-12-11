@@ -165,8 +165,6 @@ const DISPATCH: Dispatcher = {
   // against the machine the request was sent to (POD-1175).
   repoOpResult: toRpc,
   dirListResult: toRpc,
-  oauthLoopbackResult: toRpc,
-  oauthLoopbackCallback: toRpc,
   desktopResult: toRpc,
 
   serverTransferResult: toRpc,
@@ -202,6 +200,8 @@ const DISPATCH: Dispatcher = {
     ports.machineCommands.onCommandFileRead(principal.machine, msg),
   machineCommandFileWrite: (ports, principal, msg) =>
     ports.machineCommands.onCommandFileWrite(principal.machine, msg),
+  oauthLoopbackCallback: (ports, principal, msg) =>
+    ports.machineCommands.onOauthLoopbackCallback(principal.machine, msg),
 
   // ---- machine reports (POD-7725): filed under the AUTHENTICATED machine ----
   machineReportsState: (ports, principal, msg) =>

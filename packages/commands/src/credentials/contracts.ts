@@ -420,7 +420,7 @@ export const credentialsChatgptSignInStartContract = {
   },
   redaction: SIGN_IN_REDACTION,
   ownership: NO_NEW_ROWS(
-    'Creates a sign-in attempt in server memory for ten minutes; the credential is created when it completes.',
+    'Creates a sign-in attempt row for ten minutes and, with a machine, its `chatgpt.listen` command; the credential is created when it completes.',
   ),
   errorConsistency: {
     callerSuppliedTargetId: true,
@@ -429,7 +429,7 @@ export const credentialsChatgptSignInStartContract = {
     note: 'A machine or credential the caller may not use answers as one that does not exist.',
   },
   conflictRule:
-    'Each start is a new attempt; a newer listener on the same port replaces the older one',
+    'Each start is a new attempt; while one listens on a machine’s port 1455, the next takes another port',
 } as const satisfies CommandContract<typeof credentialsChatgptSignInStartInput>
 
 export const credentialsChatgptSignInCompleteContract = {

@@ -291,9 +291,6 @@ describe('machine scope and the writer class', () => {
     // `credentialRemoveResult` (harness homes, POD-6895). Each is a reply a
     // waiting server call settles; none opens a port of its own. Named here so
     // the next count cannot drift past them unnoticed, as it did once.
-    expect(rpcFrames).toEqual(
-      expect.arrayContaining(['oauthLoopbackResult', 'oauthLoopbackCallback']),
-    )
     // 62 includes the cancel-install reply added in 8583965993. It was already
     // routed through toRpc; the count missed it when that branch was merged.
     // 63 with the git state probe's answer (POD-7677); 64 with `desktopResult`
@@ -324,8 +321,16 @@ describe('machine scope and the writer class', () => {
     // handoff replies (export, chunk read, chunk write, import, binding finalize) are gone.
     // 11 once the transcript read, the usage and the context read became machine queries
     // (POD-8163): `transcriptReadResult`, `usageResult` and `runtimeContextReadResult` are gone.
-    expect(rpcFrames.length).toBe(11)
-    for (const gone of ['transcriptReadResult', 'usageResult', 'runtimeContextReadResult']) {
+    // 9 once a ChatGPT sign-in's listener became the machine command `chatgpt.listen` (POD-8189):
+    // `oauthLoopbackResult` is gone and the relayed return goes to the machine-commands port.
+    expect(rpcFrames.length).toBe(9)
+    for (const gone of [
+      'transcriptReadResult',
+      'usageResult',
+      'runtimeContextReadResult',
+      'oauthLoopbackResult',
+      'oauthLoopbackCallback',
+    ]) {
       expect(rpcFrames).not.toContain(gone)
     }
     expect(rpcFrames.filter((type) => type.startsWith('runtimeConfigure'))).toEqual([])

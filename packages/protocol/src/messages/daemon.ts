@@ -18,7 +18,7 @@ import { MachineReportsMessage, MachineReportsStateMessage } from './machine-rep
 import { MachineSessionsHeldMessage } from './machine-sessions-held'
 import { MachineSettingsHeldMessage } from './machine-settings'
 import { NativeBindingReceipt } from './native-binding'
-import { OauthLoopbackCallbackMessage, OauthLoopbackResultMessage } from './oauth-loopback'
+import { OauthLoopbackCallbackMessage } from './oauth-loopback'
 import {
   RuntimeAnswerResultMessage,
   RuntimeEventMessage,
@@ -67,7 +67,6 @@ export const SessionResumeRefMessage = z.object({
 // ---- Daemon -> server ----
 export const DaemonMessage = z.discriminatedUnion('type', [
   RepoOpResultMessage,
-  OauthLoopbackResultMessage,
   OauthLoopbackCallbackMessage,
   AgentRelayRequestMessage,
   SessionResumeRefMessage,

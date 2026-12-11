@@ -13,7 +13,6 @@ import {
   CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
-  CAP_OAUTH_LOOPBACK,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
@@ -1186,9 +1185,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // Credential management §8: this daemon keeps a session's credential
         // from `access` in memory and applies it at every process start.
         CAP_SESSION_ACCESS,
-        // Credential management §11: this daemon listens on its loopback address
-        // for a ChatGPT sign-in's callback and relays only its query fields.
-        CAP_OAUTH_LOOPBACK,
         // POD-7526: this daemon runs Concertmaster desktops and answers `desktopRequest`.
         CAP_DESKTOP_V1,
         CAP_DESKTOP_STREAM_V1,

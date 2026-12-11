@@ -1143,6 +1143,9 @@ export class SessionRegistry {
             ...(options.pairing ? { pairingCodes: () => options.pairing as PairingCodes } : {}),
             ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
             ...(options.mailAwait ? { mailAwait: options.mailAwait } : {}),
+            ...(options.credentialProviderFetch
+              ? { credentialProviderFetch: options.credentialProviderFetch }
+              : {}),
           })
     const data: RegistryData = {
       ...ledgerPart,
@@ -1866,13 +1869,8 @@ export class SessionRegistry {
       now: () => new Date(this.now()).toISOString(),
     })
     this.checkouts = checkouts
-    const chatgptCallbacks = new LifecyclePort<Pick<ChatgptPlanService, 'onOauthLoopbackCallback'>>(
-      'ChatGPT loopback callbacks',
-    )
     const rpc = new DaemonRpcService({
       broker: requestBroker,
-      onOauthLoopbackCallback: async (machineId, requestId, callback) =>
-        await chatgptCallbacks.read().onOauthLoopbackCallback(machineId, requestId, callback),
       memory,
       toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
       serverPlacement: options.serverPlacement,
@@ -2488,13 +2486,7 @@ export class SessionRegistry {
       store: this.store,
       now: () => this.now(),
       fetch: options.credentialProviderFetch,
-      health: {
-        afterRenew: async (record, verdict) => await planHealth.read().afterRenew(record, verdict),
-      },
-      machines,
-      rpc,
     })
-    chatgptCallbacks.install(chatgptPlan)
 
     // Podium's own model calls (credential management §9). A ChatGPT login's
     // calls run on the machine whose Codex home holds it (POD-4750): that
@@ -3827,6 +3819,12 @@ export class SessionRegistry {
           input,
         ),
     })
+    // A sign-in with ChatGPT again to an existing credential (POD-8189's sign-in, in any process):
+    // its notices resolve and its running sessions restart, here.
+    ports.credentialRenewals.bind({
+      afterRenew: async (record) =>
+        await planHealth.read().afterRenew(record, { providerChecked: true }),
+    })
     ports.updateTarget.bind({
       refreshTarget: async (channel) => await updatesService.refreshTarget(channel),
     })
@@ -4397,6 +4395,23 @@ export class SessionRegistry {
               await machines.toMachine(machineId, answer)
             } catch (err) {
               log.warn('a command file write was not answered', { machineId, err })
+            }
+          },
+          // A machine relayed a ChatGPT sign-in's return for its `chatgpt.listen` (POD-8189):
+          // applied here, where the link is, then acknowledged, also when the attempt was
+          // completed already. A database failure sends no acknowledgement: the machine sends
+          // the return again after its next connect.
+          onOauthLoopbackCallback: async (machineId, msg) => {
+            const { type: _type, commandId, ...callback } = msg
+            try {
+              await data.services.chatgptSignIn.onOauthLoopbackCallback(
+                machineId,
+                commandId,
+                callback,
+              )
+              await machines.toMachine(machineId, { type: 'oauthLoopbackCallbackAck', commandId })
+            } catch (err) {
+              log.warn('a relayed sign-in return was not applied', { machineId, err })
             }
           },
           onCommandFileRead: async (machineId, msg) => {

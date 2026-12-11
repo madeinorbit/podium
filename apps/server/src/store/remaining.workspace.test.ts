@@ -25,7 +25,7 @@
  * `meta`: every workspace's store reads and writes the same row.
  */
 
-import { asMachineId, asSessionId, asUserId } from '@podium/model'
+import { asSessionId, asUserId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { PersistedOperation } from '../modules/operations/store'
@@ -244,40 +244,28 @@ describe('ChatGPT sign-in attempts (store/chatgpt-sign-in-attempts.ts)', () => {
     expect(row).toMatchObject({ ownerUserId: `${tag}-owner`, label: `${tag} attempt` })
     expect(row?.stateHash).toBe(signInStateHash(CHATGPT_ATTEMPT_STATE))
     expect(row?.sealed?.ciphertext.toString()).toBe(`${tag}-sealed`)
-    expect(await store.chatgptSignInAttempts.listenerForState(CHATGPT_ATTEMPT_STATE)).toMatchObject(
-      {
-        id: CHATGPT_ATTEMPT,
-        ownerUserId: `${tag}-owner`,
-        listenerMachineId: null,
-        listenerId: null,
-      },
-    )
-    expect(await store.chatgptSignInAttempts.listenerForState('unknown-state')).toBeUndefined()
+    expect(row?.listenerEnd).toBeNull()
     expect(await store.chatgptSignInAttempts.earliestDeleteAt()).toBe(SEEN - 10 * 60_000)
   })
 
-  it.each(TAGS)('saveListener in %s changes only its own waiting attempt', async (tag) => {
-    const machineId = asMachineId('machine:shared-listener')
+  it.each(TAGS)('noteListenerEnd in %s changes only its own waiting attempt', async (tag) => {
     await leavesOtherUnchanged(tag, async (store) => {
       expect(
-        await store.chatgptSignInAttempts.saveListener(CHATGPT_ATTEMPT, machineId, 'ol-1'),
+        await store.chatgptSignInAttempts.noteListenerEnd(CHATGPT_ATTEMPT, 'interrupted'),
       ).toBe(true)
       expect(
-        await store.chatgptSignInAttempts.saveListener('unknown-attempt', machineId, 'ol-1'),
+        await store.chatgptSignInAttempts.noteListenerEnd('unknown-attempt', 'interrupted'),
       ).toBe(false)
     })
     const attempts = stores[tag].chatgptSignInAttempts
-    expect(await attempts.listenerForState(CHATGPT_ATTEMPT_STATE)).toMatchObject({
-      listenerMachineId: machineId,
-      listenerId: 'ol-1',
-    })
+    expect((await attempts.get(CHATGPT_ATTEMPT))?.listenerEnd).toBe('interrupted')
     await attempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
     const claimed = await attempts.get(CHATGPT_ATTEMPT)
-    expect(await attempts.saveListener(CHATGPT_ATTEMPT, machineId, 'ol-2')).toBe(false)
+    expect(await attempts.noteListenerEnd(CHATGPT_ATTEMPT, 'timed-out')).toBe(false)
     expect(await attempts.get(CHATGPT_ATTEMPT)).toEqual(claimed)
     await attempts.finish(CHATGPT_ATTEMPT, '{}', SEEN + 2)
     const done = await attempts.get(CHATGPT_ATTEMPT)
-    expect(await attempts.saveListener(CHATGPT_ATTEMPT, machineId, 'ol-3')).toBe(false)
+    expect(await attempts.noteListenerEnd(CHATGPT_ATTEMPT, 'timed-out')).toBe(false)
     expect(await attempts.get(CHATGPT_ATTEMPT)).toEqual(done)
   })
 
@@ -293,13 +281,11 @@ describe('ChatGPT sign-in attempts (store/chatgpt-sign-in-attempts.ts)', () => {
     ).toMatchObject({ phase: 'completing', ownerUserId: `${other(tag)}-owner` })
   })
 
-  it.each(TAGS)('finish and discard in %s change only its own attempt', async (tag) => {
+  it.each(TAGS)('finish in %s changes only its own attempt', async (tag) => {
     await stores[tag].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
     await stores[other(tag)].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
     await leavesOtherUnchanged(tag, async (store) => {
       expect(await store.chatgptSignInAttempts.finish(CHATGPT_ATTEMPT, '{}', SEEN + 2)).toBe(true)
-      // Discard deletes only a waiting attempt: this one is done.
-      await store.chatgptSignInAttempts.discard(CHATGPT_ATTEMPT)
     })
     expect(await stores[tag].chatgptSignInAttempts.get(CHATGPT_ATTEMPT)).toMatchObject({
       phase: 'done',

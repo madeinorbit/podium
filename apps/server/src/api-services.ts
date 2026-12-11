@@ -72,6 +72,11 @@ import { ApprovalService } from './modules/approvals/service'
 import { automationPromptSender } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
 import { CostService } from './modules/cost/service'
+import type { FetchLike } from './modules/credentials/chatgpt-plan/openai'
+import {
+  type ChatgptSignInFlow,
+  composeChatgptSignIn,
+} from './modules/credentials/chatgpt-plan/service'
 import { awaitEffectSettled } from './modules/effects/await'
 import {
   type CommandRecordReadDeps,
@@ -347,6 +352,11 @@ export interface ApiServices {
   readonly fleetLogLevels: FleetLogLevelDirector
   readonly issueArtifacts: IssueArtifactStore
   readonly pendingUploads: PendingUploadStore
+  /**
+   * Signing in with ChatGPT (POD-8189): the attempt, its machine's `chatgpt.listen`, the paste
+   * and the status, from rows; the machine process applies a relayed return through it.
+   */
+  readonly chatgptSignIn: ChatgptSignInFlow
   readonly issues: IssueService
   /**
    * The registered repositories (`repos.*`, POD-8196): rows, the `checkout.scan` and `git.read`
@@ -410,6 +420,8 @@ export interface ApiServiceParts {
     installationId: () => Promise<string | undefined>,
   ) => PairingCodes
   readonly memberCredentials?: MemberCredentials
+  /** OpenAI's endpoints for the ChatGPT sign-in (tests pass a fake); absent: the global `fetch`. */
+  readonly credentialProviderFetch?: FetchLike
   /** Bounded-wait seams of `podium mail` (tests). */
   readonly mailAwait?: { readonly pollMs?: number; readonly sleep?: (ms: number) => Promise<void> }
 }
@@ -1797,6 +1809,26 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     updateTarget: {
       refreshTarget: async (channel) => await ports.updateTarget.call.refreshTarget(channel),
     },
+    chatgptSignIn: composeChatgptSignIn({
+      store,
+      now,
+      fetch: parts.credentialProviderFetch,
+      // The saved credential stands either way: a process without the machine role cannot restart
+      // its running sessions (`credentialRenewals`, owner POD-8106), and says so.
+      afterRenew: async (record) => {
+        try {
+          await ports.credentialRenewals.call.afterRenew(record)
+        } catch (err) {
+          if (!(err instanceof MachineRoleRequired)) throw err
+          log.warn(
+            'a ChatGPT credential signed in again; its running sessions keep the old tokens',
+            {
+              credentialId: record.id,
+            },
+          )
+        }
+      },
+    }),
   }
   assembled = services
   registerRename(syncWrite.registry, services)

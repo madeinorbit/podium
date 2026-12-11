@@ -173,8 +173,8 @@ export const CLIENT_PLANE_CLASS = {
  * a standing paged channel (ADR 7 D6.3).
  */
 export const CONTROL_PLANE_CLASS = {
-  oauthLoopbackRequest: 'control.command',
-  oauthLoopbackCancel: 'control.command',
+  // The machine process applied a relayed ChatGPT sign-in return (POD-8189).
+  oauthLoopbackCallbackAck: 'control.command',
   desktopRequest: 'control.command',
   repoOpRequest: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
@@ -279,7 +279,6 @@ export const CONTROL_PLANE_CLASS = {
  * is bulk; machineReports is control·entity (saved daemon facts, including disk discoveries).
  */
 export const DAEMON_PLANE_CLASS = {
-  oauthLoopbackResult: 'control.command',
   oauthLoopbackCallback: 'control.command',
   desktopResult: 'control.command',
   repoOpResult: 'control.command',

@@ -43,6 +43,9 @@ import './modules/desktop/sign-ins'
 // A sign-in on a machine and its home (POD-8117): started by an api process, its `home.ensure`
 // ended by the machine's report, a cancel or the worker's expiry, wherever that is.
 import './modules/credentials/sign-in-attempts'
+// A ChatGPT sign-in's listener on a machine (POD-8189): created with the attempt by an api
+// process, ended by the machine's report, a paste's cancel or the worker's expiry, wherever that is.
+import './modules/credentials/chatgpt-plan/listen-command'
 // An issue's worktree made for the sessions it has (POD-8068): created by whichever process
 // starts the issue, ended by the machine's report, a cancel or the worker's expiry.
 import './modules/issues/worktree-ensure-command'

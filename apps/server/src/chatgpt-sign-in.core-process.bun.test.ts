@@ -6,17 +6,27 @@
  * restart completes after it, and an attempt whose completing process was killed reads as waiting
  * and then as interrupted. OpenAI is the fake of `fake-openai.ts`, served over HTTP to both
  * processes (`core-test-openai-api.ts`). On SQLite process B is a second writer of the file.
+ *
+ * A machine that listens (POD-8189): an api-only process starts the attempt with its
+ * `chatgpt.listen` command; the machine process hands it over and applies the relayed return.
  */
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { once } from 'node:events'
-import { CAP_OAUTH_LOOPBACK, type OauthLoopbackRequestMessage } from '@podium/protocol'
+import { createHash } from 'node:crypto'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
+  type ControlMessage,
+  type DaemonMessage,
+  type MachineCommandMessage,
+} from '@podium/protocol/daemon'
 import postgres from 'postgres'
-import WebSocket from 'ws'
+import type WebSocket from 'ws'
 import { INTERRUPTED_REASON } from './modules/credentials/chatgpt-plan/authorize'
 import { FAKE_CLIENT_ID, fakeOpenAi } from './modules/credentials/chatgpt-plan/fake-openai'
 import { OPENAI_AUTH_ISSUER } from './modules/credentials/chatgpt-plan/openai'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { daemonReportHistory } from './test-support/machine-reports'
 import {
   expiredIsRefused,
   issueInARedeemInB,
@@ -27,6 +37,8 @@ import {
 } from './test-support/shared-code-scenarios'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
+
+const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_REPORTS_V1]
 type Engine = 'sqlite' | 'pg'
 
 /** One attempt as the person holds it: its id and the address their browser ended on. */
@@ -251,7 +263,7 @@ test.each([
   }
 }, 240_000)
 
-/** Wait for the return to finish, or for a cancel frame to arrive, with a bounded failure. */
+/** Wait for `check`, with a bounded failure. */
 async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
   const deadline = Date.now() + 15_000
   while (!(await check())) {
@@ -260,149 +272,238 @@ async function until(check: () => boolean | Promise<boolean>, what: string): Pro
   }
 }
 
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/** Every row of the machine command table, as text. */
+const commandRows = async (cluster: Cluster, engine: Engine) =>
+  JSON.stringify(
+    await withDatabase(cluster, engine, {
+      sqlite: (db) => db.query('SELECT * FROM machine_commands').all(),
+      pg: async (sql) => [...(await sql`SELECT * FROM machine_commands`)],
+    }),
+  )
+
+/** The state of one machine command, as stored. */
+const commandState = async (cluster: Cluster, engine: Engine, id: string) =>
+  await withDatabase(cluster, engine, {
+    sqlite: (db) =>
+      (db.query('SELECT state FROM machine_commands WHERE id = ?').get(id) as { state: string })
+        ?.state,
+    pg: async (sql) => (await sql`SELECT state FROM machine_commands WHERE id = ${id}`)[0]?.state,
+  })
+
+/** Bring a waiting command's start-by and its expiry job forward to now, as the clock would. */
+const startByPassed = async (cluster: Cluster, engine: Engine, id: string) => {
+  const past = Date.now() - 1
+  await withDatabase(cluster, engine, {
+    sqlite: (db) => {
+      db.run('UPDATE machine_commands SET start_by = ? WHERE id = ?', [past, id])
+      db.run("UPDATE jobs SET due_at = ? WHERE kind = 'machine-commands.expire'", [past])
+    },
+    pg: async (sql) => {
+      await sql`UPDATE machine_commands SET start_by = ${past} WHERE id = ${id}`
+      await sql`UPDATE jobs SET due_at = ${past} WHERE kind = 'machine-commands.expire'`
+    },
+  })
+}
+
+/** The test's daemon on a raw socket: the frames the server sent it, and a way to answer. */
+function daemonOn(socket: WebSocket) {
+  const frames: ControlMessage[] = []
+  socket.on('message', (raw, isBinary) => {
+    if (isBinary) return
+    try {
+      frames.push(JSON.parse(raw.toString()) as ControlMessage)
+    } catch {
+      // Not a control frame.
+    }
+  })
+  return {
+    frames,
+    send: (message: DaemonMessage) => socket.send(JSON.stringify(message)),
+    async waitFor<T extends ControlMessage>(
+      matches: (frame: ControlMessage) => frame is T,
+      timeoutMs = 15_000,
+    ): Promise<T> {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        const found = frames.find(matches)
+        if (found) return found
+        await Bun.sleep(25)
+      }
+      throw new Error(`no matching frame within ${timeoutMs} ms: ${JSON.stringify(frames)}`)
+    },
+  }
+}
+
+const listenFor =
+  (id: string) =>
+  (frame: ControlMessage): frame is MachineCommandMessage =>
+    frame.type === 'machineCommand' && frame.kind === 'chatgpt.listen' && frame.id === id
+
+const ackFor = (commandId: string) => (frame: ControlMessage) =>
+  frame.type === 'oauthLoopbackCallbackAck' && frame.commandId === commandId
+
+/**
+ * POD-8189 ACCEPTANCE 1, 2, 3, 6 AND 7. An api-only process starts the sign-in: the attempt and
+ * its `chatgpt.listen` in one transaction, no daemon link anywhere in it. The machine process
+ * hands the command to the daemon (the test, on a raw socket), applies the relayed return and
+ * acknowledges it; the status read through the api process answers the outcome.
+ */
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: a machine return finds its sign-in after moving processes and restarting', async (engine) => {
+] as const)('%s: a machine listens for a sign-in an api process started; the machine process applies its return', async (engine) => {
   const api = servedOpenAi()
   const env = { PODIUM_DEVELOPMENT: '1', PODIUM_CORE_TEST_OPENAI_API: api.origin }
-  const cluster = await startCoreTestCluster(engine, { env: { 0: env, 1: env } })
+  const cluster = await startCoreTestCluster(engine, {
+    env: { 0: env, 1: env },
+    // The worker's jobs run in the machine process here: the listener's expiry among them.
+    roles: { 0: 'api', 1: 'machine,worker' },
+    backgroundWorker: { 1: 'inline' },
+    jobPollMs: 200,
+  })
+  const API = 0
+  const MACHINE = 1
   let socket: WebSocket | undefined
   try {
-    const daemon = await cluster.enrollDaemon(0)
-    const requests: OauthLoopbackRequestMessage[] = []
-    const cancels: string[] = []
-    const move = async (index: number) => {
-      if (socket && socket.readyState !== WebSocket.CLOSED) {
-        const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) })
-        socket.terminate()
-        await closed
+    const { code } = (await cluster.session(MACHINE, { op: 'pairingCode' })) as { code: string }
+    const daemon = await cluster.pairDaemon(MACHINE, code)
+    const databaseId = `database-${daemon.machineId}`
+    const reports = daemonReportHistory(databaseId)
+    // What the daemon holds of its commands: their epoch and the last one it took.
+    let epoch = 0
+    let mark = 0
+    const connect = async () => {
+      socket = await cluster.connectDaemon(MACHINE, daemon, CAPS)
+      const next = daemonOn(socket)
+      await reports.attach(next)
+      next.send({ type: 'machineCommandsReceived', databaseId, epoch, mark })
+      return next
+    }
+    /** The daemon took `command`: it says so, as its runner does. */
+    const took = (command: MachineCommandMessage) => {
+      epoch = command.epoch
+      mark = command.seq
+      link.send({ type: 'machineCommandsReceived', databaseId, epoch, mark })
+    }
+    const status = async (attemptId: string) =>
+      await cluster.client(API).credentials.chatgptSignInStatus.query({ attemptId })
+    const start = async () => {
+      const started = await cluster
+        .client(API)
+        .credentials.chatgptSignInStart.mutate({ machineId: daemon.machineId })
+      expect(started.via).toBe('machine')
+      const url = new URL(started.authorizeUrl)
+      return {
+        attemptId: started.attemptId,
+        commandId: `chatgpt-listen:${started.attemptId}`,
+        state: url.searchParams.get('state') ?? '',
+        nonce: url.searchParams.get('nonce') ?? '',
       }
-      socket = await cluster.connectDaemon(index, daemon, [CAP_OAUTH_LOOPBACK])
-      const connected = socket
-      connected.on('message', (raw) => {
-        const frame = JSON.parse(raw.toString())
-        if (frame.type === 'oauthLoopbackRequest') {
-          requests.push(frame)
-          connected.send(
-            JSON.stringify({
-              type: 'oauthLoopbackResult',
-              requestId: frame.requestId,
-              listening: true,
-            }),
-          )
-        } else if (frame.type === 'oauthLoopbackCancel') {
-          cancels.push(frame.requestId)
-        }
-      })
     }
-    const status = async (index: number, attemptId: string) =>
-      await cluster.client(index).credentials.chatgptSignInStatus.query({ attemptId })
-    const sendReturn = (attempt: Attempt & { listenerId: string }) => {
-      api.openai.state.nonce = attempt.nonce
-      socket?.send(
-        JSON.stringify({
-          type: 'oauthLoopbackCallback',
-          requestId: attempt.listenerId,
-          code: 'FAKE-machine-code',
-          state: attempt.state,
-          clientId: FAKE_CLIENT_ID,
-        }),
-      )
+    const pasteOf = (state: string) => {
+      const pasted = new URL('http://127.0.0.1:1455/auth/callback')
+      pasted.searchParams.set('state', state)
+      pasted.searchParams.set('code', 'FAKE-paste-code')
+      pasted.searchParams.set('client_id', FAKE_CLIENT_ID)
+      return pasted.toString()
     }
-    const subject: SharedCodeSubject<Attempt & { listenerId: string }> = {
-      async issue(index) {
-        await move(index)
-        const started = await cluster
-          .client(index)
-          .credentials.chatgptSignInStart.mutate({ machineId: daemon.machineId })
-        expect(started.via).toBe('machine')
-        const url = new URL(started.authorizeUrl)
-        const state = url.searchParams.get('state') ?? ''
-        const request = requests.find((request) => request.state === state)
-        expect(request).toBeDefined()
-        const listenerId = request?.requestId ?? ''
-        expect(
-          (await savedAttempts(cluster, engine)).find((row) => row.id === started.attemptId),
-        ).toMatchObject({
-          listener_machine_id: daemon.machineId,
-          listener_id: listenerId,
-          phase: 'waiting',
-        })
-        const pasted = new URL('http://127.0.0.1:1455/auth/callback')
-        pasted.searchParams.set('state', state)
-        pasted.searchParams.set('code', 'FAKE-paste-code')
-        pasted.searchParams.set('client_id', FAKE_CLIENT_ID)
-        return {
-          attemptId: started.attemptId,
-          nonce: url.searchParams.get('nonce') ?? '',
-          state,
-          pastedUrl: pasted.toString(),
-          listenerId,
-        }
-      },
-      async redeem(index, attempt) {
-        await move(index)
-        sendReturn(attempt)
-        await until(
-          async () => (await status(index, attempt.attemptId)).state !== 'waiting',
-          'the relayed sign-in outcome',
-        )
-        const outcome = await status(index, attempt.attemptId)
-        return outcome.state === 'signed-in'
-          ? { accepted: true }
-          : { refused: JSON.stringify(outcome) }
-      },
-      expire: async () => await expireAttempts(cluster, engine),
-    }
+    let link = await connect()
 
-    // A owns the listening request, B holds the machine link when its return arrives.
-    const first = await subject.issue(0)
-    expect(await subject.redeem(1, first)).toEqual({ accepted: true })
-    expect(await status(0, first.attemptId)).toMatchObject({ state: 'signed-in' })
+    // 1. Started through the api process; handed over by the machine process.
+    const first = await start()
+    const command = await link.waitFor(listenFor(first.commandId))
+    expect(command.body).toEqual({
+      attemptId: first.attemptId,
+      port: 1455,
+      stateHash: sha256(first.state),
+      notAfter: expect.any(Number),
+    })
+    took(command)
+    await reports.send([{ kind: 'machineCommandStarted', body: { epoch, id: first.commandId } }])
+    expect(await status(first.attemptId)).toEqual({ state: 'waiting' })
+    // 2. No row of the command table holds the state or a code.
+    const rows = await commandRows(cluster, engine)
+    expect(rows).toContain(sha256(first.state))
+    expect(rows).not.toContain(first.state)
+    expect(rows).not.toContain('FAKE-')
+
+    // The browser returns to the machine: relayed, applied by the machine process, acknowledged.
+    api.openai.state.nonce = first.nonce
+    const ret: DaemonMessage = {
+      type: 'oauthLoopbackCallback',
+      commandId: first.commandId,
+      code: 'FAKE-machine-code',
+      state: first.state,
+      clientId: FAKE_CLIENT_ID,
+    }
+    link.send(ret)
+    await link.waitFor((frame): frame is ControlMessage => ackFor(first.commandId)(frame))
+    expect(await status(first.attemptId)).toMatchObject({ state: 'signed-in' })
     expect(api.openai.state.tokenForms).toHaveLength(1)
 
-    // The listener identity remains in the row when both server processes stop and restart.
-    await survivesRestart(cluster, subject)
-    expect(api.openai.state.tokenForms).toHaveLength(2)
+    // 6. The link drops before the machine saw the acknowledgement; it sends the return again
+    // after its reconnect: acknowledged once more, completed once.
+    socket?.terminate()
+    link = await connect()
+    link.send(ret)
+    await link.waitFor((frame): frame is ControlMessage => ackFor(first.commandId)(frame))
+    expect(api.openai.state.tokenForms).toHaveLength(1)
+    await reports.send([
+      {
+        kind: 'machineCommandResult',
+        body: { epoch, id: first.commandId, state: 'succeeded', result: { relayed: true } },
+      },
+    ])
+    await until(
+      async () => (await commandState(cluster, engine, first.commandId)) === 'succeeded',
+      'the listener ended succeeded',
+    )
+    expect(await commandRows(cluster, engine)).not.toContain('FAKE-')
 
-    // A paste in B sends the cancel even though B never issued this listening request.
-    const pasted = await subject.issue(0)
-    await move(1)
+    // 7. A paste through the api process while the machine listens: completed, and the machine
+    // process asks the daemon to close the listener.
+    const pasted = await start()
+    const pastedCommand = await link.waitFor(listenFor(pasted.commandId))
+    took(pastedCommand)
     api.openai.state.nonce = pasted.nonce
     expect(
-      await cluster.client(1).credentials.chatgptSignInComplete.mutate({
+      await cluster.client(API).credentials.chatgptSignInComplete.mutate({
         attemptId: pasted.attemptId,
-        pastedUrl: pasted.pastedUrl,
+        pastedUrl: pasteOf(pasted.state),
       }),
     ).toMatchObject({ state: 'signed-in' })
-    await until(() => cancels.includes(pasted.listenerId), 'the saved listener cancel')
-
-    // A's paste and B's machine frame compete for the same claim: one code exchange.
-    const racing = await subject.issue(0)
-    await move(1)
-    api.openai.state.nonce = racing.nonce
-    const exchanged = api.openai.state.tokenForms.length
-    const paste = cluster
-      .client(0)
-      .credentials.chatgptSignInComplete.mutate({
-        attemptId: racing.attemptId,
-        pastedUrl: racing.pastedUrl,
-      })
-      .catch((error: unknown) => ({ refused: messageOf(error) }))
-    sendReturn(racing)
-    const pasteOutcome = await paste
-    if ('refused' in pasteOutcome)
-      expect(pasteOutcome.refused).toContain('This sign-in was completed already.')
-    await until(
-      async () => (await status(1, racing.attemptId)).state !== 'waiting',
-      'the racing sign-in outcome',
+    await link.waitFor(
+      (frame): frame is ControlMessage =>
+        frame.type === 'machineCommandCancel' && frame.id === pasted.commandId,
     )
-    expect(await status(1, racing.attemptId)).toMatchObject({ state: 'signed-in' })
-    expect(api.openai.state.tokenForms.length - exchanged).toBe(1)
+
+    // 3. The machine is not connected: the command waits, expires through the worker's job, the
+    // status names the machine, and a paste completes.
+    socket?.terminate()
+    const offline = await start()
+    expect(await status(offline.attemptId)).toEqual({ state: 'waiting' })
+    await startByPassed(cluster, engine, offline.commandId)
+    await until(
+      async () => (await commandState(cluster, engine, offline.commandId)) === 'expired',
+      'the listener expired',
+    )
+    const notice = await status(offline.attemptId)
+    expect(notice).toMatchObject({ state: 'waiting' })
+    expect('notice' in notice ? notice.notice : '').toMatch(
+      /is not connected; paste the address the browser shows\.$/,
+    )
+    api.openai.state.nonce = offline.nonce
+    expect(
+      await cluster.client(API).credentials.chatgptSignInComplete.mutate({
+        attemptId: offline.attemptId,
+        pastedUrl: pasteOf(offline.state),
+      }),
+    ).toMatchObject({ state: 'signed-in' })
   } catch (error) {
     throw new Error(
-      `${error instanceof Error ? error.message : String(error)}\n--- A ---\n${cluster.output(0)}\n--- B ---\n${cluster.output(1)}`,
+      `${error instanceof Error ? error.message : String(error)}\n--- api ---\n${cluster.output(0)}\n--- machine ---\n${cluster.output(1)}`,
       { cause: error },
     )
   } finally {
