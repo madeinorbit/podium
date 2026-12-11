@@ -34,8 +34,9 @@ import {
 import { alias } from 'drizzle-orm/sqlite-core'
 import { deriveRepoId, isPathFallbackRepoId } from '../repo-id'
 import { captureWrite } from '../sync/capture-pg'
+import type { TransactionUnit } from './executor/context'
 import { dialectOf } from './executor/dialect-prepared'
-import { spanOpen } from './executor/executor'
+import { openSpanFrame } from './executor/executor'
 import type {
   StoreTables,
   TransactionRunner,
@@ -250,6 +251,12 @@ interface RegistryRow {
   repoId: RepoId | null
 }
 
+interface RegistryRead {
+  rows: RegistryRow[]
+  prefixes: Map<string, string>
+  baseBranches: Map<string, string>
+}
+
 export class ReposRepository {
   /** Registry roots change the repo identity a session's permanent draft ref
    *  carries: a registry write runs as a change-log commit (POD-6920). */
@@ -300,11 +307,22 @@ export class ReposRepository {
    * STALE, which is the same file recording that the mechanism is a seam rather
    * than a guarantee.
    */
-  private cached: {
-    rows: RegistryRow[]
-    prefixes: Map<string, string>
-    baseBranches: Map<string, string>
-  } | null = null
+  private cached: RegistryRead | null = null
+  /**
+   * Transaction-local registry reads (POD-8329): one entry per live unit, shared
+   * by its savepoints until a registry write. After a write, entries belong to
+   * the innermost frame, so rollback cannot leave an uncommitted answer behind.
+   * Each entry holds the raw repo rows, prefixes and base branches, keyed by its
+   * unit/frame on this workspace's repository. Weak keys bound its lifetime to
+   * that transaction; every repos/repo_prefixes write invalidates its version
+   * through invalidateRegistry, including the table-write announcement.
+   */
+  private readonly transactionRegistries = new WeakMap<
+    object,
+    { version: number; read: Promise<RegistryRead> }
+  >()
+  private readonly registryWrittenUnits = new WeakSet<TransactionUnit>()
+  private registryVersion = 0
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
 
@@ -387,6 +405,9 @@ export class ReposRepository {
    */
   async invalidateRegistry(): Promise<void> {
     this.cached = null
+    this.registryVersion += 1
+    const frame = openSpanFrame()
+    if (frame) this.registryWrittenUnits.add(frame.unit)
   }
 
   /** Back-compat: flat list of paths across all machines. RepoRegistry.list() uses this. */
@@ -401,16 +422,31 @@ export class ReposRepository {
    * issue per call — rather than as finished objects, so the machine-scoped
    * variant filters the same materialization instead of forcing a second query.
    */
-  private async registry(): Promise<{
-    rows: RegistryRow[]
-    prefixes: Map<string, string>
-    baseBranches: Map<string, string>
-  }> {
+  private async registry(): Promise<RegistryRead> {
     // A second writer's commit drops the held read here, before it is served (POD-7704).
     this.checkForeignCommit()
-    // A transaction reads its own current rows and must not cache uncommitted values.
-    const inSpan = spanOpen()
-    if (!inSpan && this.cached) return this.cached
+    const frame = openSpanFrame()
+    if (frame) {
+      const owner = this.registryWrittenUnits.has(frame.unit) ? frame : frame.unit
+      const held = this.transactionRegistries.get(owner)
+      if (held?.version === this.registryVersion) return await held.read
+      // Hold the promise before awaiting: parallel projection readers share it too.
+      const entry = { version: this.registryVersion, read: this.readRegistry() }
+      this.transactionRegistries.set(owner, entry)
+      try {
+        return await entry.read
+      } catch (error) {
+        if (this.transactionRegistries.get(owner) === entry)
+          this.transactionRegistries.delete(owner)
+        throw error
+      }
+    }
+    if (this.cached) return this.cached
+    this.cached = await this.readRegistry()
+    return this.cached
+  }
+
+  private async readRegistry(): Promise<RegistryRead> {
     // INSERTION ORDER IS THE CONTRACT (see registryRows).
     const rows = await registryRows(this.db).all()
     const prefixRows = await registryPrefixes(this.db).all()
@@ -420,9 +456,7 @@ export class ReposRepository {
         r.defaultParentBranch ? [[r.repoId, r.defaultParentBranch] as const] : [],
       ),
     )
-    const registry = { rows, prefixes, baseBranches }
-    if (!inSpan) this.cached = registry
-    return registry
+    return { rows, prefixes, baseBranches }
   }
 
   /** Full repo rows including machineId, originUrl, repoId and prefix (#474). */

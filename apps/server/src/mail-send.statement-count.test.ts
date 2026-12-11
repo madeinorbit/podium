@@ -206,6 +206,19 @@ const plantPerSession = (f: Fixture): (() => void) => {
   return () => spy.mockRestore()
 }
 
+function expectTransactionRegistryReads(tally: StatementTally): void {
+  for (const table of ['repos', 'repo_prefixes']) {
+    expect(
+      [...tally.byQuery].reduce(
+        (total, [query, count]) =>
+          total + (query.startsWith('select ') && query.includes(`from "${table}"`) ? count : 0),
+        0,
+      ),
+      `${table} reads across the send's three transaction units`,
+    ).toBe(3)
+  }
+}
+
 // These are work budgets, not latency budgets: each case also builds hundreds of
 // sessions and messages before counting. That setup takes 15–22 seconds on a shared
 // SQLite VM; retain the PG lane's 90-second allowance and give SQLite 60 seconds.
@@ -342,7 +355,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // The draft clear is a write of its own (an update, its capture drain and the head read,
   // less the draft read it replaces): +2. Two more session reads (+2), no session insert (-1).
   // 97 -> 112.
-  const trpcSessionStatements = 112
+  // POD-8329: VM baseline ed483de65f runs 121 (the historical 112 pin had drifted).
+  // Six registry reads become one per unit across the send's three units: 121 -> 115.
+  const trpcSessionStatements = 115
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -379,6 +394,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-6920: derived change capture (no build before the write; one drain after it): tRPC messages.send to a session 118 -> 92.
     const counts = await expectConstantStatements(trpcToSession, trpcSessionStatements)
     for (const tally of [counts.small, counts.large]) {
+      expectTransactionRegistryReads(tally)
       // Housekeeping policy is read only by its job (POD-7955). The Concertmaster
       // flag is read by its durable reaction, outside the send (POD-7894).
       expect(
@@ -415,7 +431,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8045: one draft-time read per session projection pass: 133 -> 139.
       // POD-8238: the statements above (+15), the draft clear's own transaction (begin and
       // commit, +2) and two more savepoints (+4): 139 -> 160.
-      160,
+      // POD-8329: VM baseline ed483de65f runs 169 (the historical 160 pin had drifted).
+      // One registry read per transaction removes six round trips: 169 -> 163.
+      163,
     )
   })
 
@@ -549,17 +567,21 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // passes reads the draft times from the table: 76 -> 84.
   // POD-8238: as over tRPC, six repo registry reads in the projection passes (+12), the
   // draft clear's own write (+2), two more session reads (+2), no session insert (-1): 84 -> 99.
-  const relaySessionStatements = 99
+  // POD-8329: VM baseline ed483de65f runs 101 (the historical 99 pin had drifted).
+  // Six registry reads become one per unit across the send's three units: 101 -> 95.
+  const relaySessionStatements = 95
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
     const counts = await expectConstantStatements(relayToSession, relaySessionStatements)
-    for (const tally of [counts.small, counts.large])
+    for (const tally of [counts.small, counts.large]) {
+      expectTransactionRegistryReads(tally)
       expect(
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
       ).toBe(0)
+    }
   })
 
   it('relay pin is armed', async () => {
@@ -578,7 +600,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7916 retains the queue retry upsert: 111 -> 112.
     // POD-8045: one draft-time read per session projection pass: 112 -> 120.
     // POD-8238: the statements (+15), the draft clear's transaction (+2), two savepoints (+4): 120 -> 141.
-    await expectConstantRoundTrips(relayToSession, 141)
+    // POD-8329: VM baseline ed483de65f runs 143 (the historical 141 pin had drifted).
+    // One registry read per transaction removes six round trips: 143 -> 137.
+    await expectConstantRoundTrips(relayToSession, 137)
   })
 
   it('through the agent relay, to its own issue', async () => {

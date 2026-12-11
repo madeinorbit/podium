@@ -60,7 +60,7 @@ import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
 import type { SessionStore } from '../store'
 import { kindGenerationBump } from '../sync/kind-tokens'
 import { seedSessionRow } from '../test-support/session-row-seed'
-import { countStatements } from '../test-support/statement-count'
+import { countStatements, type StatementTally } from '../test-support/statement-count'
 import { storeSql } from '../test-support/store-sql'
 import * as issueSeed from '../test-support/workspace-seeds/issues'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
@@ -79,6 +79,19 @@ const ALICE: UserId = asUserId('user:alice')
 const SID: SessionId = asSessionId('s1')
 const ISSUE: IssueId = issueSeed.iss(1)
 const MACHINE: MachineId = asMachineId('machine-1')
+
+function registryReads(tally: StatementTally): Record<string, number> {
+  return Object.fromEntries(
+    ['repos', 'repo_prefixes'].map((table) => [
+      table,
+      [...tally.byQuery].reduce(
+        (total, [query, count]) =>
+          total + (query.startsWith('select ') && query.includes(`from "${table}"`) ? count : 0),
+        0,
+      ),
+    ]),
+  )
+}
 
 let stores: Record<Tag, SessionStore>
 
@@ -340,6 +353,79 @@ describe('the cache table of design 2.8, each row with the same key in both work
     await stores.a.repos.setRepoPrefix(MACHINE, '/repo', 'AAB')
     expect(await stores.a.repos.prefixForPath('/repo/src')).toBe('AAB')
     expect(await stores.b.repos.prefixForPath('/repo/src')).toBe('BBB')
+  })
+
+  it('registry reads are shared across parallel callers and savepoints, once per workspace transaction', async () => {
+    for (const tag of TAGS) {
+      const store = stores[tag]
+      const prefix = tag === 'a' ? 'AAA' : 'BBB'
+      await store.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', prefix)
+      // A transaction must read its own snapshot even with a warm outside cache.
+      expect(await store.repos.prefixForPath('/repo/src')).toBe(prefix)
+      const counted = await countStatements(store, () =>
+        store.transact(async () => {
+          const prefixes = await Promise.all(
+            Array.from({ length: 6 }, () => store.repos.prefixForPath('/repo/src')),
+          )
+          expect(prefixes).toEqual(Array(6).fill(prefix))
+          await store.transact(async () => {
+            expect(await store.repos.prefixForPath('/repo/nested')).toBe(prefix)
+          })
+          expect((await store.repos.listRepos())[0]?.prefix).toBe(prefix)
+        }),
+      )
+      expect(registryReads(counted)).toEqual({ repos: 1, repo_prefixes: 1 })
+
+      const next = await countStatements(store, () =>
+        store.transact(() => store.repos.prefixForPath('/repo/src')),
+      )
+      expect(next.result).toBe(prefix)
+      expect(registryReads(next)).toEqual({ repos: 1, repo_prefixes: 1 })
+    }
+  })
+
+  it('a transaction registry read sees root and prefix writes made after its first read', async () => {
+    const store = stores.a
+    await store.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', 'AAA')
+    await store.transact(async () => {
+      expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+      await store.repos.addRepo('/other', MACHINE, 'https://example.test/other.git', 'NEW')
+      expect(await store.repos.prefixForPath('/other/src')).toBe('NEW')
+      await store.repos.setRepoPrefix(MACHINE, '/repo', 'AAB')
+      expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+      await store.repos.removeRepo('/other', MACHINE)
+      expect((await store.repos.listRepos()).map((repo) => repo.path)).toEqual(['/repo'])
+    })
+    expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+  })
+
+  it('registry reads after savepoint and transaction rollback never reuse uncommitted prefixes', async () => {
+    const store = stores.a
+    await store.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', 'AAA')
+    expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+    await expect(
+      store.transact(async () => {
+        expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+        await expect(
+          store.transact(async () => {
+            await store.repos.setRepoPrefix(MACHINE, '/repo', 'BAD')
+            expect(await store.repos.prefixForPath('/repo/src')).toBe('BAD')
+            throw new Error('rollback savepoint')
+          }),
+        ).rejects.toThrow('rollback savepoint')
+        expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+        await store.transact(async () => {
+          await store.repos.setRepoPrefix(MACHINE, '/repo', 'AAB')
+          expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+        })
+        expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+        throw new Error('rollback transaction')
+      }),
+    ).rejects.toThrow('rollback transaction')
+    expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+    await store.transact(async () => {
+      expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+    })
   })
 
   it('the feed identity registry (not in the table) is its store’s: each workspace holds, bumps and re-reads its own', async () => {
