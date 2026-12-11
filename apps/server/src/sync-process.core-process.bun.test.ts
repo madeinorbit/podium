@@ -8,7 +8,18 @@
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { asMutationId, mintDeviceId } from '@podium/model'
+import {
+  asIssueId,
+  asMutationId,
+  asUserId,
+  INSTANCE_PREFERENCES_ROW_ID,
+  issueUserStateRowId,
+  mintDeviceId,
+  pinRowId,
+  subscriptionRowId,
+  tabOrderRowId,
+  userPreferencesRowId,
+} from '@podium/model'
 import {
   CAP_TOPICS_V1,
   CLIENT_WIRE_VERSION,
@@ -34,6 +45,28 @@ import { WORKSPACE_ID_HEADER } from './workspace-edge'
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
 const ENGINES = [['pg'], ['sqlite']] as const
+
+/** Record writes on API keep every live constructor, timer and registry refusal at zero. */
+async function expectApiDataOnly(cluster: Cluster) {
+  const response = await fetch(`${cluster.route(0).httpUrl}/version`)
+  expect(response.status).toBe(200)
+  const { process } = (await response.json()) as {
+    process: {
+      registriesConstructed: number
+      liveCensus: {
+        constructed: Record<string, number>
+        armedTimers: string[]
+        machineRoleRequired: number
+      }
+    }
+  }
+  expect(process.registriesConstructed).toBe(0)
+  for (const [kind, count] of Object.entries(process.liveCensus.constructed)) {
+    expect(count, kind).toBe(0)
+  }
+  expect(process.liveCensus.armedTimers).toEqual([])
+  expect(process.liveCensus.machineRoleRequired).toBe(0)
+}
 
 async function until<T>(
   what: string,
@@ -664,7 +697,7 @@ test.each(
 
 test.each(
   ENGINES,
-)('an api-only process serves /sync/bootstrap and /sync/delta; its profile record write answers 503 until POD-8105 (%s)', async (engine) => {
+)('an api-only process serves /sync/bootstrap and /sync/delta and creates, edits and removes profile records (%s)', async (engine) => {
   const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api', 1: 'machine' } })
   try {
     const { httpUrl, clientHeaders } = cluster.route(0)
@@ -678,21 +711,44 @@ test.each(
       | { feedId: string; epoch: string }
       | undefined
     expect(stamped).toBeDefined()
-    // This generic record adapter still reads registry.modules (POD-8105 / POD-8399), unlike the
-    // converted families. Keep the refusal until the adapter uses the API's data services.
-    const write = cluster.client(0).sync.submit.mutate({
+    const client = cluster.client(0)
+    const id = mintDeviceId('agp_')
+    const name = `api-only-${Date.now()}`
+    const created = await client.sync.submit.mutate({
       mutationId: asMutationId(mintDeviceId('mut_')),
       command: 'records.agentProfile.create',
       version: 1,
       input: {
-        id: mintDeviceId('agp_'),
+        id,
         fields: {
-          name: `api-only-${Date.now()}`,
+          name,
           candidates: [{ harness: 'claude-code', model: 'auto', effort: 'high' }],
         },
       },
     })
-    await expect(write).rejects.toThrow(/machine_role_required/)
+    expect(created).toMatchObject({ outcome: 'applied' })
+    expect(await client.agentProfiles.show.query({ ref: id })).toMatchObject({ id, name })
+    const edited = await client.sync.submit.mutate({
+      mutationId: asMutationId(mintDeviceId('mut_')),
+      command: 'records.agentProfile.edit',
+      version: 1,
+      input: { id, patch: { name: `${name}-edited` } },
+    })
+    expect(edited).toMatchObject({ outcome: 'applied' })
+    expect(await client.agentProfiles.show.query({ ref: id })).toMatchObject({
+      id,
+      name: `${name}-edited`,
+    })
+    const removed = await client.sync.submit.mutate({
+      mutationId: asMutationId(mintDeviceId('mut_')),
+      command: 'records.agentProfile.remove',
+      version: 1,
+      input: { id },
+    })
+    expect(removed).toMatchObject({ outcome: 'applied' })
+    expect(await client.agentProfiles.list.query()).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ id })]),
+    )
     const delta = await fetch(
       `${httpUrl}/sync/delta?feedId=${stamped?.feedId}&epoch=${stamped?.epoch}&from=0&to=${Number.MAX_SAFE_INTEGER}`,
       { headers: clientHeaders },
@@ -700,6 +756,7 @@ test.each(
     expect([200, 409, 410]).toContain(delta.status)
     console.log(`[POD-7766] /sync/delta on an api-only process (${engine}): ${delta.status}`)
     await delta.text()
+    await expectApiDataOnly(cluster)
   } finally {
     await cluster.close()
   }
@@ -789,3 +846,100 @@ test.each([
   },
   180_000,
 )
+
+test.each(
+  ENGINES,
+)('an api-only process writes the other row record kinds without a machine registry (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api', 1: 'machine' } })
+  try {
+    const daemon = await enrollCoreTestMachine(cluster, 1)
+    const sessionId = await writeSession(cluster, 1, daemon.machineId)
+    const session = (await cluster.sessionRow(0, { op: 'read', sessionId })) as {
+      ownerUserId: string
+    }
+    const userId = asUserId(session.ownerUserId)
+    const client = cluster.client(0)
+    const apply = async (command: string, input: unknown) => {
+      const reply = await client.sync.submit.mutate({
+        mutationId: asMutationId(mintDeviceId('mut_')),
+        command,
+        version: 1,
+        input,
+      } as never)
+      expect(reply, command).toMatchObject({ outcome: 'applied' })
+    }
+
+    await cluster.session(1, { op: 'addRepo', machineId: daemon.machineId, path: '/core-test' })
+    const issue = await client.issues.create.mutate({
+      repoPath: '/core-test', title: 'API records', startNow: false,
+    })
+    await apply('records.issueUserState.edit', {
+      id: issueUserStateRowId(userId, asIssueId(issue.id)),
+      patch: { readAt: '2026-12-01T00:00:00.000Z' },
+    })
+    for (const [kind, entityId] of [['issue', issue.id], ['panel', sessionId]] as const) {
+      const id = pinRowId(userId, kind, entityId)
+      await apply('records.pin.create', { id, fields: { userId, kind, entityId } })
+      await apply('records.pin.remove', { id })
+    }
+    const orderId = tabOrderRowId(userId, '/core-test')
+    await apply('records.tabOrder.edit', { id: orderId, patch: { sessionIds: [sessionId] } })
+    await apply('records.tabOrder.remove', { id: orderId })
+    await apply('records.userPreferences.edit', {
+      id: userPreferencesRowId(userId),
+      patch: { 'sidebar.repoSort': 'custom' },
+    })
+    await apply('records.instancePreferences.edit', {
+      id: INSTANCE_PREFERENCES_ROW_ID,
+      patch: { 'gitWorkflow.defaultParentBranch': 'release' },
+    })
+
+    const subscription = await client.issues.subscriptionAdd.mutate({
+      event: 'session.finished',
+      source: { kind: 'relationship', ref: 'my-children' },
+      subscriber: { kind: 'session', id: sessionId },
+    })
+    const subId = subscriptionRowId('session', sessionId, subscription.id)
+    await apply('records.subscription.edit', { id: subId, patch: { enabled: false } })
+    expect(await client.issues.subscriptionList.query()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: subscription.id, enabled: false })]),
+    )
+    await apply('records.subscription.remove', { id: subId })
+    expect(await client.issues.subscriptionList.query()).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: subscription.id })]),
+    )
+
+    const workflow = await client.workflows.create.mutate({
+      name: 'API records', scope: 'global', instructions: 'x', steps: [],
+    })
+    await client.workflows.publish.mutate({ revisionId: workflow.revision.id })
+    await apply('records.workflowBinding.edit', {
+      id: 'global:', patch: { revisionId: workflow.revision.id },
+    })
+
+    // Replacing the live visibility check must still refuse another member's session.
+    const other = await cluster.addMember(0, { role: 'member', name: 'other' })
+    const privateId = `sess-private-${mintDeviceId('sp_')}`
+    await cluster.sessionRow(1, {
+      op: 'seed', row: {
+        sessionId: privateId, machineId: daemon.machineId, status: 'exited',
+        ownerUserId: other.memberId,
+      },
+    })
+    const forbidden = async (command: string, input: unknown) => {
+      expect(await client.sync.submit.mutate({
+        mutationId: asMutationId(mintDeviceId('mut_')), command, version: 1, input,
+      } as never)).toMatchObject({ outcome: 'rejected' })
+    }
+    await forbidden('records.pin.create', {
+      id: pinRowId(userId, 'panel', privateId),
+      fields: { userId, kind: 'panel', entityId: privateId },
+    })
+    await forbidden('records.tabOrder.edit', {
+      id: orderId, patch: { sessionIds: [privateId] },
+    })
+    await expectApiDataOnly(cluster)
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
