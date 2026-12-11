@@ -207,13 +207,16 @@ export interface DirectSpawn {
   readonly agentProfileId?: string
   readonly credentialId?: CredentialId | null
   readonly concertmaster?: boolean
+  /** The message whose wake spawned it (POD-8388): handed to it, and queued once it starts. */
+  readonly wakeMessageId?: string
 }
 
 /**
  * A SPAWN OUTSIDE THE ENTRY POINT (POD-8161): `mail.spawnAgent` dispatched directly (inside an
  * open span) is the same `session.launch` record, written in its own unit by the mail's own
  * writer and attributed to the spawner, answered at once (POD-8365). The machine process runs
- * it; no process starts a session in the request.
+ * it; no process starts a session in the request. A wake's spawn (POD-8388) is one too, written
+ * by the delivery's writer and naming the message that woke it.
  */
 export async function spawnThroughLaunchRecord(
   effects: Pick<ApiServices['effects'], 'createInUnit'>,
@@ -244,6 +247,7 @@ export async function spawnThroughLaunchRecord(
         ...(spawn.workflowStepId ? { workflowStepId: spawn.workflowStepId } : {}),
         ...(spawn.agentProfileId ? { agentProfileId: spawn.agentProfileId } : {}),
         ...(spawn.credentialId !== undefined ? { credentialId: spawn.credentialId } : {}),
+        ...(spawn.wakeMessageId ? { wakeMessageId: spawn.wakeMessageId } : {}),
       },
     },
     createdBy: spawn.ownerUserId,

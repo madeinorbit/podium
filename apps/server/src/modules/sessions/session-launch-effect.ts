@@ -180,32 +180,60 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     }
   }
 
+  /**
+   * A WAKE'S SPAWN THAT DID NOT START (POD-8388): the message that woke it was handed to this
+   * session when the record was created. Ended failed or cancelled, the message fails with the
+   * launch's reason. A start queues it in its own commit (`spawnAgentNow`).
+   */
+  const settleWake = async (
+    record: EffectRow,
+    input: SessionLaunchInput,
+    outcome: EffectOutcome,
+  ): Promise<EffectOutcome> => {
+    const messageId = input.spawnAgent?.wakeMessageId
+    if (messageId === undefined) return outcome
+    const sessionId = record.target.id as SessionId
+    const messages = deps.modules().messages
+    if (outcome.status === 'failed')
+      await messages.onWakeSpawnFailed(messageId, sessionId, outcome.error.message)
+    else if (outcome.status === 'cancelled')
+      await messages.onWakeSpawnFailed(messageId, sessionId, 'its start was cancelled')
+    return outcome
+  }
+
   const executor: EffectExecutor<SessionLaunchInput> = {
     kind: SESSION_LAUNCH_KIND,
     ready: (_record, input) => reachable(input.machineId),
-    run: async (ctx) => await run(ctx.record, ctx.input),
+    run: async (ctx) => await settleWake(ctx.record, ctx.input, await run(ctx.record, ctx.input)),
     recover: async (ctx) =>
-      (await sessionExists(ctx.record.target.id))
-        ? { status: 'succeeded', result: { sessionId: ctx.record.target.id } }
-        : ctx.input.resume !== undefined
-          ? {
-              // A resume may have landed on the row that already held the
-              // conversation; asking again finds it and does nothing twice.
-              status: 'failed',
-              error: {
-                code: 'interrupted',
-                message: 'The server stopped while resuming; resume again to reattach.',
-              },
-            }
-          : {
-              status: 'failed',
-              error: {
-                code: 'interrupted',
-                message: 'The server stopped before the session started; nothing was started.',
-              },
-            },
+      await settleWake(ctx.record, ctx.input, await recoverLaunch(ctx.record, ctx.input)),
   }
   effects.executors.register(executor)
+
+  async function recoverLaunch(
+    record: EffectRow,
+    input: SessionLaunchInput,
+  ): Promise<EffectOutcome> {
+    return (await sessionExists(record.target.id))
+      ? { status: 'succeeded', result: { sessionId: record.target.id } }
+      : input.resume !== undefined
+        ? {
+            // A resume may have landed on the row that already held the
+            // conversation; asking again finds it and does nothing twice.
+            status: 'failed',
+            error: {
+              code: 'interrupted',
+              message: 'The server stopped while resuming; resume again to reattach.',
+            },
+          }
+        : {
+            status: 'failed',
+            error: {
+              code: 'interrupted',
+              message: 'The server stopped before the session started; nothing was started.',
+            },
+          }
+  }
 
   // A machine attached: its waiting launches (and those that name no machine)
   // can start now rather than at the next sweep.
@@ -220,7 +248,8 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
  * An agent's spawn, run (POD-6525): wait for the machine's first inventory of
  * this connection (a daemon that just attached is online before its probe
  * ends), then the one spawn path, under the record's session id. The write
- * already placed and checked it; the writer was checked again just now.
+ * already placed and checked it; the writer was checked again just now. A
+ * wake's spawn queues the message that woke it in the start (POD-8388).
  */
 async function spawnAgentNow(
   modules: RegistryModules,
@@ -247,6 +276,17 @@ async function spawnAgentNow(
     ...(spawn.agentProfileId !== undefined ? { agentProfileId: spawn.agentProfileId } : {}),
     ...(spawn.credentialId !== undefined ? { credentialId: spawn.credentialId } : {}),
     ...(spawn.concertmaster ? { concertmaster: true } : {}),
+    // A WAKE'S SPAWN (POD-8388): the message that woke it is the session's first turn, queued in
+    // the start's own commit with the row and its run, as a spawn's task is. One it cannot take
+    // fails the start, and with it the message.
+    ...(spawn.wakeMessageId !== undefined
+      ? {
+          withStart: async () => {
+            const refused = await modules.messages.handOnToSpawned(spawn.wakeMessageId!, sessionId)
+            if (refused !== undefined) throw new Error(refused)
+          },
+        }
+      : {}),
   })
 }
 

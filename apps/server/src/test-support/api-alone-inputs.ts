@@ -41,6 +41,9 @@ export interface ApiAloneFixtures {
    *  one. */
   readonly mailShellId: string
   readonly parkedMailShellId: string
+  /** A hibernated claude-code agent of that machine with no conversation to resume, on the issue
+   *  `wakeSpawn`: a wake spawns a fresh agent in its place (POD-8388). */
+  readonly unresumableAgentId: string
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
@@ -91,6 +94,8 @@ export const API_ALONE_ISSUES = [
   // none (POD-8364, POD-8373).
   'spawn',
   'spawnAuto',
+  // The task of a parked agent that lost its conversation: a wake spawns onto it (POD-8388).
+  'wakeSpawn',
 ] as const
 export type ApiAloneIssue = (typeof API_ALONE_ISSUES)[number]
 
@@ -1399,6 +1404,45 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
         lifecycle: 'wake',
       }),
       expect: ({ answer, added }) => sentTo(answer, added, 'session.run'),
+    },
+    {
+      // No conversation to resume: the wake spawns a fresh agent on its task in its place, a
+      // `session.launch` record on rows that names the message (POD-8388). The machine process
+      // runs it, and the message is the new agent's first turn.
+      name: 'to a parked agent with no conversation, which spawns one in its place',
+      starts: 1,
+      input: ({ unresumableAgentId }) => ({
+        to: unresumableAgentId,
+        body: 'api-alone to an agent with nothing to resume',
+        lifecycle: 'wake',
+      }),
+      expect: ({ answer, added }) => {
+        const data = (answer.body as { result?: { data?: { disposition?: unknown } } } | null)
+          ?.result?.data
+        const launches = (added.effects ?? [])
+          .map((row) => JSON.parse(row) as Record<string, unknown>)
+          .filter((row) => row.kind === 'session.launch')
+        // Text on SQLite, a JSON value on Postgres.
+        const input = launches[0]?.input_json
+        const woke = (
+          (typeof input === 'string' ? JSON.parse(input) : input) as {
+            spawnAgent?: { wakeMessageId?: unknown }
+          } | null
+        )?.spawnAgent?.wakeMessageId
+        return [
+          ...(answer.status === 200 && data?.disposition === 'spawning'
+            ? []
+            : [`the send did not spawn: ${answer.status} ${JSON.stringify(answer.body)}`]),
+          ...(launches.length === 1 && typeof woke === 'string'
+            ? []
+            : [`expected one launch naming the message, got ${JSON.stringify(launches)}`]),
+          ...((added.queued_messages ?? []).length === 1
+            ? []
+            : [
+                `expected the message queued for the new agent, got ${JSON.stringify(added.queued_messages ?? [])}`,
+              ]),
+        ]
+      },
     },
     {
       // Typed into its terminal by the machine's `session.deliver`; whether a menu holds it is

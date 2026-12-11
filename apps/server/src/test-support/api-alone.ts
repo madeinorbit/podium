@@ -968,6 +968,18 @@ export async function startApiAlone(
         name === 'proposed' || name === 'startProposed' ? { stage: 'proposed' } : {},
       )
     }
+    // A parked agent that lost its conversation, on its own task (POD-8388).
+    const unresumableAgentId = `sess-api-alone-${mintDeviceId('ua_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: {
+        sessionId: unresumableAgentId,
+        machineId: daemon.machineId,
+        status: 'hibernated',
+        agentKind: 'claude-code',
+        issueId: issues.wakeSpawn,
+      },
+    })
     const columnSessionId = await live('ac')
     const onIssue = new Map<ApiAloneIssue, string>()
     for (const name of ISSUES_WITH_A_SESSION) onIssue.set(name, await live('ai', issues[name]))
@@ -1080,6 +1092,7 @@ export async function startApiAlone(
       parkedAgentId,
       mailShellId,
       parkedMailShellId,
+      unresumableAgentId,
       columnSessionId,
       movableSessionId,
       issues,

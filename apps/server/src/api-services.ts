@@ -1185,10 +1185,10 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       daemon: writes.system('messages.daemon'),
       delivery: writes.system('messages.delivery'),
     },
+    // A wake's spawn is a `session.launch` record on rows (POD-8388): any process creates it.
     spawnOnWake: makeSpawnOnWake({
       issues,
-      createSession: async (o) =>
-        await ports.sessionRuns.call.createSession({ ...o, requestTerminalDriver: true }),
+      launch: async (writer, spawn) => await spawnThroughLaunchRecord(effects, writer, spawn),
     }),
     // Cross-machine provenance [POD-658]: the sender's machine, from its row.
     machineName: async (id) => (await store.machines.getMachine(id))?.name ?? id,

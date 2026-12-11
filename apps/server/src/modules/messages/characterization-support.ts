@@ -25,6 +25,7 @@
 import { type HumanCeiling, placementDecision } from '@podium/commands'
 import {
   type AgentPhase,
+  asIssueId,
   asSessionId,
   DEFAULT_HARNESS_AGENT,
   firstAdminMemberId,
@@ -419,14 +420,15 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
       : {
           spawnOnWake: makeSpawnOnWake({
             issues,
-            createSession: (input) => {
+            // The spawn's launch record, with its run's session row stood in at once.
+            launch: async (_writer, input) => {
               wakeSpawns.push(input as unknown as Record<string, unknown>)
               const sessionId = asSessionId(`woken${wakeSpawns.length}`)
               sessions.push(
                 session({
                   sessionId,
                   status: 'starting',
-                  ...(input.issueId ? { issueId: input.issueId } : {}),
+                  ...(input.issueId ? { issueId: asIssueId(input.issueId) } : {}),
                   ...(input.spawnedBy ? { spawnedBy: input.spawnedBy } : {}),
                 }),
               )

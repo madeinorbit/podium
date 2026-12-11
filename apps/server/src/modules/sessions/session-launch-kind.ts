@@ -98,6 +98,12 @@ export const SessionLaunchInput = sessionCommandPlaneInputs.create
         credentialId: CredentialIdField.nullable().optional(),
         /** Born a Concertmaster (POD-7720): a Concertmaster's teammate. */
         concertmaster: z.literal(true).optional(),
+        /**
+         * A WAKE'S SPAWN (POD-8388): the message to a parked agent with no conversation to resume
+         * that spawned this one in its place. It is handed to this session when the record is
+         * created; the start queues it as the session's first turn in its own commit.
+         */
+        wakeMessageId: z.string().min(1).optional(),
       })
       .strict()
       .optional(),
