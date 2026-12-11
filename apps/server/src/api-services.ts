@@ -2058,7 +2058,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
   // The generic create, edit and remove of every declared synced kind (ADR 12 D3, POD-6391).
   registerRecordCommands(syncWrite.registry, {
-    modules: syncFamilyDeps.modules,
     store: () => store,
     services: () => services,
     kindContext,

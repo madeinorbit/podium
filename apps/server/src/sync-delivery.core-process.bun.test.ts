@@ -150,8 +150,7 @@ const profileIds = (count: number, tag: string) =>
     return id
   })
 
-// Waits on POD-8105 / POD-8399: records.agentProfile.create still reads registry.modules in an API process.
-test.skip('a write through process A reaches a socket on process B, in order, once; subscriptions follow the socket (waits on POD-8105 / POD-8399)', async () => {
+test('a write through process A reaches a socket on process B, in order, once; subscriptions follow the socket', async () => {
   // The default poll (5 s): delivery inside a second can only be the NOTIFY.
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
@@ -214,8 +213,7 @@ test('a write by a worker-only process, which holds no socket, reaches a device 
   }
 }, 150_000)
 
-// Waits on POD-8105 / POD-8399: records.agentProfile.create still reads registry.modules in an API process.
-test.skip('a lost wake-up is healed by the poll within its interval (waits on POD-8105 / POD-8399)', async () => {
+test('a lost wake-up is healed by the poll within its interval', async () => {
   const pollMs = 500
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
@@ -243,8 +241,7 @@ test.skip('a lost wake-up is healed by the poll within its interval (waits on PO
   }
 }, 150_000)
 
-// Waits on POD-8105 / POD-8399: records.agentProfile.create still reads registry.modules in an API process.
-test.skip('a reconnect to another Sync process resumes by cursor, with no gap and no duplicate (waits on POD-8105 / POD-8399)', async () => {
+test('a reconnect to another Sync process resumes by cursor, with no gap and no duplicate', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
     roles: { 0: 'api', 1: 'sync', 2: 'sync' },
@@ -285,8 +282,7 @@ test.skip('a reconnect to another Sync process resumes by cursor, with no gap an
   }
 }, 150_000)
 
-// Waits on POD-8105 / POD-8399: records.agentProfile.create still reads registry.modules in an API process.
-test.skip('1,000 concurrent writes on two processes reach a socket on a third in sequence order, no gap, no duplicate (waits on POD-8105 / POD-8399)', async () => {
+test('1,000 concurrent writes on two processes reach a socket on a third in sequence order, no gap, no duplicate', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
     roles: { 0: 'api', 1: 'sync', 2: 'api' },
