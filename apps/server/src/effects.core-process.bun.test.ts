@@ -43,7 +43,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     const c = await startCoreTestCluster(engine, {
       // Neither process runs a background job lane or the ordinary effects runner.
       // Only process 1 holds the controlled executor, using the production runner and feed.
-      roles: { 0: 'api,machine', 1: 'api,machine' },
+      roles: { 0: 'machine', 1: 'machine' },
       effectExecutors: [1],
       wakeUpPollMs: 60_000,
     })
@@ -91,7 +91,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: an off-feed system machine.scan starts and settles on the other process`, async () => {
     const c = await startCoreTestCluster(engine, {
-      roles: { 0: 'api,machine', 1: 'api,machine' },
+      roles: { 0: 'machine', 1: 'machine' },
       effectExecutors: [1],
       wakeUpPollMs: 60_000,
     })
@@ -115,7 +115,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: an effect saved by a worker-only job starts on the serving process`, async () => {
     const c = await startCoreTestCluster(engine, {
-      roles: { 0: 'api,machine', 1: 'worker' },
+      roles: { 0: 'machine', 1: 'worker' },
       effectExecutors: [0],
       wakeUpPollMs: 60_000,
       jobPollMs: 200,
@@ -136,7 +136,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: both processes refresh one effect, and exactly one claims and runs it`, async () => {
     const c = await startCoreTestCluster(engine, {
-      roles: { 0: 'api,machine', 1: 'api,machine' },
+      roles: { 0: 'machine', 1: 'machine' },
       effectExecutors: [0, 1],
       wakeUpPollMs: 60_000,
     })

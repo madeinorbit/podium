@@ -1,7 +1,8 @@
-/** Session end follow-ups survive serving-process and worker-only writes, on both engines. */
+/** Session end follow-ups survive machine-process and worker-only writes, on both engines. */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 type Rows = {
@@ -25,12 +26,12 @@ async function until<T>(
   }
 }
 /**
- * The serving process (`api,machine`) runs no follow-up: its only runner is its machine-link
+ * The machine process (`machine`) runs no follow-up: its only runner is its machine-link
  * lane's housekeeping (connect scans, the steward poll), which needs the daemon links it holds,
  * and message delivery, which runs there until POD-7344 (see modules/messages/delivery-job.ts).
  * A seeded person message may give it a delivery run; that is not a follow-up.
  */
-async function servingRunsNoFollowUp(cluster: Cluster): Promise<void> {
+async function machineRunsNoFollowUp(cluster: Cluster): Promise<void> {
   const runners = (await cluster.jobDiagnostics(0)).runners
   expect(runners.filter((runner) => runner.lane !== 'machine-link')).toEqual([])
   const kinds = runners.flatMap((runner) => Object.keys(runner.kinds))
@@ -45,7 +46,7 @@ const closed = (rows: Rows) =>
   rows.interaction?.status === 'expired' &&
   rows.activity.at(-1)?.payload.phase === 'ended'
 async function seed(cluster: Cluster, sessionId: string) {
-  const daemon = await cluster.enrollDaemon(0)
+  const daemon = await enrollCoreTestMachine(cluster, 0)
   const row = { sessionId, machineId: daemon.machineId, status: 'live' as const }
   await cluster.sessionRow(0, { op: 'seed', row })
   await cluster.sessionRow(0, { op: 'seedFollowUps', sessionId })
@@ -53,11 +54,11 @@ async function seed(cluster: Cluster, sessionId: string) {
 }
 
 for (const engine of ['pg', 'sqlite'] as const) {
-  test(`session end on the serving process runs follow-ups only on the worker (${engine})`, async () => {
+  test(`session end on the machine process runs follow-ups only on the worker (${engine})`, async () => {
     const cluster = await startCoreTestCluster(engine, {
       postgresProcesses: 2,
       sqliteProcesses: 2,
-      roles: { 0: 'api,machine', 1: 'worker' },
+      roles: { 0: 'machine', 1: 'worker' },
       jobPollMs: 100,
     })
     try {
@@ -66,7 +67,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
       await cluster.sessionRow(0, { op: 'seed', row: { ...row, status: 'exited' } })
       await until(() => rowsOf(cluster, row.sessionId), closed)
       expect(Date.now() - started).toBeLessThan(2_000)
-      await servingRunsNoFollowUp(cluster)
+      await machineRunsNoFollowUp(cluster)
       const kinds = (await cluster.jobDiagnostics(1)).runners.flatMap((runner) =>
         Object.keys(runner.kinds),
       )
@@ -80,7 +81,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
     const cluster = await startCoreTestCluster(engine, {
       postgresProcesses: 2,
       sqliteProcesses: 2,
-      roles: { 0: 'api,machine', 1: 'worker' },
+      roles: { 0: 'machine', 1: 'worker' },
       jobPollMs: 100,
     })
     try {
@@ -93,7 +94,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
       const runs = (await cluster.jobRuns(0)).filter((run) => run.key === 'end-session')
       expect(runs).toHaveLength(1)
       expect(runs[0]?.pid).toBe(cluster.route(1).pid)
-      await servingRunsNoFollowUp(cluster)
+      await machineRunsNoFollowUp(cluster)
     } finally {
       await cluster.close()
     }
@@ -103,7 +104,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
     const cluster = await startCoreTestCluster(engine, {
       postgresProcesses: 2,
       sqliteProcesses: 2,
-      roles: { 0: 'api,machine', 1: 'worker' },
+      roles: { 0: 'machine', 1: 'worker' },
       jobPollMs: 100,
     })
     try {
@@ -125,7 +126,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
     const cluster = await startCoreTestCluster(engine, {
       postgresProcesses: 2,
       sqliteProcesses: 2,
-      roles: { 0: 'api,machine', 1: 'worker' },
+      roles: { 0: 'machine', 1: 'worker' },
       jobPollMs: 100,
     })
     try {
@@ -157,7 +158,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
       })
       await delay(150)
       expect((await rowsOf(cluster, row.sessionId)).conversation).toEqual(once.conversation)
-      await servingRunsNoFollowUp(cluster)
+      await machineRunsNoFollowUp(cluster)
     } finally {
       await cluster.close()
     }

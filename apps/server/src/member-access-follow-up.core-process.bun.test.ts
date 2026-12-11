@@ -11,6 +11,7 @@ import {
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
@@ -72,8 +73,10 @@ test.each(
 }) => {
   const cluster = await startCoreTestCluster(engine, {
     // Both workers can author the stop, independently of where the machine connects.
-    roles: { 0: 'api,machine,worker', 1: 'api,machine,worker' },
-    backgroundWorker: { 0: 'inline', 1: 'inline' },
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles: { 0: 'api', 1: 'machine,worker', 2: 'machine,worker' },
+    backgroundWorker: { 1: 'inline', 2: 'inline' },
     wakeUpPollMs: 200,
     jobPollMs: 200,
   })
@@ -84,9 +87,9 @@ test.each(
       name: 'follow-up-member',
     })
     const credential = await cluster.memberCredential(0, member.memberId)
-    const daemon = await cluster.enrollDaemon(1)
-    await cluster.giveMachineUse(1, member.memberId, daemon.machineId)
-    const firstProcess = offline ? 0 : 1
+    const daemon = await enrollCoreTestMachine(cluster, 2)
+    await cluster.giveMachineUse(0, member.memberId, daemon.machineId)
+    const firstProcess = offline ? 1 : 2
     socket = await cluster.connectDaemon(firstProcess, daemon, CAPS)
     let link = daemonOn(socket)
     const reports = daemonReportHistory('core-test-daemon-db')
@@ -198,7 +201,7 @@ test.each(
 
     const runs = async () => {
       let total = 0
-      for (const index of crash ? [1] : [0, 1]) {
+      for (const index of [1, 2]) {
         for (const runner of (await cluster.jobDiagnostics(index)).runners) {
           if (runner.lane === 'worker') total += runner.kinds[KIND]?.runs ?? 0
         }
@@ -217,15 +220,15 @@ test.each(
       // The follow-up finishes while no process has a link. Waiting beyond the former
       // retry delay must not run it again or leave a job waiting for a connection.
       await until('offline follow-up finished', async () =>
-        (await cluster.jobRow(1, KIND, member.memberId)) === null ? true : undefined,
+        (await cluster.jobRow(2, KIND, member.memberId)) === null ? true : undefined,
       )
       expect(await runs()).toBe(1)
       await delay(1_200)
-      expect(await cluster.jobRow(1, KIND, member.memberId)).toBeNull()
+      expect(await cluster.jobRow(2, KIND, member.memberId)).toBeNull()
       expect(await runs()).toBe(1)
 
       // Reconnect to a different process than the original link and membership writer.
-      socket = await cluster.connectDaemon(1, daemon, CAPS)
+      socket = await cluster.connectDaemon(2, daemon, CAPS)
       link = daemonOn(socket)
       await reports.attach(link)
       link.send({
@@ -254,10 +257,10 @@ test.each(
         Math.max(1, 5_000 - (Date.now() - started)),
       )
       .catch(async (error: unknown) => {
-        const job = await cluster.jobRow(crash ? 1 : 0, KIND, member.memberId).catch(() => 'unread')
+        const job = await cluster.jobRow(crash ? 2 : 0, KIND, member.memberId).catch(() => 'unread')
         throw new Error(
           `no park for ${sessionId}; job ${JSON.stringify(job)}\n` +
-            `process 0:\n${cluster.output(0)}\nprocess 1:\n${cluster.output(1)}`,
+            `api:\n${cluster.output(0)}\nmachine 1:\n${cluster.output(1)}\nmachine 2:\n${cluster.output(2)}`,
           { cause: error },
         )
       })
@@ -273,7 +276,7 @@ test.each(
     expect(stopPart?.for).toEqual({ member: member.memberId })
     if (state === 'disabled') expect(typeof stopPart?.afterTurn?.by).toBe('string')
     else expect(stopPart?.afterTurn).toBeUndefined()
-    for (const index of crash ? [1] : [0, 1]) {
+    for (const index of crash ? [1, 2] : [0, 1, 2]) {
       await until(`stopping on the row in process ${index}`, async () => {
         const row = (await cluster.sessionRow(index, { op: 'read', sessionId })) as {
           stopping?: { commandId: string; when: string }
@@ -288,7 +291,7 @@ test.each(
         (frame): frame is Extract<ControlMessage, { type: 'machineCommandCancel' }> =>
           frame.type === 'machineCommandCancel' && frame.id === park.id,
       )
-      for (const index of [0, 1]) {
+      for (const index of [0, 1, 2]) {
         await until(`no stopping on the row in process ${index}`, async () => {
           const row = (await cluster.sessionRow(index, { op: 'read', sessionId })) as {
             stopping?: unknown
@@ -304,9 +307,9 @@ test.each(
         },
       ])
       await delay(300)
-      const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
+      const row = (await cluster.sessionRow(2, { op: 'read', sessionId })) as { status: string }
       expect(row.status).toBe('live')
-      const remaining = await cluster.memberCredentialState(1, credential.credentialId)
+      const remaining = await cluster.memberCredentialState(2, credential.credentialId)
       expect(remaining.hasSecret).toBe(true)
       return
     }
@@ -320,16 +323,16 @@ test.each(
     await until(
       'session stopped through the other process',
       async () => {
-        const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
+        const row = (await cluster.sessionRow(2, { op: 'read', sessionId })) as { status: string }
         return row.status === 'hibernated' || row.status === 'exited' ? true : undefined
       },
       Math.max(1, 5_000 - (Date.now() - started)),
     )
     expect(Date.now() - started).toBeLessThan(5_000)
     await until('follow-up finished', async () =>
-      (await cluster.jobRow(1, KIND, member.memberId)) === null ? true : undefined,
+      (await cluster.jobRow(2, KIND, member.memberId)) === null ? true : undefined,
     )
-    const remaining = await cluster.memberCredentialState(1, credential.credentialId)
+    const remaining = await cluster.memberCredentialState(2, credential.credentialId)
     expect(remaining.hasSecret).toBe(state !== 'removed')
     expect(remaining.record.status).toBe(state === 'removed' ? 'revoked' : 'ok')
     const stops = link.frames.filter(
@@ -339,8 +342,8 @@ test.each(
         (frame.body as { sessionId?: string }).sessionId === sessionId,
     )
     expect(stops).toHaveLength(1)
-    // A killed writer may already have completed the job; its diagnostics are gone.
-    if (!crash) expect(await runs()).toBe(1)
+    // The API writer runs no worker; both workers survive its crash.
+    expect(await runs()).toBe(1)
   } finally {
     socket?.terminate()
     await cluster.close()

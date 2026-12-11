@@ -19,6 +19,7 @@ import type WebSocket from 'ws'
 import type { MessageRow } from './store/types'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import type { CoreDeliveryRun } from './test-support/core-test-delivery'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import {
   reportCommandResultOverSocket,
@@ -146,7 +147,7 @@ async function startSession(
 
 /** A daemon of process `index` with `count` live sessions bound on it. */
 async function liveSessions(cluster: Cluster, index: number, count: number) {
-  const daemon = await cluster.enrollDaemon(index)
+  const daemon = await enrollCoreTestMachine(cluster, index)
   const socket = await cluster.connectDaemon(index, daemon, [
     CAP_MACHINE_COMMANDS_V1,
     CAP_MACHINE_REPORTS_V1,
@@ -159,7 +160,7 @@ async function liveSessions(cluster: Cluster, index: number, count: number) {
   send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 } as DaemonMessage)
   await until(
     async () =>
-      (await cluster.client(index).machines.list.query()).some(
+      (await cluster.client(0).machines.list.query()).some(
         (machine) =>
           machine.id === daemon.machineId &&
           machine.inventory?.agents.some(
@@ -216,13 +217,15 @@ const runs = async (cluster: Cluster, index: number) =>
 for (const engine of ['sqlite', 'pg'] as const) {
   test(`${engine}: 50 waiting messages to 10 targets, both processes link-holding: each handed on once, one process a target`, async () => {
     const cluster = await startCoreTestCluster(engine, {
-      roles: { 0: 'api,machine', 1: 'api,machine' },
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: { 0: 'api', 1: 'machine', 2: 'machine' },
       jobPollMs: 50,
     })
     const sockets: { terminate(): void }[] = []
     try {
-      const a = await liveSessions(cluster, 0, 5)
-      const b = await liveSessions(cluster, 1, 5)
+      const a = await liveSessions(cluster, 1, 5)
+      const b = await liveSessions(cluster, 2, 5)
       sockets.push(a.socket, b.socket)
       const sessionIds = [...a.sessionIds, ...b.sessionIds]
       const messages = sessionIds.flatMap((sessionId) =>
@@ -233,14 +236,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
         })),
       )
       const ids = messages.map((message) => message.id)
-      await cluster.session(0, { op: 'delivery', input: { action: 'seed', messages } })
-      const seeded = await state(cluster, 1, ids, sessionIds)
+      await cluster.session(1, { op: 'delivery', input: { action: 'seed', messages } })
+      const seeded = await state(cluster, 2, ids, sessionIds)
       expect(seeded.messages.every((row) => row.deliveryStatus === 'stored')).toBe(true)
       expect(seeded.jobs.map((job) => job.key).sort()).toEqual(
         sessionIds.map((id) => `session:${id}`).sort(),
       )
       // Every change is heard by both processes through the local refresh.
-      await cluster.session(1, {
+      await cluster.session(2, {
         op: 'delivery',
         input: { action: 'touch', sessionIds },
       })
@@ -262,12 +265,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
       ] as const)
         for (const id of handedOn(connected.frames))
           expect(own.some((sessionId) => id.startsWith(`deliver-${sessionId}-`))).toBe(true)
-      const after = await state(cluster, 0, ids, sessionIds)
+      const after = await state(cluster, 1, ids, sessionIds)
       expect(after.messages.filter((row) => row.deliveryStatus === 'stored')).toEqual([])
       for (const sessionId of sessionIds)
         expect(after.queued[sessionId]?.length ?? 0).toBeLessThanOrEqual(5)
       // No target worked on by both processes at once.
-      const spans = [...(await runs(cluster, 0)), ...(await runs(cluster, 1))]
+      const spans = [...(await runs(cluster, 1)), ...(await runs(cluster, 2))]
       for (const x of spans)
         for (const y of spans)
           if (x.key === y.key && x.pid !== y.pid)
@@ -275,7 +278,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // The rows ended with their work; a key names one row at most at any time (the key).
       await until(
         async () =>
-          (await state(cluster, 0, ids, sessionIds)).jobs.every(
+          (await state(cluster, 1, ids, sessionIds)).jobs.every(
             (job) => !sessionIds.some((id) => job.key === `session:${id}`),
           ),
         'the finished jobs to go',
@@ -288,30 +291,31 @@ for (const engine of ['sqlite', 'pg'] as const) {
 }
 
 test('Postgres: a delivery job run by a process with no link of the workspace hands the mail on (design 3)', async () => {
-  // Process 1 holds the daemon link and the session; process 0 holds none. Both are serving
-  // processes with the machine role. A long job poll keeps process 1's runner from taking the
-  // row, which is due only 30 s after its insert, so process 0's own run is the one that acts.
+  // Process 2 holds the daemon link and the session; process 1 holds none. Both have only
+  // the machine role, beside API process 0. A long poll keeps process 2's runner from taking the
+  // row, which is due only 30 s after its insert, so process 1's own run is the one that acts.
   const cluster = await startCoreTestCluster('pg', {
-    roles: { 0: 'api,machine', 1: 'api,machine' },
+    postgresProcesses: 3,
+    roles: { 0: 'api', 1: 'machine', 2: 'machine' },
     jobPollMs: 60_000,
   })
-  const holder = await liveSessions(cluster, 1, 1)
+  const holder = await liveSessions(cluster, 2, 1)
   try {
     const [sessionId] = holder.sessionIds as [string]
     const id = `believed-${randomUUID()}`
-    await cluster.session(0, {
+    await cluster.session(1, {
       op: 'delivery',
       input: { action: 'seed', messages: [{ id, toKind: 'session', toId: sessionId }] },
     })
-    await cluster.mailMove(0, { op: 'deliver' })
-    const ran = await runs(cluster, 0)
+    await cluster.mailMove(1, { op: 'deliver' })
+    const ran = await runs(cluster, 1)
     expect(ran.some((run) => run.key === `session:${sessionId}`)).toBe(true)
-    expect((await runs(cluster, 1)).some((run) => run.key === `session:${sessionId}`)).toBe(false)
+    expect((await runs(cluster, 2)).some((run) => run.key === `session:${sessionId}`)).toBe(false)
     await until(
       async () => handedOn(holder.frames).includes(id),
       'the holder to forward the queued row to its daemon',
     )
-    const [row] = (await state(cluster, 0, [id], [sessionId])).messages
+    const [row] = (await state(cluster, 1, [id], [sessionId])).messages
     expect(row?.deliveryStatus).not.toBe('stored')
   } finally {
     holder.socket.terminate()
@@ -322,17 +326,21 @@ test('Postgres: a delivery job run by a process with no link of the workspace ha
 test.skipIf(process.platform === 'win32')(
   'Postgres: a committed lock mail whose process dies before its hand-on is handed on, with no walk at start',
   async () => {
-    const cluster = await startCoreTestCluster('pg', { jobPollMs: 200 })
+    const cluster = await startCoreTestCluster('pg', {
+      postgresProcesses: 3,
+      roles: { 0: 'api', 1: 'machine', 2: 'machine' },
+      jobPollMs: 200,
+    })
     try {
-      // The recipient lives on process 1; process 0 grants the lock and dies after the commit.
-      const daemon = await cluster.enrollDaemon(1)
-      const issue = await cluster.client(1).issues.create.mutate({
+      // The recipient lives on process 2; process 1 grants the lock and dies after the commit.
+      const daemon = await enrollCoreTestMachine(cluster, 2)
+      const issue = await cluster.client(0).issues.create.mutate({
         repoPath: '/core-test',
         title: 'Lock mail recipient',
         startNow: false,
         machineId: daemon.machineId,
       } as never)
-      await cluster.client(1).issues.update.mutate({
+      await cluster.client(0).issues.update.mutate({
         id: issue.id,
         patch: { worktreePath: '/proj' },
       } as never)
@@ -345,8 +353,8 @@ test.skipIf(process.platform === 'win32')(
           name: recipient.name,
           holdAfterCommit: hold,
         })
-      await lockMail(0, 'prepare')
-      const socket = await cluster.connectDaemon(1, daemon, [
+      await lockMail(1, 'prepare')
+      const socket = await cluster.connectDaemon(2, daemon, [
         CAP_MACHINE_COMMANDS_V1,
         CAP_MACHINE_REPORTS_V1,
       ])
@@ -358,14 +366,14 @@ test.skipIf(process.platform === 'win32')(
       send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 } as DaemonMessage)
       await until(
         async () =>
-          (await cluster.client(1).machines.list.query()).some(
+          (await cluster.client(0).machines.list.query()).some(
             (machine) =>
               machine.id === daemon.machineId &&
               machine.inventory?.agents.some((agent) => agent.installed),
           ),
         'the daemon inventory',
       )
-      const { sessionId } = (await cluster.session(1, {
+      const { sessionId } = (await cluster.session(2, {
         op: 'create',
         machineId: daemon.machineId,
         agentKind: 'claude-code',
@@ -374,16 +382,16 @@ test.skipIf(process.platform === 'win32')(
       await startSession(daemonEnd, databaseId, sessionId)
       await until(
         async () =>
-          ((await cluster.session(1, { op: 'messages', sessionId })) as { resident: string })
+          ((await cluster.session(2, { op: 'messages', sessionId })) as { resident: string })
             .resident === 'live',
         'the recipient to bind',
       )
       try {
-        expect(await lockMail(0, 'grant', true)).toBe('committed')
+        expect(await lockMail(1, 'grant', true)).toBe('committed')
         const committedAt = Date.now()
-        await cluster.kill(0)
-        await cluster.start(0)
-        const rows = (await lockMail(1, 'rows')) as Rows
+        await cluster.kill(1)
+        await cluster.start(1)
+        const rows = (await lockMail(2, 'rows')) as Rows
         const mail = rows.mails[0]
         expect(mail).toBeDefined()
         // Its target's job hands it on: the insert's, 30 s ahead, or sooner when a change of the

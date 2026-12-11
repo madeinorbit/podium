@@ -10,6 +10,7 @@ import {
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { TEST_JOB } from './test-support/core-test-job-kinds'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
 type SetFrame = Extract<ControlMessage, { type: 'machineSettingSet' }>
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -53,13 +54,13 @@ test.each([
 ] as const)('%s: the connected process refreshes issues, defaults, repositories and worker writes', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
     // Process 0 holds the daemon link (the `machine` role); process 1 only runs jobs.
-    roles: { 0: 'api,machine', 1: 'worker' },
+    roles: { 0: 'machine', 1: 'worker' },
     wakeUpPollMs: 250,
     jobPollMs: 100,
   })
   let socket: WebSocket | undefined
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 0)
     const { machineId } = daemon
     const { issueId } = (await cluster.gitWatch(1, { op: 'seed', machineId })) as {
       issueId: string

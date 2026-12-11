@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import postgres from 'postgres'
 import { type CoreMailMoveAttempt, startCoreTestCluster } from './test-support/core-test-cluster'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import {
   MAIL_MOVE_A,
   MAIL_MOVE_JOB,
@@ -110,8 +111,8 @@ async function fixture(
 ) {
   const cluster = await startCoreTestCluster(engine, {
     roles: {
-      0: 'api,machine,worker',
-      1: worker ? 'worker' : competing ? 'api,machine,worker' : 'api',
+      0: 'machine,worker',
+      1: worker ? 'worker' : competing ? 'machine,worker' : 'api',
     },
     // Lane `worker` runs the reaction: in the worker-only process 1 when there is one (process 0
     // runs none then), else in process 0; a competing process 1 runs one of its own too.
@@ -124,7 +125,7 @@ async function fixture(
     jobPollMs: 50,
   })
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 0)
     const socket = await cluster.connectDaemon(0, daemon)
     await cluster.mailMove(1, { op: 'seed', machineId: daemon.machineId, inferred })
     await cluster.mailMove(0, { op: 'deliver' })

@@ -19,6 +19,7 @@ import {
 } from '@podium/protocol/daemon'
 import { startCoreSession } from './test-support/core-session-start'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import type { CoreQueuedInputOp } from './test-support/core-test-queued-input'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import {
@@ -44,14 +45,14 @@ const queuedInput = (cluster: Cluster, index: number, input: CoreQueuedInputOp) 
   cluster.session(index, { op: 'queuedInput', input })
 
 async function target(cluster: Cluster, index: number) {
-  const daemon = await cluster.enrollDaemon(index)
-  const issue = await cluster.client(index).issues.create.mutate({
+  const daemon = await enrollCoreTestMachine(cluster, index)
+  const issue = await cluster.client(0).issues.create.mutate({
     repoPath: '/core-test',
     title: 'Queued input recipient',
     startNow: false,
     machineId: daemon.machineId,
   } as never)
-  await cluster.client(index).issues.update.mutate({
+  await cluster.client(0).issues.update.mutate({
     id: issue.id,
     patch: { worktreePath: '/proj' },
   } as never)
@@ -153,7 +154,7 @@ async function attach(
   await state.reports.send(inventoryValueItems(fixtureInventory()))
   await until(
     async () =>
-      (await cluster.client(index).machines.list.query()).some(
+      (await cluster.client(0).machines.list.query()).some(
         (machine) =>
           machine.id === recipient.daemon.machineId &&
           machine.inventory?.agents.some(
@@ -195,7 +196,7 @@ async function attach(
 /** What each process logged about the queue, the job and the feed: printed when a test fails. */
 const WORTH_SHOWING = /queued|refus|deliver|job|bind|recovery|command/i
 function dump(cluster: Awaited<ReturnType<typeof startCoreTestCluster>>) {
-  for (const index of [0, 1]) {
+  for (const index of [0, 1, 2]) {
     const lines = cluster
       .output(index)
       .split('\n')
@@ -226,16 +227,21 @@ function answersOnce(first: Receipt, rest: Receipt): () => Receipt {
 
 for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
   test(`${engine}: a row queued through the process without the machine reaches it in that transaction, and once`, async () => {
-    const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: 500 })
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: { 0: 'api', 1: 'machine', 2: 'machine' },
+      wakeUpPollMs: 500,
+    })
     try {
-      const recipient = await target(cluster, 1)
-      const connected = await attach(cluster, 1, recipient, () => 'accept')
+      const recipient = await target(cluster, 2)
+      const connected = await attach(cluster, 2, recipient, () => 'accept')
       try {
         // Start from no job row: what follows is the queueing transaction's own command.
-        await queuedInput(cluster, 0, { action: 'clearJob' })
+        await queuedInput(cluster, 1, { action: 'clearJob' })
         const rowId = `q-${randomUUID()}`
         expect(
-          await queuedInput(cluster, 0, {
+          await queuedInput(cluster, 1, {
             action: 'queue',
             sessionId: connected.sessionId,
             text: 'only the command',
@@ -249,8 +255,8 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
         )
         expect(forwardsOf(connected.frames, rowId)[0]?.id).toBe(`deliver:${rowId}:1`)
         // Each run of the job, on either process, makes nothing more: the daemon holds the row.
+        await queuedInput(cluster, 2, { action: 'runJob' })
         await queuedInput(cluster, 1, { action: 'runJob' })
-        await queuedInput(cluster, 0, { action: 'runJob' })
         await delay(1_500)
         expect(forwardsOf(connected.frames, rowId)).toHaveLength(1)
       } finally {
@@ -265,13 +271,18 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
   }, 120_000)
 
   test(`${engine}: a refused delivery is made again by the job, with no timer in the serving process`, async () => {
-    const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: 500 })
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: { 0: 'api', 1: 'machine', 2: 'machine' },
+      wakeUpPollMs: 500,
+    })
     try {
-      const recipient = await target(cluster, 0)
-      const connected = await attach(cluster, 0, recipient, answersOnce('refuse', 'accept'))
+      const recipient = await target(cluster, 1)
+      const connected = await attach(cluster, 1, recipient, answersOnce('refuse', 'accept'))
       try {
         const rowId = `q-${randomUUID()}`
-        await queuedInput(cluster, 1, {
+        await queuedInput(cluster, 2, {
           action: 'queue',
           sessionId: connected.sessionId,
           text: 'refused once',
@@ -284,8 +295,8 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
         await delay(1_500)
         // Nothing else makes it again: the session's record did not change.
         expect(forwardsOf(connected.frames, rowId)).toHaveLength(1)
-        expect(await queuedInput(cluster, 0, { action: 'job' })).not.toBeNull()
-        expect(await queuedInput(cluster, 1, { action: 'runJob' })).toMatchObject({
+        expect(await queuedInput(cluster, 1, { action: 'job' })).not.toBeNull()
+        expect(await queuedInput(cluster, 2, { action: 'runJob' })).toMatchObject({
           outcome: 'again',
         })
         await until(
@@ -312,16 +323,17 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
 
 test('Postgres: the job runs in the worker process, and a lost track makes it due now', async () => {
   const cluster = await startCoreTestCluster('pg', {
-    roles: { 0: 'api,machine', 1: 'worker' },
+    postgresProcesses: 3,
+    roles: { 0: 'api', 1: 'machine', 2: 'worker' },
     wakeUpPollMs: 500,
     jobPollMs: 50,
   })
   try {
-    const recipient = await target(cluster, 0)
-    const connected = await attach(cluster, 0, recipient, answersOnce('refuse', 'accept'))
+    const recipient = await target(cluster, 1)
+    const connected = await attach(cluster, 1, recipient, answersOnce('refuse', 'accept'))
     try {
       const rowId = `q-${randomUUID()}`
-      await queuedInput(cluster, 0, {
+      await queuedInput(cluster, 1, {
         action: 'queue',
         sessionId: connected.sessionId,
         text: 'lost track',
@@ -332,7 +344,7 @@ test('Postgres: the job runs in the worker process, and a lost track makes it du
         'the first, refused delivery',
       )
       // The serving process's local refresh loses track: the job is due now, no sweep runs.
-      await queuedInput(cluster, 0, { action: 'loseTrack' })
+      await queuedInput(cluster, 1, { action: 'loseTrack' })
       await until(
         async () => forwardsOf(connected.frames, rowId).length === 2,
         'the worker-run job to make the delivery again',
@@ -341,12 +353,12 @@ test('Postgres: the job runs in the worker process, and a lost track makes it du
       // run after it: the hand-over can arrive before the count.
       await until(
         async () =>
-          (await cluster.jobDiagnostics(1)).runners.some(
+          (await cluster.jobDiagnostics(2)).runners.some(
             (runner) => (runner.kinds[KIND]?.runs ?? 0) > 0,
           ),
         'the worker to count its run of the job',
       )
-      const serving = await cluster.jobDiagnostics(0)
+      const serving = await cluster.jobDiagnostics(1)
       expect(
         serving.runners.every((runner) => (runner.kinds[KIND]?.runs ?? 0) === 0),
         JSON.stringify(serving.runners.map((runner) => [runner.lane, runner.kinds[KIND]])),
@@ -362,19 +374,20 @@ test('Postgres: the job runs in the worker process, and a lost track makes it du
   }
 }, 120_000)
 
-test('SQLite: the self-hosted worker child runs the job', async () => {
+test("SQLite: the machine process's worker child runs the job", async () => {
   const cluster = await startCoreTestCluster('sqlite', {
-    sqliteProcesses: 1,
-    backgroundWorker: { 0: 'child' },
+    sqliteProcesses: 2,
+    roles: { 0: 'api', 1: 'machine,worker' },
+    backgroundWorker: { 1: 'child' },
     wakeUpPollMs: 500,
     jobPollMs: 50,
   })
   try {
-    const recipient = await target(cluster, 0)
-    const connected = await attach(cluster, 0, recipient, answersOnce('refuse', 'accept'))
+    const recipient = await target(cluster, 1)
+    const connected = await attach(cluster, 1, recipient, answersOnce('refuse', 'accept'))
     try {
       const rowId = `q-${randomUUID()}`
-      await queuedInput(cluster, 0, {
+      await queuedInput(cluster, 1, {
         action: 'queue',
         sessionId: connected.sessionId,
         text: 'worker child',
@@ -384,12 +397,12 @@ test('SQLite: the self-hosted worker child runs the job', async () => {
         async () => forwardsOf(connected.frames, rowId).length === 1,
         'the first, refused delivery',
       )
-      await queuedInput(cluster, 0, { action: 'loseTrack' })
+      await queuedInput(cluster, 1, { action: 'loseTrack' })
       await until(
         async () => forwardsOf(connected.frames, rowId).length === 2,
         'the child-run job to make the delivery again',
       )
-      const serving = await cluster.jobDiagnostics(0)
+      const serving = await cluster.jobDiagnostics(1)
       expect(serving.runners.every((runner) => (runner.kinds[KIND]?.runs ?? 0) === 0)).toBe(true)
       expect(serving.backgroundWorker?.state).toBe('running')
     } finally {
@@ -406,12 +419,16 @@ test('SQLite: the self-hosted worker child runs the job', async () => {
 test.skipIf(process.platform === 'win32')(
   'SQLite: a row queued before a restart reaches the machine after it; its job row survives',
   async () => {
-    const cluster = await startCoreTestCluster('sqlite', { sqliteProcesses: 1, wakeUpPollMs: 500 })
+    const cluster = await startCoreTestCluster('sqlite', {
+      sqliteProcesses: 2,
+      roles: { 0: 'api', 1: 'machine' },
+      wakeUpPollMs: 500,
+    })
     try {
-      const recipient = await target(cluster, 0)
-      const before = await attach(cluster, 0, recipient, () => 'refuse')
+      const recipient = await target(cluster, 1)
+      const before = await attach(cluster, 1, recipient, () => 'refuse')
       const rowId = `q-${randomUUID()}`
-      await queuedInput(cluster, 0, {
+      await queuedInput(cluster, 1, {
         action: 'queue',
         sessionId: before.sessionId,
         text: 'across a restart',
@@ -424,19 +441,19 @@ test.skipIf(process.platform === 'win32')(
       // Its end is saved before the process dies: an end lost with it would leave the delivery
       // open on a daemon that, here, never runs it again.
       await before.settled()
-      await cluster.kill(0)
+      await cluster.kill(1)
       before.socket.terminate()
-      await cluster.start(0)
+      await cluster.start(1)
       // The row and its job are saved; nothing in memory survived.
-      expect(await queuedInput(cluster, 0, { action: 'job' })).not.toBeNull()
-      const after = await attach(cluster, 0, recipient, () => 'accept', before.sessionId)
+      expect(await queuedInput(cluster, 1, { action: 'job' })).not.toBeNull()
+      const after = await attach(cluster, 1, recipient, () => 'accept', before.sessionId)
       try {
         // The refused try waits for the job: the test stands in for the worker's minute, each
         // try one run of the job.
         await until(
           async () => {
             if (forwardsOf(after.frames, rowId).length > 0) return true
-            await queuedInput(cluster, 0, { action: 'runJob' })
+            await queuedInput(cluster, 1, { action: 'runJob' })
             await delay(500)
             return forwardsOf(after.frames, rowId).length > 0
           },

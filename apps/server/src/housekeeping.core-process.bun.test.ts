@@ -10,6 +10,7 @@ import {
 import WebSocket from 'ws'
 import { HOUSEKEEPING_NAMES, housekeepingJob } from './modules/housekeeping/schedule'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
 async function until(check: () => Promise<boolean>, ms = 30_000) {
   const end = Date.now() + ms
@@ -56,7 +57,7 @@ async function openDevice(route: CoreTestRoute, feed: CoreTestRoute) {
 test('every housekeeping kind is claimed once across two competing processes on its lane', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 4,
-    roles: { 0: 'api,machine,worker', 1: 'worker', 2: 'worker', 3: 'machine,worker' },
+    roles: { 0: 'machine', 1: 'worker', 2: 'worker', 3: 'machine' },
     jobPollMs: 200,
   })
   try {
@@ -97,14 +98,14 @@ test('every housekeeping kind is claimed once across two competing processes on 
 
 test('hosted worker expires a message with no worker call to the serving process', async () => {
   const cluster = await startCoreTestCluster('pg', {
-    postgresProcesses: 3,
-    roles: { 0: 'api,machine,worker', 1: 'worker', 2: 'sync' },
+    postgresProcesses: 4,
+    roles: { 0: 'api', 1: 'worker', 2: 'sync', 3: 'machine' },
     jobPollMs: 200,
   })
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 3)
     await until(async () =>
-      (await cluster.jobDiagnostics(0)).runners.some(
+      (await cluster.jobDiagnostics(3)).runners.some(
         (r) => (r.kinds['housekeeping.connect-scans']?.runs ?? 0) > 0,
       ),
     )
@@ -113,7 +114,7 @@ test('hosted worker expires a message with no worker call to the serving process
       payload: { session: { sessionId: 'expiry-session', machineId: daemon.machineId } },
     })
     await until(async () => (await cluster.jobRuns(0)).some((run) => run.key === 'chat-session'))
-    const device = await openDevice(cluster.route(0), cluster.route(2))
+    const device = await openDevice(cluster.route(3), cluster.route(2))
     await cluster.housekeeping(0, {
       action: 'seed-message',
       key: 'hosted-expiry',
@@ -137,7 +138,7 @@ test('hosted worker expires a message with no worker call to the serving process
         ),
     )
     await device.close()
-    expect((await cluster.jobDiagnostics(0)).runners.every((r) => r.lane === 'machine-link')).toBe(
+    expect((await cluster.jobDiagnostics(3)).runners.every((r) => r.lane === 'machine-link')).toBe(
       true,
     )
 
@@ -166,12 +167,12 @@ test('a due automation records its occurrence with no client connected to its wo
   const pollMs = 200
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
-    roles: { 0: 'api,machine,worker', 1: 'worker' },
+    roles: { 0: 'machine', 1: 'worker' },
     jobPollMs: pollMs,
   })
   let socket: WebSocket | undefined
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 0)
     socket = await cluster.connectDaemon(0, daemon)
     await cluster.sessionRow(0, {
       op: 'seed',
@@ -215,9 +216,10 @@ test('a due automation records its occurrence with no client connected to its wo
   }
 }, 180_000)
 
-test('self-hosted worker child drains 100,000 prune rows immediately in batches while requests stay below 100 ms', async () => {
+test('an API process with a worker child drains 100,000 prune rows immediately in batches while requests stay below 100 ms', async () => {
   const cluster = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 1,
+    roles: { 0: 'api,worker' },
     backgroundWorker: { 0: 'child' },
     jobPollMs: 200,
   })
