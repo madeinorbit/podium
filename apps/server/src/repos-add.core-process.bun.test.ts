@@ -102,8 +102,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
           ? (data as { json: unknown }).json
           : data
       }
-      const listed = async (path: string): Promise<RepoListing[]> =>
-        ((await call(0, 'repos.listDetailed', 'query')) as RepoListing[]).filter(
+      // Listed by the process that wrote last: on Postgres another process serves its held
+      // repository list until it writes one itself (POD-8378).
+      const listed = async (index: number, path: string): Promise<RepoListing[]> =>
+        ((await call(index, 'repos.listDetailed', 'query')) as RepoListing[]).filter(
           (repo) => repo.path === path,
         )
 
@@ -118,7 +120,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         'ok',
         'ok',
       ])
-      const rows = await listed(same)
+      const rows = await listed(0, same)
       expect(rows).toHaveLength(1)
       expect(rows[0]?.machineId).toBe(daemon.machineId)
       // The machine's scan named it: the scan went through the relay to M's link.
@@ -138,7 +140,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(await offlineWithin(5_000)).toBe(true)
       const offline = `${API_ALONE_SCANNED}/offline`
       await call(1, 'repos.add', 'mutation', { path: offline, machineId: daemon.machineId })
-      const kept = await listed(offline)
+      const kept = await listed(1, offline)
       expect(kept).toHaveLength(1)
       expect(kept[0]?.originUrl ?? null).toBeNull()
 
