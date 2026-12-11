@@ -1645,8 +1645,8 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     why: "its own doc: 'for a composition root that publishes it'",
   },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueClosed': {
-    kind: 'observable',
-    why: 'starts session teardown, which tears down processes outside this one',
+    kind: 'contained',
+    why: "The close's cleanup as rows in the issue update's own transaction (POD-8069): stopClosedIssue parks the closer's running sessions through stopIssueRows (each row and its `session.park` command) and stores the worktree's `worktree.free` command when nothing uses it. It asks no machine anything, so a rollback discards all of it. (Was observable while the close tore sessions down in this process.)",
   },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueReassigned': {
     kind: 'contained',
@@ -1887,6 +1887,22 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
       kind: 'contained',
       why: "fails every message still waiting for an unresumable parked session, with each sender's notice, inside the park's own commit (POD-5284, POD-6602): database rows only; the notices' delivery waits for that commit.",
     },
+  'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.failMessagesToRemovedSessions': {
+    kind: 'contained',
+    why: "fails every message still waiting for a stopped session that cannot resume, with each sender's notice, inside the stop's own commit (POD-8069): database rows only; the notices' delivery waits for that commit.",
+  },
+  'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.now': {
+    kind: 'contained',
+    why: "The rows-only stop's injected clock for the row's `stoppedAt`; it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/issues/service/worktree-gc.ts#FreeWorktree.FreeWorktree': {
+    kind: 'contained',
+    why: "The worktree reclaim's injected free (IssueGitWorkflowModule.freeWorktreeKeepBranch): freeWorktreeIfUnused stores the `worktree.free` machine command in the caller's transaction and the issue is read again; it contacts no machine, and a rollback discards the command.",
+  },
+  'apps/server/src/modules/issues/service/attention.ts#IssueAttentionModule.gitWorkflow': {
+    kind: 'contained',
+    why: "The archive's lazy accessor of the git workflow module; the returned module's releaseWorktreeIfIdle is followed structurally, and the getter itself does no I/O.",
+  },
   'apps/server/src/modules/sessions/session-kill.ts#SessionKillPorts.failMessagesToRemovedSessions':
     {
       kind: 'contained',
