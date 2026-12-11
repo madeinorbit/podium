@@ -25,7 +25,12 @@ try {
         `http://127.0.0.1:8094/command-status-harness.html?target=${target}&state=${state}`,
       )
       await page.getByTestId('command-status-eff_free').waitFor({ timeout: 120_000 })
-      await page.evaluate(() => document.fonts.ready)
+      await page.evaluate(async () => {
+        const faces = ['Geist_400Regular', 'Geist_600SemiBold', 'GeistMono_400Regular']
+        const loaded = await Promise.all(faces.map((face) => document.fonts.load(`16px ${face}`)))
+        if (loaded.some((face) => face.length === 0)) throw new Error('Phone fonts did not load')
+        await document.fonts.ready
+      })
       await page.screenshot({ path: join(out, `phone-${target}-${state}.png`), fullPage: true })
       console.log(`Captured ${target}: ${state}`)
     }
