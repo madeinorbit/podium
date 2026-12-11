@@ -78,6 +78,10 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'marks seen are exactly those a later input made stale, which the session record already ' +
     'read as absent (records.ts), and asks_user is recomputed to the value it had ' +
     '(migrations/saved-readings.test.ts)',
+  '20261209142014_machine-harness-descriptors':
+    'adds nullable machines.harness_descriptors without a backfill (POD-8005): the served ' +
+    'descriptors, which the machine record and the machineAccess record both leave out ' +
+    '(record-sources.ts, MACHINE_ROW_READS), so no record value changes',
   '20261209084628_daemon-log-level-setting':
     'adds machines.log_level_json and log_level_revision outside the synced machine record; ' +
     'existing record values are unchanged and the setting has its own revision',
