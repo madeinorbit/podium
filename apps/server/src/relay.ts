@@ -38,8 +38,6 @@ import type {
 import {
   asSubscriberId,
   CAP_CHECKOUT_CHANGED_V1,
-  CAP_DESKTOP_STREAM_V1,
-  CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
   CAP_TOPICS_V1,
@@ -142,7 +140,7 @@ import {
 } from './modules/credentials/sign-in-attempts'
 import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
 import { DaemonRequestBroker } from './modules/daemon-request'
-import { DesktopService, desktopPersonKey } from './modules/desktop/service'
+import { desktopFrameRead } from './modules/desktop/live-control'
 import { DesktopTopic } from './modules/desktop/topic'
 import type { awaitEffectSettled } from './modules/effects/await'
 import type { EffectExecutorRegistry } from './modules/effects/registry'
@@ -1681,7 +1679,6 @@ export class SessionRegistry {
     const desktopTopic = new DesktopTopic({
       machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
       online: (machineId) => machines.linkedHere(machineId),
-      supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
       send: (machineId, frame) => machines.toMachine(machineId, frame),
       publish: (id, value) => topicPublish.read().publish('session.desktop', id, value),
     })
@@ -1913,6 +1910,7 @@ export class SessionRegistry {
     const machineQueryLink = (machineId: MachineId): boolean =>
       machines.linkedHere(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
     const relayPipe = options.machineQueryPipe
+    const desktopFrame = desktopFrameRead(desktopTopic)
     const machineQueries = new MachineQueryService({
       store: this.store,
       link: (machineId) => machines.daemonLink(machineId),
@@ -1948,6 +1946,8 @@ export class SessionRegistry {
         )
       },
       access: { machines, mayUseMachine },
+      // The desktop picture this process's topic keeps, for `desktop.frame` (POD-8123).
+      holderReads: (kind) => (kind === desktopFrame.spec.kind ? desktopFrame : undefined),
     })
     // THE LINK HOLDER'S ROWS (POD-8030): written when a daemon attaches here, deleted when its
     // link ends here; only while this process's pipe listens (the `machine` role).
@@ -3068,27 +3068,9 @@ export class SessionRegistry {
       'session.stateChanged',
       async (event) => await concertmasterAttention.stateChanged(event),
     )
-    // A Concertmaster's desktop (POD-7526): who may act on it, routed to the
-    // live session's machine.
-    const desktop = new DesktopService({
-      enabled: () => featureEnabled('concertmaster'),
-      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
-      live: (sessionId) => {
-        const session = liveSessions.get(sessionId)
-        return session
-          ? {
-              sessionId: session.sessionId,
-              machineId: session.machineId,
-              cwd: session.cwd,
-              person: desktopPersonKey(session.ownerUserId),
-            }
-          : undefined
-      },
-      supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
-      run: async (session, action) => await rpc.desktop(session, action),
-      picture: (sessionId) => desktopTopic.frame(sessionId),
-      supportsStream: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_STREAM_V1),
-    })
+    // A Concertmaster's desktop (POD-7526): the api services' own, from rows; its actions are
+    // live control over this process's links or the relay (POD-8123).
+    const desktop = data.services.desktop
     queuedApplyHooks.spawnPrompt = async (writer, input) =>
       await messagesSvc.recordSpawnPrompt(writer, input)
     queuedApplyHooks.continueSession = autoContinueSender(messagesSvc)

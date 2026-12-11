@@ -46,7 +46,7 @@ type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
  * (POD-8024). Once paused it answers nothing. It records what it was asked and cancelled.
  */
 function answering(socket: WebSocket, repositories: GitRepositoryWire[] = []) {
-  const asked: { id: string; kind: string; request: unknown }[] = []
+  const asked: { id: string; kind: string; request: unknown; seq?: number }[] = []
   const cancelled: string[] = []
   let paused = false
   socket.on('message', (raw, isBinary) => {
@@ -59,7 +59,12 @@ function answering(socket: WebSocket, repositories: GitRepositoryWire[] = []) {
     }
     if (frame.type === 'machineQueryCancel') cancelled.push(frame.id)
     if (frame.type !== 'machineQuery') return
-    asked.push({ id: frame.id, kind: frame.kind, request: frame.request })
+    asked.push({
+      id: frame.id,
+      kind: frame.kind,
+      request: frame.request,
+      ...(frame.seq === undefined ? {} : { seq: frame.seq }),
+    })
     const request = frame.request as { text?: string; wait?: number; roots?: string[] }
     if (request.wait !== undefined || paused) return
     const answer: DaemonMessage = {
@@ -91,15 +96,17 @@ function answering(socket: WebSocket, repositories: GitRepositoryWire[] = []) {
             ? { repositories, diagnostics: [] }
             : frame.kind === 'git.read'
               ? { ok: true, output: '## main' }
-              : frame.kind === 'file.read'
-                ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
-                : frame.kind === 'file.list'
-                  ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
-                  : frame.kind === 'dir.browse'
-                    ? listing
-                    : frame.kind === 'github.status'
-                      ? githubStatus
-                      : { text: request.text ?? '' },
+              : frame.kind === 'desktop.act'
+                ? { ok: true, desktop: { state: 'live', display: ':90' } }
+                : frame.kind === 'file.read'
+                  ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
+                  : frame.kind === 'file.list'
+                    ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
+                    : frame.kind === 'dir.browse'
+                      ? listing
+                      : frame.kind === 'github.status'
+                        ? githubStatus
+                        : { text: request.text ?? '' },
     }
     socket.send(JSON.stringify(answer))
   })
@@ -823,3 +830,108 @@ test.each([
     await cluster.close()
   }
 }, 90_000)
+
+type Acted = {
+  ok: boolean
+  outcome?: { status: 'answered' | 'unknown'; answer?: unknown; message?: string }
+  reason?: string
+  ms: number
+}
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: a desktop action from an api process reaches the machine once (POD-8123)', async (engine) => {
+  // 0: api (A, no link, no desktop topic), 1: machine (M, the link holder).
+  const roles = { 0: 'api', 1: 'machine' }
+  const cluster = await startCoreTestCluster(engine, { roles, env: await pipeEnv(engine, roles) })
+  try {
+    const daemon = await pairedThrough(cluster, 1)
+    const machineId = daemon.machineId
+    let machine = await linkTo(cluster, 1, daemon)
+    await until(async () => (await linkRow(cluster, 0, machineId)) !== null, 'the row is written')
+    const sessionId = 'desktop-session'
+    const click = { kind: 'click', x: 10, y: 20 }
+    const act = async (index: number, action: unknown = click, timeoutMs?: number) =>
+      (await cluster.machineQueries(index, {
+        op: 'act',
+        machineId,
+        sessionId,
+        action,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      })) as Acted
+    const acts = () => machine.asked.filter((q) => q.kind === 'desktop.act')
+
+    // (1) A click asked in the api process reaches the machine once; its result comes back.
+    const fromApi = await eventually(
+      () => act(0),
+      (answer) => answer.ok,
+    )
+    expect(fromApi.outcome).toEqual({
+      status: 'answered',
+      answer: { ok: true, desktop: { state: 'live', display: ':90' } },
+    })
+    expect(acts()).toHaveLength(1)
+    expect(acts()[0]?.request).toEqual({ sessionId, action: click })
+    // The same through the machine process: the next number on the link.
+    expect((await act(1)).outcome?.status).toBe('answered')
+    expect(acts().map((q) => q.seq)).toEqual([1, 2])
+
+    // (5) Actions of the api process and the machine process, at once: numbered in one line by
+    // the machine process, none dropped; one asker's own in the order asked.
+    await Promise.all([
+      act(0, { kind: 'type', text: 'a1' }).then(() => act(0, { kind: 'type', text: 'a2' })),
+      act(1, { kind: 'type', text: 'm1' }),
+    ])
+    const typed = acts().slice(2)
+    expect(typed.map((q) => q.seq)).toEqual([3, 4, 5])
+    const texts = typed.map((q) => (q.request as { action: { text: string } }).action.text)
+    expect(texts.indexOf('a1')).toBeLessThan(texts.indexOf('a2'))
+    expect(texts).toContain('m1')
+
+    // (1a) The picture: the machine process's latest frame, asked from the api process; none
+    // held is the "no frame" answer. The machine is not asked.
+    const before = machine.asked.length
+    expect(await cluster.machineQueries(0, { op: 'desktopFrame', machineId, sessionId })).toEqual({
+      ok: true,
+      answer: { frame: null },
+    })
+    const frame = { seq: 4, width: 2, height: 2, png: 'iVBORw0KGgo=' }
+    await cluster.machineQueries(1, { op: 'holdDesktopFrame', machineId, sessionId, frame })
+    expect(await cluster.machineQueries(0, { op: 'desktopFrame', machineId, sessionId })).toEqual({
+      ok: true,
+      answer: { frame },
+    })
+    expect(machine.asked.length).toBe(before)
+
+    // (3) A machine no process holds: refused at once, nothing sent anywhere.
+    const offline = (await cluster.machineQueries(0, {
+      op: 'act',
+      machineId: '00000000-0000-4000-8000-000000000999',
+      sessionId,
+      action: click,
+    })) as Acted
+    expect(offline).toMatchObject({ ok: false, reason: 'machine-offline' })
+    expect(offline.ms).toBeLessThan(200)
+
+    // (2) The link drops after the send: unknown; the daemon received one action; nothing is
+    // sent after the reconnect.
+    machine.pause()
+    const dropped = act(0, { kind: 'key', keys: 'Return' })
+    await until(() => acts().length === 6, 'the key reached the machine')
+    machine.socket.terminate()
+    const outcome = await dropped
+    expect(outcome).toMatchObject({ ok: true, outcome: { status: 'unknown' } })
+    expect(acts()).toHaveLength(6)
+    await until(async () => (await linkRow(cluster, 0, machineId)) === null, 'the row is deleted')
+    machine = await linkTo(cluster, 1, daemon)
+    await until(async () => (await linkRow(cluster, 0, machineId)) !== null, 'linked again')
+    await delay(500)
+    expect(machine.asked.filter((q) => q.kind === 'desktop.act')).toEqual([])
+    // The new link numbers its actions from 1.
+    expect((await act(0)).outcome?.status).toBe('answered')
+    expect(machine.asked.filter((q) => q.kind === 'desktop.act').map((q) => q.seq)).toEqual([1])
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)

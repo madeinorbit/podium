@@ -81,6 +81,8 @@ import {
 } from './modules/credentials/chatgpt-plan/service'
 import { credentialIdForRef } from './modules/credentials/credential-ref'
 import { type CredentialRenewal, composeCredentialRenewal } from './modules/credentials/renewal'
+import { DESKTOP_FRAME_READ } from './modules/desktop/live-control'
+import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { awaitEffectSettled } from './modules/effects/await'
 import { withDeclaredPublication } from './modules/effects/declared-kinds'
 import { effectKinds } from './modules/effects/kind-table'
@@ -125,6 +127,7 @@ import { endCommandsOfDeletedMachine } from './modules/machine-commands'
 import { nudgeMachine } from './modules/machine-nudges'
 import { LinkProbe } from './modules/machine-queries/link-probe'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
+import { isMachineQueryRefused } from './modules/machine-queries/refusal'
 import type { MachineQueryService } from './modules/machine-queries/service'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
@@ -277,10 +280,13 @@ export interface NewEffectInUnit {
   readonly actor: string
 }
 
-/** A machine query, asked over this process's link when it has one, else relayed (POD-8030). */
-export interface ApiMachineQueries extends Pick<MachineQueryService, 'ask'> {
+/**
+ * A machine query, a live control action or a holder read, over this process's link when it has
+ * one, else relayed (POD-8030, POD-8123).
+ */
+export interface ApiMachineQueries extends Pick<MachineQueryService, 'ask' | 'act' | 'readHolder'> {
   /** The machine process's own service, which holds its links (its live composition). */
-  bindLive(live: Pick<MachineQueryService, 'ask'>): void
+  bindLive(live: Pick<MachineQueryService, 'ask' | 'act' | 'readHolder'>): void
   release(): void
 }
 
@@ -334,6 +340,8 @@ export interface ApiServices {
   readonly machines: ApiMachines
   /** Asking a machine (POD-8022): over this process's link, else through its link holder. */
   readonly machineQueries: ApiMachineQueries
+  /** A Concertmaster's desktop (POD-7526): checks on rows, actions as live control (POD-8123). */
+  readonly desktop: DesktopService
   readonly settings: SettingsService
   readonly layout: LayoutService
   readonly notices: NoticeService
@@ -663,10 +671,14 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
 
   // ---- machine queries: this process's link when it holds one, else its link holder ----
   const relayedQueries = machineQueriesWithoutLinks(store, parts.machineQueryPipe)
-  let liveQueries: Pick<MachineQueryService, 'ask'> | undefined
+  let liveQueries: Pick<MachineQueryService, 'ask' | 'act' | 'readHolder'> | undefined
   const machineQueries: ApiMachineQueries = {
     ask: ((...args: Parameters<MachineQueryService['ask']>) =>
       (liveQueries ?? relayedQueries).ask(...args)) as MachineQueryService['ask'],
+    act: ((...args: Parameters<MachineQueryService['act']>) =>
+      (liveQueries ?? relayedQueries).act(...args)) as MachineQueryService['act'],
+    readHolder: ((...args: Parameters<MachineQueryService['readHolder']>) =>
+      (liveQueries ?? relayedQueries).readHolder(...args)) as MachineQueryService['readHolder'],
     bindLive: (live) => {
       liveQueries = live
     },
@@ -1406,6 +1418,39 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
           deleted: Boolean(row.deletedAt),
         }
   }
+  // ---- a Concertmaster's desktop (POD-7526), from rows (POD-8123) ----
+  // Who may act is read from rows here; the action is the live control kind `desktop.act`, sent
+  // once over this process's link or the relay; the picture is the link holder's `desktop.frame`.
+  const desktop = new DesktopService({
+    enabled: async () => await featureEnabled('concertmaster'),
+    isConcertmaster: async (sessionId) =>
+      (await store.sessions.getSession(sessionId))?.concertmaster === true,
+    live: async (sessionId) => {
+      const row = await store.sessions.getSession(sessionId)
+      if (!row || row.deletedAt || (row.status !== 'live' && row.status !== 'starting')) {
+        return undefined
+      }
+      return {
+        sessionId,
+        machineId: row.machineId,
+        ...(row.cwd ? { cwd: row.cwd } : {}),
+        ...(row.ownerUserId ? { person: desktopPersonKey(row.ownerUserId) } : {}),
+      }
+    },
+    act: async (machineId, request) =>
+      await machineQueries.act(MACHINE_QUERY_KINDS.desktopAct, machineId, request),
+    picture: async (session) => {
+      try {
+        const { frame } = await machineQueries.readHolder(DESKTOP_FRAME_READ, session.machineId, {
+          sessionId: session.sessionId,
+        })
+        return frame ?? undefined
+      } catch (error) {
+        if (isMachineQueryRefused(error)) return undefined
+        throw error
+      }
+    },
+  })
   const concertmaster = new ConcertmasterService({
     entries: store.concertmaster,
     enabled: async () => await featureEnabled('concertmaster'),
@@ -1885,6 +1930,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     // A machine's name is its row's; every other answer reads the daemon links.
     machines,
     machineQueries,
+    desktop,
     transcripts,
     transcriptReads,
     contextReads,

@@ -172,6 +172,11 @@ export function capturesDiffer(previous: Uint8Array | undefined, next: Uint8Arra
 
 export class DesktopManager {
   private readonly entries = new Map<string, Entry>()
+  /**
+   * Each session's last action in line (POD-8123): the actions of one desktop run one after
+   * another, in the order they arrived. Emptied when the last one ends.
+   */
+  private readonly lines = new Map<string, Promise<unknown>>()
   private readonly platform: NodeJS.Platform
   private readonly root: string
   private readonly findXvfb: () => string | undefined
@@ -240,6 +245,26 @@ export class DesktopManager {
     entry.state = state
     this.changed(entry)
     entry.publishState?.()
+  }
+
+  /**
+   * RUN `run` IN THE SESSION'S LINE (POD-8123): after every action of that session's desktop that
+   * arrived before it, in arrival order; none is dropped. A `stream-http` (a read of the stream
+   * worker's files, which a viewer loads many at once) does not wait in the line.
+   */
+  async inOrder<T>(sessionId: string, action: DesktopAction, run: () => Promise<T>): Promise<T> {
+    if (action.kind === 'stream-http') return await run()
+    const before = this.lines.get(sessionId) ?? Promise.resolve()
+    const mine = before.then(run, run)
+    const tail = mine.then(
+      () => {},
+      () => {},
+    )
+    this.lines.set(sessionId, tail)
+    void tail.then(() => {
+      if (this.lines.get(sessionId) === tail) this.lines.delete(sessionId)
+    })
+    return await mine
   }
 
   /** Run one action. Never throws: a refusal or failure answers `ok: false`. */

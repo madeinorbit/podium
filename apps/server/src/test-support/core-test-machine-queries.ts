@@ -5,10 +5,19 @@
  * reads it, the statements a process runs on that table, and a search of every table for a
  * marker. Defined in every Core and in every background worker child before they start.
  */
-import { asMachineId, asUserId, type CredentialId, type MachineId } from '@podium/model'
+import {
+  asMachineId,
+  asUserId,
+  type CredentialId,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
+import type { DesktopFramePicture } from '@podium/protocol'
 import { MACHINE_QUERY_KINDS, machineQueryKind, TEST_ECHO_QUERY } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { DESKTOP_FRAME_READ } from '../modules/desktop/live-control'
+import type { DesktopTopic } from '../modules/desktop/topic'
 import { memoryBreakdownRoots } from '../modules/hosts/memory-roots'
 import { complete } from '../modules/inference/complete'
 import { onMachineTransport } from '../modules/inference/on-machine'
@@ -59,6 +68,15 @@ export type CoreMachineQueriesOp =
       /** Count the statements on `machine_links` the ask ran on this process's connection. */
       countStatements?: boolean
     }
+  /**
+   * Act on a session's desktop as server code in this process (POD-8123): the live control kind
+   * `desktop.act`, as the desktop service sends it. The outcome, or the refusal's reason.
+   */
+  | { op: 'act'; machineId: string; sessionId: string; action: unknown; timeoutMs?: number }
+  /** The link holder's newest desktop picture of a session (`desktop.frame`), or the refusal. */
+  | { op: 'desktopFrame'; machineId: string; sessionId: string }
+  /** Hold a picture in this process's desktop topic, as a watched desktop's publish leaves it. */
+  | { op: 'holdDesktopFrame'; machineId: string; sessionId: string; frame: DesktopFramePicture }
   /** The machine's row of `machine_links`, as this process reads it; null without one. */
   | { op: 'link'; machineId: string }
   | { op: 'checkoutFacts'; machineId: string }
@@ -167,6 +185,47 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
       for (const [key, count] of counted.byQuery)
         if (key.includes('machine_links')) statements += count
       return { ...counted.result, statements }
+    }
+    if (op.op === 'act') {
+      const started = performance.now()
+      try {
+        const outcome = await queries.act(
+          MACHINE_QUERY_KINDS.desktopAct,
+          asMachineId(op.machineId),
+          { sessionId: op.sessionId as SessionId, action: op.action as never },
+          op.timeoutMs === undefined ? {} : { timeoutMs: op.timeoutMs },
+        )
+        return { ok: true, outcome, ms: performance.now() - started }
+      } catch (error) {
+        if (!isMachineQueryRefused(error)) throw error
+        return { ok: false, reason: error.reason, ms: performance.now() - started }
+      }
+    }
+    if (op.op === 'desktopFrame') {
+      try {
+        const answer = await queries.readHolder(DESKTOP_FRAME_READ, asMachineId(op.machineId), {
+          sessionId: op.sessionId,
+        })
+        return { ok: true, answer }
+      } catch (error) {
+        if (!isMachineQueryRefused(error)) throw error
+        return { ok: false, reason: error.reason }
+      }
+    }
+    if (op.op === 'holdDesktopFrame') {
+      // The topic a watched desktop's publishes fill: held as a viewer's subscribe and the
+      // machine's publish leave it, without a viewer's socket.
+      const routing = live().topics as unknown as {
+        deps: { producers: Record<string, unknown> }
+      }
+      const topic = routing.deps.producers['session.desktop'] as DesktopTopic
+      const held = (topic as unknown as { held: Map<string, unknown> }).held
+      held.set(op.sessionId, {
+        machineId: asMachineId(op.machineId),
+        value: { state: 'live' },
+        picture: op.frame,
+      })
+      return null
     }
     if (op.op === 'link') return (await store.machineLinks.of(asMachineId(op.machineId))) ?? null
     if (op.op === 'hold') {

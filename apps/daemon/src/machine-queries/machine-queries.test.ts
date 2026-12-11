@@ -4,6 +4,7 @@
  * frames in and reads the answers that go out.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,8 +18,10 @@ import {
   TEST_ECHO_QUERY,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DesktopManager } from '../desktop/manager'
 import '../control/codex'
 import '../control/credentials'
+import '../control/desktop'
 import '../control/desktop-sign-ins'
 import '../control/discovery'
 import '../control/files'
@@ -566,5 +569,102 @@ describe('session.snapshot on the daemon', () => {
     if (mode === 'missing') expect(read).not.toHaveBeenCalled()
     else expect(read).toHaveBeenCalledTimes(1)
     expect(runner.inFlight).toBe(0)
+  })
+})
+
+describe('desktop.act, live control (POD-8123)', () => {
+  /** The real kinds with a desktop manager whose actions the test holds and lets go. */
+  function desktopRunner() {
+    const desktops = new DesktopManager({
+      send: () => {},
+      env: () => ({}),
+      platform: 'linux',
+      root: join(mkdtempSync(join(tmpdir(), 'podium-desktop-act-')), 'root'),
+      findXvfb: () => '/usr/bin/Xvfb',
+    })
+    const started: string[] = []
+    const releases: (() => void)[] = []
+    vi.spyOn(desktops, 'handle').mockImplementation(async (_sessionId, action) => {
+      started.push(action.kind)
+      await new Promise<void>((resolve) => releases.push(resolve))
+      return { ok: true, desktop: { state: 'live' } }
+    })
+    const sent: MachineQueryAnswerMessage[] = []
+    const runner = new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send: (message) => {
+        if (message.type === 'machineQueryAnswer') sent.push(message)
+      },
+      context: () => ({
+        homeDir: undefined,
+        sessions: {} as never,
+        workerClient: {} as never,
+        desktops,
+      }),
+    })
+    const act = (sessionId: string, action: unknown, seq: number) => {
+      const id = randomUUID()
+      runner.onQuery({
+        type: 'machineQuery',
+        id,
+        kind: MACHINE_QUERY_KINDS.desktopAct.kind,
+        request: { sessionId, action },
+        timeoutMs: 5_000,
+        seq,
+      })
+      return id
+    }
+    return { runner, sent, started, releases, act }
+  }
+
+  it("runs one session's actions one after another in arrival order, and drops none", async () => {
+    const { sent, started, releases, act } = desktopRunner()
+    const ids = [
+      act('s-1', { kind: 'click', x: 1, y: 1 }, 1),
+      act('s-1', { kind: 'type', text: 'hi' }, 2),
+      // A number out of line is logged and run all the same.
+      act('s-1', { kind: 'screenshot' }, 9),
+    ]
+    await vi.waitFor(() => expect(started).toEqual(['click']))
+    releases.shift()?.()
+    await vi.waitFor(() => expect(started).toEqual(['click', 'type']))
+    releases.shift()?.()
+    await vi.waitFor(() => expect(started).toEqual(['click', 'type', 'screenshot']))
+    releases.shift()?.()
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+    expect(sent.map((m) => m.id)).toEqual(ids)
+    expect(sent.every((m) => m.ok)).toBe(true)
+  })
+
+  it("another session's desktop does not wait in the line", async () => {
+    const { started, releases, act } = desktopRunner()
+    act('s-1', { kind: 'click', x: 1, y: 1 }, 1)
+    act('s-2', { kind: 'status' }, 2)
+    await vi.waitFor(() => expect(started).toEqual(['click', 'status']))
+    for (const release of releases) release()
+  })
+
+  it('a daemon that runs no desktops says so, never waiting for the time limit', async () => {
+    const sent: MachineQueryAnswerMessage[] = []
+    const runner = new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send: (message) => {
+        if (message.type === 'machineQueryAnswer') sent.push(message)
+      },
+      context: () => ({ homeDir: undefined, sessions: {} as never, workerClient: {} as never }),
+    })
+    runner.onQuery({
+      type: 'machineQuery',
+      id: randomUUID(),
+      kind: MACHINE_QUERY_KINDS.desktopAct.kind,
+      request: { sessionId: 's-1', action: { kind: 'status' } },
+      timeoutMs: 5_000,
+      seq: 1,
+    })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({
+      ok: true,
+      answer: { ok: false, desktop: { state: 'unavailable' } },
+    })
   })
 })

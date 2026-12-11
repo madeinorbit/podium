@@ -93,7 +93,6 @@ export const DAEMON_FRAME_PORTS = {
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   dirListResult: ['rpc'],
-  desktopResult: ['rpc'],
   // AGENT RUNTIME CONTRACT (POD-1761 W3). Six runtime request flows; their
   // correlated receipts settle by `requestId` through the one correlator. The
   // interrupt flow completes through the event stream rather than a receipt.
@@ -190,7 +189,6 @@ export const MACHINE_SCOPE_CARRIER = {
   // The key names a machine-produced topic; the port checks it against THIS machine.
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
-  desktopResult: 'request-correlated',
   // Settle only a leg of the server move sent to the ANSWERING machine (POD-8122).
   serverTransferResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',

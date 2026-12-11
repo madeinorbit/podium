@@ -2,14 +2,11 @@ import type { MachineId, SessionId } from '@podium/model'
 import { asMachineId } from '@podium/model'
 import type {
   AccessField,
-  DesktopAction,
-  DesktopActionResult,
-  DesktopResultMessage,
   DirListResultMessage,
   ObservationInputOrigin,
   SessionPosture,
 } from '@podium/protocol'
-import { CAP_DESKTOP_HOME_V1, CAP_DESKTOP_V1, CAP_REPO_ROOT_CHECK } from '@podium/protocol'
+import { CAP_REPO_ROOT_CHECK } from '@podium/protocol'
 import type {
   ControlMessage,
   DaemonMessage,
@@ -90,9 +87,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * reason to renumber the world.
  */
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
-const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
-/** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
-const DESKTOP_TIMEOUT_MS = 25_000
 // AGENT RUNTIME CONTRACT (POD-1761 W3). Correlated verbs against a flagged
 // session's driver. They are ordinary RPC families because that is exactly what
 // they are — nothing about the contract needed a new transport, which is the
@@ -128,8 +122,6 @@ const payloadOf = <M extends { type: string; requestId: string }>(msg: M): Paylo
 const RPC_REPLY_SETTLERS: { [K in RpcDaemonFrameType]: ReplySettler<K> } = {
   dirListResult: (broker, machineId, msg) =>
     void broker.settle(DIR_LIST, msg.requestId, machineId, payloadOf(msg)),
-  desktopResult: (broker, machineId, msg) =>
-    void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
   runtimeStageAttachmentResult: (broker, machineId, msg) =>
     void broker.settle(RUNTIME_STAGE_ATTACHMENT, msg.requestId, machineId, payloadOf(msg)),
   runtimeSendResult: (broker, machineId, msg) =>
@@ -340,50 +332,6 @@ export class DaemonRpcService {
     if (!nativeId) return undefined
     const path = (await this.deps.memory.transcriptPathHint(reader, session))?.pathHint
     return path ? { pathHint: path } : undefined
-  }
-
-  /**
-   * One action on a Concertmaster's desktop (POD-7526), on the session's own
-   * machine. The caller has decided who may send it and found the live
-   * session; this only routes.
-   */
-  async desktop(
-    session: { sessionId: SessionId; machineId: MachineId; cwd?: string; person?: string },
-    action: DesktopAction,
-  ): Promise<DesktopActionResult> {
-    const sessionId = session.sessionId
-    const machineId = session.machineId
-    if (!this.deps.linkedHere(machineId)) {
-      return {
-        ok: false,
-        error: "The session's machine is offline.",
-        desktop: { state: 'unavailable', reason: "The session's machine is offline." },
-      }
-    }
-    if (!this.deps.daemonSupports?.(machineId, CAP_DESKTOP_V1)) {
-      const reason = 'Update Podium on this machine to use a desktop.'
-      return { ok: false, error: reason, desktop: { state: 'unavailable', reason } }
-    }
-    return await this.request(
-      DESKTOP,
-      DESKTOP_TIMEOUT_MS,
-      () => ({
-        ok: false,
-        error: 'The machine did not answer in time.',
-        desktop: { state: 'failed', reason: 'The machine did not answer in time.' },
-      }),
-      (requestId) => ({
-        type: 'desktopRequest',
-        requestId,
-        sessionId,
-        ...(session.cwd ? { cwd: session.cwd } : {}),
-        ...(session.person && this.deps.daemonSupports?.(machineId, CAP_DESKTOP_HOME_V1)
-          ? { person: session.person }
-          : {}),
-        action,
-      }),
-      machineId,
-    )
   }
 
   /**

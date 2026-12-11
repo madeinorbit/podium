@@ -31,6 +31,8 @@ const KIND_MODULES = [
   join(SRC, 'modules/sessions/handoff/move.ts'),
   join(SRC, 'modules/credentials/removal-commands.ts'),
   join(SRC, 'modules/desktop/sign-ins.ts'),
+  // The live control kind `desktop.act` (POD-8123): acted from any role.
+  join(SRC, 'modules/desktop/live-control.ts'),
   join(SRC, 'modules/credentials/sign-in-attempts.ts'),
   join(SRC, 'modules/credentials/chatgpt-plan/listen-command.ts'),
   join(SRC, 'modules/sessions/session-remove-command.ts'),
@@ -152,6 +154,16 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
     expect(clear?.status?.request).toBeDefined()
     expect(commandStatusOf('desktop.clear-sign-ins')?.title).toBe('Clear browser sign-ins')
     expect(machineQueryKinds.get('desktop.sign-in-summary')?.mayAsk).toBeDefined()
+  })
+
+  it('loading the data composition defines desktop.act as live control (POD-8123)', async () => {
+    await import('./workspace-composition')
+    const { machineQueryKinds } = await import('./modules/machine-queries/kinds')
+    const act = machineQueryKinds.get('desktop.act')
+    expect(act?.kind.control).toBe(true)
+    // Asked by server code only: the desktop service checks the person from rows first.
+    expect(act?.kind.askedBy).toEqual(['server'])
+    expect(act?.mayAsk).toBeUndefined()
   })
 
   it('loading the data composition defines home.ensure with its end (POD-8117)', async () => {

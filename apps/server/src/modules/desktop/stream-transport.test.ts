@@ -29,24 +29,25 @@ function fixture(responseStatus = 200) {
   const service = new DesktopService({
     enabled: () => true,
     isConcertmaster: async () => marked,
-    live: (id) => (running ? { sessionId: id, machineId: machine } : undefined),
-    supports: () => true,
-    supportsStream: () => true,
-    picture: () => undefined,
-    run: async (_session, action) => {
+    live: async (id) => (running ? { sessionId: id, machineId: machine } : undefined),
+    picture: async () => undefined,
+    act: async (_machineId, { action }) => {
       actions.push(action)
       return {
-        ok: true,
-        desktop: { state: 'live' },
-        ...(action.kind === 'stream-http'
-          ? {
-              stream: {
-                status: responseStatus,
-                contentType: 'text/javascript',
-                body: Buffer.from('/* video */').toString('base64'),
-              },
-            }
-          : {}),
+        status: 'answered',
+        answer: {
+          ok: true,
+          desktop: { state: 'live' },
+          ...(action.kind === 'stream-http'
+            ? {
+                stream: {
+                  status: responseStatus,
+                  contentType: 'text/javascript',
+                  body: Buffer.from('/* video */').toString('base64'),
+                },
+              }
+            : {}),
+        },
       }
     },
   })

@@ -477,8 +477,8 @@ export function makeAgentRelayDispatch(
       if (proc !== 'act') return NO_SUCH_PROCEDURE
       const actor = capability.actorSessionId
       if (!actor) throw new Error('`podium desktop` is only callable by an agent session')
-      const service = modules().desktop
-      if (service === undefined) throw new Error('Desktop control is not available on this server.')
+      // The api services' own (POD-8123): rows, and the action as live control.
+      const service = deps.services.desktop
       const parsed = DesktopAction.safeParse((input as { action?: unknown } | undefined)?.action)
       if (!parsed.success) {
         throw new Error(`invalid desktop action: ${parsed.error.issues[0]?.message ?? 'malformed'}`)

@@ -298,10 +298,15 @@ describe('machine scope and the writer class', () => {
     // (POD-7526); 65 with `desktopHomeResult` (POD-7732). 64 once folder browsing became the
     // `dir.browse` machine query (POD-8022): its answer travels as `machineQueryAnswer`, to its
     // own port, not the correlator.
-    expect(rpcFrames).toEqual(expect.arrayContaining(['desktopResult']))
     // The removals and the sign-ins clear became machine commands, the sign-ins summary a machine
-    // query (POD-8075): their three replies are gone.
-    for (const gone of ['homeRemoveResult', 'credentialRemoveResult', 'desktopHomeResult']) {
+    // query (POD-8075): their three replies are gone. A desktop action became the live control
+    // kind `desktop.act` (POD-8123): its answer travels as `machineQueryAnswer`.
+    for (const gone of [
+      'homeRemoveResult',
+      'credentialRemoveResult',
+      'desktopHomeResult',
+      'desktopResult',
+    ]) {
       expect(rpcFrames).not.toContain(gone)
     }
     // The ten harness action replies left when those actions became machine commands (POD-8074).
@@ -378,7 +383,7 @@ describe('machine scope and the writer class', () => {
     // check that would fail if a new machine-adjacent frame were added and
     // routed without deciding how its scope travels.
     const audited = new Set(Object.keys(MACHINE_SCOPE_CARRIER))
-    const machineAdjacent = ['updateStatus', 'hostMetrics', 'machineQueryAnswer', 'desktopResult']
+    const machineAdjacent = ['updateStatus', 'hostMetrics', 'machineQueryAnswer']
     for (const type of machineAdjacent) expect(audited.has(type)).toBe(true)
     for (const carrier of Object.values(MACHINE_SCOPE_CARRIER)) {
       expect(['principal', 'request-correlated']).toContain(carrier)

@@ -164,7 +164,6 @@ const DISPATCH: Dispatcher = {
   // resolved from the AUTHENTICATED TRANSPORT, which the correlator checks
   // against the machine the request was sent to (POD-1175).
   dirListResult: toRpc,
-  desktopResult: toRpc,
 
   // AGENT RUNTIME CONTRACT (POD-1761 W3) — six request flows, one
   // correlator; interrupt completes through the event stream, not a receipt.

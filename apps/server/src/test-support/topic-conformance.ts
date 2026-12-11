@@ -541,7 +541,6 @@ export async function createTopicWorld(
   const desktopTopic = new DesktopTopic({
     machineOf: (id) => (id === SESSION || id === OTHER_SESSION ? MACHINE : undefined),
     online: () => daemon.connected,
-    supports: () => daemon.topics,
     send: (_machine, frame) => daemon.receive(frame),
     publish: (id, value) => topics.publish('session.desktop', id, value),
   })

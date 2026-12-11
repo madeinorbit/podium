@@ -90,7 +90,6 @@ function world() {
   const desktopTopic = new DesktopTopic({
     machineOf: () => MACHINE,
     online: () => true,
-    supports: () => true,
     send: (_machine, frame) => watches.push(frame.on),
     publish: (id, value) => topics?.publish('session.desktop', id, value),
   })
@@ -140,10 +139,10 @@ function world() {
   const service = new DesktopService({
     enabled: () => true,
     isConcertmaster: async () => true,
-    live: (sessionId) => ({ sessionId, machineId: MACHINE }),
-    supports: () => true,
-    run: async () => ({ ok: true, desktop: { state: 'live' } }),
-    picture: (sessionId) => desktopTopic.frame(sessionId),
+    live: async (sessionId) => ({ sessionId, machineId: MACHINE }),
+    act: async () => ({ status: 'answered', answer: { ok: true, desktop: { state: 'live' } } }),
+    // The link holder's answer to `desktop.frame` is its topic's picture (POD-8123).
+    picture: async (session) => desktopTopic.frame(session.sessionId),
   })
   /** The daemon publishes, past the rate interval, and the router flushes. */
   const daemonPublishes = async (payload: DesktopTopicPublish): Promise<void> => {

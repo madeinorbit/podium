@@ -2,10 +2,13 @@
  * `desktop.act` and `desktop.frame` on the plain path, declared (POD-7526,
  * POD-7702): the person's side of a Concertmaster's desktop: start, stop, take
  * over, hand back, their input while they have taken over, and the screen's
- * newest picture. On the plain command path (ADR 12 D8): it asks the session's daemon
- * and writes nothing synced. The gate is the session's own person
- * (`mayReachSession`), checked in the service on every call. The agent's side
- * is the relay's `desktop.act` arm (`issues/relay-dispatch.ts`).
+ * newest picture. On the plain command path (ADR 12 D8): it acts on the session's
+ * machine as live control (`desktop.act`, POD-8123) and writes nothing. Served by
+ * any server process from its api services (rows only): the action goes to the
+ * process that holds the machine's link, the picture is that process's
+ * (`desktop.frame`). The gate is the session's own person (`mayReachSession`,
+ * from rows), checked in the service on every call. The agent's side is the
+ * relay's `desktop.act` arm (`issues/relay-dispatch.ts`).
  *
  * The person's own browser sign-ins on a machine (POD-7732) are the machine query
  * `desktop.sign-in-summary` and the machine command `desktop.clear-sign-ins`
@@ -16,13 +19,13 @@ import { DESKTOP_CONTRACTS, type DesktopActInput, type DesktopFrameInput } from 
 import type { SessionId } from '@podium/model'
 import type { DesktopActionResult, DesktopFramePicture } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { definePlainFamily } from '../plain-command/declare'
 import { DesktopRefusal, type DesktopService } from './service'
 
 interface DesktopState {
-  readonly modules: RegistryModules
+  readonly services: ApiServices
   readonly principal?: CommandPrincipal
 }
 
@@ -31,18 +34,15 @@ function person(state: DesktopState): {
   service: DesktopService
   mayDrive: (sessionId: SessionId) => Promise<boolean>
 } {
-  const service = state.modules.desktop
+  const service = state.services.desktop
   const principal = state.principal
-  if (service === undefined) {
-    throw new TRPCError({ code: 'NOT_FOUND', message: 'Desktop control is not available.' })
-  }
   if (principal === undefined || principal.kind !== 'user') {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'Only a person drives a desktop from here.' })
   }
   return {
     service,
     mayDrive: async (sessionId) =>
-      await state.modules.sessions.mayReachSession(principal.capability, sessionId),
+      await state.services.sessionPrincipals.mayReachSession(principal.capability, sessionId),
   }
 }
 
@@ -93,7 +93,7 @@ export const DESKTOP_COMMANDS_TRPC = {
 export const DESKTOP_PLAIN_FAMILY = definePlainFamily({
   family: 'desktop',
   service: (state, principal): DesktopState => ({
-    modules: state.modules,
+    services: state.services,
     ...(principal ? { principal } : {}),
   }),
   commands: DESKTOP_COMMANDS_TRPC,

@@ -428,8 +428,10 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // A provider call, no session object (POD-8158).
     [['stop'], A],
   ]),
+  // Checks on rows; the action is the live control kind `desktop.act` and the picture the link
+  // holder's `desktop.frame`, both over the relay (POD-8123).
   ...procedures('desktop', [
-    [['act'], spec('c', 'POD-8123')],
+    [['act'], spec('d', 'POD-8123')],
     [['frame'], spec('d', 'POD-8123')],
   ]),
   ...procedures('shells', [[['forWorktree'], spec('c', 'POD-8110', 'POD-8161')]]),

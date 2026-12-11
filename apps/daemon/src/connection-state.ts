@@ -8,9 +8,6 @@ import {
   CAP_CHECKOUT_CHANGED_V1,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
-  CAP_DESKTOP_HOME_V1,
-  CAP_DESKTOP_STREAM_V1,
-  CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
@@ -1190,11 +1187,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // Credential management §8: this daemon keeps a session's credential
         // from `access` in memory and applies it at every process start.
         CAP_SESSION_ACCESS,
-        // POD-7526: this daemon runs Concertmaster desktops and answers `desktopRequest`.
-        CAP_DESKTOP_V1,
-        CAP_DESKTOP_STREAM_V1,
-        // POD-7732: desktop apps get the person's own home (`person` on `desktopRequest`).
-        CAP_DESKTOP_HOME_V1,
         // POD-4886: this daemon reports `accepted` for a held row. Offered so
         // a server that reads it can say so; sent only once it has.
         CAP_DELIVERY_ACCEPTED,

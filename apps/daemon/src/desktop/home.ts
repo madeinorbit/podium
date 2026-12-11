@@ -76,9 +76,9 @@ export interface LaunchEnv {
 export const isPersonKey = (key: string): boolean => PERSON.test(key)
 
 /**
- * The key for a desktop whose server named no person (a server older than
- * `desktop.home.v1`): a home of the session's own, so the daemon's HOME is
- * still never used. Its sign-ins do not outlive the session's key.
+ * The key for a desktop whose action named no person (a session with no
+ * person): a home of the session's own, so the daemon's HOME is still never
+ * used. Its sign-ins do not outlive the session's key.
  */
 export function sessionPersonKey(sessionId: string): string {
   return `session-${sessionId.replace(/[^A-Za-z0-9_-]/g, '_')}`.slice(0, 128)

@@ -106,5 +106,4 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   runtimeStageAttachmentRequest: 'refuse',
   runtimeSendRequest: 'refuse',
   runtimeLifecycleRequest: 'refuse',
-  desktopRequest: 'refuse',
 }

@@ -27,9 +27,6 @@ import {
   CAP_CHECKOUT_CHANGED_V1,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
-  CAP_DESKTOP_HOME_V1,
-  CAP_DESKTOP_STREAM_V1,
-  CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
@@ -138,11 +135,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // Credential management §8: this server sends a session's credential in
       // `access`, only to a daemon that accepted this.
       CAP_SESSION_ACCESS,
-      // POD-7526: this server sends `desktopRequest` only to a daemon that accepted this.
-      CAP_DESKTOP_V1,
-      CAP_DESKTOP_STREAM_V1,
-      // POD-7732: `person` on `desktopRequest`.
-      CAP_DESKTOP_HOME_V1,
       // POD-4886: this server reads the delivery outcome `accepted`; a daemon
       // sends it only once this is accepted.
       CAP_DELIVERY_ACCEPTED,
