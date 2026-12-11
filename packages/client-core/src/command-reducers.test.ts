@@ -108,6 +108,19 @@ describe('overlayForOutboxEntry projection', () => {
     expect(foldRowOverlays(record, [])).toBe(record)
   })
 
+  it('leaves start placeholders to launch paint, which distinguishes queued from recorded', () => {
+    expect(
+      overlaysForOutboxEntry(
+        entry('effectCreate', {
+          id: 'eff_launch',
+          kind: 'session.launch',
+          target: { kind: 'session', id: 's1' },
+          input: {},
+        }),
+      ),
+    ).toEqual([])
+  })
+
   // The session's labels are record edits (POD-6406): the parsed edit is the
   // paint, so a rename paints the trimmed name the server stores.
   const sessionEdit = (patch: Parameters<typeof recordEditEntry<'session'>>[1]) =>
