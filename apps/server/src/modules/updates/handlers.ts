@@ -21,6 +21,7 @@ import {
 import { LIFECYCLE_EXCLUSION_GROUP } from '../operations/lifecycle'
 import { legacyTransferInProgress } from '../server-transfer/journal'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
+import type { ChannelCheckRecord } from './channel-targets'
 import { UPDATE_EFFECT_KIND, updateEffectTarget } from './effect-target'
 import type { PrepareCoordinatorUpdate } from './installed-restart'
 import {
@@ -36,7 +37,7 @@ import {
   updateOperationDetails,
 } from './operation'
 import { ReleaseApprovalRefusal } from './release-approval'
-import type { ChannelCheckRecord, ServerPlacement, UpdatesService } from './service'
+import type { ServerPlacement, UpdatesService } from './service'
 import {
   isPackagedRolloutTarget,
   machineCanTakeTargetPlatform,
@@ -266,7 +267,7 @@ export async function fleetSnapshot(
     blockers,
     machines,
     allMachines,
-    channelChecks: updates.channelChecks(),
+    channelChecks: updates.targets.channelChecks(),
   }
 }
 
@@ -492,7 +493,7 @@ export async function updateStartPlan(
 ): Promise<OperationStartPlan<UpdateOperationContext>> {
   const context = await contextFromPorts(ports, extra, { includeDatabaseSnapshot: true })
   const updates = ports.updates
-  await updates.reapproveTarget(context.channel)
+  await updates.targets.reapproveTarget(context.channel)
   if (!updates.target(context.channel)) {
     return {
       refused: {
@@ -786,14 +787,14 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
   // The queued version belongs to the same authority as the counts above: a dev
   // publication is not what a stable host is waiting its turn for (POD-2222).
   const hostChannel = await updates.operationChannel(serverPlacementOf(ctx))
-  const queued = updates.nextTarget(hostChannel)
+  const queued = updates.targets.nextTarget(hostChannel)
   const target = updates.target(hostChannel)
   const startability = target
     ? updateStartability(await planInputFrom(await contextFor(ctx)))
     : {
         startable: false as const,
         reason:
-          updates.targetUnavailableReasonForChannel(hostChannel) ??
+          updates.targets.targetUnavailableReasonForChannel(hostChannel) ??
           missingTargetReason(hostChannel, preparation?.failureDetail),
       }
   let servedWebDigest: string | undefined

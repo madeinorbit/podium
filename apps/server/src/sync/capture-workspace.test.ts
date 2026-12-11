@@ -152,10 +152,10 @@ describe('the drain (POD-6959 design 2.7)', () => {
       oldKey: null,
       newKey: key,
     })
-    // The machine record's third source is the fleet's update context, in `meta`.
-    expect(sourceTableName(RECORD_SOURCES.machine[2]!)).toBe('meta')
+    // The machine record's fourth source is whether the server can move, in `meta`.
+    expect(sourceTableName(RECORD_SOURCES.machine[3]!)).toBe('meta')
     expect(() =>
-      assertCapturedInWorkspace([row('machine', 2, ['machines.fleet-channel.v1'])], undefined),
+      assertCapturedInWorkspace([row('machine', 3, ['machines.server-move.v1'])], undefined),
     ).not.toThrow()
     expect(() =>
       assertCapturedInWorkspace([row('userLayout', 0, ['ws_a', admin, 'k'])], undefined),

@@ -31,10 +31,10 @@ import {
   desktopManifestFeedChannel,
   resolveReleaseTarget,
 } from '../apps/server/src/modules/updates/release-target'
-import { UpdatesService } from '../apps/server/src/modules/updates/service'
 import { readOrCreateDevArtifactToken } from '../apps/server/src/modules/updates/signing-key'
 import { refreshTargetsOnBoot } from '../apps/server/src/modules/updates/target-refresh'
 import type { WaveMachine } from '../apps/server/src/modules/updates/wave'
+import { updatesWithTargets } from '../apps/server/src/test-support/updates-service'
 import { beginFreshClientPackagingSession } from './build-bun'
 import { buildClients, CLIENT_BUILD_TASKS, readRunSummary } from './build-clients'
 import { prepareHeadlessCross } from './release'
@@ -292,7 +292,7 @@ describe('named-instance development releases', () => {
         artifacts: {},
       }) as UpdateTarget
     const restartedUpdates = () =>
-      new UpdatesService({
+      updatesWithTargets({
         machines: async () => [],
         send: () => {},
         now: () => 1_000,
@@ -318,19 +318,19 @@ describe('named-instance development releases', () => {
     const omitted = restartedUpdates()
     await refreshTargetsOnBoot({
       channels: ['edge', 'stable'],
-      refresh: (channel) => omitted.refreshTarget(channel),
+      refresh: (channel) => omitted.targets.refreshTarget(channel),
     })
     expect(omitted.target('dev')).toBeUndefined()
-    expect(omitted.channelChecks().some((check) => check.channel === 'dev')).toBe(false)
+    expect(omitted.targets.channelChecks().some((check) => check.channel === 'dev')).toBe(false)
 
     // Production uses the default all-channel list. This is settled directly;
     // no scheduler is created or fired anywhere in this regression.
     const restarted = restartedUpdates()
     await refreshTargetsOnBoot({
-      refresh: (channel) => restarted.refreshTarget(channel),
+      refresh: (channel) => restarted.targets.refreshTarget(channel),
     })
     expect(restarted.target('dev')?.version).toBe(built?.version)
-    expect(restarted.channelChecks()).toContainEqual({
+    expect(restarted.targets.channelChecks()).toContainEqual({
       channel: 'dev',
       checkedAt: 1_000,
       outcome: { status: 'ok' },
@@ -708,7 +708,7 @@ describe('named-instance development releases', () => {
         | undefined
 
       let approved: UpdateTarget | undefined
-      const updates = new UpdatesService({
+      const updates = updatesWithTargets({
         approvedTarget: async () => approved,
         machines: async () => [
           {
@@ -769,7 +769,7 @@ describe('named-instance development releases', () => {
       })
 
       // 3. Boot resolves what was just published. Still nobody has clicked.
-      await refreshTargetsOnBoot({ refresh: (channel) => updates.refreshTarget(channel) })
+      await refreshTargetsOnBoot({ refresh: (channel) => updates.targets.refreshTarget(channel) })
       expect(updates.target('dev')?.version).toBe(built.version)
       if (approve) approved = updates.target('dev')
 

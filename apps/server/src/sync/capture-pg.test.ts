@@ -461,6 +461,14 @@ function overrides(
         resource_id: rowOf('machines', 'id'),
       }
     case 'meta':
+      // `meta` is one per install (its key alone is unique); the machine records read its
+      // server move row.
+      return { key: two('machines.server-move.v1', 'other'), value: 'false' }
+    case 'user_layout':
+      return { key: 'dockTab', updated_at: AT }
+    case 'workspace_meta':
+      // The machine records' update rows (POD-8192): the checkpoint's derived value is
+      // the part each engine computes in its own SQL.
       return two(
         {
           key: 'updates.execution.v1',
@@ -473,10 +481,6 @@ function overrides(
         },
         { key: 'machines.fleet-channel.v1', value: 'stable' },
       )
-    case 'user_layout':
-      return { key: 'dockTab', updated_at: AT }
-    case 'workspace_meta':
-      return { key: two('settings', 'other') }
     case 'podium_events':
       return two(
         { kind: 'issue.created', subject: rowOf('issues', 'id'), payload: '{"t":"x"}' },

@@ -217,7 +217,7 @@ describe('daemon update grant over the live server socket', () => {
       }
       const updates = server.registry.modules.updates
       await server.registry.modules.machines.setUpdateChannel(machineId, 'dev')
-      await updates.setTarget(target)
+      await updates.targets.setTarget(target)
       expect(await updates.tick()).toEqual([machineId])
 
       await waitFor(

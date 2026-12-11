@@ -380,8 +380,8 @@ describe('operations (modules/operations/store.ts)', () => {
   })
 })
 
-describe('update recovery (modules/updates/recovery-store.ts) is the install’s', () => {
-  it('both workspaces read and write the one checkpoint', async () => {
+describe('update recovery (modules/updates/recovery-store.ts) is the workspace’s (POD-8192)', () => {
+  it('each workspace reads and writes its own checkpoint', async () => {
     const snapshot = (lastGrantAuthority: number): UpdateRecoverySnapshot => ({
       format: 1,
       lastGrantAuthority,
@@ -392,13 +392,24 @@ describe('update recovery (modules/updates/recovery-store.ts) is the install’s
     })
     expect(await stores.a.updateRecovery.read()).toBeUndefined()
     await stores.a.updateRecovery.write(() => snapshot(1))
-    expect(await stores.b.updateRecovery.read()).toEqual(snapshot(1))
+    expect(await stores.b.updateRecovery.read()).toBeUndefined()
     await stores.b.updateRecovery.write(() => snapshot(2))
-    expect(await stores.a.updateRecovery.read()).toEqual(snapshot(2))
+    expect(await stores.a.updateRecovery.read()).toEqual(snapshot(1))
+    expect(await stores.b.updateRecovery.read()).toEqual(snapshot(2))
     const rows = await storeSql(stores.a).all(
-      sql`SELECT key FROM meta WHERE key = 'updates.execution.v1'`,
+      sql`SELECT workspace_id FROM workspace_meta WHERE key = 'updates.execution.v1' ORDER BY workspace_id`,
     )
-    expect(rows).toHaveLength(1)
+    expect(rows).toHaveLength(2)
+    expect(
+      await storeSql(stores.a).all(sql`SELECT key FROM meta WHERE key = 'updates.execution.v1'`),
+    ).toEqual([])
+  })
+
+  it('each workspace keeps its own fleet channel', async () => {
+    expect(await stores.a.machines.recordContext.setFleetChannel('dev')).toBe(true)
+    expect(await stores.b.machines.recordContext.setFleetChannel('edge')).toBe(true)
+    expect((await stores.a.machines.recordContext.read()).fleetChannel).toBe('dev')
+    expect((await stores.b.machines.recordContext.read()).fleetChannel).toBe('edge')
   })
 })
 

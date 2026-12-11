@@ -26,6 +26,7 @@ import type { ConvertingLake } from './migrations/lake-parts-conversion'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import type { PairingCodes } from './modules/machines/service'
 import type { PortableStateFence } from './modules/server-transfer/portable-fence'
+import type { ChannelTargets } from './modules/updates/channel-targets'
 import type { DevelopmentRuntime } from './modules/updates/development-runtime'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
 import type { ChannelFeed } from './modules/updates/release-target'
@@ -178,6 +179,12 @@ export interface ServerProcess {
    * mobile versions file, whatever number of workspaces it holds. Closed after every registry.
    */
   readonly logWriters: ProcessLogWriters
+  /**
+   * The version this server build offers on each update channel (POD-8192): one per process,
+   * resolved from the release feed (and the installation's own `dev` feed), followed by every
+   * workspace's update service.
+   */
+  readonly channelTargets: ChannelTargets
   /**
    * The installation's facts a registry takes, once `startInstallation` has read them: only in
    * a process that holds a permanent workspace (a self-hosted server). A hosted process has

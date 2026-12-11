@@ -204,8 +204,8 @@ describe('a registry built without the installation’s services', () => {
       '2026-12-09T00:00:00.000Z',
     )
     // The release feed is the network: the target is set here instead.
-    vi.spyOn(registry.modules.updates, 'refreshTarget').mockResolvedValue(true)
-    await registry.modules.updates.setTarget('dev', target())
+    vi.spyOn(registry.modules.updates.targets, 'refreshTarget').mockResolvedValue(true)
+    await registry.modules.updates.targets.setTarget('dev', target())
     const caller = appRouter.createCaller({
       serverPlacement: { kind: 'external' },
       registry,

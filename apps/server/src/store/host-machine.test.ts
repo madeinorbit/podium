@@ -84,10 +84,9 @@ it('publishes the changed capability to machine-access records', async () => {
 
 it('sets install capability without parsing an unrelated update checkpoint', async () => {
   store = await openTestStore(':memory:', null)
-  await storeSql(
-    store,
-  ).run(sql`INSERT INTO meta (key, value) VALUES ('updates.execution.v1', 'unreadable-checkpoint')
-    ON CONFLICT (key) DO UPDATE SET value = excluded.value`)
+  await storeSql(store).run(sql`INSERT INTO workspace_meta (workspace_id, key, value)
+    VALUES ('local', 'updates.execution.v1', 'unreadable-checkpoint')
+    ON CONFLICT (workspace_id, key) DO UPDATE SET value = excluded.value`)
   expect(await store.machines.recordContext.setServerMoveAvailable(true)).toBe(false)
   expect(await store.machines.recordContext.setServerMoveAvailable(false)).toBe(true)
 })

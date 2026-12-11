@@ -23,6 +23,7 @@ import {
   shareCommandFile,
 } from '../modules/machine-commands'
 import { PortableStateFence } from '../modules/server-transfer/portable-fence'
+import { openChannelTargets } from '../modules/updates/channel-targets'
 import { openProcessLogWriters } from '../process-log-writers'
 import { resolveServerRole } from '../roles'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
@@ -82,6 +83,7 @@ function selfHostedProcess(
     observedRequest: (request) => request,
     memberOfRequest: new LifecyclePort<MemberOfRequest>('member of a bound request'),
     logWriters: openProcessLogWriters(),
+    channelTargets: openChannelTargets({ now: Date.now, devChannelFeed: () => undefined }),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
   }
   const children = new InstallationChildren(process_, 'off')

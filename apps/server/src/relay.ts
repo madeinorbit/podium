@@ -286,11 +286,12 @@ import { shellImageUploads } from './modules/sessions/upload-submit'
 import { bridgeConfigChanged, type SettingsService } from './modules/settings/service'
 import { type DockShellService, resolveSampledShellOwners } from './modules/shells/service'
 import type { SyncWriteEntry } from './modules/sync-write/entry'
+import { type ChannelTargets, openChannelTargets } from './modules/updates/channel-targets'
 import { GRANT_EVENT_KIND } from './modules/updates/grant-cause'
 import { createUpdateFleetBridge, exclusiveUpdateVersion } from './modules/updates/operation'
 import { updateOperationObserver } from './modules/updates/operation-observer'
 import type { UpdateReconciler } from './modules/updates/reconciler'
-import { type ChannelFeed, resolveReleaseTarget } from './modules/updates/release-target'
+import type { ChannelFeed } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
 import { UpdatesService } from './modules/updates/service'
 import { registerUpdateEffect, type UpdateEffects } from './modules/updates/update-effect'
@@ -345,6 +346,7 @@ type RegistryData = WorkspaceLedger & {
   /** The log writers this registry opened because it was given none; closed at its dispose. */
   readonly ownLogWriters: ProcessLogWriters | undefined
   readonly logWriters: ProcessLogWriters
+  readonly channelTargets: ChannelTargets
 }
 
 interface SessionRegistryBoot {
@@ -394,6 +396,12 @@ interface SessionRegistryOptions {
    * them when it is disposed.
    */
   logWriters?: ProcessLogWriters
+  /**
+   * THE PROCESS'S UPDATE TARGETS (POD-8192, channel-targets.ts): the version this server build
+   * offers on each channel, one per process, which every workspace's update service follows.
+   * Absent (a registry built alone): the registry opens its own.
+   */
+  channelTargets?: ChannelTargets
   serverPlacement?: ServerPlacement
   /**
    * This process's pipe to the other server processes and the random id it took at its start
@@ -998,6 +1006,9 @@ export class SessionRegistry {
     // rewrite with sync_kind generations. Only the session passes still rebuild
     // log records; their source-write replacement belongs to POD-6789.
     await this.modules.machines.storeRecordChannel()
+    // The update checkpoint follows the process's targets (POD-8192): a workspace loading after
+    // they moved on resets what it planned against the older ones, in one write, here.
+    if (!this.recoveryOnly && !rehearseBoot) await this.modules.updates.followProcessTargets()
     // Historical evidence and copied approvals are repaired by the
     // sync-without-boot-reconcile migration, which bumps their kind generations.
     bootStage('feeds memory automations', stageStarted)
@@ -1110,6 +1121,10 @@ export class SessionRegistry {
     // A registry built alone opens the process's log writers itself, and closes them.
     const ownLogWriters = options.logWriters ? undefined : openProcessLogWriters()
     const logWriters = options.logWriters ?? (ownLogWriters as ProcessLogWriters)
+    // A registry built alone resolves its own targets, as a process does (POD-8192).
+    const channelTargets =
+      options.channelTargets ??
+      openChannelTargets({ now, devChannelFeed: () => options.devChannelFeed?.() })
     const fence = options.portableStateFence ?? new PortableStateFence()
     // The workspace's blob store (POD-7054): artifacts, pending uploads, the lake's parts.
     const files =
@@ -1155,6 +1170,7 @@ export class SessionRegistry {
       fence,
       ownLogWriters,
       logWriters,
+      channelTargets,
       ...composed,
     }
     const registry = new SessionRegistry(resolvedStore, notificationPushers, options, data, {
@@ -1256,6 +1272,8 @@ export class SessionRegistry {
     this.ownLogWriters = data.ownLogWriters
     this.dataEvents = data.events
     const logWriters = data.logWriters
+    // THE PROCESS'S UPDATE TARGETS (POD-8192): this workspace's update service follows them.
+    const channelTargets = data.channelTargets
     // Client log + crash ingestion (chunk 3 of the logging strategy), through this
     // workspace's door: it names the workspace on each call, and a crash its clients report
     // reaches this registry's bus only.
@@ -1290,7 +1308,6 @@ export class SessionRegistry {
       this.store.grants,
       this.store.repos,
     )
-    let updates: UpdatesService | undefined
     /**
      * `Promise<void>`, not `void` — the same tightening `UpdatesDeps.onTargetChanged`
      * just had (rule 52b). The bridge handler assigned to this slot has been
@@ -1330,7 +1347,7 @@ export class SessionRegistry {
     this.offMemoryRefreshes.push(
       localRefreshOf(this.store).on(['instancePreferences'], this.refreshTrustedNetworks),
     )
-    // Forward-declared for the same reason `updates` is: the update SERVICE has
+    // Forward-declared: the update SERVICE has
     // to be able to ask whether a durable operation holds the lifecycle group
     // (single-flight's other half, P6), and the operations module is composed
     // further down, after everything it announces changes to.
@@ -1361,13 +1378,10 @@ export class SessionRegistry {
       // BY CHANNEL (POD-3858). `listMachines` resolves each machine's channel in
       // order to report it; asking the authority per machine made it resolve the
       // same channel again, twice, and each resolution read the config file.
+      // The process's targets (POD-8192), the same for every workspace it holds.
       channelTarget: (channel) => {
-        if (!updates) {
-          const version = options.targetVersion?.()
-          return version === undefined ? {} : { version }
-        }
-        const version = updates.targetVersionForChannel(channel)
-        const unavailableReason = updates.targetUnavailableReasonForChannel(channel)
+        const version = channelTargets.targetVersionForChannel(channel)
+        const unavailableReason = channelTargets.targetUnavailableReasonForChannel(channel)
         return {
           ...(version === undefined ? {} : { version }),
           ...(unavailableReason === undefined ? {} : { unavailableReason }),
@@ -1432,6 +1446,14 @@ export class SessionRegistry {
     const machineSettingsChanges = new LifecyclePort<Pick<MachineSettingsService, 'changed'>>(
       'machine settings changes',
     )
+    // The installation's services, decided here (POD-8148): built further down, where the engine
+    // exists; the update service needs to know now whether its workspace is the installation's.
+    const buildInstallation =
+      options.installation === undefined
+        ? this.capabilities.hostMachine
+          ? buildInstallationServices
+          : null
+        : options.installation
     const updatesService = new UpdatesService({
       recovery: {
         read: () => boot.updateRecovery,
@@ -1490,22 +1512,10 @@ export class SessionRegistry {
       ...(options.coordinatorExcluded ? { coordinatorExcluded: options.coordinatorExcluded } : {}),
       ...(options.updatePubkey ? { updatePubkey: options.updatePubkey } : {}),
       nextGrantId: () => randomUUID(),
-      // EVERY channel through one resolver (spec §1). `dev` needs this
-      // installation's own feed descriptor, which only the composition root can
-      // state; without one the resolver refuses `dev` by name rather than
-      // resolving something else.
-      feedPollingEnabled: () => this.store.settings.resolve('updateFeedPolling').value,
-      resolveTarget: async (channel, previous) =>
-        await resolveReleaseTarget(channel, {
-          ...(previous ? { previous } : {}),
-          ...(channel === 'dev' ? { feed: options.devChannelFeed?.() } : {}),
-        }),
-      // `dev` on a source host is the one channel this server both PUBLISHES
-      // into and PULLS from, so a refresh must not walk its own newer identity
-      // back to the last release. Asked per call, because a server becomes a
-      // publisher (or stops being one) only across a restart but the fleet's
-      // registration does not.
-      locallyPublished: (channel) => channel === 'dev' && options.devChannelFeed?.() !== undefined,
+      // The process's targets (POD-8192): resolved once for every workspace it holds. Only the
+      // installation's workspace seeds them from its checkpoint.
+      targets: channelTargets,
+      restoresTargets: buildInstallation !== null,
       concurrency: 3,
       // Read per call for the same reason `MachinesService` reads it per call:
       // Settings → Updates writes the fleet default into the settings store, and an
@@ -1538,7 +1548,6 @@ export class SessionRegistry {
         })
       },
     })
-    updates = updatesService
     const requestBroker = new DaemonRequestBroker({
       toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
       defaultMachine: async () => await machines.defaultMachine(),
@@ -3429,12 +3438,6 @@ export class SessionRegistry {
      * the boot recovery runs: a record or an operation adopted at boot finds its kind. None on
      * a server without its own machine.
      */
-    const buildInstallation =
-      options.installation === undefined
-        ? this.capabilities.hostMachine
-          ? buildInstallationServices
-          : null
-        : options.installation
     const installation = buildInstallation?.({
       store: this.store,
       instanceId: options.instanceId,
@@ -3826,7 +3829,7 @@ export class SessionRegistry {
         await planHealth.read().afterRenew(record, { providerChecked: true }),
     })
     ports.updateTarget.bind({
-      refreshTarget: async (channel) => await updatesService.refreshTarget(channel),
+      refreshTarget: async (channel) => await channelTargets.refreshTarget(channel),
     })
     ports.effectKinds.bind({ executor: (kind) => effectExecutors.get(kind) })
     // THE SYNCED WRITES are the api services' registrations (POD-8187); a family that still
@@ -4506,6 +4509,9 @@ export class SessionRegistry {
 
   private async disposeOnce(): Promise<void> {
     this.stopping = true
+    // FIRST: the workspace stops following the process's update targets (POD-8192), so a target
+    // change in another workspace never writes into this one's closing store.
+    this.modules.updates.dispose()
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()
     this.closeClientLogLevels?.()

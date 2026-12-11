@@ -203,7 +203,7 @@ describe('read-only update space RPC', () => {
   it('requests information without invoking fleet reconciliation, creating an operation or preparing an update', async () => {
     const { registry, caller } = await harness()
     try {
-      await registry.modules.updates.setTarget('dev', target())
+      await registry.modules.updates.targets.setTarget('dev', target())
       const fleet = vi
         .spyOn(registry.modules.updates, 'fleet')
         .mockRejectedValue(new Error('Preview must not reconcile the fleet'))
@@ -283,7 +283,7 @@ describe('fleet default update channel', () => {
     await addMachine(registry, 'follower')
     await addMachine(registry, 'pinned')
     await registry.modules.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
 
     const before = await registry.modules.machines.listMachines()
     const followerBefore = before.find((m) => m.id === 'follower')
@@ -353,7 +353,7 @@ describe('one default channel', () => {
     const { registry, caller } = await harness()
     await addMachine(registry, 'unpinned')
     const refreshTarget = vi
-      .spyOn(registry.modules.updates, 'refreshTarget')
+      .spyOn(registry.modules.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
 
     const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'unpinned')
@@ -374,7 +374,7 @@ describe('one default channel', () => {
     const { registry, caller } = await harness()
     await addMachine(registry, 'unpinned')
     const refreshTarget = vi
-      .spyOn(registry.modules.updates, 'refreshTarget')
+      .spyOn(registry.modules.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
 
     const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'unpinned')
@@ -405,9 +405,9 @@ describe('one default channel', () => {
       '2026-08-26T00:00:00.000Z',
     )
     const refreshTarget = vi
-      .spyOn(registry.modules.updates, 'refreshTarget')
+      .spyOn(registry.modules.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
-    await registry.modules.updates.setTarget('dev', target())
+    await registry.modules.updates.targets.setTarget('dev', target())
 
     await pinMachineChannel(caller, 'shared', 'dev')
     const { outcome } = await caller.machines.applyUpdate({ id: 'shared' })
@@ -424,7 +424,7 @@ describe('one default channel', () => {
     await addMachine(registry, 'pinned')
     await registry.modules.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
     const refreshTarget = vi
-      .spyOn(registry.modules.updates, 'refreshTarget')
+      .spyOn(registry.modules.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
 
     const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'pinned')
@@ -451,7 +451,7 @@ describe('release target checks', () => {
     vi.stubEnv('PODIUM_UPDATE_FEED_POLLING', 'on')
     const fetchSpy = offline()
     const { registry, caller } = await harness()
-    await registry.modules.updates.refreshTarget('stable')
+    await registry.modules.updates.targets.refreshTarget('stable')
 
     const fleet = await caller.updates.fleet()
 
@@ -496,7 +496,7 @@ describe('release target checks', () => {
   it('does not integrity-check database snapshots while polling fleet state', async () => {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const { registry, caller } = await harness()
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
     const latestSnapshot = vi.spyOn(registry.sessionStore, 'latestDatabaseSnapshot')
 
     await caller.updates.fleet()
@@ -567,7 +567,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
   it('counts a stable-pinned host as behind its own stable target', async () => {
     const { registry, caller } = await harness()
     await hostAt(registry, 'stable', '0.1.2')
-    await registry.modules.updates.setTarget('stable', target('0.1.3'))
+    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
 
@@ -604,7 +604,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
       ['update.delivery.feed', 'machine.queries.v1'],
       '2026-08-22T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget('dev', target(release))
+    await registry.modules.updates.targets.setTarget('dev', target(release))
 
     const offered = await caller.updates.fleet()
     expect(offered.total).toBe(1)
@@ -657,7 +657,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget('stable', target('0.1.3'))
+    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
 
@@ -690,8 +690,8 @@ describe('the fleet counted is the fleet the global action would grant', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget('dev', target('dev+47a01e3'))
-    await registry.modules.updates.setTarget('stable', target('0.1.3'))
+    await registry.modules.updates.targets.setTarget('dev', target('dev+47a01e3'))
+    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
 
@@ -708,7 +708,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
   it('scopes the wave to the same channel the operation would be computed on', async () => {
     const { registry, caller } = await harness()
     await hostAt(registry, 'stable', '0.1.2')
-    await registry.modules.updates.setTarget('stable', target('0.1.3'))
+    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
     const channel = await registry.modules.updates.operationChannel({
@@ -785,7 +785,7 @@ describe('updates tRPC', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-10T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
 
     await expect(caller.updates.converge()).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
@@ -810,7 +810,7 @@ describe('updates tRPC', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -865,7 +865,7 @@ describe('updates tRPC', () => {
     await registry.gateway.attachDaemon('source-machine', (message) => grants.push(message))
     // A published dev release, as the resolver hands it over: an ordinary feed
     // artifact, on the instance trust root.
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       trust: 'instance',
@@ -946,7 +946,7 @@ describe('updates tRPC', () => {
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -999,7 +999,7 @@ describe('updates tRPC', () => {
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1050,7 +1050,7 @@ describe('updates tRPC', () => {
       artifacts: { ...approved.artifacts, headless: target(approved.version).artifacts.headless },
     }
     try {
-      await registry.modules.updates.setTarget(approved)
+      await registry.modules.updates.targets.setTarget(approved)
       await caller.updates.converge()
       await vi.waitFor(() => expect(requestDestBundle).toHaveBeenCalledOnce())
       expect(await registry.sessionStore.operations.approvedTarget('dev')).toEqual(approved)
@@ -1058,7 +1058,7 @@ describe('updates tRPC', () => {
 
       // Real publisher order: approve the bare identity, publish its bytes,
       // then finish preparation. No fixture write changes durable approval.
-      await registry.modules.updates.setTargetFromProducer(published)
+      await registry.modules.updates.targets.setTargetFromProducer(published)
       finish?.()
       await vi.waitFor(() =>
         expect(grants).toEqual([expect.objectContaining({ type: 'updateGrant' })]),
@@ -1108,7 +1108,7 @@ describe('updates tRPC', () => {
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1118,7 +1118,7 @@ describe('updates tRPC', () => {
     expect(result.grantedMachineIds).toEqual([])
     expect(grants).toEqual([])
     await vi.waitFor(() => expect(requestDestBundle).toHaveBeenCalledOnce())
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -1164,7 +1164,7 @@ describe('updates tRPC', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1244,7 +1244,7 @@ describe('updates tRPC', () => {
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1297,7 +1297,7 @@ describe('updates tRPC', () => {
      * driving them. It is now simply the order of the plan — `machines` before
      * `server` — with no loop and no 60-minute backstop.
      */
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -1354,7 +1354,7 @@ describe('updates tRPC', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1370,7 +1370,7 @@ describe('updates tRPC', () => {
     } | null
     expect(planned?.steps?.map((step) => step.id)).toEqual(['prepare', 'machines'])
 
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -1421,7 +1421,7 @@ describe('updates tRPC', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget({
+    await registry.modules.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1450,7 +1450,7 @@ describe('updates tRPC', () => {
         ['update.delivery.feed', 'update.delivery.bundle'],
         '2026-08-13T00:00:00.000Z',
       )
-      await registry.modules.updates.setTarget({
+      await registry.modules.updates.targets.setTarget({
         version: 'dev+47a01e3',
         critical: false,
         artifacts: { web: { digest: '47a01e3' } },
@@ -1528,7 +1528,7 @@ describe('updates tRPC', () => {
     process.env.PODIUM_APP_VERSION = '0.4.2'
     const requestCoordinatorRestart = vi.fn()
     const { registry, caller } = await harness(requestCoordinatorRestart)
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
 
     await expect(caller.updates.repairCompatibility()).resolves.toEqual({
       state: 'in-progress',
@@ -1574,7 +1574,7 @@ describe('updates tRPC', () => {
       '2026-08-10T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('remote-machine', (message) => grants.push(message))
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
 
     const result = await caller.updates.converge()
     expect(result).toMatchObject({
@@ -1598,7 +1598,7 @@ describe('updates tRPC', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-10T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
 
     const result = await caller.updates.converge()
     expect(result).toMatchObject({
@@ -1630,7 +1630,7 @@ describe('updates tRPC', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-10T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
 
     const fleet = await caller.updates.fleet()
     expect(fleet.machines.map((machine) => machine.id)).not.toContain('stable-machine')
@@ -1640,7 +1640,7 @@ describe('updates tRPC', () => {
   it('exposes the fleet query and propagates convergence failures', async () => {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const { registry, caller } = await harness()
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
 
     const fleet = await caller.updates.fleet()
     expect(fleet).toMatchObject({ targetVersion: '0.4.2', total: 1, behind: 1 })
@@ -1672,7 +1672,7 @@ describe('the update operation', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await built.registry.modules.updates.setTarget(target())
+    await built.registry.modules.updates.targets.setTarget(target())
     return built
   }
 
@@ -1742,7 +1742,7 @@ describe('the update operation', () => {
       '2026-08-13T00:00:00.000Z',
     )
     await registry.modules.machines.setUpdateChannel(behind, 'dev')
-    await registry.modules.updates.setTarget(target('0.4.2'))
+    await registry.modules.updates.targets.setTarget(target('0.4.2'))
     const discover = vi.spyOn(registry.sessionStore, 'discoverDatabaseSnapshots')
 
     const started = await caller.updates.start()
@@ -1837,7 +1837,7 @@ describe('the update operation', () => {
     const { registry, caller } = await behindHarness({ requestCoordinatorRestart: () => {} })
     await caller.updates.start()
     // A publication during an operation must resolve the active operation.
-    await registry.modules.updates.setTargetFromProducer(target('0.4.3'))
+    await registry.modules.updates.targets.setTargetFromProducer(target('0.4.3'))
 
     expect(registry.modules.updates.target('dev')?.version).toBe('0.4.2')
     const fleet = await caller.updates.fleet()
@@ -1884,7 +1884,7 @@ describe('the update operation', () => {
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget(target())
+    await registry.modules.updates.targets.setTarget(target())
     await expect(caller.updates.fleet()).resolves.toMatchObject({
       startability: {
         startable: false,

@@ -55,6 +55,13 @@ const WORKSPACE_SECRETS_AT_SPLIT = keysOf(WORKSPACE_SECRET_KEYS).filter(
   (key) => !SECRETS_AFTER_SPLIT.includes(key),
 )
 
+// The workspace's update keys were install keys at the split; a later migration moved them
+// (POD-8192, workspace-update-keys.test.ts). At the split they stay in meta.
+const META_KEYS_MOVED_AFTER_SPLIT = ['updates.execution.v1', 'machines.fleet-channel.v1']
+const WORKSPACE_META_AT_SPLIT = keysOf(WORKSPACE_META_KEYS).filter(
+  (key) => !META_KEYS_MOVED_AFTER_SPLIT.includes(key),
+)
+
 /** Keys no list names: they stay where they are. The lookalikes miss a family by one character. */
 const UNLISTED_META = ['some.future.key', 'model_catalogX', 'setup_enrollment', 'data_migrationX:a']
 const UNLISTED_SECRETS = ['some.future.secret', 'native-login-transfer']
@@ -128,7 +135,7 @@ describe('meta and secrets split', () => {
   it("moves every workspace key of meta to workspace_meta under 'local', with its value", () => {
     expect(rowsOf(db, 'workspace_meta')).toEqual(
       sorted(
-        keysOf(WORKSPACE_META_KEYS).map((key) => ({
+        WORKSPACE_META_AT_SPLIT.map((key) => ({
           workspace_id: 'local',
           key,
           value: seededValue(key),
@@ -153,10 +160,12 @@ describe('meta and secrets split', () => {
   it('keeps the install keys and the keys no list names in the install tables, and nothing else', () => {
     expect(rowsOf(db, 'meta')).toEqual(
       sorted(
-        [...keysOf(INSTALL_META_KEYS), ...UNLISTED_META].map((key) => ({
-          key,
-          value: seededValue(key),
-        })),
+        [...keysOf(INSTALL_META_KEYS), ...UNLISTED_META, ...META_KEYS_MOVED_AFTER_SPLIT].map(
+          (key) => ({
+            key,
+            value: seededValue(key),
+          }),
+        ),
       ),
     )
     expect(rowsOf(db, 'server_secrets')).toEqual(

@@ -465,7 +465,7 @@ describe('work outside the database runs once after the commit, never after a ro
 
   it('setUpdateChannel: the release feed is asked once after the commit, not after a rollback', async () => {
     const o = await oracle()
-    const refresh = vi.spyOn(o.reg.modules.updates, 'refreshTarget').mockResolvedValue(true)
+    const refresh = vi.spyOn(o.reg.modules.updates.targets, 'refreshTarget').mockResolvedValue(true)
 
     failAfter(o, 'setUpdateChannel')
     await expect(
@@ -482,7 +482,9 @@ describe('work outside the database runs once after the commit, never after a ro
     expect(refresh).not.toHaveBeenCalled()
 
     vi.restoreAllMocks()
-    const refreshAgain = vi.spyOn(o.reg.modules.updates, 'refreshTarget').mockResolvedValue(true)
+    const refreshAgain = vi
+      .spyOn(o.reg.modules.updates.targets, 'refreshTarget')
+      .mockResolvedValue(true)
     await submit(
       o,
       envelope(
@@ -612,7 +614,7 @@ describe('the folder picker and apply-update are effect records', () => {
     const o = await oracle()
     const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
     const inSpan: boolean[] = []
-    vi.spyOn(o.reg.modules.updates, 'refreshTarget').mockImplementation(async () => {
+    vi.spyOn(o.reg.modules.updates.targets, 'refreshTarget').mockImplementation(async () => {
       inSpan.push(spanOpen())
       return true
     })

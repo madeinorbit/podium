@@ -1,4 +1,4 @@
-import { createLogger, describeError } from '@podium/logger'
+import { createLogger } from '@podium/logger'
 import type { MachineId, UpdateChannel } from '@podium/model'
 import { asMachineId, resolveMachineChannel } from '@podium/model'
 import type {
@@ -7,10 +7,16 @@ import type {
   UpdateStatusMessage,
   UpdateTarget,
 } from '@podium/protocol'
-import { isHeadlessPlatform, isProvablyNewer, targetPlatforms } from '@podium/protocol'
+import { isHeadlessPlatform, targetPlatforms } from '@podium/protocol'
 import { updateFingerprint } from '@podium/runtime/machine-update'
 import { TRPCError } from '@trpc/server'
-import { ReleasePublicationPendingError } from './feed-errors'
+import {
+  CHANNEL_ORDER,
+  type ChannelCheckRecord,
+  type ChannelTargets,
+  TARGET_WITHDRAWN_TOKEN,
+  type TargetChange,
+} from './channel-targets'
 import {
   describeGrantCause,
   type GrantCause,
@@ -27,7 +33,6 @@ import {
   offeredDeliveries,
   planWave,
   TERMINAL_STATES,
-  targetDaemonWireRefusal,
   type WaveMachine,
   type WaveRound,
 } from './wave'
@@ -55,6 +60,11 @@ export interface UpdatesDeps {
   /** A sealed transfer/recovery candidate may project, but never checkpoint or dispatch. */
   recoveryOnly?: boolean
   approvedTarget?(channel: UpdateChannel): Promise<UpdateTarget | undefined>
+  /**
+   * The targets this PROCESS publishes, one per channel (POD-8192). Shared by every workspace the
+   * process holds; this service follows it from construction to {@link UpdatesService.dispose}.
+   */
+  targets: ChannelTargets
   machines(): Promise<readonly WaveMachine[]>
   channelFor?(machineId: MachineId): Promise<UpdateChannel | undefined>
   send(machineId: MachineId, message: UpdateGrantMessage): void
@@ -63,20 +73,6 @@ export interface UpdatesDeps {
   /** Current publisher key, diagnostic-only in a grant; never replaces a daemon pin. */
   updatePubkey?(): string
   concurrency: number
-  /**
-   * Pull one channel's target from its feed. EVERY channel, `dev` included
-   * (spec §1): dev used to be excluded here because its target was pushed by
-   * the publisher, and that exclusion is what made it the one channel whose
-   * resolution path nothing else exercised.
-   */
-  resolveTarget?(channel: UpdateChannel, previous?: UpdateTarget): Promise<UpdateTarget>
-  feedPollingEnabled?(): boolean
-  /**
-   * Does THIS server also mint targets for this channel? True for `dev` on a
-   * source host, false everywhere else. See {@link UpdatesService.resolvedMayReplace}
-   * for what it decides and why it is not simply "never go backwards".
-   */
-  locallyPublished?(channel: UpdateChannel): boolean
   /**
    * The instance's fleet default channel, read PER CALL so a Settings write is
    * followed without a restart (the same discipline `MachinesService` uses for
@@ -94,37 +90,20 @@ export interface UpdatesDeps {
    * means `all`, which is every self-hosted install.
    */
   coordinatorExcluded?(): boolean
-  /** Overridable only so tests can exercise the forced-check window. */
-  forcedCheckIntervalMs?: number
   /**
-   * Is a durable exclusive operation (spec §3.0's `lifecycle` group) running?
-   *
-   * SINGLE-FLIGHT'S OTHER HALF (P6, POD-2098). Refusing a second `updates.start`
-   * is not enough: a new version can be PUBLISHED mid-update by the release
-   * feed's refresh timer or by the development publisher, and the old behaviour
-   * let that publication mutate the running wave. Read per call, not captured —
-   * the answer changes on every transition.
+   * Is a durable exclusive operation of this workspace (spec §3.0's `lifecycle` group) running,
+   * and which version is it delivering on a channel? Read per call: the answer changes on every
+   * transition. The process targets ask every workspace before a producer's publication lands
+   * (see `TargetFollower.exclusiveOperation`). Absent means none ever runs here.
    */
   exclusiveOperationActive?(): Promise<boolean>
-  /**
-   * Which version is the running exclusive operation DELIVERING on this channel?
-   *
-   * THE OTHER HALF OF "IT IS NOT A NEW VERSION" (POD-2228). {@link setTarget}
-   * lets a descriptor for the version already published land mid-operation,
-   * because a `dev+` identity gaining its tarball is the same update acquiring
-   * its bytes. That test asked the wrong witness: the in-memory target. A
-   * successor process has none — a restart empties the map — so the publication
-   * the ADOPTED operation was waiting for was read as a rival version, queued,
-   * and never applied. The operation then waited for a package this service was
-   * holding, and the channel was blocked for every other publication until a
-   * human cancelled it.
-   *
-   * The operation carries its target in `details.target`, so the running
-   * operation always knows the answer even when this service has forgotten it.
-   * Read per call, like {@link exclusiveOperationActive}: it changes on every
-   * transition. Absent, or `undefined`, degrades to the memory test alone.
-   */
   exclusiveOperationVersion?(channel: UpdateChannel): Promise<string | undefined>
+  /**
+   * This workspace is the installation's (a self-hosted server): at construction its checkpoint
+   * seeds the process's targets ({@link ChannelTargets.restore}). A workspace of a process that
+   * holds many never does.
+   */
+  restoresTargets?: boolean
   /**
    * A packaged rollback may be reported before target resolution finishes.
    *
@@ -150,35 +129,6 @@ export interface UpdatesDeps {
    */
   recordGrant?: RecordGrant
 }
-
-/** What one channel's last release-target lookup produced. */
-export type ChannelCheckOutcome = { status: 'ok' } | { status: 'unavailable'; reason: string }
-
-/**
- * One channel's refresh bookkeeping — the answer to "when did this instance last
- * ask, and what did it hear?".
- *
- * Without it a boot-time failure is indistinguishable from a target that was
- * checked a minute ago and genuinely has nothing published, which is exactly the
- * state Settings has to be able to describe ("checked 2 h ago"). Spec §9.2 makes
- * the cadence part of the contract: shown, not implied.
- */
-export interface ChannelCheckRecord {
-  channel: UpdateChannel
-  checkedAt: number
-  outcome: ChannelCheckOutcome
-}
-
-/** Rendering order for {@link UpdatesService.channelChecks}; not a priority. */
-const CHANNEL_ORDER: readonly UpdateChannel[] = ['dev', 'edge', 'stable']
-
-/**
- * How often a human-driven check may actually reach the release feed. Two
- * clients with the panel open, or one impatient person, must not turn a button
- * into a request loop; inside the window the recorded outcome is returned
- * unchanged, which is the honest answer ("this is what we know, as of then").
- */
-const FORCED_CHECK_INTERVAL_MS = 30_000
 
 interface MachineConvergenceState {
   /** This terminal record has already released its wave slot in projection. */
@@ -226,24 +176,6 @@ interface PendingGrant {
  */
 export const GRANT_TIMED_OUT_DETAIL = 'The machine stopped reporting progress while updating.'
 
-/**
- * The stable token that fronts a stuck detail written by {@link
- * UpdatesService.setTargetUnavailable} (POD-2241).
- *
- * The reason itself is free prose composed by the development publisher
- * ("Building the development bundle for dev+abc…", or a pack failure's public
- * reason), and free prose is precisely what no reader can classify: before this
- * token, a machine ended by a WITHDRAWN target read as `machine-unreachable`,
- * so the operator was sent to go and check a machine that was never the problem
- * and that had done nothing wrong.
- *
- * Only the per-machine detail is tokenized. The channel's own
- * `unavailableReason` — what Settings shows for the target — stays the bare
- * sentence, because there it is the whole answer rather than one machine's
- * verdict.
- */
-export const TARGET_WITHDRAWN_TOKEN = 'update-withdrawn'
-
 /** The one decision an explicit per-machine Apply can produce. */
 export type MachineApplyOutcome =
   | { result: 'granted'; version: string }
@@ -287,10 +219,6 @@ const freshRollout = (): ChannelRolloutState => ({
   canaryHealthy: false,
   halted: false,
 })
-
-function hasHeadlessBytes(target: UpdateTarget): boolean {
-  return target.artifacts.headless !== undefined
-}
 
 function stripUrlCredentials(url: string): string {
   try {
@@ -338,14 +266,13 @@ function withoutArtifactCredentials(target: UpdateTarget): UpdateTarget {
  * authority: `dev` is signed by this coordinating source server, while `edge`
  * and `stable` retain release-feed trust. Machines are planned only against the
  * target selected by their persisted channel.
+ *
+ * ONE WORKSPACE'S FLEET (POD-8192). The target of each channel is the process's
+ * ({@link ChannelTargets}), shared by every workspace it holds; this service keeps what that
+ * workspace's machines did with it (rows, grants, rollouts, the checkpoint) and follows the
+ * process's targets until it is disposed.
  */
 export class UpdatesService {
-  private readonly targets = new Map<UpdateChannel, UpdateTarget>()
-  private readonly withdrawnTargets = new Map<
-    UpdateChannel,
-    { target: UpdateTarget; reason: string; withdrawnAt: number }
-  >()
-  private readonly unavailableReasons = new Map<UpdateChannel, string>()
   private readonly rollouts = new Map<UpdateChannel, ChannelRolloutState>()
   private readonly machineStates = new Map<string, MachineConvergenceState>()
   private readonly pendingGrants = new Map<string, PendingGrant>()
@@ -435,12 +362,6 @@ export class UpdatesService {
     return target !== undefined && updateFingerprint(target) === pending.targetFingerprint
   }
 
-  private readonly checks = new Map<UpdateChannel, ChannelCheckRecord>()
-  /** One shared resolve per channel, for EVERY caller of `refreshTarget` (POD-2153). */
-  private readonly incompleteFeeds = new Set<UpdateChannel>()
-  private readonly refreshesInFlight = new Map<UpdateChannel, Promise<boolean>>()
-  /** Versions published while an exclusive operation held the group (§3.2). */
-  private readonly nextTargets = new Map<UpdateChannel, UpdateTarget>()
   /**
    * EVERY ROUND OF GRANTS THIS PROCESS HAS ISSUED, PER CHANNEL (POD-2754).
    *
@@ -456,15 +377,30 @@ export class UpdatesService {
   private lastGrantAuthority = 0
   private persistenceFailure: unknown
 
+  /** The process's published targets (POD-8192): read here, changed there. */
+  readonly targets: ChannelTargets
+  private readonly unfollow: () => void
+  /** The targets the checkpoint was planned against, until {@link followProcessTargets}. */
+  private checkpointTargets = new Map<UpdateChannel, UpdateTarget>()
+
   constructor(private readonly deps: UpdatesDeps) {
+    this.targets = deps.targets
+    this.unfollow = deps.targets.follow({
+      targetChanged: async (channel, change) => await this.targetChanged(channel, change),
+      operationActive: async (channel) => await this.operationActive(channel),
+      exclusiveOperation: async (channel) => {
+        const [active, version] = await Promise.all([
+          deps.exclusiveOperationActive?.() ?? Promise.resolve(false),
+          deps.exclusiveOperationVersion?.(channel) ?? Promise.resolve(undefined),
+        ])
+        return { active, ...(version !== undefined ? { version } : {}) }
+      },
+    })
     const saved = deps.recovery?.read()
     if (!saved) return
+    if (deps.restoresTargets) deps.targets.restore(saved)
+    this.checkpointTargets = new Map(saved.targets)
     this.lastGrantAuthority = saved.lastGrantAuthority
-    for (const [channel, withdrawal] of saved.withdrawnTargets ?? []) {
-      this.withdrawnTargets.set(channel, withdrawal)
-      this.unavailableReasons.set(channel, withdrawal.reason)
-    }
-    for (const [channel, target] of saved.targets) this.targets.set(channel, target)
     for (const [id, state] of saved.machines) {
       this.ensureFailureReason(state)
       this.machineStates.set(id, state)
@@ -518,8 +454,9 @@ export class UpdatesService {
         return {
           format: 1,
           lastGrantAuthority: this.lastGrantAuthority,
-          targets: [...this.targets.entries()],
-          withdrawnTargets: [...this.withdrawnTargets.entries()],
+          // The targets this workspace's machines are planned against; the api readers of the
+          // machine records read their versions from this row.
+          ...this.targets.snapshot(),
           machines: [...this.machineStates.entries()],
           grants: [...this.pendingGrants.entries()],
           retiredGrants: [...this.retiredGrants.entries()],
@@ -553,9 +490,9 @@ export class UpdatesService {
       : (await this.targetFor(machineId))?.version
   }
 
-  /** The immutable descriptor currently published for one authority channel. */
+  /** The descriptor this process publishes for one channel, which this workspace plans against. */
   target(channel: UpdateChannel = 'dev'): UpdateTarget | undefined {
-    return this.targets.get(channel)
+    return this.targets.target(channel)
   }
 
   /** Resolve a machine through its durable channel choice. */
@@ -564,60 +501,108 @@ export class UpdatesService {
     return channel ? this.target(channel) : undefined
   }
 
-  /**
-   * The version published for one channel — {@link targetVersion} for a caller
-   * that already knows the channel (POD-3858).
-   *
-   * A target IS a per-channel fact; the machine-keyed form only adds the channel
-   * resolution, and `listMachines` was paying for that resolution twice per
-   * machine having already done it itself.
-   */
-  targetVersionForChannel(channel: UpdateChannel): string | undefined {
-    return this.target(channel)?.version
-  }
-
-  /**
-   * Why one channel cannot currently advertise a target — the other half of
-   * {@link targetVersionForChannel}, and `undefined` when it can.
-   *
-   * Note what it cannot say, and does not need to: "Machine is no longer
-   * registered." A channel is not a machine, so a caller holding a channel has
-   * already answered that question.
-   */
-  targetUnavailableReasonForChannel(channel: UpdateChannel): string | undefined {
-    if (this.target(channel)) return undefined
-    return (
-      this.withdrawnTargets.get(channel)?.reason ??
-      this.unavailableReasons.get(channel) ??
-      `${channel} target has not been resolved by this coordinator.`
-    )
-  }
-
   /** Explain why a machine's selected authority cannot currently advertise a target. */
   async targetUnavailableReasonFor(machineId: MachineId): Promise<string | undefined> {
     const channel = await this.channelForMachine(machineId)
     if (!channel) return 'Machine is no longer registered.'
-    return this.targetUnavailableReasonForChannel(channel)
+    return this.targets.targetUnavailableReasonForChannel(channel)
   }
 
   /**
-   * Retract a channel's target and say why, in words a client may see.
+   * ONE CHANNEL'S TARGET CHANGED IN THIS PROCESS (POD-8192): apply it to this workspace's machines.
    *
-   * Withdrawing is the point: a `dev` target for an older commit must not keep
-   * being served once this HEAD cannot produce one, or the fleet converges on a
-   * version that no longer describes the source server. Machines already
-   * converged are untouched — this removes the offer, it does not roll anything
-   * back.
+   * The process holds the target ({@link ChannelTargets}); what follows from a change is this
+   * workspace's own: its rollout, its machines' rows and grants, its checkpoint, its clients.
    */
-  async setTargetUnavailable(channel: UpdateChannel, reason: string): Promise<void> {
-    this.unavailableReasons.set(channel, reason)
-    this.targets.delete(channel)
+  private async targetChanged(channel: UpdateChannel, change: TargetChange): Promise<void> {
+    switch (change.kind) {
+      case 'confirmed':
+        break
+      case 'published': {
+        this.startOver(channel)
+        const version = this.target(channel)?.version
+        if (version !== undefined) await this.replayTerminalStatuses(channel, version)
+        await this.persistRecovery()
+        break
+      }
+      case 'restated': {
+        if (change.descriptorChanged) this.restate(channel)
+        await this.persistRecovery()
+        const version = this.target(channel)?.version
+        if (version !== undefined) await this.replayTerminalStatuses(channel, version)
+        break
+      }
+      case 'reapproved':
+        this.rollouts.set(channel, freshRollout())
+        await this.persistRecovery()
+        break
+      case 'withdrawn':
+        this.withdraw(channel, change.reason)
+        await this.persistRecovery()
+        break
+    }
+    this.notifyTargetChangedDeferred(channel)
+  }
+
+  /** A different version on this channel: its wave starts over. */
+  private startOver(channel: UpdateChannel): void {
+    this.rollouts.set(channel, freshRollout())
+    this.clearRetiredGrants(channel)
+    for (const [machineId, state] of this.machineStates) {
+      if (state.channel === channel) this.machineStates.delete(machineId)
+    }
+    for (const [machineId, pending] of this.pendingGrants) {
+      if (pending.channel === channel) this.pendingGrants.delete(machineId)
+    }
+  }
+
+  /** The same update with a new descriptor: the canary is unproven again. */
+  private restate(channel: UpdateChannel): void {
+    this.rollout(channel).canaryHealthy = false
+    this.clearRetiredGrants(channel)
+  }
+
+  /**
+   * THE WORKSPACE LOADS INTO A PROCESS WHOSE TARGETS MAY HAVE MOVED ON (POD-8192).
+   *
+   * Its checkpoint names the targets its rows and grants were planned against, written when it
+   * was last loaded. Where the process now publishes something else for a channel, the same
+   * reset a change would have made is made here, so the workspace never hands out the version
+   * its checkpoint remembers: a different version starts the channel over, a new descriptor of
+   * the same version restates it, a withdrawal ends its in-flight rows. One checkpoint write for
+   * all channels; none when nothing differs. Called once by the registry's load; the
+   * installation's workspace, which seeded the process from this checkpoint, finds nothing.
+   */
+  async followProcessTargets(): Promise<void> {
+    const planned = this.checkpointTargets
+    this.checkpointTargets = new Map()
+    let changed = false
+    for (const [channel, before] of planned) {
+      const now = this.target(channel)
+      if (now === undefined) {
+        // A channel the process has not resolved yet offers nothing; its first resolve is a
+        // change this workspace follows. A withdrawal is a verdict, applied now.
+        if (this.targets.withdrawnTarget(channel) === undefined) continue
+        this.withdraw(channel, this.targets.targetUnavailableReasonForChannel(channel) ?? '')
+      } else if (updateFingerprint(now) === updateFingerprint(before)) {
+        continue
+      } else if (now.version === before.version) {
+        this.restate(channel)
+      } else {
+        this.startOver(channel)
+      }
+      changed = true
+    }
+    if (changed) await this.persistRecovery()
+  }
+
+  /**
+   * The channel can no longer advertise anything: its rollout and pending grants go, and its
+   * in-flight rows end observably.
+   */
+  private withdraw(channel: UpdateChannel, reason: string): void {
     this.clearRetiredGrants(channel)
     this.rollouts.delete(channel)
-    // A queued version on a channel that can no longer advertise anything is not
-    // waiting its turn, it is stale. Publishing it later would offer an update
-    // this coordinator has just said it cannot produce.
-    this.nextTargets.delete(channel)
     for (const [machineId, pending] of this.pendingGrants) {
       if (pending.channel === channel) this.pendingGrants.delete(machineId)
     }
@@ -646,71 +631,16 @@ export class UpdatesService {
               },
       })
     }
-    await this.persistRecovery()
-    this.notifyTargetChangedDeferred(channel)
   }
 
-  /** Failed versions stay withdrawn until replaced or explicitly reapproved. */
-  async withdrawFailedTarget(
-    channel: UpdateChannel,
-    target: UpdateTarget,
-    reason: string,
-  ): Promise<void> {
-    const detail = `${TARGET_WITHDRAWN_TOKEN}: Target ${target.version} withdrawn. ${reason}`
-    this.withdrawnTargets.set(channel, { target, reason: detail, withdrawnAt: this.deps.now() })
-    await this.setTargetUnavailable(channel, detail)
-  }
-
-  /** Retained for drift reporting only; this descriptor is not an offer or grant. */
-  withdrawnTarget(channel: UpdateChannel): UpdateTarget | undefined {
-    return this.withdrawnTargets.get(channel)?.target
-  }
-
-  /** Called only by the human operation-start mutation, never by feed refresh. */
-  async reapproveTarget(channel: UpdateChannel): Promise<void> {
-    const withdrawal = this.withdrawnTargets.get(channel)
-    if (!withdrawal) return
-    const offered = await this.deps.resolveTarget?.(channel)
-    if (offered?.version !== withdrawal.target.version) return
-    // A publication or another withdrawal may have arrived while resolving.
-    if (this.withdrawnTargets.get(channel) !== withdrawal) return
-    this.withdrawnTargets.delete(channel)
-    // Preserve terminal rows for this exact target. A new target clears them.
-    this.targets.set(channel, offered)
-    this.unavailableReasons.delete(channel)
-    this.rollouts.set(channel, freshRollout())
-    await this.persistRecovery()
-    this.notifyTargetChangedDeferred(channel)
+  /** The workspace is unloaded (its registry disposed): it stops following the process. */
+  dispose(): void {
+    this.unfollow()
   }
 
   /** Observation must never continue an authorized wave through fleet(). */
   async observedFleet(): Promise<WaveMachine[]> {
     return (await this.project()).machines
-  }
-
-  setTarget(channel: UpdateChannel, target: UpdateTarget): Promise<void>
-  /** Compatibility form for fixtures and the existing development publisher. */
-  setTarget(target: UpdateTarget): Promise<void>
-  async setTarget(
-    channelOrTarget: UpdateChannel | UpdateTarget,
-    maybeTarget?: UpdateTarget,
-  ): Promise<void> {
-    const channel = typeof channelOrTarget === 'string' ? channelOrTarget : 'dev'
-    const target = typeof channelOrTarget === 'string' ? maybeTarget : channelOrTarget
-    if (!target)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `missing ${channel} update target`,
-      })
-    const wireRefusal = targetDaemonWireRefusal(target)
-    if (wireRefusal) {
-      this.unavailableReasons.set(channel, wireRefusal)
-      this.recordCheck(channel, { status: 'unavailable', reason: wireRefusal })
-      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: wireRefusal })
-    }
-    if (await this.setTargetResolved(channel, target, { active: false })) {
-      this.notifyTargetChangedDeferred(channel)
-    }
   }
 
   /**
@@ -729,95 +659,6 @@ export class UpdatesService {
     void this.deps.onTargetChanged?.(channel)?.catch((error) => {
       log.warn('target change notification failed', { channel, err: error })
     })
-  }
-
-  async setTargetFromProducer(channel: UpdateChannel, target: UpdateTarget): Promise<void>
-  async setTargetFromProducer(target: UpdateTarget): Promise<void>
-  async setTargetFromProducer(
-    channelOrTarget: UpdateChannel | UpdateTarget,
-    maybeTarget?: UpdateTarget,
-  ): Promise<void> {
-    const channel = typeof channelOrTarget === 'string' ? channelOrTarget : 'dev'
-    const target = typeof channelOrTarget === 'string' ? maybeTarget : channelOrTarget
-    if (!target)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `missing ${channel} update target`,
-      })
-    const wireRefusal = targetDaemonWireRefusal(target)
-    if (wireRefusal) {
-      this.unavailableReasons.set(channel, wireRefusal)
-      this.recordCheck(channel, { status: 'unavailable', reason: wireRefusal })
-      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: wireRefusal })
-    }
-    const [active, version] = await Promise.all([
-      this.deps.exclusiveOperationActive?.() ?? Promise.resolve(false),
-      this.deps.exclusiveOperationVersion?.(channel) ?? Promise.resolve(undefined),
-    ])
-    if (await this.setTargetResolved(channel, target, { active, version })) {
-      this.notifyTargetChangedDeferred(channel)
-    }
-  }
-
-  private async setTargetResolved(
-    channel: UpdateChannel,
-    target: UpdateTarget,
-    operation: { active: boolean; version?: string },
-  ): Promise<boolean> {
-    const withdrawal = this.withdrawnTargets.get(channel)
-    if (withdrawal?.target.version === target.version) return false
-    // Re-publishing the same label replaces its artifact descriptor without
-    // invalidating the proof already made for that target: a dev+ identity
-    // gaining its packed tarball is the SAME update acquiring its bytes it is
-    // about to deliver, and the running operation is waiting for exactly that.
-    //
-    // TWO WITNESSES, because after a restart only the second one exists
-    // (POD-2228): the version this coordinator has published, and the version
-    // the running operation is delivering. A successor's `targets` map is empty,
-    // so asking memory alone made the adopted operation's own package look like
-    // a rival publication - queued, never applied, and blocking the channel.
-    //
-    // WHAT IS GONE (POD-2098, spec section 3.2/10.2): this used to also `tick()` an
-    // authorized wave from here, which made publishing a descriptor a way to
-    // start granting. Sequencing is the operation's job now.
-    if (this.isSameUpdate(channel, target.version, operation.version)) {
-      const standing = this.targets.get(channel)
-      if (standing && hasHeadlessBytes(standing) && !hasHeadlessBytes(target)) {
-        return false
-      }
-      this.withdrawnTargets.delete(channel)
-      this.unavailableReasons.delete(channel)
-      if (standing && updateFingerprint(standing) !== updateFingerprint(target)) {
-        this.rollout(channel).canaryHealthy = false
-        this.clearRetiredGrants(channel)
-      }
-      this.targets.set(channel, target)
-      await this.persistRecovery()
-      await this.replayTerminalStatuses(channel, target.version)
-      return true
-    }
-
-    if (operation.active) {
-      this.nextTargets.set(channel, target)
-      return false
-    }
-
-    this.withdrawnTargets.delete(channel)
-    this.unavailableReasons.delete(channel)
-    this.targets.set(channel, target)
-    this.rollouts.set(channel, freshRollout())
-    this.clearRetiredGrants(channel)
-    for (const [machineId, state] of this.machineStates) {
-      if (state.channel === channel) this.machineStates.delete(machineId)
-    }
-    for (const [machineId, pending] of this.pendingGrants) {
-      if (pending.channel === channel) this.pendingGrants.delete(machineId)
-    }
-    await this.replayTerminalStatuses(channel, target.version)
-    await this.persistRecovery()
-    // Each caller schedules its own notification with rejection handling.
-    // Firing here as well would deliver every target change twice.
-    return true
   }
 
   /**
@@ -860,214 +701,11 @@ export class UpdatesService {
   }
 
   /**
-   * Is this arriving version the update already under way on this channel —
-   * rather than a rival publication? See {@link UpdatesDeps.exclusiveOperationVersion}.
-   */
-  private isSameUpdate(
-    channel: UpdateChannel,
-    version: string,
-    exclusiveVersion?: string,
-  ): boolean {
-    if (this.targets.get(channel)?.version === version) return true
-    return exclusiveVersion === version
-  }
-
-  /**
-   * The version waiting its turn on this channel, if one was published while an
-   * operation held the group. Read by the fleet model and by the panel: "0.4.4
-   * will be offered when this update finishes" is a true sentence the old design
-   * had no way to say.
-   */
-  nextTarget(channel: UpdateChannel): UpdateTarget | undefined {
-    return this.nextTargets.get(channel)
-  }
-
-  /**
-   * Publish everything that was queued — called on an operation's TERMINAL
-   * transition, whatever the outcome.
-   *
-   * It re-creates the OFFER, not an operation (§3.2). The human decision that
-   * started the finished operation was about the version that operation carried;
-   * it is not consent to install whatever landed while it ran.
-   */
-  async publishNextTargets(): Promise<UpdateChannel[]> {
-    const published: UpdateChannel[] = []
-    for (const [channel, target] of [...this.nextTargets]) {
-      this.nextTargets.delete(channel)
-      // Guarded, not asserted: if something else already moved this channel
-      // onto that version, re-applying it would reset a wave for no reason.
-      if (this.targets.get(channel)?.version === target.version) continue
-      if (await this.setTargetResolved(channel, target, { active: false })) {
-        this.notifyTargetChangedDeferred(channel)
-      }
-      published.push(channel)
-    }
-    return published
-  }
-
-  /**
-   * Refresh one selected authority without turning a failed lookup into a stale grant.
-   *
-   * SINGLE-FLIGHT PER CHANNEL, and it lives HERE rather than at any call site
-   * (POD-2153). Six production callers reach this method — the two boot resolves
-   * and the periodic tick in `server.ts`, `onFleetChannelChanged`, and both fleet
-   * handlers — plus {@link checkNow}. The in-flight map used to sit on the forced
-   * check alone, which guarded that one caller against itself and nothing else.
-   *
-   * The duplicate feed request is the lesser half. The greater half is that every
-   * one of these paths ends in {@link setTarget}, which is last-writer-wins by
-   * COMPLETION order, not request order: a slow resolve that started first can
-   * land after a fresh one and overwrite a newer target with a staler one. Sharing
-   * one promise per channel removes the overlap that makes the ordering question
-   * exist at all, so the guard cannot be reintroduced by adding a seventh caller.
-   */
-  async refreshTargetForPolling(channel: UpdateChannel): Promise<boolean | 'incomplete'> {
-    const ok = await this.refreshTarget(channel)
-    return ok ? true : this.incompleteFeeds.has(channel) ? 'incomplete' : false
-  }
-
-  async refreshTarget(channel: UpdateChannel): Promise<boolean> {
-    const inFlight = this.refreshesInFlight.get(channel)
-    if (inFlight) return inFlight
-
-    const refresh = this.resolveIntoTarget(channel).finally(() => {
-      // Identity-checked so a slot re-taken by a later caller is never deleted by
-      // an earlier one settling; `finally` also covers the failure path, or one
-      // unreachable second would pin the channel shut for the life of the process.
-      if (this.refreshesInFlight.get(channel) === refresh) {
-        this.refreshesInFlight.delete(channel)
-      }
-    })
-    this.refreshesInFlight.set(channel, refresh)
-    return refresh
-  }
-
-  /**
-   * MAY A FRESHLY PULLED TARGET REPLACE THE STANDING ONE?
-   *
-   * Normally yes, unconditionally, and that is load bearing: the server is
-   * authority, so a channel that moves BACKWARDS — a bad release withdrawn, an
-   * edge tag repointed — must be able to roll the fleet back. A resolver that
-   * only ever moved forward would make rollback structurally impossible, which
-   * is the same reasoning `planConvergence` is built on.
-   *
-   * THE ONE EXCEPTION IS A CHANNEL THIS SERVER ALSO PUBLISHES INTO. On a source
-   * host, `dev` has two producers for the length of this transition: the feed
-   * (what has been RELEASED) and the local publisher's identity (what this
-   * checkout IS, spec §6 step 1, until POD-2507 turns it into a release
-   * proposal). When HEAD moves without a release they disagree, and they
-   * disagree in a knowable direction — the identity is a mint on the same
-   * lineage, so it is PROVABLY newer. Letting the daily refresh pull the last
-   * release over it would walk the read model back to a previous commit every
-   * time the tick fired, which is exactly what `devIdentityTarget`'s "never
-   * advertise an older commit's" rule existed to prevent.
-   *
-   * So: never regress a channel whose targets this server also mints. Rollback
-   * on such a channel is not lost — it is the publisher's to perform, by
-   * publishing the version it wants, which is the only actor that could know.
-   *
-   * THE PREDICATE ASKS ABOUT THE CANDIDATE, NOT ABOUT THE STANDING TARGET, and
-   * that direction is the whole fail-closed posture. `isProvablyNewer` answers
-   * false for two different situations — behind, and UNORDERABLE — so asking
-   * "is the standing one newer?" and inverting would ACCEPT an unorderable
-   * answer, which is a feed that has been hand-edited or corrupted saying
-   * something this server cannot reason about. Asking "is the candidate
-   * provably newer?" holds in both cases, which is the conservative reading of
-   * not knowing. (Written the other way round first; the unorderable arm below
-   * is what caught it.)
-   */
-  private resolvedMayReplace(channel: UpdateChannel, resolved: UpdateTarget): boolean {
-    if (this.deps.locallyPublished?.(channel) !== true) return true
-    const standing = this.target(channel)
-    if (!standing || standing.version === resolved.version) return true
-    return isProvablyNewer(resolved.version, standing.version)
-  }
-
-  /** True only when this attempt resolved a complete, current target. */
-  private async resolveIntoTarget(channel: UpdateChannel): Promise<boolean> {
-    // NO SPECIAL CASE FOR `dev` ANY MORE (spec §1). It used to branch here and
-    // merely REPORT on whatever the publisher had pushed, because there was no
-    // dev feed to ask. There is one now, so every channel takes the same three
-    // lines below — which is the point of the convergence: the resolve path
-    // production uses is exercised many times a day rather than at release.
-    this.incompleteFeeds.delete(channel)
-    if (this.deps.feedPollingEnabled?.() === false && !this.deps.locallyPublished?.(channel)) {
-      const reason = 'Release feed polling is disabled for this instance.'
-      if (!this.target(channel)) this.unavailableReasons.set(channel, reason)
-      this.recordCheck(channel, { status: 'unavailable', reason })
-      return false
-    }
-    if (!this.deps.resolveTarget) {
-      const reason = `${channel} target resolver is not configured.`
-      this.unavailableReasons.set(channel, reason)
-      this.recordCheck(channel, { status: 'unavailable', reason })
-      return false
-    }
-    try {
-      const previous = this.target(channel)
-      const resolved = previous
-        ? await this.deps.resolveTarget(channel, previous)
-        : await this.deps.resolveTarget(channel)
-      // An unchanged advertisement has no publication or recovery work to do.
-      if (
-        previous &&
-        previous.version === resolved.version &&
-        updateFingerprint(previous) === updateFingerprint(resolved)
-      ) {
-        this.unavailableReasons.delete(channel)
-        this.recordCheck(channel, { status: 'ok' })
-        // Adoption can restore this descriptor before a participant comes
-        // online. Observers still need the resolved fleet fact even when the
-        // descriptor itself requires no publication or recovery write.
-        this.notifyTargetChangedDeferred(channel)
-        return true
-      }
-      // setTarget clears any recorded unavailable reason, which is what stops a
-      // failed boot-time resolve from being pinned as the eternal truth for the
-      // life of the process.
-      if (this.resolvedMayReplace(channel, resolved))
-        await this.setTargetFromProducer(channel, resolved)
-      this.recordCheck(channel, { status: 'ok' })
-      return true
-    } catch (error) {
-      if (error instanceof ReleasePublicationPendingError) this.incompleteFeeds.add(channel)
-      const reason = describeError(error)
-      // The reason shown to clients describes the ABSENCE of a target, so a
-      // failed lookup that leaves a previously-good target standing must not
-      // manufacture one. The CHECK still failed, and says so — those are two
-      // different questions and this is where they stopped being one.
-      if (!this.target(channel)) this.unavailableReasons.set(channel, reason)
-      this.recordCheck(channel, { status: 'unavailable', reason })
-      return false
-    }
-  }
-
-  /**
-   * Refresh every channel this instance actually uses, at human request, at most
-   * once per channel per {@link FORCED_CHECK_INTERVAL_MS}.
-   *
-   * Inside the window the recorded outcome comes back unchanged rather than an
-   * error or a silent no-op: the caller asked "what is the state of things", and
-   * a thirty-second-old answer is a true answer to that question.
+   * Refresh every channel this workspace actually uses, at human request, through the
+   * process's rate-limited check ({@link ChannelTargets.check}).
    */
   async checkNow(): Promise<ChannelCheckRecord[]> {
-    const window = this.deps.forcedCheckIntervalMs ?? FORCED_CHECK_INTERVAL_MS
-    const results: ChannelCheckRecord[] = []
-    for (const channel of await this.channelsInUse()) {
-      const cached = this.checks.get(channel)
-      if (cached && this.deps.now() - cached.checkedAt < window) {
-        results.push(cached)
-        continue
-      }
-      // Plain `refreshTarget`: the coalescing is the method's own now, so a forced
-      // check shares one resolve with a boot, a tick or a fleet handler — not just
-      // with another forced check. The rate window above is untouched and remains
-      // the user-facing semantic: inside it, the recorded outcome comes straight back.
-      await this.refreshTarget(channel)
-      const record = this.checks.get(channel)
-      if (record) results.push(record)
-    }
-    return results
+    return await this.targets.check(await this.channelsInUse())
   }
 
   /**
@@ -1082,28 +720,13 @@ export class UpdatesService {
     return CHANNEL_ORDER.filter((channel) => inUse.has(channel))
   }
 
-  /** Per-channel refresh bookkeeping, for the fleet read model. */
-  channelChecks(): ChannelCheckRecord[] {
-    return CHANNEL_ORDER.map((channel): ChannelCheckRecord | undefined => {
-      const withdrawal = this.withdrawnTargets.get(channel)
-      return withdrawal
-        ? {
-            channel,
-            checkedAt: withdrawal.withdrawnAt,
-            outcome: { status: 'unavailable', reason: withdrawal.reason },
-          }
-        : this.checks.get(channel)
-    }).filter((record): record is ChannelCheckRecord => record !== undefined)
-  }
-
   /**
    * Is a convergence wave in flight on this channel?
    *
-   * The scheduled refresh asks before it re-resolves: replacing a target under a
-   * machine that is mid-download would strand its grant against a descriptor the
-   * coordinator no longer publishes (`setTarget` clears the pending records for
-   * the channel on a version change). A skipped tick costs at most one day of
-   * staleness; a yanked target costs the update.
+   * The scheduled refresh asks every workspace of the process before it re-resolves
+   * ({@link ChannelTargets.operationActive}): replacing a target under a machine that is
+   * mid-download would strand its grant against a descriptor the coordinator no longer
+   * publishes (a new version clears the pending records for the channel).
    */
   async operationActive(channel: UpdateChannel): Promise<boolean> {
     for (const [machineId, pending] of this.pendingGrants) {
@@ -1125,10 +748,6 @@ export class UpdatesService {
       if (state.channel === channel && IN_FLIGHT_STATES.has(state.state)) return true
     }
     return false
-  }
-
-  private recordCheck(channel: UpdateChannel, outcome: ChannelCheckOutcome): void {
-    this.checks.set(channel, { channel, checkedAt: this.deps.now(), outcome })
   }
 
   async onStatus(machineId: MachineId, message: UpdateStatusMessage): Promise<void> {

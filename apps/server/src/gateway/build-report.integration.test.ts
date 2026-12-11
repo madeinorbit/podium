@@ -25,7 +25,7 @@ describe('machine build report over a live daemon socket', () => {
     process.env.PODIUM_STATE_DIR = stateDir
     process.env.PODIUM_APP_VERSION = '0.4.2'
     server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
-    await server.registry.modules.updates.setTarget('stable', {
+    await server.registry.modules.updates.targets.setTarget('stable', {
       version: '0.4.2',
       critical: false,
       artifacts: {},

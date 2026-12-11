@@ -3,7 +3,7 @@
 import { UpdateChannel } from '@podium/model'
 import { CONVERGENCE_STATES, UpdateGrantMessage, UpdateTarget } from '@podium/protocol'
 import { z } from 'zod'
-import type { StoreDb, TransactionRunner } from '../../store/executor/sync-drizzle'
+import type { TransactionRunner, WorkspaceDb } from '../../store/executor/sync-drizzle'
 import { MachineRecordWrites } from '../../store/machine-record-writes'
 import { readUpdateRecoveryValue, writeUpdateRecoveryValue } from '../../store/update-recovery'
 
@@ -74,13 +74,12 @@ export interface UpdateRecoveryPersistence {
 }
 
 /**
- * What the store is handed: a handle that runs global definitions (a workspace
- * handle does too) and the transaction runner the machine records commit in.
- * In the server that is the workspace's, so the records' change capture lands
- * in that workspace's change log.
+ * What the store is handed: the workspace's handle (the checkpoint is a workspace key of
+ * `workspace_meta`, POD-8192) and the transaction runner the machine records commit in, so the
+ * records' change capture lands in that workspace's change log.
  */
 export interface UpdateRecoveryQueries {
-  readonly db: StoreDb
+  readonly db: WorkspaceDb
   readonly createOrJoinTransaction: TransactionRunner
 }
 

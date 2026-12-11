@@ -210,7 +210,7 @@ export interface CredentialRenewalPorts {
   afterRenew(record: Pick<CredentialRecord, 'id'>): Promise<void>
 }
 
-/** The fleet's update target (`UpdatesService`), the machine process's in memory. */
+/** The process's update targets (`ChannelTargets`, POD-8192), in the machine process's memory. */
 export interface UpdateTargetPorts {
   refreshTarget(channel: UpdateChannel): Promise<unknown>
 }

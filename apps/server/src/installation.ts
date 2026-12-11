@@ -796,12 +796,13 @@ export async function startLiveInstallation(
     proposalRunningVersion: appVersion,
     ...(serverBuildSourceDigest() ? { proposalRunningSha: serverBuildSourceDigest() } : {}),
     artifactToken: installation.devArtifactToken,
-    setTarget: async (target) => await registry.modules.updates.setTargetFromProducer(target),
+    // The process's targets (POD-8192): the installation's `dev` publications land there.
+    setTarget: async (target) => await process.channelTargets.setTargetFromProducer(target),
     setTargetUnavailable: async (reason) =>
-      await registry.modules.updates.setTargetUnavailable('dev', reason),
+      await process.channelTargets.setTargetUnavailable('dev', reason),
     // The publish handoff (spec §6 step 4). Publisher and updater share this
     // process on a source host, so "go and pull what I just wrote" is a call.
-    refreshDevTarget: async () => await registry.modules.updates.refreshTarget('dev'),
+    refreshDevTarget: async () => await process.channelTargets.refreshTarget('dev'),
     signingKey: installation.updateSigningKey.privateKey,
     locks: registry.modules.locks,
   })
@@ -1358,7 +1359,7 @@ export async function startLiveInstallation(
       const initialResults = await (recoveryOnly
         ? Promise.resolve(undefined)
         : refreshTargetsOnBoot({
-            refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
+            refresh: (channel) => process.channelTargets.refreshTargetForPolling(channel),
             enabled: feedPollingEnabled,
           }))
       // Recovery-only transfer boots must remain read-only. Normal boots recover
@@ -1371,10 +1372,11 @@ export async function startLiveInstallation(
         recoveryOnly || rehearsal
           ? { stop: () => {} }
           : startTargetRefresh({
-              refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
+              refresh: (channel) => process.channelTargets.refreshTargetForPolling(channel),
               enabled: feedPollingEnabled,
               initialResults: initialResults ?? {},
-              operationActive: (channel) => registry.modules.updates.operationActive(channel),
+              // Any workspace of this process with a grant in flight holds the refresh.
+              operationActive: (channel) => process.channelTargets.operationActive(channel),
               schedule: timerSchedule,
             })
       if (!recoveryOnly && !rehearsal) started.add('machine.updateTargetRefresh')

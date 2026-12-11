@@ -151,6 +151,7 @@ import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
+import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
@@ -919,6 +920,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     memberOfRequest: new LifecyclePort<MemberOfRequest>('member of a bound request'),
     // ONE OF EACH PER PROCESS (POD-8148): every workspace's registry takes them.
     logWriters: openProcessLogWriters(),
+    // ONE PER PROCESS (POD-8192): the version offered on each update channel, which every
+    // workspace's update service follows. `dev` is the installation's own feed, once it has one.
+    channelTargets: openChannelTargets({
+      now: Date.now,
+      devChannelFeed: () => serverProcess.installation.peek()?.devChannelFeed(),
+    }),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
     get children() {
       return children

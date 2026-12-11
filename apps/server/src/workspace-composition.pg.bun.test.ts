@@ -16,6 +16,7 @@ import { LifecyclePort } from './composition/lifecycle-port'
 import { createServerFileStorage } from './file-storage'
 import type { IdentitySeam } from './identity/server-identity'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
+import { openChannelTargets } from './modules/updates/channel-targets'
 import { openProcessLogWriters } from './process-log-writers'
 import { resolveServerRole } from './roles'
 import { serverCapabilities } from './server-mode'
@@ -51,6 +52,7 @@ function hostedProcess(identity?: IdentitySeam): DataProcess {
     runs: { api: true, machine: false, worker: false },
     rehearsal: false,
     logWriters: openProcessLogWriters(),
+    channelTargets: openChannelTargets({ now: Date.now, devChannelFeed: () => undefined }),
     machineQueryPipe: undefined,
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
     role: resolveServerRole(),

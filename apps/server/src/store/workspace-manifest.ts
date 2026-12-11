@@ -609,7 +609,7 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     'apps/server/src/store/machine-record-context.ts',
     {
       reason:
-        "a workspace's machine record context; the fleet channel and update execution it reads and records are install keys of meta (POD-7019)",
+        "a workspace's machine record context; the server move availability it reads and records is an install key of meta (POD-7019); the fleet channel and update execution are the workspace's (POD-8192)",
     },
   ],
   [
@@ -617,13 +617,6 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         'the boot identity import of the one workspace local; the pre-upgrade password and invitation tables it reads are install tables (POD-7019)',
-    },
-  ],
-  [
-    'apps/server/src/store/update-recovery.ts',
-    {
-      reason:
-        "a workspace's update recovery store; the fleet execution checkpoint it reads and writes is an install key of meta (updates.execution.v1)",
     },
   ],
   [
@@ -675,9 +668,7 @@ export const INSTALL_META_KEYS: readonly KeyPattern[] = [
   { key: 'schema_version' },
   // The installation identity's public half (installation-identity.ts).
   { key: 'installation_identity' },
-  // Fleet update execution and the fleet channel (recovery-store.ts, machine-record-context.ts).
-  { key: 'updates.execution.v1' },
-  { key: 'machines.fleet-channel.v1' },
+  // Whether this server can move (machine-record-context.ts): the installation's.
   { key: 'machines.server-move.v1' },
   // Read by the migrator before any repository exists (migrations/index.ts).
   { key: 'identity.legacyLinksImported' },
@@ -699,8 +690,10 @@ export const INSTALL_META_KEYS: readonly KeyPattern[] = [
 
 /**
  * THE WORKSPACE KEYS OF `meta`, now in `workspace_meta`. The migration
- * `20261118101227_workspace-meta-split` moved exactly these to the workspace `local`; its SQL
+ * `20261118101227_workspace-meta-split` moved these to the workspace `local`; its SQL
  * spells the same list, and `migrations/workspace-meta-split.test.ts` ties the two together.
+ * The two update keys at the end were install keys at the split and moved later, by their own
+ * migration (POD-8192, `migrations/workspace-update-keys.test.ts`).
  */
 export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   // The instance-preferences blob (settings.ts).
@@ -726,6 +719,10 @@ export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   { key: 'upstream_sessions' },
   { key: 'upstream_conversations' },
   { key: 'upstream_issues' },
+  // A workspace's update checkpoint and the last resolution of its fleet channel
+  // (store/update-recovery.ts, machine-record-context.ts): its own machines (POD-8192).
+  { key: 'updates.execution.v1' },
+  { key: 'machines.fleet-channel.v1' },
 ]
 
 /** THE INSTALL SECRETS of `server_secrets`; held to a migrated and booted database as `meta`. */

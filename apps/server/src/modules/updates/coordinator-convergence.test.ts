@@ -21,10 +21,10 @@ import { asMachineId, type MachineId } from '@podium/model'
 import type { UpdateGrantMessage, UpdateTarget } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
+import { updatesWithTargets } from '../../test-support/updates-service'
 import type { GrantRecord } from './grant-cause'
 import { startLocalUpdateParticipant } from './local-participant'
 import { UpdateReconciler } from './reconciler'
-import { UpdatesService } from './service'
 import type { WaveMachine } from './wave'
 
 const HOST = 'dabfcbd6-ca30-422f-9189-36077c81a63d'
@@ -87,7 +87,7 @@ function harness(options: { knowsItsOwnIdentity: boolean; fleet?: WaveMachine[] 
   const recorded: GrantRecord[] = []
   const sentTo: string[] = []
 
-  const updates = new UpdatesService({
+  const updates = updatesWithTargets({
     // Isolate the coordinator guard with an already-approved fleet target.
     approvedTarget: async () => publishedTarget(),
     machines: async () => fleet,
@@ -149,7 +149,7 @@ describe('the coordinator and the standing reconciliation (POD-2907)', () => {
     const h = harness({ knowsItsOwnIdentity: false })
 
     // A previously approved fleet target is still never approval to restart the coordinator.
-    await h.updates.setTarget('dev', publishedTarget())
+    await h.updates.targets.setTarget('dev', publishedTarget())
     // The local daemon's websocket reconnects under this host's own machine id.
     await h.reconciler.onMachineConnected(HOST)
     await h.settle()
@@ -162,7 +162,7 @@ describe('the coordinator and the standing reconciliation (POD-2907)', () => {
   it('does not restart the coordinator when a publication alone lands', async () => {
     const h = harness({ knowsItsOwnIdentity: true })
 
-    await h.updates.setTarget('dev', publishedTarget())
+    await h.updates.targets.setTarget('dev', publishedTarget())
     await h.reconciler.onMachineConnected(HOST)
     await h.settle()
 
@@ -177,7 +177,7 @@ describe('the coordinator and the standing reconciliation (POD-2907)', () => {
       fleet: [row(HOST, 'ludovico', true), row(LAPTOP, 'laptop')],
     })
 
-    await h.updates.setTarget('dev', publishedTarget())
+    await h.updates.targets.setTarget('dev', publishedTarget())
     await h.reconciler.onMachineConnected(LAPTOP)
     await h.settle()
 
@@ -187,7 +187,7 @@ describe('the coordinator and the standing reconciliation (POD-2907)', () => {
 
   it('writes down who authorized a grant, and whether it replaces this process', async () => {
     const h = harness({ knowsItsOwnIdentity: true, fleet: [row(HOST, 'ludovico', true)] })
-    await h.updates.setTarget('dev', publishedTarget())
+    await h.updates.targets.setTarget('dev', publishedTarget())
 
     // A person pressing Apply on the coordinator's own row IS allowed — that is
     // a decision somebody made, and the record says so and says what it costs.

@@ -135,7 +135,7 @@ describe('deriveVersionState', () => {
       [],
       '2026-08-04T00:00:00.000Z',
     )
-    await registry.modules.updates.setTarget('stable', {
+    await registry.modules.updates.targets.setTarget('stable', {
       version: '0.4.2',
       critical: false,
       artifacts: {},

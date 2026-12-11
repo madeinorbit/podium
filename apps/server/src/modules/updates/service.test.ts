@@ -10,12 +10,13 @@ import { resolveUpdateChannel } from '@podium/runtime/config'
 import { updateFingerprint } from '@podium/runtime/machine-update'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { syncQueriesOver } from '../../store/executor/sync-drizzle'
+import { selfHostedQueriesOver } from '../../test-support/self-hosted-queries'
+import { type TestUpdatesDeps, updatesWithTargets } from '../../test-support/updates-service'
 import { ReleasePublicationPendingError } from './feed-errors'
 import type { GrantCause } from './grant-cause'
 import { classifyMachineFailure } from './operation'
 import { type UpdateRecoverySnapshot, UpdateRecoveryStore } from './recovery-store'
-import { type UpdatesDeps, UpdatesService } from './service'
+import type { UpdatesService } from './service'
 
 /**
  * The causes these cases state. Every granting method REQUIRES one (POD-2907),
@@ -41,10 +42,10 @@ const TEST_RETRY: GrantCause = {
  * for any machine with no channel while the fleet handlers assumed `stable`; the
  * assumption is gone, so a test that wants a dev wave has to say so.
  */
-function make(machines: unknown[], overrides: Partial<UpdatesDeps> = {}) {
+function make(machines: unknown[], overrides: Partial<TestUpdatesDeps> = {}) {
   const send = vi.fn()
   let n = 0
-  const svc = new UpdatesService({
+  const svc = updatesWithTargets({
     machines: async () => machines as never,
     send,
     now: () => 1_000,
@@ -55,6 +56,10 @@ function make(machines: unknown[], overrides: Partial<UpdatesDeps> = {}) {
   })
   return { svc, send }
 }
+
+/** The one table the update checkpoint lives in: the workspace's keys (POD-8192). */
+const WORKSPACE_META =
+  'CREATE TABLE workspace_meta (workspace_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (workspace_id, key))'
 
 const m = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -68,9 +73,14 @@ const m = (id: string, over: Record<string, unknown> = {}) => ({
 describe('UpdatesService', () => {
   it('keeps unchanged fleet reads and ticks out of the recovery write lane', async () => {
     const db = openDatabase(':memory:')
-    db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-    const queries = syncQueriesOver(db)
-    const transactions = vi.spyOn(queries, 'createOrJoinTransaction')
+    db.exec(WORKSPACE_META)
+    // The workspace's queries are frozen: count transactions through a copy.
+    const self = selfHostedQueriesOver(db)
+    const transactions = vi.fn(self.createOrJoinTransaction)
+    const queries = {
+      ...self,
+      createOrJoinTransaction: transactions as typeof self.createOrJoinTransaction,
+    }
     const recovery = new UpdateRecoveryStore(queries)
     const { svc } = make([m('a')], {
       recovery: { read: () => undefined, write: (snapshot) => recovery.write(snapshot) },
@@ -81,7 +91,7 @@ describe('UpdatesService', () => {
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
       }
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       expect(transactions).toHaveBeenCalledTimes(1)
       // The first tick creates the channel's rollout state; later ticks are unchanged.
       await svc.tick()
@@ -90,7 +100,7 @@ describe('UpdatesService', () => {
       await svc.tick()
       await svc.fleet()
       expect(transactions).not.toHaveBeenCalled()
-      await svc.setTarget({ ...target, version: '0.4.3' })
+      await svc.targets.setTarget({ ...target, version: '0.4.3' })
       expect(transactions).toHaveBeenCalledTimes(1)
       expect((await recovery.read())?.targets[0]?.[1].version).toBe('0.4.3')
     } finally {
@@ -101,18 +111,25 @@ describe('UpdatesService', () => {
 
   it('keeps rollback reports sticky and only an operator grant lifts the local veto', async () => {
     const { svc, send } = make([m('a')])
-    await svc.setTarget({
+    await svc.targets.setTarget({
       version: '0.4.2',
       critical: false,
       artifacts: { headless: { delivery: 'feed', platforms: {} } },
     })
     await svc.authorize()
     expect(send.mock.calls[0]?.[1].retryRollback).toBeUndefined()
-    await svc.onStatus(asMachineId('a'), { type: 'updateStatus', grantId: 'g1',
-      targetVersion: '0.4.2', version: '0.4.1', state: 'stuck',
-      detail: 'rolled back from 0.4.2: exit 42 before acknowledgement' })
-    expect((await svc.fleet())[0]).toMatchObject({ state: 'stuck',
-      detail: 'rolled back from 0.4.2: exit 42 before acknowledgement' })
+    await svc.onStatus(asMachineId('a'), {
+      type: 'updateStatus',
+      grantId: 'g1',
+      targetVersion: '0.4.2',
+      version: '0.4.1',
+      state: 'stuck',
+      detail: 'rolled back from 0.4.2: exit 42 before acknowledgement',
+    })
+    expect((await svc.fleet())[0]).toMatchObject({
+      state: 'stuck',
+      detail: 'rolled back from 0.4.2: exit 42 before acknowledgement',
+    })
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
     await svc.authorizeMachine(asMachineId('a'), TEST_APPLY)
@@ -124,7 +141,7 @@ describe('UpdatesService', () => {
       throw new Error('wire projection re-entered')
     })
     const target = { version: '0.4.2', critical: false, artifacts: {} } as never
-    const svc = new UpdatesService({
+    const svc = updatesWithTargets({
       machines,
       channelFor: async (machineId) => (machineId === 'a' ? 'edge' : undefined),
       send: vi.fn(),
@@ -133,7 +150,7 @@ describe('UpdatesService', () => {
       concurrency: 3,
     })
 
-    await svc.setTarget('edge', target)
+    await svc.targets.setTarget('edge', target)
 
     expect(await svc.targetFor(asMachineId('a'))).toBe(target)
     expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toBeUndefined()
@@ -148,25 +165,33 @@ describe('UpdatesService', () => {
 
   it('grants one canary on the first tick', async () => {
     const { svc, send } = make([m('a'), m('b')])
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('does not widen until the canary reports current AT the target', async () => {
     const { svc, send } = make([m('a'), m('b'), m('c')])
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.tick()
-    await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'current', version: '0.4.1' })
+    await svc.onStatus(asMachineId('a'), {
+      type: 'updateStatus',
+      state: 'current',
+      version: '0.4.1',
+    })
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('does not widen when the canary only reports target before reconnecting', async () => {
     const { svc, send } = make([m('a'), m('b'), m('c')])
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.tick()
-    await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'current', version: '0.4.2' })
+    await svc.onStatus(asMachineId('a'), {
+      type: 'updateStatus',
+      state: 'current',
+      version: '0.4.2',
+    })
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
     expect((await svc.fleet())[0]).toMatchObject({ state: 'restarting' })
@@ -175,7 +200,7 @@ describe('UpdatesService', () => {
   it('carries one authorization from the canary into the wider wave', async () => {
     const machines = [m('a'), m('b'), m('c')]
     const { svc, send } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
 
     expect(await svc.authorize()).toEqual(['a'])
     expect(send).toHaveBeenCalledTimes(1)
@@ -187,13 +212,13 @@ describe('UpdatesService', () => {
   })
 
   describe('supervisor canary execution confirmation', () => {
-    const start = async (overrides: Partial<UpdatesDeps> = {}) => {
+    const start = async (overrides: Partial<TestUpdatesDeps> = {}) => {
       const machines = [
         m('a', { presenceSource: 'supervisor', deliveryCaps: ['update.delivery.feed'] }),
         m('b'),
       ]
       const { svc, send } = make(machines, overrides)
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -211,10 +236,15 @@ describe('UpdatesService', () => {
       phaseDetail: 'current',
     }
 
-    it.each(['daemon', 'supervisor'])('confirms the first legacy grant with %s presence', async (presenceSource) => {
-      const machines = [{ ...m('a', { deliveryCaps: ['update.delivery.feed'] }), presenceSource: 'daemon' }]
+    it.each([
+      'daemon',
+      'supervisor',
+    ])('confirms the first legacy grant with %s presence', async (presenceSource) => {
+      const machines = [
+        { ...m('a', { deliveryCaps: ['update.delivery.feed'] }), presenceSource: 'daemon' },
+      ]
       const { svc, send } = make(machines)
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -233,12 +263,17 @@ describe('UpdatesService', () => {
     })
 
     it.each([
-      { grantId: undefined }, { grantId: 'unsolicited' }, { phaseDetail: undefined },
-      { targetVersion: '0.4.1' }, { version: '0.4.1' },
+      { grantId: undefined },
+      { grantId: 'unsolicited' },
+      { phaseDetail: undefined },
+      { targetVersion: '0.4.1' },
+      { version: '0.4.1' },
     ])('keeps legacy takeover fenced without exact confirmation: %j', async (override) => {
-      const machines = [{ ...m('a', { deliveryCaps: ['update.delivery.feed'] }), presenceSource: 'daemon' }]
+      const machines = [
+        { ...m('a', { deliveryCaps: ['update.delivery.feed'] }), presenceSource: 'daemon' },
+      ]
       const { svc, send } = make(machines)
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -263,8 +298,8 @@ describe('UpdatesService', () => {
 
     it('lets late machine words replace inference and persists their provenance across restart', async () => {
       const db = openDatabase(':memory:')
-      db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-      const recoveryStore = new UpdateRecoveryStore(syncQueriesOver(db))
+      db.exec(WORKSPACE_META)
+      const recoveryStore = new UpdateRecoveryStore(selfHostedQueriesOver(db))
       const recovery = async () => {
         const saved = await recoveryStore.read()
         return {
@@ -310,7 +345,7 @@ describe('UpdatesService', () => {
         }
         expect((await boot.svc.fleet())[0]).toMatchObject({ state: 'rejected', reason })
         await boot.svc.abandonWait(['a'], 'Another deadline expired.')
-        await boot.svc.setTargetUnavailable('dev', 'Publication failed.')
+        await boot.svc.targets.setTargetUnavailable('dev', 'Publication failed.')
         expect((await boot.svc.fleet())[0]?.reason).toEqual(reason)
         const reboot = make(h.machines, { recovery: await recovery() })
         expect((await reboot.svc.fleet())[0]?.reason).toEqual(reason)
@@ -326,7 +361,9 @@ describe('UpdatesService', () => {
       expect((await svc.fleet())[0]?.state).toBe('restarting')
       now = 61_000
       await svc.abandonWait(['a'], 'The machines step deadline expired.')
-      expect((await svc.fleet())[0]?.reason?.message).toContain('No report for 60 s after it said current; last phase: activating.')
+      expect((await svc.fleet())[0]?.reason?.message).toContain(
+        'No report for 60 s after it said current; last phase: activating.',
+      )
     })
 
     it('retains an idle daemon refusal without a target across restart', async () => {
@@ -356,7 +393,7 @@ describe('UpdatesService', () => {
 
     it('accepts a late exact-grant failure after withdrawal without new fields', async () => {
       const { svc } = await start()
-      await svc.setTargetUnavailable('dev', 'Update op_test failed: compilation failed.')
+      await svc.targets.setTargetUnavailable('dev', 'Update op_test failed: compilation failed.')
       expect((await svc.fleet())[0]?.reason).toMatchObject({
         source: 'coordinator',
         message: 'Update op_test failed: compilation failed.',
@@ -436,7 +473,7 @@ describe('UpdatesService', () => {
         recovery,
         ...(replacement === 'approval' ? { approvedTarget: async () => changed } : {}),
       })
-      if (replacement === 'publication') await boot.svc.setTarget(changed)
+      if (replacement === 'publication') await boot.svc.targets.setTarget(changed)
       await boot.svc.onStatus(asMachineId('a'), confirmed)
       await boot.svc.authorize()
       expect((await boot.svc.fleet())[0]?.state).toBe('restarting')
@@ -561,10 +598,10 @@ describe('UpdatesService', () => {
             recovery,
             ...(replacement.startsWith('approval') ? { approvedTarget: async () => changed } : {}),
           })
-          if (replacement === 'publication') await svc.setTarget(changed)
+          if (replacement === 'publication') await svc.targets.setTarget(changed)
           if (replacement === 'channel') {
             Object.assign(h.machines[0]!, { channel: 'edge' })
-            await svc.setTarget('edge', h.svc.target()!)
+            await svc.targets.setTarget('edge', h.svc.target()!)
           }
           await svc.onStatus(asMachineId('a'), confirmed)
           // A channel change must not consume dev proof, even if edge offers
@@ -590,26 +627,31 @@ describe('UpdatesService', () => {
         expect(send).toHaveBeenCalledTimes(2)
       })
 
-      it.each(['retirement', 'confirmation'] as const)(
-        'refuses observations after a retired %s checkpoint fails', async (failure) => {
-          const recovery = memoryRecovery()
-          const { svc, send } = await start({ recovery })
-          if (failure === 'confirmation') await svc.abandonWait(['a'], 'Deadline expired')
-          recovery.write = () => { throw new Error('disk full') }
-          await expect(
-            failure === 'retirement'
-              ? svc.abandonWait(['a'], 'Deadline expired')
-              : svc.onStatus(asMachineId('a'), confirmed),
-          ).rejects.toThrow('disk full')
-          await expect(svc.fleet()).rejects.toThrow('disk full')
-          await expect(svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).rejects.toThrow('disk full')
-          await expect(svc.tick()).rejects.toThrow('disk full')
-          expect(recovery.read()?.machines[0]?.[1].state).toBe(
-            failure === 'retirement' ? 'granted' : 'stuck',
-          )
-          expect(send).toHaveBeenCalledTimes(1)
-        },
-      )
+      it.each([
+        'retirement',
+        'confirmation',
+      ] as const)('refuses observations after a retired %s checkpoint fails', async (failure) => {
+        const recovery = memoryRecovery()
+        const { svc, send } = await start({ recovery })
+        if (failure === 'confirmation') await svc.abandonWait(['a'], 'Deadline expired')
+        recovery.write = () => {
+          throw new Error('disk full')
+        }
+        await expect(
+          failure === 'retirement'
+            ? svc.abandonWait(['a'], 'Deadline expired')
+            : svc.onStatus(asMachineId('a'), confirmed),
+        ).rejects.toThrow('disk full')
+        await expect(svc.fleet()).rejects.toThrow('disk full')
+        await expect(svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).rejects.toThrow(
+          'disk full',
+        )
+        await expect(svc.tick()).rejects.toThrow('disk full')
+        expect(recovery.read()?.machines[0]?.[1].state).toBe(
+          failure === 'retirement' ? 'granted' : 'stuck',
+        )
+        expect(send).toHaveBeenCalledTimes(1)
+      })
     })
 
     it('refuses dispatch when the authority checkpoint fails, including subsequent calls', async () => {
@@ -618,7 +660,7 @@ describe('UpdatesService', () => {
         [m('a', { presenceSource: 'supervisor', deliveryCaps: ['update.delivery.feed'] })],
         { recovery },
       )
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -628,7 +670,9 @@ describe('UpdatesService', () => {
       }
       await expect(svc.authorize()).rejects.toThrow('disk full')
       await expect(svc.tick()).rejects.toThrow('disk full')
-      await expect(svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).rejects.toThrow('disk full')
+      await expect(svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).rejects.toThrow(
+        'disk full',
+      )
       expect(send).not.toHaveBeenCalled()
     })
 
@@ -641,7 +685,9 @@ describe('UpdatesService', () => {
       await expect(svc.onStatus(asMachineId('a'), confirmed)).rejects.toThrow('disk full')
       await expect(svc.fleet()).rejects.toThrow('disk full')
       await expect(svc.tick()).rejects.toThrow('disk full')
-      await expect(svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).rejects.toThrow('disk full')
+      await expect(svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).rejects.toThrow(
+        'disk full',
+      )
       expect(recovery.read()?.machines[0]?.[1].state).toBe('granted')
       expect(send).toHaveBeenCalledTimes(1)
     })
@@ -662,7 +708,7 @@ describe('UpdatesService', () => {
           expect(recovery.read()?.machines[0]?.[1].state).toBe('current')
         },
       })
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -679,7 +725,7 @@ describe('UpdatesService', () => {
         }),
       )
       const { svc, send } = make(machines, { concurrency: 1, recovery: memoryRecovery() })
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -753,7 +799,10 @@ describe('UpdatesService', () => {
         state,
         detail: 'Required child failed health',
       })
-      expect((await svc.fleet())[0]).toMatchObject({ state, detail: 'Required child failed health' })
+      expect((await svc.fleet())[0]).toMatchObject({
+        state,
+        detail: 'Required child failed health',
+      })
       expect(await svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).toBe(false)
       await svc.tick()
       expect(send).toHaveBeenCalledTimes(1)
@@ -770,7 +819,11 @@ describe('UpdatesService', () => {
       expect(send).toHaveBeenCalledTimes(1)
       await svc.onStatus(asMachineId('a'), { ...confirmed, state: 'stuck' })
       expect((await svc.fleet())[0]?.state).toBe('stuck')
-      await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'current', version: '0.4.2' })
+      await svc.onStatus(asMachineId('a'), {
+        type: 'updateStatus',
+        state: 'current',
+        version: '0.4.2',
+      })
       expect((await svc.fleet())[0]?.state).toBe('stuck')
       await svc.tick()
       expect(send).toHaveBeenCalledTimes(1)
@@ -787,7 +840,7 @@ describe('UpdatesService', () => {
       }
       let approved: ReturnType<UpdatesService['target']>
       const { svc, send } = await start({ approvedTarget: async () => approved })
-      if (replacement === 'publication') await svc.setTarget(changed)
+      if (replacement === 'publication') await svc.targets.setTarget(changed)
       else approved = changed
       await svc.onStatus(asMachineId('a'), confirmed)
       expect((await svc.fleet())[0]?.state).not.toBe('current')
@@ -798,7 +851,7 @@ describe('UpdatesService', () => {
     it('rechecks the exact descriptor when projection follows accepted confirmation', async () => {
       const { svc, send } = await start()
       await svc.onStatus(asMachineId('a'), confirmed)
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: true,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -810,7 +863,7 @@ describe('UpdatesService', () => {
 
     it('accepts an equivalent descriptor and repeated exact terminal replay', async () => {
       const { svc, send } = await start()
-      await svc.setTarget({
+      await svc.targets.setTarget({
         artifacts: { headless: { platforms: {}, delivery: 'feed' } },
         critical: false,
         version: '0.4.2',
@@ -832,11 +885,14 @@ describe('UpdatesService', () => {
     })
 
     it('registers the grant before a synchronous participant replays success', async () => {
-      const machines = [m('a', { presenceSource: 'supervisor', deliveryCaps: ['update.delivery.feed'] })]
+      const machines = [
+        m('a', { presenceSource: 'supervisor', deliveryCaps: ['update.delivery.feed'] }),
+      ]
       const { svc } = make(machines, {
-        send: (_id, grant) => svc.onStatus(asMachineId('a'), { ...confirmed, grantId: grant.grantId }),
+        send: (_id, grant) =>
+          svc.onStatus(asMachineId('a'), { ...confirmed, grantId: grant.grantId }),
       })
-      await svc.setTarget({
+      await svc.targets.setTarget({
         version: '0.4.2',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
@@ -848,7 +904,7 @@ describe('UpdatesService', () => {
 
     it('keeps already-current healthy machines current without inventing a grant', async () => {
       const { svc, send } = make([m('a', { presenceSource: 'supervisor', version: '0.4.2' })])
-      await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} })
+      await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} })
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
         state: 'current',
@@ -863,7 +919,11 @@ describe('UpdatesService', () => {
       const { svc, send, machines } = await start()
       machines[0]!.version = '0.4.1'
       await svc.onStatus(asMachineId('a'), confirmed)
-      await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'current', version: '0.4.1' })
+      await svc.onStatus(asMachineId('a'), {
+        type: 'updateStatus',
+        state: 'current',
+        version: '0.4.1',
+      })
       expect((await svc.fleet())[0]?.state).toBe('restarting')
       await svc.tick()
       expect(send).toHaveBeenCalledTimes(1)
@@ -875,18 +935,26 @@ describe('UpdatesService', () => {
 
   it('a rejected canary halts the wave entirely', async () => {
     const { svc, send } = make([m('a'), m('b'), m('c')])
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.tick()
-    await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'rejected', version: '0.4.1' })
+    await svc.onStatus(asMachineId('a'), {
+      type: 'updateStatus',
+      state: 'rejected',
+      version: '0.4.1',
+    })
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('treats a second global Apply as authority to retry a failed canary', async () => {
     const { svc, send } = make([m('a'), m('b')])
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     expect(await svc.authorize()).toEqual(['a'])
-    await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'rejected', version: '0.4.1' })
+    await svc.onStatus(asMachineId('a'), {
+      type: 'updateStatus',
+      state: 'rejected',
+      version: '0.4.1',
+    })
     send.mockClear()
 
     expect(await svc.authorize()).toEqual(['a'])
@@ -896,7 +964,7 @@ describe('UpdatesService', () => {
 
   it('issues no grants when authorization is only remembered', async () => {
     const { svc, send } = make([m('a')])
-    await svc.setTarget({
+    await svc.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -919,7 +987,7 @@ describe('UpdatesService', () => {
    */
   it('swaps a same-version descriptor in place without granting anything', async () => {
     const { svc, send } = make([m('a')])
-    await svc.setTarget({
+    await svc.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -927,7 +995,7 @@ describe('UpdatesService', () => {
     await svc.markAuthorized()
     expect(send).not.toHaveBeenCalled()
 
-    await svc.setTarget({
+    await svc.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -948,12 +1016,12 @@ describe('UpdatesService', () => {
 
   it('does not auto-grant when a same-version tarball appears without authorization', async () => {
     const { svc, send } = make([m('a')])
-    await svc.setTarget({
+    await svc.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
     } as never)
-    await svc.setTarget({
+    await svc.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -970,12 +1038,12 @@ describe('UpdatesService', () => {
   it('resets canary health when the target changes', async () => {
     const machines = [m('a'), m('b'), m('c')]
     const { svc, send } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.tick()
     const canary = machines[0]
     if (canary) canary.version = '0.4.2'
     await svc.fleet()
-    await svc.setTarget({ version: '0.4.3', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.3', critical: false, artifacts: {} } as never)
     send.mockClear()
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
@@ -984,7 +1052,7 @@ describe('UpdatesService', () => {
   it('reconciles a restarted machine from its reported target version', async () => {
     const machines = [m('a'), m('b')]
     const { svc } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.tick()
 
     const first = machines[0]
@@ -996,7 +1064,7 @@ describe('UpdatesService', () => {
   it('continues an authorized wave when the canary proves current by reconnecting', async () => {
     const machines = [m('a'), m('b'), m('c')]
     const { svc, send } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
 
     expect(await svc.authorize()).toEqual(['a'])
     expect(send).toHaveBeenCalledTimes(1)
@@ -1026,7 +1094,7 @@ describe('UpdatesService', () => {
   it('grants each widened machine exactly once', async () => {
     const machines = [m('a'), m('b'), m('c')]
     const { svc, send } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
 
     expect(await svc.authorize()).toEqual(['a'])
     const canary = machines[0]
@@ -1052,7 +1120,7 @@ describe('UpdatesService', () => {
   it('reports the grants it issued from inside a fleet read', async () => {
     const machines = [m('a'), m('b'), m('c')]
     const { svc } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.authorize()
 
     const canary = machines[0]
@@ -1068,9 +1136,13 @@ describe('UpdatesService', () => {
   it('requires the raw reconnect identity instead of optimistic current status', async () => {
     const machines = [m('a')]
     const { svc } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.authorize()
-    await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'current', version: '0.4.2' })
+    await svc.onStatus(asMachineId('a'), {
+      type: 'updateStatus',
+      state: 'current',
+      version: '0.4.2',
+    })
 
     expect((await svc.fleet())[0]).toMatchObject({ state: 'restarting', version: '0.4.2' })
     expect(await svc.machineBootedAtTarget(asMachineId('a'), '0.4.2')).toBe(false)
@@ -1084,7 +1156,7 @@ describe('UpdatesService', () => {
   it('proves a restart handoff only after a correlated restart report and disconnect', async () => {
     const machines = [m('a')]
     const { svc } = make(machines)
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.authorize()
 
     await svc.onStatus(asMachineId('a'), {
@@ -1118,16 +1190,22 @@ describe('UpdatesService', () => {
         m('offline', { online: false }),
         m('flying'),
       ])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
 
       expect(await svc.authorizeMachine(asMachineId('current'), TEST_APPLY)).toEqual({
         result: 'already-current',
         version: '0.4.2',
       })
-      expect(await svc.authorizeMachine(asMachineId('offline'), TEST_APPLY)).toEqual({ result: 'offline' })
-      expect(await svc.authorizeMachine(asMachineId('missing'), TEST_APPLY)).toEqual({ result: 'unknown-machine' })
+      expect(await svc.authorizeMachine(asMachineId('offline'), TEST_APPLY)).toEqual({
+        result: 'offline',
+      })
+      expect(await svc.authorizeMachine(asMachineId('missing'), TEST_APPLY)).toEqual({
+        result: 'unknown-machine',
+      })
 
-      expect(await svc.authorizeMachine(asMachineId('flying'), TEST_APPLY)).toMatchObject({ result: 'granted' })
+      expect(await svc.authorizeMachine(asMachineId('flying'), TEST_APPLY)).toMatchObject({
+        result: 'granted',
+      })
       // A second apply while the first is still converging is not a failure.
       expect(await svc.authorizeMachine(asMachineId('flying'), TEST_APPLY)).toEqual({
         result: 'in-flight',
@@ -1137,7 +1215,7 @@ describe('UpdatesService', () => {
 
     it('refuses a source checkout explicitly without issuing a grant', async () => {
       const { svc, send } = make([m('source', { installKind: 'source' })])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
 
       expect(await svc.authorizeMachine(asMachineId('source'), TEST_APPLY)).toEqual({
         result: 'source-checkout',
@@ -1147,7 +1225,7 @@ describe('UpdatesService', () => {
 
     it('grants an equal-version payload when the operator requests repair', async () => {
       const { svc, send } = make([m('current', { version: '0.4.2' })])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
 
       expect(await svc.repairMachine(asMachineId('current'), TEST_REPAIR)).toEqual({
         result: 'granted',
@@ -1161,13 +1239,15 @@ describe('UpdatesService', () => {
 
     it('explains an unresolved authority rather than reporting a missing grant', async () => {
       const { svc } = make([m('a')])
-      expect(await svc.authorizeMachine(asMachineId('a'), TEST_APPLY)).toMatchObject({ result: 'no-target' })
+      expect(await svc.authorizeMachine(asMachineId('a'), TEST_APPLY)).toMatchObject({
+        result: 'no-target',
+      })
     })
 
     /** The regression behind repro 2: retry was permanently impossible. */
     it('lets a human retry a machine the planner had excluded forever', async () => {
       const { svc, send } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1204,7 +1284,7 @@ describe('UpdatesService', () => {
     it('keeps widening after a human applies one refused machine', async () => {
       const machines = [m('a'), m('b'), m('c'), m('d'), m('e'), m('f')]
       const { svc } = make(machines)
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
 
       expect(await svc.tick()).toEqual(['a'])
       // The canary holds the target: the bundle is proven for this channel.
@@ -1244,7 +1324,7 @@ describe('UpdatesService', () => {
     it('still re-proves a canary when the retry is fleet-wide', async () => {
       const machines = [m('a'), m('b'), m('c'), m('d'), m('e'), m('f')]
       const { svc } = make(machines)
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
 
       expect(await svc.tick()).toEqual(['a'])
       const canary = machines[0]
@@ -1280,7 +1360,7 @@ describe('UpdatesService', () => {
       let clock = 1_000
       const send = vi.fn()
       let n = 0
-      const svc = new UpdatesService({
+      const svc = updatesWithTargets({
         machines: async () => machines as never,
         send,
         now: () => clock,
@@ -1293,30 +1373,34 @@ describe('UpdatesService', () => {
 
     it('does not age a grant from a fleet read, however long it is left silent', async () => {
       const { svc, tick } = makeClock([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       expect((await svc.fleet())[0]).toMatchObject({ state: 'granted' })
 
       // An hour of wall clock and a dozen readers: reading is not the passage
       // of time, and this service no longer pretends otherwise.
       tick(60 * 60_000)
-      for (let i = 0; i < 12; i++) expect((await svc.fleet())[0]).toMatchObject({ state: 'granted' })
+      for (let i = 0; i < 12; i++)
+        expect((await svc.fleet())[0]).toMatchObject({ state: 'granted' })
     })
 
     it('records an abandoned wait so giving up is visible, not silent', async () => {
       const { svc } = makeClock([m('a'), m('b', { version: '0.4.2' })])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
 
       expect(await svc.abandonWait(['a', 'b'], 'the server stopped waiting')).toEqual(['a'])
-      expect((await svc.fleet())[0]).toMatchObject({ state: 'stuck', detail: 'the server stopped waiting' })
+      expect((await svc.fleet())[0]).toMatchObject({
+        state: 'stuck',
+        detail: 'the server stopped waiting',
+      })
     })
 
     it('releases every grant still in flight when the operation that owned them ends', async () => {
       // Otherwise deleting the ageing would strand the row forever: excluded
       // from every future wave, and `operationActive` true for good.
       const { svc } = makeClock([m('a'), m('b')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       // One canary first, so exactly one machine is mid-grant here.
       await svc.authorize()
       expect(await svc.operationActive('dev')).toBe(true)
@@ -1333,7 +1417,7 @@ describe('UpdatesService', () => {
       // The one automatic retry. `tick()` cannot do this: the planner excludes
       // a machine it believes is mid-grant, so the retry would grant nobody.
       const { svc, send } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1360,14 +1444,14 @@ describe('UpdatesService', () => {
         detail: 'belongs to another release',
       })
 
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
 
       expect((await svc.fleet())[0]).toMatchObject({ state: 'current', version: '0.4.1' })
     })
 
     it('keeps a packaged crash report after the coordinator replaced its grant', async () => {
       const { svc } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1401,7 +1485,7 @@ describe('UpdatesService', () => {
 
     it('does not apply a recovered crash report to a different packaged target', async () => {
       const { svc } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1432,14 +1516,20 @@ describe('UpdatesService', () => {
     // replacement, so that cancellation always arrives while the replacement is
     // pending. It is the predecessor's ending, not the replacement's verdict.
     it.each([
-      ['the default cancel', { reasonCode: 'update-canceled', detail: 'Update canceled before activation.' }],
-      ['a cancel with a supplied cause', {
-        reasonCode: 'coordinator-preparation-failed',
-        detail: 'Coordinator activation refused: authority moved',
-      }],
+      [
+        'the default cancel',
+        { reasonCode: 'update-canceled', detail: 'Update canceled before activation.' },
+      ],
+      [
+        'a cancel with a supplied cause',
+        {
+          reasonCode: 'coordinator-preparation-failed',
+          detail: 'Coordinator activation refused: authority moved',
+        },
+      ],
     ])('keeps the replacement grant after its predecessor reports %s', async (_name, cancel) => {
       const { svc, send } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1481,7 +1571,7 @@ describe('UpdatesService', () => {
 
     it('still fails the pending grant when that grant itself is canceled', async () => {
       const { svc } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       expect(await svc.reissueGrants('dev', undefined, TEST_RETRY)).toEqual(['a'])
 
@@ -1506,7 +1596,7 @@ describe('UpdatesService', () => {
     it('does not re-grant a source checkout from legacy in-flight state', async () => {
       const source = { ...m('a'), installKind: 'installed' }
       const { svc, send } = make([source])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       source.installKind = 'source'
       send.mockClear()
@@ -1517,7 +1607,7 @@ describe('UpdatesService', () => {
 
     it('does not re-grant a machine that is offline or already at the target', async () => {
       const { svc, send } = make([m('a', { online: false }), m('b', { version: '0.4.2' })])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       send.mockClear()
 
@@ -1532,7 +1622,7 @@ describe('UpdatesService', () => {
 
     it('carries a percentage from the daemon onto the fleet projection', async () => {
       const { svc } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1552,7 +1642,7 @@ describe('UpdatesService', () => {
 
     it('accepts a repeat of the same state as a new report', async () => {
       const { svc } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       for (const percent of [10, 35, 90]) {
         await svc.onStatus(asMachineId('a'), {
@@ -1570,7 +1660,7 @@ describe('UpdatesService', () => {
     it('drops the percentage when the phase moves on', async () => {
       // A stale 62% sitting under `restarting` is worse than no number at all.
       const { svc } = make([m('a')])
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1592,7 +1682,7 @@ describe('UpdatesService', () => {
     it('converges a daemon that reports no percentage at all', async () => {
       const machines = [m('a')]
       const { svc } = make(machines)
-      await svc.setTarget(target)
+      await svc.targets.setTarget(target)
       await svc.authorize()
       await svc.onStatus(asMachineId('a'), {
         type: 'updateStatus',
@@ -1617,7 +1707,7 @@ describe('UpdatesService', () => {
 
   it('is idempotent: a second tick with nothing changed grants nothing new', async () => {
     const { svc, send } = make([m('a'), m('b')])
-    await svc.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget({ version: '0.4.2', critical: false, artifacts: {} } as never)
     await svc.tick()
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
@@ -1627,10 +1717,14 @@ describe('UpdatesService', () => {
 describe('setTargetUnavailable', () => {
   it('withdraws the stale target and explains why the channel has none', async () => {
     const { svc } = make([m('a', { channel: 'dev' })])
-    await svc.setTarget('dev', { version: 'dev+aaaaaaa', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget('dev', {
+      version: 'dev+aaaaaaa',
+      critical: false,
+      artifacts: {},
+    } as never)
     expect(svc.target('dev')?.version).toBe('dev+aaaaaaa')
 
-    await svc.setTargetUnavailable('dev', 'The source checkout has 2 uncommitted changes.')
+    await svc.targets.setTargetUnavailable('dev', 'The source checkout has 2 uncommitted changes.')
 
     // Nothing may still be handed dev+aaaaaaa once HEAD has moved past it.
     expect(svc.target('dev')).toBeUndefined()
@@ -1643,11 +1737,15 @@ describe('setTargetUnavailable', () => {
   it('ends an in-flight rollout observably instead of stranding it', async () => {
     const machines = [m('a', { channel: 'dev' })]
     const { svc } = make(machines)
-    await svc.setTarget('dev', { version: 'dev+aaaaaaa', critical: false, artifacts: {} } as never)
+    await svc.targets.setTarget('dev', {
+      version: 'dev+aaaaaaa',
+      critical: false,
+      artifacts: {},
+    } as never)
     await svc.authorize('dev')
     expect((await svc.fleet()).find((machine) => machine.id === 'a')?.state).toBe('granted')
 
-    await svc.setTargetUnavailable('dev', 'The source checkout has 2 uncommitted changes.')
+    await svc.targets.setTargetUnavailable('dev', 'The source checkout has 2 uncommitted changes.')
 
     // Without this the row keeps saying "granted" forever: the pending record
     // is gone, so nothing can ever age it and no status report is accepted.
@@ -1672,8 +1770,15 @@ describe('setTargetUnavailable', () => {
 
   it('is cleared by the next successful publication', async () => {
     const { svc } = make([m('a', { channel: 'dev' })])
-    await svc.setTargetUnavailable('dev', 'Building the development bundle for dev+bbbbbbb.')
-    await svc.setTarget('dev', { version: 'dev+bbbbbbb', critical: false, artifacts: {} } as never)
+    await svc.targets.setTargetUnavailable(
+      'dev',
+      'Building the development bundle for dev+bbbbbbb.',
+    )
+    await svc.targets.setTarget('dev', {
+      version: 'dev+bbbbbbb',
+      critical: false,
+      artifacts: {},
+    } as never)
 
     expect(svc.target('dev')?.version).toBe('dev+bbbbbbb')
     expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toBeUndefined()
@@ -1690,7 +1795,7 @@ describe('setTargetUnavailable', () => {
  */
 describe('channel resolution', () => {
   const build = (machine: Record<string, unknown>, fleetDefault?: UpdateChannel) =>
-    new UpdatesService({
+    updatesWithTargets({
       machines: () => [{ ...m('a'), ...machine }] as never,
       send: vi.fn(),
       now: () => 1_000,
@@ -1777,7 +1882,7 @@ describe('target refresh bookkeeping', () => {
     } = {},
   ) => {
     let clock = 1_000
-    const svc = new UpdatesService({
+    const svc = updatesWithTargets({
       // One unpinned machine, so `targetUnavailableReasonFor` has somebody to
       // answer about — the reason is per MACHINE, resolved through its channel.
       machines: () => (opts.machines ?? [m('a')]) as never,
@@ -1793,11 +1898,24 @@ describe('target refresh bookkeeping', () => {
   }
 
   it('refuses a disjoint manifest before rollout and exposes the reason to the fleet', async () => {
-    const { svc } = build(async () => ({ version: 'next', critical: false, artifacts: {}, daemonWire: { min: 99, max: 100 } }) as never)
-    expect(await svc.refreshTarget('stable')).toBe(false)
+    const { svc } = build(
+      async () =>
+        ({
+          version: 'next',
+          critical: false,
+          artifacts: {},
+          daemonWire: { min: 99, max: 100 },
+        }) as never,
+    )
+    expect(await svc.targets.refreshTarget('stable')).toBe(false)
     expect(svc.target('stable')).toBeUndefined()
-    expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toContain('does not overlap running server')
-    expect(svc.channelChecks()[0]?.outcome).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('99–100') })
+    expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toContain(
+      'does not overlap running server',
+    )
+    expect(svc.targets.channelChecks()[0]?.outcome).toMatchObject({
+      status: 'unavailable',
+      reason: expect.stringContaining('99–100'),
+    })
   })
 
   it('distinguishes an incomplete publication from a failing feed', async () => {
@@ -1806,14 +1924,14 @@ describe('target refresh bookkeeping', () => {
       if (incomplete) throw new ReleasePublicationPendingError('desktop files are still publishing')
       throw new Error('feed unreachable')
     })
-    expect(await svc.refreshTargetForPolling('stable')).toBe('incomplete')
+    expect(await svc.targets.refreshTargetForPolling('stable')).toBe('incomplete')
     incomplete = false
-    expect(await svc.refreshTargetForPolling('stable')).toBe(false)
+    expect(await svc.targets.refreshTargetForPolling('stable')).toBe(false)
   })
 
   it('does not resolve feeds when polling is explicitly off, including a forced check', async () => {
     const resolve = vi.fn(async () => target)
-    const svc = new UpdatesService({
+    const svc = updatesWithTargets({
       machines: async () => [],
       send: vi.fn(),
       now: () => 1000,
@@ -1822,10 +1940,10 @@ describe('target refresh bookkeeping', () => {
       resolveTarget: resolve,
       feedPollingEnabled: () => false,
     })
-    expect(await svc.refreshTarget('stable')).toBe(false)
+    expect(await svc.targets.refreshTarget('stable')).toBe(false)
     await svc.checkNow()
     expect(resolve).not.toHaveBeenCalled()
-    expect(svc.channelChecks()[0]?.outcome).toEqual({
+    expect(svc.targets.channelChecks()[0]?.outcome).toEqual({
       status: 'unavailable',
       reason: 'Release feed polling is disabled for this instance.',
     })
@@ -1833,45 +1951,65 @@ describe('target refresh bookkeeping', () => {
 
   it('allows a local development publisher to resolve its own feed with public polling off', async () => {
     const resolve = vi.fn(async () => target)
-    const svc = new UpdatesService({ machines: async () => [], send: vi.fn(), now: () => 1000,
-      nextGrantId: () => 'g', concurrency: 1, resolveTarget: resolve, feedPollingEnabled: () => false,
-      locallyPublished: (channel) => channel === 'dev' })
-    expect(await svc.refreshTarget('dev')).toBe(true)
-    expect(await svc.refreshTarget('edge')).toBe(false)
+    const svc = updatesWithTargets({
+      machines: async () => [],
+      send: vi.fn(),
+      now: () => 1000,
+      nextGrantId: () => 'g',
+      concurrency: 1,
+      resolveTarget: resolve,
+      feedPollingEnabled: () => false,
+      locallyPublished: (channel) => channel === 'dev',
+    })
+    expect(await svc.targets.refreshTarget('dev')).toBe(true)
+    expect(await svc.targets.refreshTarget('edge')).toBe(false)
     expect(resolve.mock.calls).toEqual([['dev']])
   })
 
   it('stops unchanged refreshes before producer work while recording the successful check', async () => {
     const resolve = vi.fn(async () => target)
     const { svc, advance } = build(resolve)
-    const publish = vi.spyOn(svc, 'setTargetFromProducer')
-    await svc.refreshTarget('stable')
+    const publish = vi.spyOn(svc.targets, 'setTargetFromProducer')
+    await svc.targets.refreshTarget('stable')
     expect(publish).toHaveBeenCalledTimes(1)
     advance(1000)
-    await svc.refreshTarget('stable')
+    await svc.targets.refreshTarget('stable')
     expect(resolve).toHaveBeenLastCalledWith('stable', target)
     expect(publish).toHaveBeenCalledTimes(1)
-    expect(svc.channelChecks()[0]?.checkedAt).toBe(2000)
+    expect(svc.targets.channelChecks()[0]?.checkedAt).toBe(2000)
   })
 
   it('accepts changed digests even if a standing release keeps the same version', async () => {
     let digest = 'sha256-old'
-    const resolve = async () => ({ version: '1.0.0', critical: false,
-      artifacts: { headless: { delivery: 'feed', platforms: { 'linux-x86_64': {
-        url: 'https://feed.example/a.tar.gz', signature: 'sig', digest,
-      } } } } }) as never
+    const resolve = async () =>
+      ({
+        version: '1.0.0',
+        critical: false,
+        artifacts: {
+          headless: {
+            delivery: 'feed',
+            platforms: {
+              'linux-x86_64': {
+                url: 'https://feed.example/a.tar.gz',
+                signature: 'sig',
+                digest,
+              },
+            },
+          },
+        },
+      }) as never
     const { svc } = build(resolve)
-    const publish = vi.spyOn(svc, 'setTargetFromProducer')
-    await svc.refreshTarget('stable')
+    const publish = vi.spyOn(svc.targets, 'setTargetFromProducer')
+    await svc.targets.refreshTarget('stable')
     digest = 'sha256-new'
-    await svc.refreshTarget('stable')
+    await svc.targets.refreshTarget('stable')
     expect(publish).toHaveBeenCalledTimes(2)
   })
 
   it('records when a channel was checked and that it succeeded', async () => {
     const { svc } = build(async () => target)
-    expect(await svc.refreshTarget('stable')).toBe(true)
-    expect(svc.channelChecks()).toEqual([
+    expect(await svc.targets.refreshTarget('stable')).toBe(true)
+    expect(svc.targets.channelChecks()).toEqual([
       { channel: 'stable', checkedAt: 1_000, outcome: { status: 'ok' } },
     ])
   })
@@ -1880,8 +2018,8 @@ describe('target refresh bookkeeping', () => {
     const { svc } = build(async () => {
       throw new Error('stable target unavailable: fetch failed')
     })
-    expect(await svc.refreshTarget('stable')).toBe(false)
-    expect(svc.channelChecks()).toEqual([
+    expect(await svc.targets.refreshTarget('stable')).toBe(false)
+    expect(svc.targets.channelChecks()).toEqual([
       {
         channel: 'stable',
         checkedAt: 1_000,
@@ -1902,18 +2040,18 @@ describe('target refresh bookkeeping', () => {
       return target
     })
 
-    await svc.refreshTarget('stable')
+    await svc.targets.refreshTarget('stable')
     expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toBe(
       'stable target unavailable: fetch failed',
     )
 
     fail = false
     advance(24 * 60 * 60_000)
-    await svc.refreshTarget('stable')
+    await svc.targets.refreshTarget('stable')
 
     expect(svc.target('stable')).toBe(target)
     expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toBeUndefined()
-    expect(svc.channelChecks()).toEqual([
+    expect(svc.targets.channelChecks()).toEqual([
       { channel: 'stable', checkedAt: 1_000 + 24 * 60 * 60_000, outcome: { status: 'ok' } },
     ])
   })
@@ -1930,15 +2068,15 @@ describe('target refresh bookkeeping', () => {
       if (fail) throw new Error('stable target unavailable: fetch failed')
       return target
     })
-    await svc.refreshTarget('stable')
+    await svc.targets.refreshTarget('stable')
 
     fail = true
     advance(60_000)
-    await svc.refreshTarget('stable')
+    await svc.targets.refreshTarget('stable')
 
     expect(svc.target('stable')).toBe(target)
     expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toBeUndefined()
-    expect(svc.channelChecks()[0]?.outcome).toEqual({
+    expect(svc.targets.channelChecks()[0]?.outcome).toEqual({
       status: 'unavailable',
       reason: 'stable target unavailable: fetch failed',
     })
@@ -1958,11 +2096,11 @@ describe('target refresh bookkeeping', () => {
     const resolveTarget = vi.fn(async (_channel: UpdateChannel) => target)
     const { svc } = build(resolveTarget as never, { fleetChannel: 'dev' })
 
-    await svc.refreshTarget('dev')
+    await svc.targets.refreshTarget('dev')
 
     expect(resolveTarget.mock.calls.map(([channel]) => channel)).toEqual(['dev'])
     expect(svc.target('dev')).toBe(target)
-    expect(svc.channelChecks()).toEqual([
+    expect(svc.targets.channelChecks()).toEqual([
       { channel: 'dev', checkedAt: 1_000, outcome: { status: 'ok' } },
     ])
   })
@@ -1975,10 +2113,10 @@ describe('target refresh bookkeeping', () => {
       { fleetChannel: 'dev' },
     )
 
-    await svc.refreshTarget('dev')
+    await svc.targets.refreshTarget('dev')
 
     expect(svc.target('dev')).toBeUndefined()
-    expect(svc.channelChecks()[0]?.outcome).toEqual({
+    expect(svc.targets.channelChecks()[0]?.outcome).toEqual({
       status: 'unavailable',
       reason: 'dev target unavailable: release manifest returned HTTP 404',
     })
@@ -2091,7 +2229,7 @@ describe('target refresh bookkeeping', () => {
       // to all four of these (POD-3263); the promises are collected and awaited
       // together after the resolver is released.
       // The periodic tick (server.ts:440) — also the shape of boot and both fleet handlers.
-      const tick = svc.refreshTarget('stable')
+      const tick = svc.targets.refreshTarget('stable')
       // …and the user hits "Check now" while it is mid-flight.
       const forced = svc.checkNow()
 
@@ -2117,7 +2255,7 @@ describe('target refresh bookkeeping', () => {
       // together after the resolver is released.
       const forced = svc.checkNow()
       // machineApplyUpdateHandler / machineSetUpdateChannelHandler / onFleetChannelChanged.
-      const handler = svc.refreshTarget('stable')
+      const handler = svc.targets.refreshTarget('stable')
 
       expect(resolveTarget).toHaveBeenCalledTimes(1)
       finish()
@@ -2131,7 +2269,7 @@ describe('target refresh bookkeeping', () => {
 
       // Same reason: `Promise.all([await a, await b])` runs them one after the
       // other, so it cannot show that two CHANNELS do not share an in-flight slot.
-      await Promise.all([svc.refreshTarget('stable'), svc.refreshTarget('edge')])
+      await Promise.all([svc.targets.refreshTarget('stable'), svc.targets.refreshTarget('edge')])
 
       expect(resolveTarget.mock.calls.map(([channel]) => channel)).toEqual(['stable', 'edge'])
     })
@@ -2140,9 +2278,9 @@ describe('target refresh bookkeeping', () => {
       const resolveTarget = vi.fn(async (_channel: 'edge' | 'stable') => target)
       const { svc, advance } = build(resolveTarget as never)
 
-      await svc.refreshTarget('stable')
+      await svc.targets.refreshTarget('stable')
       advance(60_000)
-      await svc.refreshTarget('stable')
+      await svc.targets.refreshTarget('stable')
 
       expect(resolveTarget).toHaveBeenCalledTimes(2)
     })
@@ -2159,10 +2297,10 @@ describe('target refresh bookkeeping', () => {
       })
       const { svc, advance } = build(resolveTarget as never)
 
-      await svc.refreshTarget('stable')
+      await svc.targets.refreshTarget('stable')
       fail = false
       advance(60_000)
-      await svc.refreshTarget('stable')
+      await svc.targets.refreshTarget('stable')
 
       expect(resolveTarget).toHaveBeenCalledTimes(2)
       expect(svc.target('stable')).toBe(target)
@@ -2182,7 +2320,11 @@ describe('target refresh bookkeeping', () => {
 
     it('is true while a grant is outstanding on that channel, and only that channel', async () => {
       const { svc } = make([m('a')])
-      await svc.setTarget('dev', { version: '0.4.2', critical: false, artifacts: {} } as never)
+      await svc.targets.setTarget('dev', {
+        version: '0.4.2',
+        critical: false,
+        artifacts: {},
+      } as never)
       await svc.authorize('dev')
 
       expect(await svc.operationActive('dev')).toBe(true)
@@ -2192,9 +2334,17 @@ describe('target refresh bookkeeping', () => {
     it('is false again once the machine reconnects at the target', async () => {
       const machines = [m('a')]
       const { svc } = make(machines)
-      await svc.setTarget('dev', { version: '0.4.2', critical: false, artifacts: {} } as never)
+      await svc.targets.setTarget('dev', {
+        version: '0.4.2',
+        critical: false,
+        artifacts: {},
+      } as never)
       await svc.authorize('dev')
-      await svc.onStatus(asMachineId('a'), { type: 'updateStatus', state: 'current', version: '0.4.2' })
+      await svc.onStatus(asMachineId('a'), {
+        type: 'updateStatus',
+        state: 'current',
+        version: '0.4.2',
+      })
 
       expect(await svc.operationActive('dev')).toBe(true)
       const machine = machines[0]
@@ -2226,7 +2376,7 @@ describe('withdrawAuthorization', () => {
   it('stops the wave continuing after a machine finishes a cancelled grant', async () => {
     const machines = [m('a'), m('b')]
     const { svc, send } = make(machines)
-    await svc.setTarget('dev', target)
+    await svc.targets.setTarget('dev', target)
     await svc.authorize('dev')
     expect(send).toHaveBeenCalledTimes(1)
 
@@ -2247,7 +2397,7 @@ describe('withdrawAuthorization', () => {
   it('is safe to call before releaseInFlightGrants, which is a fleet read', async () => {
     const machines = [m('a', { version: '0.4.2', state: 'downloading' }), m('b')]
     const { svc, send } = make(machines)
-    await svc.setTarget('dev', target)
+    await svc.targets.setTarget('dev', target)
     await svc.authorize('dev')
     const granted = send.mock.calls.length
 
@@ -2264,7 +2414,7 @@ describe('withdrawAuthorization', () => {
   it('is restored by the next deliberate authorization', async () => {
     const machines = [m('a'), m('b')]
     const { svc, send } = make(machines)
-    await svc.setTarget('dev', target)
+    await svc.targets.setTarget('dev', target)
     await svc.authorize('dev')
     svc.withdrawAuthorization()
 
@@ -2290,7 +2440,7 @@ describe('withdrawAuthorization', () => {
  */
 describe('UpdatesService.operationChannel', () => {
   const shipped = (machines: unknown[], fleetChannel?: UpdateChannel) =>
-    new UpdatesService({
+    updatesWithTargets({
       machines: async () => machines as never,
       send: vi.fn(),
       now: () => 1_000,
@@ -2307,7 +2457,9 @@ describe('UpdatesService.operationChannel', () => {
    */
   it('is the shipped fleet default, not dev, when nothing is pinned', async () => {
     const svc = shipped([m('host'), m('vps')])
-    expect(await svc.operationChannel({ kind: 'fleet', machineId: 'host' })).toBe(DEFAULT_FLEET_UPDATE_CHANNEL)
+    expect(await svc.operationChannel({ kind: 'fleet', machineId: 'host' })).toBe(
+      DEFAULT_FLEET_UPDATE_CHANNEL,
+    )
     expect(await svc.operationChannel({ kind: 'fleet', machineId: 'host' })).not.toBe('dev')
   })
 
@@ -2345,7 +2497,9 @@ describe('UpdatesService.operationChannel', () => {
   it('agrees with channelOf for the host row', async () => {
     const host = m('host', { channel: 'stable' })
     const svc = shipped([host], 'dev')
-    expect(await svc.operationChannel({ kind: 'fleet', machineId: 'host' })).toBe(svc.channelOf(host as never))
+    expect(await svc.operationChannel({ kind: 'fleet', machineId: 'host' })).toBe(
+      svc.channelOf(host as never),
+    )
   })
 })
 
@@ -2367,7 +2521,7 @@ describe('UpdatesService.operationChannel', () => {
  */
 describe('UpdatesService.advertisedTarget', () => {
   const shipped = (machines: unknown[], fleetChannel?: UpdateChannel) =>
-    new UpdatesService({
+    updatesWithTargets({
       machines: async () => machines as never,
       send: vi.fn(),
       now: () => 1_000,
@@ -2381,17 +2535,21 @@ describe('UpdatesService.advertisedTarget', () => {
   /** THE DEFECT: a stable-pinned host, a published stable release, no offer. */
   it("advertises the host's own stable authority to a stable-pinned host", async () => {
     const svc = shipped([m('host', { channel: 'stable' })])
-    await svc.setTarget('stable', t('0.1.3'))
+    await svc.targets.setTarget('stable', t('0.1.3'))
 
-    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe('0.1.3')
+    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe(
+      '0.1.3',
+    )
   })
 
   it('does not let a development feed speak for a stable-pinned host', async () => {
     const svc = shipped([m('host', { channel: 'stable' })])
-    await svc.setTarget('stable', t('0.1.3'))
-    await svc.setTarget('dev', t('0.1.2-dev.3+03a2892'))
+    await svc.targets.setTarget('stable', t('0.1.3'))
+    await svc.targets.setTarget('dev', t('0.1.2-dev.3+03a2892'))
 
-    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe('0.1.3')
+    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe(
+      '0.1.3',
+    )
   })
 
   it('advertises only a feed-published development target on a dev-pinned host', async () => {
@@ -2413,7 +2571,7 @@ describe('UpdatesService.advertisedTarget', () => {
         },
       },
     } as unknown as never
-    await svc.setTarget('dev', packed)
+    await svc.targets.setTarget('dev', packed)
     const advertised = await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' })
     expect(advertised?.artifacts.headless).toBeDefined()
     expect(advertised?.version).toBe('0.1.2-dev.5+bbbbbbb')
@@ -2448,7 +2606,7 @@ describe('UpdatesService.advertisedTarget', () => {
       },
     } as unknown as never
     const svc = shipped([m('host', { channel: 'dev' })])
-    await svc.setTarget('dev', packed)
+    await svc.targets.setTarget('dev', packed)
 
     const advertised = await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' })
     const advertisedUrl = advertised?.artifacts.headless?.platforms['linux-x86_64']?.url
@@ -2462,10 +2620,12 @@ describe('UpdatesService.advertisedTarget', () => {
 
   it('follows an edge-pinned host onto edge', async () => {
     const svc = shipped([m('host', { channel: 'edge' })])
-    await svc.setTarget('edge', t('0.2.0'))
-    await svc.setTarget('dev', t('dev+aaaaaaa'))
+    await svc.targets.setTarget('edge', t('0.2.0'))
+    await svc.targets.setTarget('dev', t('dev+aaaaaaa'))
 
-    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe('0.2.0')
+    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe(
+      '0.2.0',
+    )
   })
 
   /**
@@ -2475,10 +2635,12 @@ describe('UpdatesService.advertisedTarget', () => {
    */
   it('agrees with operationChannel, including before the host is registered', async () => {
     const svc = shipped([], 'stable')
-    await svc.setTarget('stable', t('0.1.3'))
+    await svc.targets.setTarget('stable', t('0.1.3'))
 
     expect(await svc.operationChannel({ kind: 'fleet', machineId: 'host' })).toBe('stable')
-    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe('0.1.3')
+    expect((await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' }))?.version).toBe(
+      '0.1.3',
+    )
     expect((await svc.advertisedTarget({ kind: 'external' }))?.version).toBe('0.1.3')
   })
 
@@ -2486,7 +2648,7 @@ describe('UpdatesService.advertisedTarget', () => {
    *  target must not fall back to some other channel's version. */
   it('advertises nothing rather than another channel when its own has none', async () => {
     const svc = shipped([m('host', { channel: 'stable' })])
-    await svc.setTarget('dev', t('dev+aaaaaaa'))
+    await svc.targets.setTarget('dev', t('dev+aaaaaaa'))
 
     expect(await svc.advertisedTarget({ kind: 'fleet', machineId: 'host' })).toBeUndefined()
   })
@@ -2512,7 +2674,7 @@ describe('a channel this server also publishes into', () => {
     ({ version, critical: false, artifacts: {} }) as unknown as never
 
   const publisherHost = (resolveTarget: (channel: UpdateChannel) => Promise<never>) =>
-    new UpdatesService({
+    updatesWithTargets({
       machines: () => [m('a', { channel: 'dev' })] as never,
       send: vi.fn(),
       now: () => 1_000,
@@ -2525,21 +2687,21 @@ describe('a channel this server also publishes into', () => {
 
   it('holds its own newer identity against an older release from the feed', async () => {
     const svc = publisherHost(async () => versioned('0.1.2-dev.4+aaaaaaa'))
-    await svc.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
+    await svc.targets.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
 
-    expect(await svc.refreshTarget('dev')).toBe(true)
+    expect(await svc.targets.refreshTarget('dev')).toBe(true)
 
     expect(svc.target('dev')?.version).toBe('0.1.2-dev.5+bbbbbbb')
     // The CHECK still succeeded — the feed answered, and saying otherwise would
     // make Settings read "we have not looked" when we had.
-    expect(svc.channelChecks()[0]?.outcome).toEqual({ status: 'ok' })
+    expect(svc.targets.channelChecks()[0]?.outcome).toEqual({ status: 'ok' })
   })
 
   it('takes a NEWER release from the feed, which is the whole point of pulling', async () => {
     const svc = publisherHost(async () => versioned('0.1.2-dev.6+ccccccc'))
-    await svc.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
+    await svc.targets.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
 
-    await svc.refreshTarget('dev')
+    await svc.targets.refreshTarget('dev')
 
     expect(svc.target('dev')?.version).toBe('0.1.2-dev.6+ccccccc')
   })
@@ -2558,9 +2720,9 @@ describe('a channel this server also publishes into', () => {
       },
     } as unknown as never
     const svc = publisherHost(async () => packed)
-    await svc.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
+    await svc.targets.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
 
-    await svc.refreshTarget('dev')
+    await svc.targets.refreshTarget('dev')
 
     expect(svc.target('dev')?.artifacts.headless).toBeDefined()
   })
@@ -2591,8 +2753,8 @@ describe('a channel this server also publishes into', () => {
     } as unknown as never
     const { svc } = make([m('a', { channel: 'dev' })])
 
-    await svc.setTarget('dev', packed)
-    await svc.setTarget('dev', identity)
+    await svc.targets.setTarget('dev', packed)
+    await svc.targets.setTarget('dev', identity)
 
     expect(svc.target('dev')?.artifacts.headless).toBeDefined()
     expect(svc.target('dev')?.artifacts.headless?.platforms['linux-x86_64']?.url).toBe(
@@ -2602,16 +2764,16 @@ describe('a channel this server also publishes into', () => {
 
   it('holds against an UNORDERABLE answer too, rather than guessing', async () => {
     const svc = publisherHost(async () => versioned('not-a-version'))
-    await svc.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
+    await svc.targets.setTarget('dev', versioned('0.1.2-dev.5+bbbbbbb'))
 
-    await svc.refreshTarget('dev')
+    await svc.targets.refreshTarget('dev')
 
     expect(svc.target('dev')?.version).toBe('0.1.2-dev.5+bbbbbbb')
   })
 
   it('still lets a channel it does NOT publish into roll backwards', async () => {
     // A withdrawn release. The server is authority and rollback must work.
-    const svc = new UpdatesService({
+    const svc = updatesWithTargets({
       machines: () => [m('a', { channel: 'stable' })] as never,
       send: vi.fn(),
       now: () => 1_000,
@@ -2621,9 +2783,9 @@ describe('a channel this server also publishes into', () => {
       locallyPublished: (channel) => channel === 'dev',
       fleetChannel: () => 'stable',
     })
-    await svc.setTarget('stable', versioned('0.4.2'))
+    await svc.targets.setTarget('stable', versioned('0.4.2'))
 
-    await svc.refreshTarget('stable')
+    await svc.targets.refreshTarget('stable')
 
     expect(svc.target('stable')?.version).toBe('0.4.1')
   })
@@ -2660,14 +2822,14 @@ describe('a release that predates a machine', () => {
 
   it('is never granted to that machine by the standing wave', async () => {
     const { svc, send } = make([mac()])
-    await svc.setTarget(linuxOnly)
+    await svc.targets.setTarget(linuxOnly)
     await svc.tick()
     expect(send).not.toHaveBeenCalled()
   })
 
   it('still waves the machines it was built for', async () => {
     const { svc, send } = make([m('vps', { platform: 'linux-x86_64' }), mac()])
-    await svc.setTarget(linuxOnly)
+    await svc.targets.setTarget(linuxOnly)
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
     expect(send.mock.calls[0]?.[0]).toBe('vps')
@@ -2677,7 +2839,7 @@ describe('a release that predates a machine', () => {
    *  rather than a grant the machine will refuse minutes later. */
   it('answers a per-row Apply with the platform fact instead of granting', async () => {
     const { svc, send } = make([mac()])
-    await svc.setTarget(linuxOnly)
+    await svc.targets.setTarget(linuxOnly)
     expect(await svc.authorizeMachine(asMachineId('mac'), TEST_APPLY)).toEqual({
       result: 'platform-not-in-release',
       platform: 'darwin-aarch64',
@@ -2687,7 +2849,7 @@ describe('a release that predates a machine', () => {
 
   it('answers a per-row Repair the same way, for the same reason', async () => {
     const { svc, send } = make([mac()])
-    await svc.setTarget(linuxOnly)
+    await svc.targets.setTarget(linuxOnly)
     expect(await svc.repairMachine(asMachineId('mac'), TEST_REPAIR)).toMatchObject({
       result: 'platform-not-in-release',
     })
@@ -2696,7 +2858,7 @@ describe('a release that predates a machine', () => {
 
   it('leaves a machine that has reported no platform alone', async () => {
     const { svc, send } = make([m('mute', { deliveryCaps: ['update.delivery.feed'] })])
-    await svc.setTarget(linuxOnly)
+    await svc.targets.setTarget(linuxOnly)
     await svc.tick()
     expect(send).toHaveBeenCalledTimes(1)
   })
@@ -2725,14 +2887,14 @@ describe('a machine that predates channel-keyed trust', () => {
 
   it('is never granted the instance-trusted feed by the standing wave', async () => {
     const { svc, send } = make([flatblock()])
-    await svc.setTarget(instanceTarget)
+    await svc.targets.setTarget(instanceTarget)
     await svc.tick()
     expect(send).not.toHaveBeenCalled()
   })
 
   it('answers direct Apply with the verifier-generation fact', async () => {
     const { svc, send } = make([flatblock()])
-    await svc.setTarget(instanceTarget)
+    await svc.targets.setTarget(instanceTarget)
     expect(await svc.authorizeMachine(asMachineId('flatblock'), TEST_APPLY)).toEqual({
       result: 'legacy-instance-trust',
       version: '0.4.2',
@@ -2742,7 +2904,7 @@ describe('a machine that predates channel-keyed trust', () => {
 
   it('does not pretend an in-band Repair can bypass the same verifier', async () => {
     const { svc, send } = make([flatblock()])
-    await svc.setTarget(instanceTarget)
+    await svc.targets.setTarget(instanceTarget)
     expect(await svc.repairMachine(asMachineId('flatblock'), TEST_REPAIR)).toEqual({
       result: 'legacy-instance-trust',
       version: '0.4.2',
@@ -2754,7 +2916,7 @@ describe('a machine that predates channel-keyed trust', () => {
     const { svc, send } = make([
       m('current', { platform: 'linux-x86_64', deliveryCaps: ['update.delivery.feed'] }),
     ])
-    await svc.setTarget(instanceTarget)
+    await svc.targets.setTarget(instanceTarget)
     expect(await svc.authorizeMachine(asMachineId('current'), TEST_APPLY)).toMatchObject({
       result: 'granted',
     })
@@ -2784,7 +2946,7 @@ describe('the machine this coordinator runs on', () => {
 
   it('is not the canary while a remote machine could prove the bundle instead', async () => {
     const { svc } = make([coordinator, m('b-flatblock', { name: 'flatblock' })])
-    await svc.setTarget('dev', target)
+    await svc.targets.setTarget('dev', target)
     await svc.markAuthorized('dev')
 
     expect(await svc.tick('dev')).toEqual(['b-flatblock'])
@@ -2802,7 +2964,7 @@ describe('the machine this coordinator runs on', () => {
       // Already at the target, so the canary gate is proved and the round widens.
       m('c-mac', { version: '0.4.2' }),
     ])
-    await svc.setTarget('dev', target)
+    await svc.targets.setTarget('dev', target)
     await svc.markAuthorized('dev')
 
     const granted = await svc.tick('dev')
@@ -2812,7 +2974,7 @@ describe('the machine this coordinator runs on', () => {
 
   it('takes the update once the rest of the fleet is at the target', async () => {
     const { svc } = make([coordinator, m('b-flatblock', { version: '0.4.2' })])
-    await svc.setTarget('dev', target)
+    await svc.targets.setTarget('dev', target)
     await svc.markAuthorized('dev')
 
     expect(await svc.tick('dev')).toEqual(['a-ludovico'])
@@ -2855,7 +3017,7 @@ describe('deferred target-change notification', () => {
     const onTargetChanged = vi.fn(async () => {
       throw failure
     })
-    const svc = new UpdatesService({
+    const svc = updatesWithTargets({
       machines: () => [],
       send: vi.fn(),
       now: () => 1_000,
@@ -2879,7 +3041,7 @@ describe('deferred target-change notification', () => {
     const { svc, warnings, onTargetChanged } = withFailingListener()
 
     // Publication awaits its checkpoint. The listener settles independently.
-    await svc.setTarget('edge', target)
+    await svc.targets.setTarget('edge', target)
     expect(onTargetChanged).toHaveBeenCalledWith('edge')
     await settle()
 
@@ -2896,21 +3058,21 @@ describe('deferred target-change notification', () => {
     const { svc, warnings, onTargetChanged } = withFailingListener({
       exclusiveOperationActive: async () => active,
     })
-    await svc.setTarget('dev', target)
+    await svc.targets.setTarget('dev', target)
     await settle()
     onTargetChanged.mockClear()
 
-    await svc.setTargetFromProducer('dev', {
+    await svc.targets.setTargetFromProducer('dev', {
       version: '0.4.3',
       critical: false,
       artifacts: {},
     } as never)
     expect(onTargetChanged).not.toHaveBeenCalled()
-    expect(svc.nextTarget('dev')).toBeDefined()
+    expect(svc.targets.nextTarget('dev')).toBeDefined()
 
     active = false
     warnings.length = 0
-    expect(await svc.publishNextTargets()).toEqual(['dev'])
+    expect(await svc.targets.publishNextTargets()).toEqual(['dev'])
     expect(onTargetChanged).toHaveBeenCalledWith('dev')
     await settle()
 
@@ -2933,7 +3095,7 @@ describe('deferred target-change notification', () => {
       // observes its own returned promise to record the call's outcome, which
       // marks the rejection handled and would make this case pass vacuously.
       let called = 0
-      const svc = new UpdatesService({
+      const svc = updatesWithTargets({
         machines: () => [],
         send: vi.fn(),
         now: () => 1_000,
@@ -2946,7 +3108,7 @@ describe('deferred target-change notification', () => {
         },
       } as never)
 
-      await svc.setTarget('edge', target)
+      await svc.targets.setTarget('edge', target)
       expect(called).toBe(1)
       await settle()
       await settle()
@@ -2962,16 +3124,33 @@ describe('coordinator approval guards', () => {
   const target: UpdateTarget = { version: '0.4.2', critical: false, artifacts: {} }
   const changed: UpdateTarget = { ...target, critical: true }
   const grant: UpdateGrantMessage = {
-    type: 'updateGrant', grantId: 'coordinator-grant', issuedAt: 1_000, target,
+    type: 'updateGrant',
+    grantId: 'coordinator-grant',
+    issuedAt: 1_000,
+    target,
   }
-  function restored(overrides: Partial<UpdatesDeps> = {}, patch: Partial<UpdateRecoverySnapshot> = {}) {
+  function restored(
+    overrides: Partial<TestUpdatesDeps> = {},
+    patch: Partial<UpdateRecoverySnapshot> = {},
+  ) {
     const snapshot: UpdateRecoverySnapshot = {
-      format: 1, lastGrantAuthority: 1_000, machines: [], rollouts: [],
+      format: 1,
+      lastGrantAuthority: 1_000,
+      machines: [],
+      rollouts: [],
       targets: [['dev', target]],
-      grants: [['host', {
-        channel: 'dev', grantId: grant.grantId, issuedAt: 1_000,
-        targetFingerprint: updateFingerprint(target), coordinatorGrant: grant,
-      }]],
+      grants: [
+        [
+          'host',
+          {
+            channel: 'dev',
+            grantId: grant.grantId,
+            issuedAt: 1_000,
+            targetFingerprint: updateFingerprint(target),
+            coordinatorGrant: grant,
+          },
+        ],
+      ],
       ...patch,
     }
     return make([], {
@@ -2983,7 +3162,9 @@ describe('coordinator approval guards', () => {
 
   it('approves the exact target after asynchronous approval resolves', async () => {
     let resolve!: (value: UpdateTarget | undefined) => void
-    const approval = new Promise<UpdateTarget | undefined>((done) => { resolve = done })
+    const approval = new Promise<UpdateTarget | undefined>((done) => {
+      resolve = done
+    })
     const read = vi.fn(() => approval)
     const svc = restored({ approvedTarget: read })
     const result = svc.coordinatorUpdateApproved('dev', target)
@@ -2994,29 +3175,44 @@ describe('coordinator approval guards', () => {
   })
 
   it('refuses missing, different, wrong-channel and recovery-only approval', async () => {
-    expect(await restored({ approvedTarget: async () => undefined })
-      .coordinatorUpdateApproved('dev', target)).toBe(false)
+    expect(
+      await restored({ approvedTarget: async () => undefined }).coordinatorUpdateApproved(
+        'dev',
+        target,
+      ),
+    ).toBe(false)
     expect(await restored().coordinatorUpdateApproved('dev', changed)).toBe(false)
     const svc = restored({
       approvedTarget: async (channel) => (channel === 'dev' ? target : undefined),
     })
     expect(await svc.coordinatorUpdateApproved('stable', target)).toBe(false)
-    expect(await restored({ recoveryOnly: true }).coordinatorUpdateApproved('dev', target)).toBe(false)
+    expect(await restored({ recoveryOnly: true }).coordinatorUpdateApproved('dev', target)).toBe(
+      false,
+    )
   })
 
   it('recognizes an approved pending grant as active', async () => {
-    expect(await restored().coordinatorGrantActive('host', { ...grant, target: { ...target } })).toBe(true)
+    expect(
+      await restored().coordinatorGrantActive('host', { ...grant, target: { ...target } }),
+    ).toBe(true)
   })
 
   it('requires a pending grant, its exact id, its fingerprint, and the current feed target', async () => {
     expect(await restored().coordinatorGrantActive('other-host', grant)).toBe(false)
-    expect(await restored().coordinatorGrantActive('host', { ...grant, grantId: 'stale' })).toBe(false)
+    expect(await restored().coordinatorGrantActive('host', { ...grant, grantId: 'stale' })).toBe(
+      false,
+    )
     // Approval matches the supplied target; the pending fingerprint still does not.
-    expect(await restored({ approvedTarget: async () => changed })
-      .coordinatorGrantActive('host', { ...grant, target: changed })).toBe(false)
+    expect(
+      await restored({ approvedTarget: async () => changed }).coordinatorGrantActive('host', {
+        ...grant,
+        target: changed,
+      }),
+    ).toBe(false)
     expect(await restored({}, { targets: [] }).coordinatorGrantActive('host', grant)).toBe(false)
-    expect(await restored({}, { targets: [['dev', changed]] })
-      .coordinatorGrantActive('host', grant)).toBe(false)
+    expect(
+      await restored({}, { targets: [['dev', changed]] }).coordinatorGrantActive('host', grant),
+    ).toBe(false)
   })
 
   it('rechecks approval for a live grant and refuses recovery-only execution', async () => {
@@ -3035,8 +3231,10 @@ describe('coordinator approval guards', () => {
     await restored().handleCoordinatorUpdate('host', { active: async () => true, dispatch })
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(grant)
     dispatch.mockClear()
-    await restored({ approvedTarget: async () => undefined })
-      .handleCoordinatorUpdate('host', { active: async () => true, dispatch })
+    await restored({ approvedTarget: async () => undefined }).handleCoordinatorUpdate('host', {
+      active: async () => true,
+      dispatch,
+    })
     expect(dispatch).not.toHaveBeenCalled()
   })
 
@@ -3046,7 +3244,8 @@ describe('coordinator approval guards', () => {
     await svc.handleCoordinatorUpdate('host', { active: async () => true, dispatch })
     expect(await svc.grantCoordinatorUpdate('host', 'dev', target, TEST_APPLY)).toBe(true)
     expect(dispatch).toHaveBeenCalledOnce()
-    await expect(svc.grantCoordinatorUpdate('host', 'dev', changed, TEST_APPLY))
-      .rejects.toThrow('Coordinator update requires approval of the exact target.')
+    await expect(svc.grantCoordinatorUpdate('host', 'dev', changed, TEST_APPLY)).rejects.toThrow(
+      'Coordinator update requires approval of the exact target.',
+    )
   })
 })

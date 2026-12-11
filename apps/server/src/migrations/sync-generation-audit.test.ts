@@ -72,6 +72,11 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261211134313_workspace-update-keys':
+    'moves the update checkpoint and the fleet channel from meta to workspace_meta under ' +
+    "'local', values unchanged (POD-8192); the machine and machineAccess records read the same " +
+    'channel and targets after it as before (workspace-update-keys.test.ts: "reads the same ' +
+    'fleet channel and targets after the move as before it")',
   '20261210155835_saved-readings':
     'moves the terminal activity out of sessions (columns the session record never carried, ' +
     'record-sources.ts) into session_activity, which no record reads (POD-8050); the offers it ' +

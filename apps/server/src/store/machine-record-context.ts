@@ -4,12 +4,13 @@ import { DEFAULT_FLEET_UPDATE_CHANNEL, UpdateChannel } from '@podium/model'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { captureWrite } from '../sync/capture-pg'
-import type { StoreDb, WorkspaceQueries } from './executor/sync-drizzle'
-import { preparedGlobal } from './executor/sync-drizzle'
+import type { WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
+import { inWorkspace, prepared, preparedGlobal, WORKSPACE } from './executor/sync-drizzle'
 import { MachineRecordWrites } from './machine-record-writes'
 
-// The fleet channel and the update execution are install keys of `meta` (one per
-// installation, workspace-manifest.ts INSTALL_META_KEYS), so every definition here is global.
+// The fleet channel and the update execution are the workspace's, in `workspace_meta` (POD-8192:
+// each workspace's machines are its own); whether the server can move is the installation's, an
+// install key of `meta` (workspace-manifest.ts).
 const FLEET_CHANNEL = 'machines.fleet-channel.v1'
 const UPDATE_EXECUTION = 'updates.execution.v1'
 const SERVER_MOVE_AVAILABLE = 'machines.server-move.v1'
@@ -20,27 +21,33 @@ const serverMoveRow = preparedGlobal((db, t) =>
     .where(eq(t.meta.key, SERVER_MOVE_AVAILABLE))
     .prepare(),
 )
-const channelRow = preparedGlobal((db, t) =>
-  db.select({ value: t.meta.value }).from(t.meta).where(eq(t.meta.key, FLEET_CHANNEL)).prepare(),
-)
-const contextRows = preparedGlobal((db, t) =>
+const channelRow = prepared((db, t) =>
   db
-    .select({ key: t.meta.key, value: t.meta.value })
-    .from(t.meta)
-    .where(inArray(t.meta.key, [FLEET_CHANNEL, UPDATE_EXECUTION, SERVER_MOVE_AVAILABLE]))
+    .select({ value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, FLEET_CHANNEL)))
     .prepare(),
 )
-const setChannel = preparedGlobal((db, t) =>
+const contextRows = prepared((db, t) =>
+  db
+    .select({ key: t.workspaceMeta.key, value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(
+      inWorkspace(t.workspaceMeta, inArray(t.workspaceMeta.key, [FLEET_CHANNEL, UPDATE_EXECUTION])),
+    )
+    .prepare(),
+)
+const setChannel = prepared((db, t) =>
   captureWrite(
     db
-      .insert(t.meta)
-      .values({ key: FLEET_CHANNEL, value: sql.placeholder('channel') })
+      .insert(t.workspaceMeta)
+      .values({ workspaceId: WORKSPACE, key: FLEET_CHANNEL, value: sql.placeholder('channel') })
       .onConflictDoUpdate({
-        target: t.meta.key,
+        target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
         set: { value: sql`excluded.value` },
-        setWhere: sql`${t.meta.value} <> excluded.value`,
+        setWhere: sql`${t.workspaceMeta.value} <> excluded.value`,
       })
-      .returning({ key: t.meta.key }),
+      .returning({ key: t.workspaceMeta.key }),
   ).prepare(),
 )
 
@@ -65,7 +72,7 @@ const StoredTargets = z.object({
 })
 
 export class MachineRecordContextRepository {
-  private readonly db: StoreDb
+  private readonly db: WorkspaceDb
   constructor(
     private readonly queries: WorkspaceQueries,
     private readonly records = new MachineRecordWrites(),
@@ -120,6 +127,7 @@ export class MachineRecordContextRepository {
     targets: ReadonlyMap<UpdateChannel, { version: string }>
   }> {
     const rows = new Map((await contextRows(this.db).all()).map(({ key, value }) => [key, value]))
+    const serverMove = (await serverMoveRow(this.db).get())?.value
     const fleetChannel = UpdateChannel.parse(
       rows.get(FLEET_CHANNEL) ?? DEFAULT_FLEET_UPDATE_CHANNEL,
     )
@@ -132,7 +140,7 @@ export class MachineRecordContextRepository {
     return {
       fleetChannel,
       targets,
-      serverMoveAvailable: rows.get(SERVER_MOVE_AVAILABLE) !== 'false',
+      serverMoveAvailable: serverMove !== 'false',
     }
   }
 }

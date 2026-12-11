@@ -1,58 +1,64 @@
 /** Real Linux machine stand-in: production parent/executor/installer and fleet policy. */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { asMachineId } from '@podium/model'
 import type { UpdateGrantMessage, UpdateStatusMessage, UpdateTarget } from '@podium/protocol'
+import { acquireStateRootLock } from '@podium/runtime/instance-guard'
+import { openDatabase } from '@podium/runtime/sqlite'
+import { daemonSnapshotPaths, openDaemonDatabaseAtStart } from '../../apps/daemon/src/db'
+import { DAEMON_MIGRATIONS } from '../../apps/daemon/src/db/drizzle-manifest.generated'
+import { runDrizzleMigrations } from '../../apps/server/src/migrations'
+import { DRIZZLE_MIGRATIONS } from '../../apps/server/src/migrations/drizzle-manifest.generated'
+import {
+  OperationEngine,
+  systemOperationClock,
+} from '../../apps/server/src/modules/operations/engine'
+import { OperationKindRegistry } from '../../apps/server/src/modules/operations/kinds'
+import { LIFECYCLE_EXCLUSION_GROUP } from '../../apps/server/src/modules/operations/lifecycle'
+import { OperationStore } from '../../apps/server/src/modules/operations/store'
+import { createInstalledCoordinatorUpdate } from '../../apps/server/src/modules/updates/installed-restart'
+import {
+  createUpdateFleetBridge,
+  exclusiveUpdateVersion,
+  UPDATE_OPERATION_KIND,
+  type UpdateOperationContext,
+  type UpdateReality,
+  updateOperationKind,
+} from '../../apps/server/src/modules/updates/operation'
+import {
+  type UpdateRecoverySnapshot,
+  UpdateRecoveryStore,
+} from '../../apps/server/src/modules/updates/recovery-store'
+import type { WaveMachine } from '../../apps/server/src/modules/updates/wave'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../apps/server/src/self-hosted-workspace'
+import {
+  syncQueriesOver,
+  workspaceQueries,
+} from '../../apps/server/src/store/executor/sync-drizzle'
+import { updatesWithTargets } from '../../apps/server/src/test-support/updates-service'
 import { connectLifecycleChannel } from '../../packages/runtime/src/lifecycle-channel'
-import { ParentProcess, PARENT_SUCCESSOR_ENV } from '../../packages/runtime/src/parent-process'
-import { registerProcess } from '../../packages/runtime/src/run-registry'
 import {
   MachineUpdateExecutor,
   readMachineUpdateJournal,
 } from '../../packages/runtime/src/machine-update'
+import { startMachineUpdateControl } from '../../packages/runtime/src/machine-update-control'
 import {
   createHeadlessMachineUpdateAdapter,
   installedArtifactDigest,
 } from '../../packages/runtime/src/machine-update-headless'
 import { NativeMachineUpdateAdapter } from '../../packages/runtime/src/machine-update-native'
-import { verifyTarball } from '../../packages/runtime/src/update-delivery'
-import { swapHeadlessBundle } from '../../packages/runtime/src/update-install'
-import { startMachineUpdateControl } from '../../packages/runtime/src/machine-update-control'
-import { createInstalledCoordinatorUpdate } from '../../apps/server/src/modules/updates/installed-restart'
-import { openDatabase } from '@podium/runtime/sqlite'
-import { acquireStateRootLock } from '@podium/runtime/instance-guard'
 import {
   daemonDatabasePath,
   readDaemonAppliedMigrations,
 } from '../../packages/runtime/src/migration-ledger'
-import { daemonSnapshotPaths, openDaemonDatabaseAtStart } from '../../apps/daemon/src/db'
-import { DAEMON_MIGRATIONS } from '../../apps/daemon/src/db/drizzle-manifest.generated'
-import { runDrizzleMigrations } from '../../apps/server/src/migrations'
-import { DRIZZLE_MIGRATIONS } from '../../apps/server/src/migrations/drizzle-manifest.generated'
-import { OperationEngine, systemOperationClock } from '../../apps/server/src/modules/operations/engine'
-import { OperationKindRegistry } from '../../apps/server/src/modules/operations/kinds'
-import { SELF_HOSTED_WORKSPACE_ID } from '../../apps/server/src/self-hosted-workspace'
-import { syncQueriesOver, workspaceQueries } from '../../apps/server/src/store/executor/sync-drizzle'
-import { OperationStore } from '../../apps/server/src/modules/operations/store'
-import { LIFECYCLE_EXCLUSION_GROUP } from '../../apps/server/src/modules/operations/lifecycle'
-import {
-  type UpdateRecoverySnapshot,
-  UpdateRecoveryStore,
-} from '../../apps/server/src/modules/updates/recovery-store'
-import {
-  createUpdateFleetBridge,
-  exclusiveUpdateVersion,
-  UPDATE_OPERATION_KIND,
-  updateOperationKind,
-  type UpdateOperationContext,
-  type UpdateReality,
-} from '../../apps/server/src/modules/updates/operation'
-import { UpdatesService } from '../../apps/server/src/modules/updates/service'
-import type { WaveMachine } from '../../apps/server/src/modules/updates/wave'
+import { PARENT_SUCCESSOR_ENV, ParentProcess } from '../../packages/runtime/src/parent-process'
+import { registerProcess } from '../../packages/runtime/src/run-registry'
+import { verifyTarball } from '../../packages/runtime/src/update-delivery'
+import { swapHeadlessBundle } from '../../packages/runtime/src/update-install'
 
 export function socketRequest(
   socketPath: string,
@@ -197,10 +203,10 @@ export async function runMachine(version: string, buildIdentity: string): Promis
     const socket =
       role === 'server' && id === 'coordinator' ? coordinatorSocket : join(state, `${role}.sock`)
     rmSync(socket, { force: true })
-    let fleet: Record<string, WaveMachine & { seenAt: number; services?: unknown }> = {}
+    const fleet: Record<string, WaveMachine & { seenAt: number; services?: unknown }> = {}
     const queues = new Map<string, UpdateGrantMessage>()
     const policyPath = join(state, 'fleet-policy.json')
-    let policy: { published?: UpdateTarget; approved?: UpdateTarget } = existsSync(policyPath)
+    const policy: { published?: UpdateTarget; approved?: UpdateTarget } = existsSync(policyPath)
       ? JSON.parse(readFileSync(policyPath, 'utf8'))
       : {}
     const dbPath = join(state, 'operations.db')
@@ -216,7 +222,7 @@ export async function runMachine(version: string, buildIdentity: string): Promis
     const savedRecovery = await recoveryStore?.read()
     let engine: OperationEngine | undefined
     let bridge: ReturnType<typeof createUpdateFleetBridge> | undefined
-    const updates = new UpdatesService({
+    const updates = updatesWithTargets({
       machines: async () =>
         Object.values(fleet).map((machine) => ({
           ...machine,
@@ -248,7 +254,7 @@ export async function runMachine(version: string, buildIdentity: string): Promis
       concurrency: 3,
       fleetChannel: () => 'dev',
     })
-    if (policy.published) await updates.setTarget('dev', policy.published)
+    if (policy.published) await updates.targets.setTarget('dev', policy.published)
     const context = (): UpdateOperationContext => ({
       updates,
       channel: 'dev',
@@ -365,12 +371,13 @@ export async function runMachine(version: string, buildIdentity: string): Promis
           if (engine && body.id === 'coordinator' && !adopted) {
             adopted = true
             await engine.adoptOnBoot(
-              async () => ({
-                appVersion: version,
-                servedWebDigest: undefined,
-                machineDirectory: await updates.fleet(),
-                now: Date.now(),
-              } satisfies UpdateReality),
+              async () =>
+                ({
+                  appVersion: version,
+                  servedWebDigest: undefined,
+                  machineDirectory: await updates.fleet(),
+                  now: Date.now(),
+                }) satisfies UpdateReality,
               context,
             )
           }
@@ -385,7 +392,7 @@ export async function runMachine(version: string, buildIdentity: string): Promis
         }
         if (req.url === '/publish') {
           policy.published = body
-          await updates.setTarget('dev', body)
+          await updates.targets.setTarget('dev', body)
         } else if (req.url === '/approve') {
           if (policy.published?.version !== body.version)
             throw new Error('target changed before approval')

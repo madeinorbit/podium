@@ -59,7 +59,6 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { longestDurableLabelFor, unixSocketPathFits } from '@podium/runtime/unix-socket'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { machineFileKey } from '../apps/server/src/modules/logs/fleet-store'
-import { UpdatesService } from '../apps/server/src/modules/updates/service'
 import type { WaveMachine } from '../apps/server/src/modules/updates/wave'
 import type { AppRouter } from '../apps/server/src/router'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
@@ -68,6 +67,7 @@ import {
   httpsFacts,
   openTestIdentity,
 } from '../apps/server/src/test-support/test-identity'
+import { updatesWithTargets } from '../apps/server/src/test-support/updates-service'
 import {
   MachineUpdateExecutor,
   readMachineUpdateJournal,
@@ -971,7 +971,7 @@ exec "$CANARY_REAL_CLI" "$@"
         { id: 'next-machine', version: '9.9.8', state: 'current', online: true, busy: false },
       ]
       const grants: UpdateGrantMessage[] = []
-      const updates = new UpdatesService({
+      const updates = updatesWithTargets({
         machines: async () => machines,
         send: (_id, message) => {
           if (message.type === 'updateGrant') grants.push(message)
@@ -981,7 +981,7 @@ exec "$CANARY_REAL_CLI" "$@"
         concurrency: 3,
         fleetChannel: () => 'dev',
       })
-      await updates.setTarget({
+      await updates.targets.setTarget({
         version: '9.9.9',
         critical: false,
         artifacts: { headless: { delivery: 'feed', platforms: {} } },

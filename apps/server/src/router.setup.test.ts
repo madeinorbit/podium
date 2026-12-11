@@ -638,7 +638,7 @@ describe('setup tRPC', () => {
       const beforeOther = await other.settings.getSettings()
       const beforeConfig = readFileSync(join(dir, 'config.json'), 'utf8')
       const refresh = vi
-        .spyOn(harness!.registry.modules.updates, 'refreshTarget')
+        .spyOn(harness!.registry.modules.updates.targets, 'refreshTarget')
         .mockResolvedValue(true)
       vi.stubEnv('PODIUM_UPDATE_CHANNEL', 'dev')
       expect(await harness!.caller.setup.setChannel({ channel: 'edge' })).toEqual({

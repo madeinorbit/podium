@@ -107,7 +107,7 @@ describe('production adoption restores supervised execution proof', () => {
       // Planning must observe completed enrollment and supervisor attachment.
       for (const id of ids) await h.add(id)
       await h.add('already-healthy', target.version)
-      await h.registry.modules.updates.setTarget('dev', target)
+      await h.registry.modules.updates.targets.setTarget('dev', target)
       const started = await h.registry.modules.operations.engine.start(
         UPDATE_OPERATION_KIND,
         h.context(ids),
@@ -189,7 +189,7 @@ describe('production adoption restores supervised execution proof', () => {
     try {
       for (const machine of ['a', 'b']) await h.add(machine)
       const updates = h.registry.modules.updates
-      await updates.setTarget('dev', target)
+      await updates.targets.setTarget('dev', target)
       const started = await h.registry.modules.operations.engine.start(
         UPDATE_OPERATION_KIND,
         h.context(['a', 'b']),
@@ -272,7 +272,7 @@ describe('production adoption restores supervised execution proof', () => {
       await h.add('a')
       await h.add('b')
       const updates = h.registry.modules.updates
-      await updates.setTarget('dev', target)
+      await updates.targets.setTarget('dev', target)
       await updates.authorize()
       const grant = h.sent[0]!.grant
       updates.withdrawAuthorization()
@@ -311,7 +311,7 @@ describe('production adoption restores supervised execution proof', () => {
     try {
       await h.add('a')
       const updates = h.registry.modules.updates
-      await updates.setTarget('dev', target)
+      await updates.targets.setTarget('dev', target)
       await updates.authorize()
       const grant = h.sent[0]!.grant
       await h.hello('a')

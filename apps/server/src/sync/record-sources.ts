@@ -34,8 +34,8 @@
  * before. The drain (`record-source.ts`) refuses a captured row of a workspace
  * other than its transaction's ({@link capturedWorkspace}). A row filter or a
  * derived value that reads another workspace table joins it on the row's
- * workspace. The one install table a kind reads (`meta`, the fleet's update
- * context) captures no workspace: its change reaches the records of the
+ * workspace. The one install table a kind reads (`meta`, whether the server
+ * can move) captures no workspace: its change reaches the records of the
  * workspace whose transaction wrote it.
  */
 
@@ -616,36 +616,43 @@ const RUNTIME_TRANSCRIPT_REMOVALS: RecordSource = own(
 )
 
 /**
- * What a machine record reads of those rows: the channel's whole value, and
- * of the update checkpoint only each channel's published version, so a
- * checkpoint write that moved no version leaves no trace.
+ * What a machine record reads of the workspace's update rows (`workspace_meta`, POD-8192): the
+ * fleet channel's whole value, and of the update checkpoint only each channel's published
+ * version, so a checkpoint write that moved no version leaves no trace.
  */
-const MACHINE_CONTEXT_VALUE = `CASE WHEN {row}.${meta.key.name} = 'updates.execution.v1' AND json_valid({row}.${meta.value.name}) THEN (SELECT group_concat(json_extract(target.value, '$[0]') || '=' || coalesce(json_extract(target.value, '$[1].version'), ''), ',') FROM json_each({row}.${meta.value.name}, '$.targets') AS target) ELSE {row}.${meta.value.name} END`
+const MACHINE_CONTEXT_VALUE = `CASE WHEN {row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND json_valid({row}.${workspaceMeta.value.name}) THEN (SELECT group_concat(json_extract(target.value, '$[0]') || '=' || coalesce(json_extract(target.value, '$[1].version'), ''), ',') FROM json_each({row}.${workspaceMeta.value.name}, '$.targets') AS target) ELSE {row}.${workspaceMeta.value.name} END`
 
 /**
- * The fleet's update channel and published targets (`machine-record-context.ts`).
+ * The workspace's update channel and published targets (`machine-record-context.ts`).
  * An update checkpoint that publishes no target reads as no checkpoint, so its
  * first write (the updates module's boot) reaches no record.
  */
-const MACHINE_CONTEXT_ROWS = `{row}.${meta.key.name} IN ('machines.fleet-channel.v1', 'machines.server-move.v1') OR ({row}.${meta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE}) IS NOT NULL)`
+const MACHINE_CONTEXT_ROWS = `{row}.${workspaceMeta.key.name} = 'machines.fleet-channel.v1' OR ({row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE}) IS NOT NULL)`
 
 /**
- * {@link MACHINE_CONTEXT_VALUE} on Postgres, where `meta.value` is text: `IS JSON`
+ * {@link MACHINE_CONTEXT_VALUE} on Postgres, where the value is text: `IS JSON`
  * stands for `json_valid`, and only a list of targets is read (SQLite would also walk
  * an object's values; the updates module writes a list).
  */
-const MACHINE_CONTEXT_VALUE_PG = `CASE WHEN {row}.${meta.key.name} = 'updates.execution.v1' AND {row}.${meta.value.name} IS JSON THEN (SELECT string_agg(((target.value ->> 0) || '=' || coalesce(target.value #>> '{1,version}', '')) COLLATE "C", ',' ORDER BY target.n) FROM json_array_elements(CASE WHEN json_typeof({row}.${meta.value.name}::json -> 'targets') = 'array' THEN {row}.${meta.value.name}::json -> 'targets' END) WITH ORDINALITY AS target(value, n)) ELSE {row}.${meta.value.name} END`
+const MACHINE_CONTEXT_VALUE_PG = `CASE WHEN {row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND {row}.${workspaceMeta.value.name} IS JSON THEN (SELECT string_agg(((target.value ->> 0) || '=' || coalesce(target.value #>> '{1,version}', '')) COLLATE "C", ',' ORDER BY target.n) FROM json_array_elements(CASE WHEN json_typeof({row}.${workspaceMeta.value.name}::json -> 'targets') = 'array' THEN {row}.${workspaceMeta.value.name}::json -> 'targets' END) WITH ORDINALITY AS target(value, n)) ELSE {row}.${workspaceMeta.value.name} END`
 
 /** {@link MACHINE_CONTEXT_ROWS} on Postgres. */
-const MACHINE_CONTEXT_ROWS_PG = `{row}.${meta.key.name} IN ('machines.fleet-channel.v1', 'machines.server-move.v1') OR ({row}.${meta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE_PG}) IS NOT NULL)`
+const MACHINE_CONTEXT_ROWS_PG = `{row}.${workspaceMeta.key.name} = 'machines.fleet-channel.v1' OR ({row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE_PG}) IS NOT NULL)`
 
-/** The machine context rows, captured by key and by {@link MACHINE_CONTEXT_VALUE}. */
-const machineContext = (ids: RecordSource['ids']): RecordSource =>
-  via(meta, [meta.key], [], ids, {
+/**
+ * The machine context rows: the workspace's update rows, captured by key and by
+ * {@link MACHINE_CONTEXT_VALUE}, and the installation's server move row in `meta`.
+ */
+const machineContext = (ids: RecordSource['ids']): RecordSource[] => [
+  via(workspaceMeta, [workspaceMeta.key], [], ids, {
     rows: MACHINE_CONTEXT_ROWS,
     derived: [MACHINE_CONTEXT_VALUE],
     pg: { rows: MACHINE_CONTEXT_ROWS_PG, derived: [MACHINE_CONTEXT_VALUE_PG] },
-  })
+  }),
+  via(meta, [meta.key], [meta.value], ids, {
+    rows: `{row}.${meta.key.name} = 'machines.server-move.v1'`,
+  }),
+]
 
 /** The feed event kinds, as an SQL list. */
 
@@ -736,8 +743,8 @@ export const RECORD_SOURCES: RecordSources = {
         },
       },
     ),
-    // The fleet's update channel and published targets reach every machine.
-    machineContext(async (_changes, reads) =>
+    // The workspace's update channel and published targets reach every machine.
+    ...machineContext(async (_changes, reads) =>
       (await reads.store.machines.listMachines()).map((machine) => machine.id),
     ),
   ],
@@ -790,7 +797,7 @@ export const RECORD_SOURCES: RecordSources = {
     ),
     // The access rows are built from the same machine facts, which read the
     // fleet's update context.
-    machineContext((_changes, reads) => accessIds('all', 'all', reads)),
+    ...machineContext((_changes, reads) => accessIds('all', 'all', reads)),
     via(machineQuotaReadings, [machineQuotaReadings.machineId], 'all', (changes, reads) =>
       accessIds(firstKeys(changes), 'all', reads),
     ),

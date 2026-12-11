@@ -1,8 +1,8 @@
 import { asMachineId, type UpdateChannel } from '@podium/model'
 import type { UpdateTarget } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
+import { updatesWithTargets } from '../../test-support/updates-service'
 import type { UpdateRecoverySnapshot } from './recovery-store'
-import { UpdatesService } from './service'
 import {
   initialRefreshDelayMs,
   REFRESH_FAILURE_INTERVALS_MS,
@@ -328,7 +328,7 @@ describe('scheduled refresh after supervised completion', () => {
     const resolve = vi.fn(async () => target)
     const send = vi.fn()
     const construct = () =>
-      new UpdatesService({
+      updatesWithTargets({
         machines: async () => fleet,
         recovery,
         approvedTarget: async () => approved,
@@ -340,7 +340,7 @@ describe('scheduled refresh after supervised completion', () => {
         fleetChannel: () => 'dev',
       })
     let service = construct()
-    await service.setTarget('dev', target)
+    await service.targets.setTarget('dev', target)
     await service.authorize()
     expect(send).toHaveBeenCalledTimes(1)
     fleet[0]!.version = target.version
@@ -360,7 +360,7 @@ describe('scheduled refresh after supervised completion', () => {
       expect(recovery.read()?.grants).toHaveLength(1)
     }
     if (phase === 'publication-replaced')
-      await service.setTarget('dev', { ...target, critical: true })
+      await service.targets.setTarget('dev', { ...target, critical: true })
     if (phase === 'approval-replaced') approved = { ...target, critical: true }
 
     for (const reboot of [false, true]) {
@@ -378,7 +378,7 @@ describe('scheduled refresh after supervised completion', () => {
         schedule: clock.schedule,
         now: clock.now,
         operationActive: async (channel) => await service.operationActive(channel),
-        refresh: (channel) => service.refreshTarget(channel),
+        refresh: (channel) => service.targets.refreshTarget(channel),
       })
       try {
         await clock.fire()
