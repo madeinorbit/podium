@@ -69,20 +69,24 @@ afterEach(async () => {
 })
 
 describe('ReposRepository.invalidateRegistry', () => {
+  // Reads go through the UNDRAINED repository: on Postgres the drained one runs every
+  // call in a write transaction of its own, where the transaction unit's memo answers.
+  const reader = (): ReposRepository => slice.undrained.repos
+
   it('makes the next read of the operation go back to the database', async () => {
     await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
     await withOperation(async () => {
-      await repos.listRepos()
+      await reader().listRepos()
       counts.clear()
 
       // The operation's memo answers with no statement at all — the paired half,
       // without which the assertion after the drop is satisfied by a repository
       // that never memoises.
-      await repos.listRepos()
+      await reader().listRepos()
       expect(registryReads()).toBe(0)
 
-      await repos.invalidateRegistry()
-      await repos.listRepos()
+      await reader().invalidateRegistry()
+      await reader().listRepos()
       expect(registryReads()).toBe(1)
     })
   })
@@ -90,7 +94,7 @@ describe('ReposRepository.invalidateRegistry', () => {
   it('is what lets a read of the operation see a write this repository never issued', async () => {
     await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
     await withOperation(async () => {
-      expect((await repos.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
+      expect((await reader().listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
 
       // A writer that goes straight to the connection. Inside one operation the
       // read is STALE until something drops it, and saying so is the point — the
@@ -100,11 +104,11 @@ describe('ReposRepository.invalidateRegistry', () => {
         sql`INSERT INTO repos (workspace_id, machine_id, path, origin_url, repo_name, repo_id, added_at) VALUES (${SELF_HOSTED_WORKSPACE_ID}, ${'machine-host'}, ${'/home/u/beta'}, ${null}, ${'beta'}, ${'repo_beta'}, ${new Date(Date.now() + 1).toISOString()})`,
       )
 
-      expect((await repos.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
+      expect((await reader().listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
 
-      await repos.invalidateRegistry()
+      await reader().invalidateRegistry()
 
-      expect((await repos.listRepos()).map((r) => r.path)).toEqual([
+      expect((await reader().listRepos()).map((r) => r.path)).toEqual([
         '/home/u/alpha',
         '/home/u/beta',
       ])
@@ -114,20 +118,20 @@ describe('ReposRepository.invalidateRegistry', () => {
   it('drops the prefix half of the read as well as the rows', async () => {
     await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
     await withOperation(async () => {
-      const repoId = (await repos.listRepos())[0]?.repoId
+      const repoId = (await reader().listRepos())[0]?.repoId
       expect(repoId).not.toBeNull()
 
       await slice.run(
         sql`UPDATE repo_prefixes SET prefix = ${'ZZ'} WHERE repo_id = ${repoId as string}`,
       )
 
-      expect((await repos.listRepos())[0]?.prefix).toBe('AL')
+      expect((await reader().listRepos())[0]?.prefix).toBe('AL')
 
-      await repos.invalidateRegistry()
+      await reader().invalidateRegistry()
 
       // Two reads are memoised behind one entry; a conversion that re-reads the
       // rows and keeps the prefix map would pass every assertion above this one.
-      expect((await repos.listRepos())[0]?.prefix).toBe('ZZ')
+      expect((await reader().listRepos())[0]?.prefix).toBe('ZZ')
     })
   })
 
@@ -176,7 +180,8 @@ describe('ReposRepository, another process writing', () => {
     counts.clear()
     for (let operation = 0; operation < 2; operation += 1) {
       await withOperation(async () => {
-        for (let i = 0; i < 10; i += 1) await repos.resolveRepoIdForPath(`/home/u/alpha/w${i}`)
+        for (let i = 0; i < 10; i += 1)
+          await slice.undrained.repos.resolveRepoIdForPath(`/home/u/alpha/w${i}`)
       })
     }
     expect(registryReads()).toBe(2)
