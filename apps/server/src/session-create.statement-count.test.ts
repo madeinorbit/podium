@@ -287,7 +287,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
-      ).toBe(4)
+        // POD-8378: in one operation the settings and model-catalog reads are memoised: 4 -> 2.
+      ).toBe(2)
     }
   })
 
