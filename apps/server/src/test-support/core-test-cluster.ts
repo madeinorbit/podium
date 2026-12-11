@@ -557,6 +557,7 @@ function spawnCore(
     {
       env: {
         ...env,
+        PODIUM_DEVELOPMENT: '1',
         PODIUM_TEST_RUNTIME: process.env.PODIUM_TEST_RUNTIME,
         PODIUM_LIVE_STATE_DIR: process.env.PODIUM_LIVE_STATE_DIR,
         PODIUM_STATE_DIR: stateDir,
