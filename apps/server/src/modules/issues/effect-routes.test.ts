@@ -18,13 +18,13 @@
 import { asMachineId, asUserId, firstAdminMemberId, mintDeviceId } from '@podium/model'
 import type { SyncSubmitInput } from '@podium/protocol'
 import type { AnyProcedure } from '@trpc/server'
-import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { settledEffects } from '../../test-support/effects'
+import { endOfStart } from '../../test-support/session-run'
 import type { RouteMeta } from '../../trpc'
 import { getMachineCommand } from '../machine-commands'
 import {
@@ -350,11 +350,18 @@ describe('with no daemon to run it, the old command takes the record path and th
     const issue = await pinnedAway(o, `${name} away`, true)
     const recorded = recordPath(o)
 
-    const error = await o.call.issues[name]({ id: issue.id }).catch((e: unknown) => e)
+    // It answers at once with its record (POD-8365), which ends with the refusal.
+    const answer = (await o.callAtOnce.issues[name]({ id: issue.id })) as unknown as {
+      effectId: string
+    }
 
-    expect(error).toBeInstanceOf(TRPCError)
-    expect((error as TRPCError).code).toBe('PRECONDITION_FAILED')
-    expect((error as TRPCError).message).toContain(`machine ${OFFLINE} has no advertised`)
+    expect(await endOfStart(o.reg, answer.effectId)).toMatchObject({
+      status: 'failed',
+      error: {
+        code: 'PRECONDITION_FAILED',
+        message: expect.stringContaining(`machine ${OFFLINE} has no advertised`),
+      },
+    })
     await recorded(name, issue.id)
   })
 

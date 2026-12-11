@@ -138,6 +138,52 @@ export async function waitForCommand(
   return reply
 }
 
+/** How long a start is followed while its machine is there: a start may clone a repository. */
+export const START_FOLLOW_S = 600
+
+/**
+ * A start's record (POD-8365), followed while its machine is there: the record once the start
+ * ended, or as it stands when its machine is away (it waits for it there) or `seconds` run out.
+ */
+export async function followStart(
+  client: CommandStatusClient,
+  id: string,
+  seconds: number = START_FOLLOW_S,
+  now: () => number = Date.now,
+): Promise<CommandRecordReply> {
+  const deadline = now() + seconds * 1000
+  let reply = await readCommand(client, id)
+  while (!isEnded(reply.record.effect.status) && reply.machineOnline !== false) {
+    const left = deadline - now()
+    if (left <= 0) break
+    reply = (await effectsOf(client).wait.query({
+      id,
+      waitMs: Math.min(COMMAND_WAIT_CALL_MS, left),
+    })) as CommandRecordReply
+  }
+  return reply
+}
+
+/** How a followed start stands: its result, or the line it waits on and how to follow it. */
+export type StartOutcome = { readonly result: unknown } | { readonly waiting: string }
+
+/**
+ * A start that answered at once with its record (POD-8365), followed ({@link followStart}): its
+ * result once it started, its failure thrown with the record's words, or what it waits for.
+ */
+export async function startOutcome(
+  client: CommandStatusClient,
+  id: string,
+  seconds?: number,
+): Promise<StartOutcome> {
+  const reply = await followStart(client, id, seconds)
+  const status = reply.record.effect.status
+  if (status === 'succeeded') return { result: reply.record.result }
+  const line = commandText(reply).line
+  if (isEnded(status)) throw new Error(line)
+  return { waiting: `${line} (follow: podium command show ${id} --wait)` }
+}
+
 /** The record's words, as every client app shows them. */
 export function commandText(reply: CommandRecordReply): CommandStatusText {
   const { record } = reply

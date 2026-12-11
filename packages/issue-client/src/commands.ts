@@ -48,6 +48,7 @@ import {
   EXIT_NOT_ENDED,
   EXIT_USAGE,
   removeWorktree,
+  startOutcome,
   waitSecondsOf,
 } from './command-status.js'
 import { renderIssueDeck } from './deck.js'
@@ -328,6 +329,21 @@ export function mailSendOutcomeText(ref: string, id: string, disposition?: strin
 
 /** A start's shared-machine warning (POD-6296), on its own line after the result. */
 const warned = (i: { warning?: string }): string => (i.warning ? `\nWARNING: ${i.warning}` : '')
+
+/**
+ * A start that answered at once with its record (POD-8365), followed while its machine is there
+ * ({@link startOutcome}): the answer with the start's result, or with the line it waits on.
+ */
+async function followed<T extends object>(
+  c: unknown,
+  answer: T & { effectId?: string },
+): Promise<{ readonly i: T; readonly waiting?: string }> {
+  if (typeof answer.effectId !== 'string') return { i: answer }
+  const outcome = await startOutcome(c as CommandStatusClient, answer.effectId)
+  return 'waiting' in outcome
+    ? { i: answer, waiting: outcome.waiting }
+    : { i: { ...answer, ...(outcome.result as object) } }
+}
 
 type Row = Parameters<typeof line>[0]
 const listResult = (rows: Row[], empty: string): IssueCommandResult => ({
@@ -846,7 +862,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       // that nothing printed; `podium machine list` prints the names.
       const machineId = a.machine ? await machineIdForRef(c, a.machine as string) : undefined
       const type = issueTypeArg(a.type)
-      const i = (await c.issues.create.mutate({
+      const created = (await c.issues.create.mutate({
         repoPath: a.repoPath as string,
         title: a.title as string,
         startNow: a.start === true,
@@ -880,8 +896,15 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         worktreePath?: string | null
         warning?: string
         coordinator?: string
+        effectId?: string
       }
-      const started = a.start === true && i.worktreePath ? ` (started in ${i.worktreePath})` : ''
+      const { i, waiting } = await followed(c, created)
+      const started =
+        a.start === true && i.worktreePath
+          ? ` (started in ${i.worktreePath})`
+          : waiting
+            ? `\n  start: ${waiting}`
+            : ''
       const coordinator = i.coordinator ? `\n${i.coordinator}` : ''
       const warn = i.warning ? `\n⚠ ${i.warning}` : ''
       // Print PREFIX-seq as one token (`POD-12`). `#seq` is ambiguous across
@@ -895,7 +918,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   {
     name: 'start',
     summary:
-      "Start an issue: create its worktree+branch, claim it, spawn its agent. start <id> [--agent claude-code] [--model <slug>] [--effort low|medium|high] [--profile <name>] [--machine <name|id>] [--credential <label | id | none>] [--force-unknown-model]. --credential picks the login or key the session runs on: a credential label (any case) or id you can use, or `none` for the harness's own login; without it your default for the harness applies, and it is not stored on the issue. --profile/--model/--effort take the same values as create/update and PERSIST onto the issue, so later sessions on it run the same; without them the issue's stored model/effort is used (`auto` = the CLI default). An unknown model or effort is refused before anything is created. --machine HOMES the issue on that machine (see `podium machine list`) — its worktree, branch and agent all live there from now on.",
+      "Start an issue: create its worktree+branch, claim it, spawn its agent. start <id> [--agent claude-code] [--model <slug>] [--effort low|medium|high] [--profile <name>] [--machine <name|id>] [--credential <label | id | none>] [--force-unknown-model]. --credential picks the login or key the session runs on: a credential label (any case) or id you can use, or `none` for the harness's own login; without it your default for the harness applies, and it is not stored on the issue. --profile/--model/--effort take the same values as create/update and PERSIST onto the issue, so later sessions on it run the same; without them the issue's stored model/effort is used (`auto` = the CLI default). An unknown model or effort is refused before anything is created. --machine HOMES the issue on that machine (see `podium machine list`) — its worktree, branch and agent all live there from now on. It answers once the start ran; when the issue's machine is away it answers at once with what the start waits for and how to follow it (`podium command show <id> --wait`).",
     args: z.strictObject({
       id: idArg,
       agent: z.string().min(1).optional(),
@@ -918,7 +941,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         const machineId = await machineIdForRef(c, a.machine as string)
         await c.issues.update.mutate({ id: a.id as string, patch: { machineId } })
       }
-      const i = (await c.issues.start.mutate({
+      const answer = (await c.issues.start.mutate({
         id: a.id as string,
         ...(a.agent ? { agentKind: a.agent as string } : {}),
         ...(a.model ? { defaultModel: a.model as string } : {}),
@@ -936,7 +959,10 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         effort?: string | null
         machine?: string
         warning?: string
+        effectId?: string
       }
+      const { i, waiting } = await followed(c, answer)
+      if (waiting) return { text: `starting #${i.seq}: ${waiting}${warned(i)}`, data: i }
       const placement = i.agentId
         ? `\n  ${i.agentId} (${i.harness ?? 'unknown'}) model=${i.model ?? 'default'} effort=${i.effort ?? 'default'} machine=${i.machine ?? 'unknown'}`
         : ''
@@ -1287,13 +1313,21 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
     }),
     positionals: ['id'],
     async run(c, a) {
-      const i = (await c.issues.addSession.mutate({
-        id: a.id as string,
-        ...(a.agent ? { agentKind: a.agent as string } : {}),
-        ...(a.credential ? { credential: a.credential as string } : {}),
-        ...(a.forceUnknownModel ? { forceUnknownModel: true } : {}),
-      })) as { seq: number; warning?: string }
-      return { text: `session added to #${i.seq}${warned(i)}`, data: i }
+      const { i, waiting } = await followed(
+        c,
+        (await c.issues.addSession.mutate({
+          id: a.id as string,
+          ...(a.agent ? { agentKind: a.agent as string } : {}),
+          ...(a.credential ? { credential: a.credential as string } : {}),
+          ...(a.forceUnknownModel ? { forceUnknownModel: true } : {}),
+        })) as { seq: number; warning?: string; effectId?: string },
+      )
+      return {
+        text: waiting
+          ? `session for #${i.seq}: ${waiting}${warned(i)}`
+          : `session added to #${i.seq}${warned(i)}`,
+        data: i,
+      }
     },
   },
   {
@@ -1302,11 +1336,20 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
     args: z.strictObject({ id: idArg }),
     positionals: ['id'],
     async run(c, a) {
-      const i = (await c.issues.addShell.mutate({ id: a.id as string })) as {
-        seq: number
-        warning?: string
+      const { i, waiting } = await followed(
+        c,
+        (await c.issues.addShell.mutate({ id: a.id as string })) as {
+          seq: number
+          warning?: string
+          effectId?: string
+        },
+      )
+      return {
+        text: waiting
+          ? `shell for #${i.seq}: ${waiting}${warned(i)}`
+          : `shell added to #${i.seq}${warned(i)}`,
+        data: i,
       }
-      return { text: `shell added to #${i.seq}${warned(i)}`, data: i }
     },
   },
   {

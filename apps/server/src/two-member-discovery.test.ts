@@ -23,6 +23,7 @@ import {
 } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
+import { followIssueStart } from './test-support/session-run'
 import {
   MEMBERS,
   type MemberName,
@@ -338,9 +339,10 @@ describe('Q4: a task keeps one worktree on one machine', () => {
     ).toBe(false)
 
     // Alice, on her own task and machine, is untouched by the gate.
-    const hers = (await (await trpc('alice')).issues.addShell.mutate({ id: task.id } as never)) as {
-      warning?: string
-    }
+    const hers = (await followIssueStart(
+      f.handle.registry,
+      await (await trpc('alice')).issues.addShell.mutate({ id: task.id } as never),
+    )) as { warning?: string }
     expect(hers.warning).toBeUndefined()
   })
 
@@ -353,9 +355,11 @@ describe('Q4: a task keeps one worktree on one machine', () => {
       acknowledgeSharedMachine: true,
     } as never)
 
-    const added = (await (await trpc('bob')).issues.addShell.mutate({ id: task.id } as never)) as {
-      warning?: string
-    }
+    // It answers at once with its record (POD-8365); the warning is the start's, once it ran.
+    const added = (await followIssueStart(
+      f.handle.registry,
+      await (await trpc('bob')).issues.addShell.mutate({ id: task.id } as never),
+    )) as { warning?: string }
     expect(added.warning).toContain("runs on machine-alice, a machine in someone else's custody")
     expect(added.warning).toContain(SHARED_MACHINE_ACCOUNT_WARNING)
     // The shell is Bob's, on Alice's machine.

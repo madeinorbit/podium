@@ -217,6 +217,79 @@ describe('runIssueCli', () => {
     })
   })
 
+  /** POD-8365: a start answers at once with its record; the command follows it while the
+   *  issue's machine is there, and says what it waits for when it is away. */
+  describe('a start that answers at once with its record (POD-8365)', () => {
+    const record = (status: string, extra: object = {}) => ({
+      record: {
+        id: 'eff_s',
+        kind: 'issue.begin',
+        target: { kind: 'issue', id: 'iss_3' },
+        cancelRequested: false,
+        createdAt: '2026-12-11T00:00:00Z',
+        updatedAt: '2026-12-11T00:00:00Z',
+        revision: 1,
+        effect: { status },
+        ...extra,
+      },
+      machineName: 'buildbox',
+    })
+    const accepted = { ok: true, seq: 3, sessionId: 's1', effectId: 'eff_s' }
+
+    it('prints the started worktree once the record ran on an online machine', async () => {
+      const wait = vi
+        .fn()
+        .mockResolvedValueOnce({ ...record('pending'), machineOnline: true })
+        .mockResolvedValueOnce({
+          ...record('succeeded', { result: { seq: 3, branch: 'issue/3-x', worktreePath: '/w' } }),
+          machineOnline: true,
+        })
+      const c = {
+        issues: { start: { mutate: vi.fn(async () => accepted) } },
+        effects: { wait: { query: wait } },
+      } as any
+      expect(await runIssueCli(['start', '3'], c)).toContain('started #3 (issue/3-x @ /w)')
+      expect(wait).toHaveBeenLastCalledWith({ id: 'eff_s', waitMs: expect.any(Number) })
+    })
+
+    it('answers at once with what it waits for when the machine is away', async () => {
+      const wait = vi.fn(async () => ({ ...record('pending'), machineOnline: false }))
+      const c = {
+        issues: {
+          start: { mutate: vi.fn(async () => accepted) },
+          addShell: { mutate: vi.fn(async () => accepted) },
+        },
+        effects: { wait: { query: wait } },
+      } as any
+      expect(await runIssueCli(['start', '3'], c)).toBe(
+        'starting #3: Waiting for buildbox (offline) (follow: podium command show eff_s --wait)',
+      )
+      expect(await runIssueCli(['add-shell', '3'], c)).toBe(
+        'shell for #3: Waiting for buildbox (offline) (follow: podium command show eff_s --wait)',
+      )
+      expect(wait).toHaveBeenCalledTimes(2)
+      expect(wait).toHaveBeenCalledWith({ id: 'eff_s', waitMs: 0 })
+    })
+
+    it("fails with the record's words when the start was refused", async () => {
+      const c = {
+        issues: { addSession: { mutate: vi.fn(async () => accepted) } },
+        effects: {
+          wait: {
+            query: vi.fn(async () => ({
+              ...record('failed'),
+              record: {
+                ...record('failed').record,
+                effect: { status: 'failed', error: { code: 'refused', message: 'no worktree' } },
+              },
+            })),
+          },
+        },
+      } as any
+      await expect(runIssueCli(['add-session', '3'], c)).rejects.toThrow('no worktree')
+    })
+  })
+
   it('add-session accepts --force-unknown-model (POD-1545)', async () => {
     const addSession = vi.fn(async () => ({ seq: 3 }))
     const c = { issues: { addSession: { mutate: addSession } } } as any

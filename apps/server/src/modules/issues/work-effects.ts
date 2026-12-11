@@ -118,6 +118,12 @@ export type IssueWorkKind = (typeof ISSUE_WORK_EFFECT_KIND)[IssueWorkCommand]
 export const isIssueWorkCommand = (name: string): name is IssueWorkCommand =>
   Object.hasOwn(ISSUE_WORK_EFFECT_KIND, name)
 
+/** The kinds whose work runs on the issue's machine: the caller must be allowed to use it. */
+const USES_MACHINE: ReadonlySet<IssueWorkKind> = new Set([
+  ISSUE_WORK_EFFECT_KIND.start,
+  ISSUE_WORK_EFFECT_KIND.addSession,
+])
+
 /**
  * Every issue command whose write is an effect record: the work above and the
  * git actions (`git-effects.ts`: `action`). Its tRPC route is an
@@ -135,11 +141,13 @@ export const runsAsEffectRecord = (name: string): boolean =>
  *  will not, for work a person is waiting on. */
 export const ISSUE_WORK_DEADLINE_MS = 10 * 60 * 1000
 
-/** How long the old command waits for its record. A start may clone a repo. */
-const WAIT_MS: Readonly<Record<IssueWorkCommand, number>> = {
-  start: 10 * 60 * 1000,
-  addSession: 10 * 60 * 1000,
-  addShell: 5 * 60 * 1000,
+/** The commands that start a session: they answer at once with their record (POD-8365). */
+type IssueStartCommand = 'start' | 'addSession' | 'addShell'
+const isIssueStart = (name: IssueWorkCommand): name is IssueStartCommand =>
+  name === 'start' || name === 'addSession' || name === 'addShell'
+
+/** How long the old command waits for its record. */
+const WAIT_MS: Readonly<Record<Exclude<IssueWorkCommand, IssueStartCommand>, number>> = {
   stop: 5 * 60 * 1000,
   cleanup: 5 * 60 * 1000,
   refreshAssistant: 2 * 60 * 1000,
@@ -297,6 +305,16 @@ const workKind = <In>(
     kind: ISSUE_WORK_EFFECT_KIND[name],
     input,
     deadlineMs: ISSUE_WORK_DEADLINE_MS,
+    // A start waits for the machine the issue's rows name, as its writer would get it
+    // (POD-8365); an implicit placement names none, and the line says "the machine".
+    ...(USES_MACHINE.has(ISSUE_WORK_EFFECT_KIND[name])
+      ? {
+          machine: async (_input: In, record, ctx) =>
+            await ctx.services.issues.gitWorkflow
+              .namedWorkMachine(record.target.id, record.createdBy ?? undefined)
+              .catch(() => undefined),
+        }
+      : {}),
     target: async (target, principal, ctx) => {
       const caller = callerOf(principal)
       if (caller === undefined || target.kind !== 'issue') return undefined
@@ -514,17 +532,20 @@ export async function finishSelfStop(
 // The old commands as adapters
 // ---------------------------------------------------------------------------
 
-export interface IssueWorkEffectPort {
-  /** Run one command as an effect record, as this caller, and answer as it always
-   *  did; refused at once, with no record, when no daemon can run it now. */
-  run(caller: IssueCaller, name: IssueWorkCommand, input: unknown): Promise<unknown>
+/** What an issue's start answers at once (POD-8365): its issue, its session and its record. */
+export interface IssueStartAccepted {
+  readonly ok: true
+  readonly seq?: number
+  readonly sessionId: string
+  /** The start's record: `effects.wait` reads it, `podium command show` follows it. */
+  readonly effectId: string
 }
 
-/** The kinds whose work runs on the issue's machine: the caller must be allowed to use it. */
-const USES_MACHINE: ReadonlySet<IssueWorkKind> = new Set([
-  ISSUE_WORK_EFFECT_KIND.start,
-  ISSUE_WORK_EFFECT_KIND.addSession,
-])
+export interface IssueWorkEffectPort {
+  /** Run one command as an effect record, as this caller. A start answers at once with its
+   *  record ({@link IssueStartAccepted}, POD-8365); the others answer as they always did. */
+  run(caller: IssueCaller, name: IssueWorkCommand, input: unknown): Promise<unknown>
+}
 
 /** Resolve the command's issue ref within the caller's repository. */
 async function issueOf(
@@ -612,6 +633,7 @@ export function issueWorkEffectPort(deps: {
         mutationId !== undefined && UUID.test(mutationId)
           ? `eff_${mutationId}`
           : mintDeviceId('eff_')
+      const recordInput = recordInputOf(name, rest)
       const { reply, cause } = await modules.syncWrite.submitDetailed(
         {
           mutationId: asMutationId(mutationId ?? `mut_${name}_${randomUUID()}`),
@@ -621,7 +643,7 @@ export function issueWorkEffectPort(deps: {
             id,
             kind,
             target: { kind: 'issue', id: issueId },
-            input: recordInputOf(name, rest),
+            input: recordInput,
           },
           ...(caller.overrideScope === true ? { confirmed: true as const } : {}),
         },
@@ -640,6 +662,17 @@ export function issueWorkEffectPort(deps: {
         throw new IssueRefusal(`issues.${name} was refused (${reply.refusal.kind})`)
       }
       if (name === 'cleanup') return { ok: true, output: 'worktree cleanup asked', effectId: id }
+      // A start answers at once with its record (POD-8365): the machine process runs it when
+      // the issue's machine is there; `effects.wait` says what it waits for.
+      if (isIssueStart(name)) {
+        const seq = (await modules.issues.reports.getMeta(issueId))?.seq
+        return {
+          ok: true,
+          ...(seq !== undefined ? { seq } : {}),
+          sessionId: (recordInput as { sessionId: string }).sessionId,
+          effectId: id,
+        } satisfies IssueStartAccepted
+      }
       return answerOf(name, id, await effects.awaitSettled(id, WAIT_MS[name]))
     },
   }

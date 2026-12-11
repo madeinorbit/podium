@@ -16,9 +16,9 @@ import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { Capability } from './issue-authz'
 import { SessionRegistry } from './relay'
-import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 
 const ctx = (registry: SessionRegistry, rawCapability: Capability) => {
@@ -34,10 +34,10 @@ const ctx = (registry: SessionRegistry, rawCapability: Capability) => {
           actorUser: rawCapability.actorUser ?? firstAdminMemberId(),
           onBehalfOf: rawCapability.onBehalfOf ?? firstAdminMemberId(),
         }
-  return appRouter.createCaller({
+  return followingCaller({
     registry,
     repos: {} as never,
-    
+
     capability,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
       parentSessionOf: () => undefined,

@@ -16,6 +16,7 @@ import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { OPERATOR } from '../../test-support/capabilities'
 import { executionFactsOf } from '../../test-support/execution-facts'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { followIssueStart } from '../../test-support/session-run'
 import { commandAccess } from './command-ctx'
 import { IssueCommandDispatcher } from './dispatcher'
 import { guardIssueCommand, issueRegistry } from './registry'
@@ -772,7 +773,11 @@ describe('issue spawn provenance', () => {
       // Each spawn also names the session id its record minted (once per id).
       const minted = { sessionId: expect.any(String) }
       const start = vi.spyOn(registry.issues.gitWorkflow, 'start').mockResolvedValue(issue)
-      await registry.issueCommands.dispatch(caller, 'issues', 'start', { id: issue.id })
+      // Each start answers at once with its record (POD-8365): follow it to its run.
+      await followIssueStart(
+        registry,
+        await registry.issueCommands.dispatch(caller, 'issues', 'start', { id: issue.id }),
+      )
       // …and the human it starts for, whose the session will be (POD-6283).
       expect(start).toHaveBeenCalledWith(issue.id, undefined, {
         spawnedBy: `session:${parent}`,
@@ -780,16 +785,22 @@ describe('issue spawn provenance', () => {
         onBehalfOf: firstAdminMemberId(),
       })
       const add = vi.spyOn(registry.issues.gitWorkflow, 'addSession').mockResolvedValue(issue)
-      await registry.issueCommands.dispatch(caller, 'issues', 'addSession', { id: issue.id })
+      await followIssueStart(
+        registry,
+        await registry.issueCommands.dispatch(caller, 'issues', 'addSession', { id: issue.id }),
+      )
       expect(add).toHaveBeenCalledWith(issue.id, undefined, {
         spawnedBy: `session:${parent}`,
         ...minted,
         onBehalfOf: firstAdminMemberId(),
       })
       const shell = vi.spyOn(registry.issues.gitWorkflow, 'addShell').mockResolvedValue(issue)
-      await registry.issueCommands.dispatch({ capability: OPERATOR }, 'issues', 'addShell', {
-        id: issue.id,
-      })
+      await followIssueStart(
+        registry,
+        await registry.issueCommands.dispatch({ capability: OPERATOR }, 'issues', 'addShell', {
+          id: issue.id,
+        }),
+      )
       expect(shell).toHaveBeenCalledWith(issue.id, {
         spawnedBy: 'user',
         ...minted,

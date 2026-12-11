@@ -62,7 +62,12 @@ import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { confirmingRetirement, holdInProcessLink } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
-import { followingStarts, followStart, runningSessionRuns } from '../../test-support/session-run'
+import {
+  followIssueStart,
+  followingStarts,
+  followStart,
+  runningSessionRuns,
+} from '../../test-support/session-run'
 import type { PortableStateFence } from '../server-transfer/portable-fence'
 
 // ---------------------------------------------------------------------------
@@ -165,6 +170,9 @@ export interface Oracle {
 }
 
 export type RelayReply = Extract<ControlMessage, { type: 'agentRelayResult' }>
+
+/** An issue's starts, which answer at once with their record (POD-8365). */
+const ISSUE_STARTS = new Set(['start', 'addSession', 'addShell', 'create'])
 
 export interface RelayRequest {
   requestId: string
@@ -383,6 +391,14 @@ export async function makeOracle(
       // An agent's spawn answers before its start runs (POD-8365): follow it, as `call` does.
       if (req.router === 'messages' && req.proc === 'spawnAgent' && reply.ok) {
         await followStart(reg, reply.result as { sessionId: string; effectId?: string })
+      }
+      // An issue's start over the relay is followed as `podium issue start` follows it.
+      if (req.router === 'issues' && ISSUE_STARTS.has(req.proc) && reply.ok) {
+        try {
+          return { ...reply, result: await followIssueStart(reg, reply.result as object) }
+        } catch (error) {
+          return { ...reply, ok: false, result: undefined, error: (error as Error).message }
+        }
       }
       return reply
     },

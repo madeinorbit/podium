@@ -360,16 +360,50 @@ export async function followStart<A extends { sessionId: string; effectId?: stri
 
 type StartAnswer = { sessionId: string; effectId?: string }
 
-/** The procedures that answer a start at once, by router (POD-8365). */
-const STARTS: Readonly<Record<string, ReadonlySet<PropertyKey>>> = {
-  sessions: new Set(['create', 'resume']),
-  messages: new Set(['spawnAgent']),
+/**
+ * FOLLOW AN ISSUE'S START TO ITS END (POD-8365): `issues.start`, `addSession`, `addShell` and a
+ * create with `startNow` answer at once with their record. Followed as `podium issue start`
+ * follows it: the answer with the start's result once it started, its failure thrown with the
+ * record's message.
+ */
+export async function followIssueStart<A>(
+  registry: SessionRegistry,
+  answer: A,
+  timeoutMs = 5_000,
+): Promise<A> {
+  const effectId = (answer as { effectId?: unknown }).effectId
+  if (typeof effectId !== 'string') return answer
+  const row = await endOfStart(registry, effectId, timeoutMs)
+  if (row.status !== 'succeeded') {
+    throw new Error(row.error?.message ?? `the start ${effectId} ended ${row.status}`)
+  }
+  return { ...(answer as object), ...(row.result as object | null) } as A
+}
+
+/** The procedures that answer a start at once, by router, and how each is followed (POD-8365). */
+const STARTS: Readonly<
+  Record<
+    string,
+    ReadonlyMap<PropertyKey, (registry: SessionRegistry, a: never) => Promise<unknown>>
+  >
+> = {
+  sessions: new Map([
+    ['create', followStart],
+    ['resume', followStart],
+  ]),
+  messages: new Map([['spawnAgent', followStart]]),
+  issues: new Map([
+    ['start', followIssueStart],
+    ['addSession', followIssueStart],
+    ['addShell', followIssueStart],
+    ['create', followIssueStart],
+  ]),
 }
 
 /**
- * A tRPC caller whose starts (`sessions.create`, `sessions.resume`, `messages.spawnAgent`)
- * follow their record to its end ({@link followStart}); every other procedure is the caller's
- * own.
+ * A tRPC caller whose starts (`sessions.create`, `sessions.resume`, `messages.spawnAgent`, and
+ * an issue's) follow their record to its end ({@link followStart}, {@link followIssueStart});
+ * every other procedure is the caller's own.
  */
 export function followingStarts<C extends object>(call: C, registry: SessionRegistry): C {
   return new Proxy(call, {
@@ -380,10 +414,11 @@ export function followingStarts<C extends object>(call: C, registry: SessionRegi
       return new Proxy(value as object, {
         get(router, name, inner) {
           const procedure = Reflect.get(router, name, inner)
-          if (!starts.has(name)) return procedure
+          const follow = starts.get(name)
+          if (follow === undefined) return procedure
           return async (input: unknown) => {
             const answer = await (procedure as (i: unknown) => Promise<StartAnswer>)(input)
-            return await followStart(registry, answer)
+            return await follow(registry, answer as never)
           }
         },
       })

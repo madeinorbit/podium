@@ -13,7 +13,7 @@
 
 import { asIssueId, type IssueId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { runStarted } from './test-support/session-run'
+import { followIssueStart, runStarted } from './test-support/session-run'
 import {
   MEMBERS,
   startTwoMemberInstance,
@@ -150,10 +150,14 @@ describe('a spawn uses its own person’s preferences (gap 6, settingsViewer)', 
     await settings.updatePreferences(BOB, { 'roles.coding.accountId': 'native:codex' })
     // The fixture's daemons advertise no terminal driver, so the start stops
     // right after it has chosen the harness, and the refusal names that harness.
-    const added = (await f.as('bob')).trpc.issues.addSession.mutate({
-      id: f.tasks.bob,
-      ...FORGED,
-    } as never)
+    // It answers at once with its record (POD-8365); followed, its start ends refused.
+    const added = followIssueStart(
+      f.handle.registry,
+      await (await f.as('bob')).trpc.issues.addSession.mutate({
+        id: f.tasks.bob,
+        ...FORGED,
+      } as never),
+    )
     // Without the fix the issue start read the first admin's harness: claude-code.
     await expect(added).rejects.toThrow(/terminal runtime driver for codex$/)
   })

@@ -77,7 +77,7 @@ export interface CommandRecordReadDeps {
 }
 
 async function replyOf(deps: CommandRecordReadDeps, row: EffectRow): Promise<CommandRecordReply> {
-  const machineId = row.machineId ?? machineNamedBy(deps.effectKinds, row)
+  const machineId = row.machineId ?? (await machineNamedBy(deps, row))
   const machine =
     machineId === undefined ? undefined : await deps.store.machines.getMachine(machineId)
   return {
@@ -87,12 +87,15 @@ async function replyOf(deps: CommandRecordReadDeps, row: EffectRow): Promise<Com
   }
 }
 
-/** The machine a server-run record's input names, by its kind (POD-8365: a start's). */
-function machineNamedBy(kinds: EffectKinds, row: EffectRow): MachineId | undefined {
-  const kind = kinds.get(row.kind)
+/** The machine a server-run record waits for, by its kind (POD-8365: a start's, an issue's work). */
+async function machineNamedBy(
+  deps: CommandRecordReadDeps,
+  row: EffectRow,
+): Promise<MachineId | undefined> {
+  const kind = deps.effectKinds.get(row.kind)
   if (kind?.machine === undefined) return undefined
   const input = kind.input.safeParse(row.input)
-  return input.success ? kind.machine(input.data) : undefined
+  return input.success ? await kind.machine(input.data, row, deps.kindContext()) : undefined
 }
 
 const notFound = (): TRPCError =>

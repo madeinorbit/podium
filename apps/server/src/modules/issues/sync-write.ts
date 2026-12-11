@@ -311,5 +311,6 @@ export async function startAfterCreate(
   if (started === null || typeof started !== 'object') {
     throw new Error('issues.start returned no issue after create')
   }
-  return { ...started, ...notes }
+  // The start answers at once with its record (POD-8365): the created issue, with its start.
+  return { ...issue, ...started, ...notes }
 }

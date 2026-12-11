@@ -99,11 +99,16 @@ export interface EffectKind<In = unknown> {
     ctx: EffectKindContext,
   ): Promise<SyncSubmitRefusal | undefined>
   /**
-   * THE MACHINE A SERVER-RUN RECORD WAITS FOR (POD-8365), named by its input: what a reader of
-   * the record shows it waiting for ("Waiting for <machine>"), with that machine's saved online
-   * value. A machine command's record names its machine itself. Absent or `undefined`: none.
+   * THE MACHINE A SERVER-RUN RECORD WAITS FOR (POD-8365): what a reader of the record shows it
+   * waiting for ("Waiting for <machine>"), with that machine's saved online value. A start names
+   * it in its input; an issue's work, by the issue's rows. A machine command's record names its
+   * machine itself. Absent or `undefined`: none (the line says "the machine").
    */
-  machine?(input: In): MachineId | undefined
+  machine?(
+    input: In,
+    record: Pick<EffectRow, 'target' | 'createdBy'>,
+    ctx: EffectKindContext,
+  ): MachineId | undefined | Promise<MachineId | undefined>
   /**
    * What the feed shows of the input, for a kind declared outside the static table (a test's,
    * `declareEffectKind`, `declared-kinds.ts`). A served kind publishes by its rule (`published-input.ts`).

@@ -11,8 +11,8 @@
  * - 5: a record left `running` when M stopped is recovered once by M after its restart.
  * - 3: when the machine is back on M, the waiting start runs once, on M.
  * - 2: A stopped right after the commit of a create: M starts it all the same.
- * - POD-8365: `sessions.create` through A with M stopped answers at once with the pending
- *   record; `effects.wait` names the machine it waits for. The record runs once M is back.
+ * - POD-8365: `sessions.create` and `issues.start` through A with M stopped answer at once with
+ *   the pending record; `effects.wait` names the machine it waits for. It runs once M is back.
  */
 import { expect, test } from 'bun:test'
 import { mintDeviceId } from '@podium/model'
@@ -125,8 +125,38 @@ for (const engine of ENGINES) {
         },
         machineName: expect.any(String),
       })
+      // An issue's start answers at once the same way, and waits for the machine too.
+      const issueStartAt = Date.now()
+      // A UUID mutation id names its record `eff_<id>` (its answer's ids come back as `{}` from
+      // this process today, POD-8375).
+      const issueMutation = crypto.randomUUID()
+      const issueStarted = await sendProcedure(h.a, 'issues.start', 'mutation', {
+        id: h.fixtures.issues.start,
+        mutationId: issueMutation,
+      })
+      expect(issueStarted.status).toBe(200)
+      expect(Date.now() - issueStartAt).toBeLessThan(10_000)
+      expect(dataOf(issueStarted)).toMatchObject({ ok: true })
+      const issueRoute = { effectId: `eff_${issueMutation}` }
+      const issueRead = await sendProcedure(h.a, 'effects.wait', 'query', {
+        id: issueRoute.effectId,
+        waitMs: 0,
+      })
+      expect(dataOf(issueRead)).toMatchObject({
+        record: {
+          kind: ISSUE_WORK_EFFECT_KIND.start,
+          target: { kind: 'issue', id: h.fixtures.issues.start },
+          effect: { status: 'pending' },
+        },
+      })
       await new Promise((resolve) => setTimeout(resolve, 1_000))
-      for (const id of [waiting.effectId, one.effectId, two.effectId, route.effectId]) {
+      for (const id of [
+        waiting.effectId,
+        one.effectId,
+        two.effectId,
+        route.effectId,
+        issueRoute.effectId,
+      ]) {
         expect(await effectOn(h.a, id)).toMatchObject({ status: 'pending', attempts: 0 })
       }
       expect(h.liveProblems(await h.census())).toEqual([])
@@ -144,6 +174,17 @@ for (const engine of ENGINES) {
         const row = await until(async () => ended(await effectOn(machine, id)), `${id} to run`)
         expect(row).toMatchObject({ status: 'succeeded', attempts: 1 })
       }
+      // The issue's start runs once there too; this machine has no agent runtime, so it ends
+      // refused by M (not by A, and not before the machine came back).
+      const issueRan = await until(
+        async () => ended(await effectOn(machine, issueRoute.effectId)),
+        'the issue start to run',
+      )
+      expect(issueRan).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        error: { code: 'PRECONDITION_FAILED' },
+      })
       // 5: recovered once, by M: nothing had started under its id.
       const recovered = await until(
         async () => ended(await effectOn(machine, interrupted.effectId)),
