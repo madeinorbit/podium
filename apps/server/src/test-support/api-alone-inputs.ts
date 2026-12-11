@@ -77,6 +77,10 @@ export const API_ALONE_ISSUES = [
   'startProposed',
   'unstarted',
   'assistant',
+  // An agent spawned onto a task with a harness named, and onto one whose agent is `auto` with
+  // none (POD-8364, POD-8373).
+  'spawn',
+  'spawnAuto',
 ] as const
 export type ApiAloneIssue = (typeof API_ALONE_ISSUES)[number]
 
@@ -110,6 +114,15 @@ export interface ApiAloneCase {
    * change log) and says which it left out, and why.
    */
   readonly perProcess?: { readonly keys: readonly string[]; readonly why: string }
+  /**
+   * WHAT EACH PROCESS MUST ALSO SHOW, beyond agreeing with the other: a branch both break the
+   * same way (the same 500) agrees too (POD-8373). Given one process's answer and the rows its
+   * world added, by table (each row as JSON text), it names each thing missing.
+   */
+  readonly expect?: (shown: {
+    readonly answer: { readonly status: number; readonly body: unknown }
+    readonly added: Readonly<Record<string, readonly string[]>>
+  }) => string[]
 }
 
 /** A session id no row has. */
@@ -1034,6 +1047,64 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   ],
   'trpc:issues.create': throughRoute(ISSUE_CREATES, 'issue_create'),
   'sync:issues.create': ISSUE_CREATES,
+  // An agent's spawn is a launch record on rows (POD-8161); the mail gate reads machine
+  // ownership from rows (POD-8162).
+  'trpc:messages.spawnAgent': [
+    {
+      name: 'onto a task, its harness named',
+      input: ({ issues }) => ({ issue: issues.spawn, prompt: 'x', harness: 'claude-code' }),
+    },
+    {
+      // The stored `auto` is no pick: the coding role's default runs (POD-8373; before, the
+      // record's input failed to parse `agentKind: 'auto'`, a 500). The fixture daemon advertises
+      // no terminal runtime, so the launch run on M, once, is refused after it chose the agent:
+      // the refusal names the role's default, claude-code.
+      name: "onto a task whose agent is auto, no harness: the coding role's default",
+      input: ({ issues }) => ({ issue: issues.spawnAuto, prompt: 'x' }),
+      expect: ({ answer, added }) => {
+        const data = (answer.body as { result?: { data?: { ok?: unknown } } } | null)?.result?.data
+        const launches = (added.effects ?? [])
+          .map((row) => JSON.parse(row) as Record<string, unknown>)
+          .filter((row) => row.kind === 'session.launch')
+        const launch = launches[0]
+        // Text on SQLite, a JSON value on Postgres.
+        const input = launch?.input_json
+        const picked = (
+          (typeof input === 'string' ? JSON.parse(input) : input) as { agentKind?: unknown } | null
+        )?.agentKind
+        return [
+          ...(answer.status === 200 && data?.ok === true
+            ? []
+            : [`the spawn did not succeed: ${answer.status} ${JSON.stringify(answer.body)}`]),
+          ...(launches.length === 1 &&
+          picked === undefined &&
+          Number(launch?.attempts) === 1 &&
+          launch?.status === 'failed' &&
+          launch?.error_code === 'refused' &&
+          String(launch?.error_message).endsWith(
+            'has no advertised terminal runtime driver for claude-code',
+          )
+            ? []
+            : [
+                `the spawn's launch did not run once to the role default, claude-code: ${JSON.stringify(launches)}`,
+              ]),
+        ]
+      },
+    },
+    {
+      name: 'onto a new task',
+      input: () => ({
+        newTitle: 'api-alone spawned task',
+        repo: '/srv/repo',
+        prompt: 'x',
+        harness: 'claude-code',
+      }),
+    },
+    {
+      name: 'a task that does not exist',
+      input: () => ({ issue: ABSENT_ISSUE, prompt: 'x', harness: 'claude-code' }),
+    },
+  ],
   // Provisioning through the harness's control plane, which answers with the request it got.
   'trpc:cloud.createAgent': [
     { name: 'a new agent of a repository', input: () => ({ ...CLOUD_AGENT }) },

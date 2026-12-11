@@ -1031,6 +1031,17 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         idsC,
         MintedIds.peek(mintedC, knownC),
       )
+      if (which.expect !== undefined) {
+        const addedIn = (changes: ReturnType<typeof rowChanges>) =>
+          Object.fromEntries(Object.entries(changes).map(([table, { added }]) => [table, added]))
+        for (const [world, answer, changes] of [
+          ['A', answerA, rowChanges(beforeA, afterA)],
+          ['C', answerC, rowChanges(beforeC, afterC)],
+        ] as const) {
+          for (const problem of which.expect({ answer, added: addedIn(changes) }))
+            problems.push(`${world}: ${problem}`)
+        }
+      }
       for (const table of new Set([...Object.keys(rowsA), ...Object.keys(rowsC)])) {
         if (JSON.stringify(rowsA[table]) !== JSON.stringify(rowsC[table])) {
           problems.push(

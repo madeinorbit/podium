@@ -235,6 +235,8 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:cloud.createAgent',
   'trpc:cloud.wake',
   'trpc:cloud.moveSession',
+  // An agent's spawn: a launch record on rows, the mail gate's ownership from rows (POD-8162).
+  'trpc:messages.spawnAgent',
   // Session and machine reads from rows (POD-8162).
   'trpc:sessions.list',
   'trpc:sessions.status',

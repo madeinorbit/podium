@@ -272,6 +272,8 @@ bun run test:file -- apps/server/src/api-alone.core-process.bun.test.ts
    sessions, a repository on an online machine), not only a minimal input. An answer that holds
    the answering process's own values (`perf.*`: its rings, counters, id and roles) names those
    keys in the case's `perProcess`, with the reason; the harness compares everything else.
+   A branch both processes could break the same way (the same 500) names what each must show in
+   the case's `expect`: given its answer and its added rows, it returns what is missing.
 3. Run the file. A failing row is reported by entry and case with every difference; fix the
    conversion, never the row's mark. `api-surface.census.test.ts` fails when a driven write has
    no case, or a case names an entry that is not driven.
