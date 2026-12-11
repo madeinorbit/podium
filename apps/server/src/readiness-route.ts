@@ -6,7 +6,7 @@ import type { MembershipCatchUpStatus } from './identity/identity-changes'
  * setup compatibility route so setup composition can evolve in its owner lane. */
 export function registerReadinessRoute(
   app: Hono,
-  readiness: () => ServerReadiness,
+  readiness: () => ServerReadiness | Promise<ServerReadiness>,
   /** Hosted with a separate identity database: how its changes are followed (POD-7947). */
   membershipCatchUp?: (
     request: Request,
@@ -26,7 +26,7 @@ export function registerReadinessRoute(
    * what it read before; only the code now agrees with it.
    */
   app.get('/readiness', async (c) => {
-    const status = readiness()
+    const status = await readiness()
     const followed = await membershipCatchUp?.(c.req.raw)
     return c.json(
       {
@@ -37,8 +37,8 @@ export function registerReadinessRoute(
     )
   })
   if (opts.setupPage === false) return
-  app.get('/setup/mobile', (c) => {
-    const status = readiness()
+  app.get('/setup/mobile', async (c) => {
+    const status = await readiness()
     if (status.dataPlane === 'available') return c.redirect('/')
     const pending = status.state === 'activation_pending'
     const heading = pending

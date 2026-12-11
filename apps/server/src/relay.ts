@@ -255,7 +255,7 @@ import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live
 import { registerParkHandOver } from './modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
 import { scheduleQueuedInputRetry } from './modules/sessions/queued-input-retry'
-import { SessionReadToolkit } from './modules/sessions/read-toolkit'
+import type { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerSessionRunHandlers } from './modules/sessions/run-command'
 import { registerSessionRunFollowUps } from './modules/sessions/run-end'
@@ -1532,7 +1532,7 @@ export class SessionRegistry {
       defaultMachine: async () => await machines.defaultMachine(),
       // A link in THIS process (POD-8023): a request made in a process that does not
       // hold the machine's link is refused like an offline one.
-      linked: (machineId) => machines.hasDaemon(machineId),
+      linked: (machineId) => machines.linkedHere(machineId),
     })
     machineLinkClosed = (machineId) => requestBroker.linkClosed(machineId)
     // config.json writes made by THIS process, published beside settings.changed.
@@ -1645,7 +1645,7 @@ export class SessionRegistry {
     const savedReadings = new SavedReadings({
       repository: this.store.savedReadings,
       links: {
-        linkedHere: (machineId) => machines.hasDaemon(machineId),
+        linkedHere: (machineId) => machines.linkedHere(machineId),
         holder: options.machineQueryPipe?.holder,
       },
       publish: (topic, id, value) => topicPublish.read().publish(topic, id, value),
@@ -1664,7 +1664,7 @@ export class SessionRegistry {
     this.offMemoryRefreshes.push(() => savedReadings.dispose())
     const desktopTopic = new DesktopTopic({
       machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
-      online: (machineId) => machines.hasDaemon(machineId),
+      online: (machineId) => machines.linkedHere(machineId),
       supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
       send: (machineId, frame) => machines.toMachine(machineId, frame),
       publish: (id, value) => topicPublish.read().publish('session.desktop', id, value),
@@ -1864,11 +1864,11 @@ export class SessionRegistry {
       serverPlacement: options.serverPlacement,
       defaultMachine: async () => await machines.defaultMachine(),
       resolveMachine: async (requested, cwd) => await machines.resolveMachine(requested, cwd),
-      hasDaemon: (machineId) => machines.hasDaemon(machineId),
+      linkedHere: (machineId) => machines.linkedHere(machineId),
       daemonSupports: (machineId, capability) => machines.daemonSupports(machineId, capability),
       machineName: async (id) => await machines.machineName(id),
       machineNames: async (ids) => await machines.machineNames(ids),
-      onlineMachineIds: () => machines.onlineMachineIds(),
+      linkedHereIds: () => machines.linkedHereIds(),
       repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
     })
     // The member, with today's role and grants, holds `use` (or `manage`) of the machine (ADR 3
@@ -1896,14 +1896,14 @@ export class SessionRegistry {
     // service because the session workspace asks one too. Without a link here the query is passed
     // to the server process that holds it (the relay, POD-8030): `machine_links` names it.
     const machineQueryLink = (machineId: MachineId): boolean =>
-      machines.hasDaemon(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
+      machines.linkedHere(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
     const relayPipe = options.machineQueryPipe
     const machineQueries = new MachineQueryService({
       store: this.store,
       link: (machineId) => machines.daemonLink(machineId),
       linkSupports: machineQueryLink,
       linkOffers: (machineId, capability) =>
-        machines.hasDaemon(machineId) && machines.daemonSupports(machineId, capability),
+        machines.linkedHere(machineId) && machines.daemonSupports(machineId, capability),
       send: (machineId, message) => {
         if (!machineQueryLink(machineId)) return false
         try {
@@ -1940,7 +1940,7 @@ export class SessionRegistry {
       links: this.store.machineLinks,
       holder: relayPipe?.holder ?? '',
       address: () => relayPipe?.pipe.address,
-      linked: (machineId) => machines.hasDaemon(machineId),
+      linked: (machineId) => machines.linkedHere(machineId),
       // Every process judges its saved readings of these machines again (POD-8050).
       written: (machineIds) =>
         this.store.database.wakeUps.publishMachineLinks(this.store.workspaceId, machineIds),
@@ -1954,7 +1954,7 @@ export class SessionRegistry {
     const readRepo = createGitReader(machineQueries, (cwd) => resolveGitMachine(this.store, cwd))
     const loginPropagation = new LoginPropagationService({
       store: this.store,
-      linked: (machineId) => machines.hasDaemon(machineId),
+      linked: (machineId) => machines.linkedHere(machineId),
       now: () => this.now(),
     })
 
@@ -2482,7 +2482,7 @@ export class SessionRegistry {
     const onMachine = onMachineTransport({
       store: this.store,
       queries: machineQueries,
-      linked: (id) => machines.hasDaemon(id),
+      linked: (id) => machines.linkedHere(id),
     })
     // Podium's own model calls outside the issue service (activity labels, POD-7528).
     topicLate.complete = async (input) =>
@@ -2538,7 +2538,7 @@ export class SessionRegistry {
       invalidateRepos: async () => await this.store.repos.invalidateRegistry(),
       localRefresh: localRefreshOf(this.store),
       watch: gitRefWatch,
-      connectedHere: () => machines.onlineMachineIds(),
+      connectedHere: () => machines.linkedHereIds(),
     })
     const applySessionDerived = async (event: EventMap['issue.sessionDerived']): Promise<void> => {
       switch (event.kind) {
@@ -2871,7 +2871,7 @@ export class SessionRegistry {
       // From the ROW (POD-8158): a nudge may arrive before this process has seen its wish.
       read: async (sessionId) => snapshotOf(await this.store.sessions.getSession(sessionId)),
       pending: async (machineId) => await this.store.sessions.lifecyclePending(machineId),
-      connected: (machineId) => machines.hasDaemon(machineId),
+      connected: (machineId) => machines.linkedHere(machineId),
       // The wish's author names the stop in the freed worktree's audit trail (POD-1344).
       stop: async (sessionId, force, author) =>
         await issueSessionLifecycle.stopSession({
@@ -3184,7 +3184,7 @@ export class SessionRegistry {
         // (POD-8062; rows only) or drains a shell's rows onto its terminal.
         for (const id of ids) {
           const session = found.get(id)
-          if (!session?.machineId || !machines.hasDaemon(session.machineId)) continue
+          if (!session?.machineId || !machines.linkedHere(session.machineId)) continue
           if (session.agentKind === 'shell')
             await sessionsSvc.inbox.drain(id, { onEarlyEnd: retryQueuedInputLater })
           else await ensureDeliverCommands(this.store, id)
@@ -3270,36 +3270,8 @@ export class SessionRegistry {
       },
     })
     const messageGate = data.services.messageGate
-    const readToolkit = new SessionReadToolkit({
-      // Select on facts, wire only the survivors [POD-3857]; every selection is
-      // a narrow read of the sessions it can name (POD-6160).
-      readSessionFactsByIds: async (ids) => await sessionsSvc.readSessionFactsByIds(ids),
-      readSessionFactsByIdPrefix: async (prefix) =>
-        await sessionsSvc.readSessionFactsByIdPrefix(prefix),
-      readSessionFactsByBirthRef: async (ref) => await sessionsSvc.readSessionFactsByBirthRef(ref),
-      readSessionFactsByIssue: async (worktreePath, issueId) =>
-        await sessionsSvc.readSessionFactsByIssue(worktreePath, issueId),
-      readSessionFactsSpawnedBy: async (parentIds) =>
-        await sessionsSvc.readSessionFactsSpawnedBy(parentIds),
-      liveBusy: async (sessionIds) => {
-        const readings = await savedReadings.readSavedReadings('session.activity', sessionIds)
-        return new Set(
-          [...readings]
-            .filter(([, reading]) => reading.state === 'live' && reading.value.busy)
-            .map(([id]) => asSessionId(id)),
-        )
-      },
-      sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
-      sessionsById: async (sessionIds) => await sessionsSvc.sessionsById(sessionIds),
-      issues,
-      messages: messagesSvc,
-      sessionRefs: async (sessions) => await readSessionRefs(this.store, sessions),
-      machineName: async (machineId) => await machines.machineName(machineId),
-      machineOnline: (machineId) => machines.hasDaemon(machineId),
-      events: this.store.events,
-      readRepo: async (op, cwd, machineId) => await readRepo(op, cwd, undefined, machineId),
-      now: () => new Date(this.now()).toISOString(),
-    })
+    // The session read toolkit is the api services' (POD-8162): rows only.
+    const readToolkit = data.services.readToolkit
 
     // Scheduled automations (#470). The spawn goes straight to
     // SessionLifecycle.createSession with its own provenance tag (the tRPC
@@ -3631,14 +3603,12 @@ export class SessionRegistry {
     const ports = data.ports
     this.apiPorts = ports
     data.services.machineQueries.bindLive(machineQueries)
-    ports.sessionFacts.bind(sessionsSvc)
     ports.sessionRuns.bind({
       createSession: (input) => sessionsSvc.createSession(input),
       findRepoOnMachine: async (repoPath, machineId) =>
         await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
     })
     ports.sessionInbox.bind(sessionsSvc)
-    ports.machineLinks.bind(machines)
     ports.daemonRpc.bind(rpc)
     ports.answers.bind({
       deliver: async (input) =>
@@ -3737,7 +3707,7 @@ export class SessionRegistry {
     this.uninstallSessionRecordLive = data.services.sessionRecordLive.install(
       sessionRecordLiveFor(
         () => this.modules,
-        (machineId) => this.modules.machines.hasDaemon(machineId),
+        (machineId) => this.modules.machines.linkedHere(machineId),
       ),
     )
     // Scans and clones on a machine (POD-6396).
@@ -3872,7 +3842,7 @@ export class SessionRegistry {
       issues,
       // The cheap fleet read [POD-3857]: the steward nudges running sessions
       // from facts and looks parked ones up by id (POD-6160).
-      runningSessionFacts: () => sessionsSvc.runningSessionFacts(),
+      residentRunningFacts: () => sessionsSvc.residentRunningFacts(),
       readSessionFactsByIds: async (sessionIds) =>
         await sessionsSvc.readSessionFactsByIds(sessionIds),
       // The by-id read [POD-1646]: one session, not the full pass.
@@ -3941,7 +3911,7 @@ export class SessionRegistry {
         try {
           return await readUsageSummary({
             queries: this.services.machineQueries,
-            linkedHere: (machineId) => this.modules.machines.hasDaemon(machineId),
+            linkedHere: (machineId) => this.modules.machines.linkedHere(machineId),
             store: this.store,
             privateAccess: privateResourceAccess(
               {
@@ -4045,7 +4015,7 @@ export class SessionRegistry {
     countLiveConstruction('MachineNudges')
     const machineNudges = new MachineNudges({
       store: this.store,
-      connectedHere: () => machines.onlineMachineIds(),
+      connectedHere: () => machines.linkedHereIds(),
     })
     this.machineNudges = machineNudges
     // SETTINGS HELD BY THE DAEMON (POD-7689). Sends only over a link of this process that
@@ -4054,10 +4024,10 @@ export class SessionRegistry {
     const machineSettings = new MachineSettingsService({
       store: this.store,
       link: {
-        connected: (machineId) => machines.hasDaemon(machineId),
+        connected: (machineId) => machines.linkedHere(machineId),
         supports: (machineId, cap) => machines.daemonSupports(machineId, cap),
         send: (machineId, frame) => {
-          if (!machines.hasDaemon(machineId)) return
+          if (!machines.linkedHere(machineId)) return
           void machines.toMachine(machineId, frame).catch((err: unknown) => {
             log.warn('a settings frame was not sent', { machineId, type: frame.type, err })
           })
@@ -4108,7 +4078,7 @@ export class SessionRegistry {
     // daemon that accepted machine.commands.v1, and never queued: the database holds every
     // command, and the next mark sends what is missing.
     const machineCommandLink = (machineId: MachineId): boolean =>
-      machines.hasDaemon(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)
+      machines.linkedHere(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)
     this.machineCommands = new MachineCommandService({
       store: this.store,
       nudges: machineNudges,
@@ -4175,7 +4145,7 @@ export class SessionRegistry {
       },
       sessions: sessionsSvc.machineReports,
       send: (machineId, message) => {
-        if (!machines.hasDaemon(machineId)) return
+        if (!machines.linkedHere(machineId)) return
         try {
           void machines.toMachine(machineId, message).catch(() => undefined)
         } catch {

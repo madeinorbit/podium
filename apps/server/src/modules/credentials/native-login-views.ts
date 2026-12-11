@@ -4,9 +4,17 @@ import { DEFAULT_HOME_ID } from '@podium/protocol'
 import { homeHarnessFor } from './home-removers'
 import type { NativeLoginState } from './native-login-actions'
 
+/** What the views read: the machine list, the latest attempt and the viewer's standing. */
+export interface NativeLoginViewState {
+  readonly store: Pick<NativeLoginState['store'], 'nativeLogins'>
+  readonly machineService: Pick<NativeLoginState['machineService'], 'listMachines'>
+  readonly nativeLogin: Pick<NativeLoginState['nativeLogin'], 'attempt'>
+  readonly machineStanding: NativeLoginState['machineStanding']
+}
+
 export async function withNativeLoginViews(
   views: CredentialView[],
-  state: NativeLoginState,
+  state: NativeLoginViewState,
   viewer: UserId,
 ): Promise<CredentialView[]> {
   const standing = await state.machineStanding()

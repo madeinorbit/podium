@@ -67,7 +67,7 @@ export async function awaitAgentHandler(
         done: true,
         result: 'acked',
         ack: await access.wire(ack),
-        snapshot: snap(s, deps),
+        snapshot: await snap(s, deps),
       })
     }
     // Actionable phase/status — parent must never read these as "working".
@@ -80,7 +80,7 @@ export async function awaitAgentHandler(
         isParent,
         caller,
         input.sessionId,
-        { done: true, result: 'gone', snapshot: snap(s, deps) },
+        { done: true, result: 'gone', snapshot: await snap(s, deps) },
         phase,
         s.status,
       )
@@ -92,7 +92,7 @@ export async function awaitAgentHandler(
         isParent,
         caller,
         input.sessionId,
-        { done: true, result: 'blocked', snapshot: snap(s, deps) },
+        { done: true, result: 'blocked', snapshot: await snap(s, deps) },
         phase,
         s.status,
       )
@@ -104,26 +104,27 @@ export async function awaitAgentHandler(
         isParent,
         caller,
         input.sessionId,
-        { done: true, result: 'done', snapshot: snap(s, deps) },
+        { done: true, result: 'done', snapshot: await snap(s, deps) },
         phase,
         s.status,
       )
     }
     if (Date.now() >= deadline) {
-      return { done: false, result: 'working', snapshot: snap(s, deps) }
+      return { done: false, result: 'working', snapshot: await snap(s, deps) }
     }
     await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())))
   }
 }
 
-function snap(s: SessionMeta, deps: MailHandlerContext['deps']): Record<string, unknown> {
+async function snap(
+  s: SessionMeta,
+  deps: MailHandlerContext['deps'],
+): Promise<Record<string, unknown>> {
+  const connected = s.machineId ? await deps.connectedMachines?.() : undefined
   return {
     sessionId: s.sessionId,
     // As shown: `reconnecting` while the server has no daemon link to its machine.
-    status: shownSessionStatus(
-      s.status,
-      s.machineId ? deps.machineOnline?.(s.machineId) : undefined,
-    ),
+    status: shownSessionStatus(s.status, s.machineId ? connected?.has(s.machineId) : undefined),
     ...(s.agentState?.phase ? { phase: s.agentState.phase } : {}),
     // Carry need/error so a blocked parent can act without a second lookup.
     ...(s.agentState?.need ? { need: s.agentState.need } : {}),

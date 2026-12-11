@@ -278,7 +278,7 @@ export interface ServerTransferRpc {
 
 export interface ServerEndpointHandoff {
   registeredMachineIds(): Promise<MachineId[]>
-  onlineMachineIds(): MachineId[]
+  linkedHereIds(): MachineId[]
   probeCandidate(input: {
     transferId: string
     manifestDigest: string

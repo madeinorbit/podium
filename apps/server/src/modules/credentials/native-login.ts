@@ -22,6 +22,24 @@ export interface NativeLoginAttempt {
 /** The nudge topic that asks the machine's link holder for an inventory after a login exited 0. */
 export const NATIVE_LOGIN_REPORT_NUDGE = 'native-login-report'
 
+/** A user's latest login attempt for a harness, from its row: any process reads it (POD-8162). */
+export async function nativeLoginAttempt(
+  store: Pick<SessionStore, 'nativeLogins' | 'machines'>,
+  ownerUserId: UserId,
+  harness: HarnessAgent,
+): Promise<NativeLoginAttempt | undefined> {
+  const row = await store.nativeLogins.attemptOf(ownerUserId, harness)
+  if (!row) return undefined
+  const machine = await store.machines.getMachine(row.machineId)
+  return {
+    sessionId: row.sessionId,
+    machineId: row.machineId,
+    machineName: machine?.name ?? row.machineId,
+    status: row.state,
+    ...(row.error ? { error: row.error } : {}),
+  }
+}
+
 /** Coordinates native CLI authentication without ever seeing provider tokens.
  * The PTY and inventory remain the two sources of truth.
  *
@@ -59,16 +77,7 @@ export class NativeLoginService {
     ownerUserId: UserId,
     harness: HarnessAgent,
   ): Promise<NativeLoginAttempt | undefined> {
-    const row = await this.deps.store.nativeLogins.attemptOf(ownerUserId, harness)
-    if (!row) return undefined
-    const machine = await this.deps.store.machines.getMachine(row.machineId)
-    return {
-      sessionId: row.sessionId,
-      machineId: row.machineId,
-      machineName: machine?.name ?? row.machineId,
-      status: row.state,
-      ...(row.error ? { error: row.error } : {}),
-    }
+    return await nativeLoginAttempt(this.deps.store, ownerUserId, harness)
   }
 
   async start(input: {

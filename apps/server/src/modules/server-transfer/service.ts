@@ -52,7 +52,7 @@ export interface ServerTransferTargetState {
    * it" as the fix. Supplied by the composition root from the machine's
    * recorded components.
    */
-  hasDaemon: boolean
+  linkedHere: boolean
   /**
    * The target's daemon advertises `SERVER_MOVE_VAULT_KEY_CAPABILITY`: it can take
    * the vault's data key in promotion (epic Task 22). Absent reads as no.
@@ -381,7 +381,7 @@ export class ServerTransferService {
           }
           const target = await targetOf(asMachineId(id))
           // Structural before live, the canonical ordering of POD-2700 §3.2.
-          if (!target.hasDaemon) {
+          if (!target.linkedHere) {
             return { targetMachineId: id, eligible: false, reason: 'no-daemon' } as const
           }
           if (!target.online) {
@@ -1029,7 +1029,7 @@ export class ServerTransferService {
     const registered = (await endpoint.registeredMachineIds()).filter(
       (id) => id !== record.sourceMachineId && id !== record.targetMachineId,
     )
-    const online = new Set(endpoint.onlineMachineIds())
+    const online = new Set(endpoint.linkedHereIds())
     const offlineMachineIds = registered.filter((id) => !online.has(id))
     const required = registered.filter((id) => online.has(id))
     const quiesced = new Set(record.quiescedMachineIds ?? [])
@@ -1132,7 +1132,7 @@ export class ServerTransferService {
     const target = await this.deps.targetState(targetMachineId)
     if (!target.exists)
       throw fail(TRANSFER_FAILURE_CODES.TARGET_NOT_FOUND, 'target machine is unavailable')
-    if (!target.hasDaemon) {
+    if (!target.linkedHere) {
       throw fail(
         TRANSFER_FAILURE_CODES.TARGET_NO_DAEMON,
         'target machine runs no Podium daemon and cannot become the server',

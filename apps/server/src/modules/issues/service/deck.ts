@@ -296,12 +296,13 @@ export async function readDeck(
   const kept = new Map(senders().map((s) => [s.sessionId, s]))
   const seats = new Map<IssueId, IssueDeckSession[]>()
   const seatWordsOf = new Map<SessionId, SeatWords>()
+  const connected = await store.deps.connectedMachines?.()
   for (const s of kept.values()) {
     if (!s.issueId || !admitted.has(s.issueId) || s.archived || s.agentKind === 'shell') continue
     const row = rows.get(s.issueId)
     if (!row) continue
     const coordinator = row.coordinatorSessionId === s.sessionId
-    const machineOnline = s.machineId ? store.deps.machineOnline?.(s.machineId) : undefined
+    const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
     const words = seatWords(
       { ...s, reconnecting: isSessionReconnecting(s.status, machineOnline) },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },

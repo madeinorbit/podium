@@ -76,8 +76,8 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
   const reachable = (machineId: MachineId | undefined) => {
     const machines = deps.modules().machines
     return machineId === undefined
-      ? machines.onlineMachineIds().length > 0
-      : machines.hasDaemon(machineId)
+      ? machines.linkedHereIds().length > 0
+      : machines.linkedHere(machineId)
   }
 
   /** The writer as they are NOW: their row, their current role. */

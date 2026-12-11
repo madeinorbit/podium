@@ -120,9 +120,10 @@ function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
 /** Whether a daemon can read the issue's files now (as the work effects ask). */
 async function machineReady(modules: IssueEffectRunServices, issueId: string): Promise<boolean> {
   const machineId = (await modules.issues.reports.getMeta(issueId))?.machineId ?? null
+  // Some process holds a daemon link to it (`machine_links`, POD-8162).
   return machineId !== null
-    ? modules.machines.hasDaemon(machineId as MachineId)
-    : modules.machines.onlineMachineIds().length > 0
+    ? await modules.machines.connected(machineId as MachineId)
+    : (await modules.machines.connectedIds()).length > 0
 }
 
 /**

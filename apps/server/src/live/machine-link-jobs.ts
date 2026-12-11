@@ -27,7 +27,7 @@ export interface MachineLinkJobOptions
 
 /** Whether a live composition has a daemon link in this process (an attached daemon). */
 function linked(live: LiveComposition): boolean {
-  return live.registry.modules.machines.onlineMachineIds().length > 0
+  return live.registry.modules.machines.linkedHereIds().length > 0
 }
 
 /**
@@ -63,7 +63,7 @@ export function machineLinkJobRunner(
     const machines = live.registry.modules.machines
     machines.onLinkStarted(() => {
       // The workspace's first daemon link: it joined the set; what waited is due now.
-      if (machines.onlineMachineIds().length === 1) runner.kick()
+      if (machines.linkedHereIds().length === 1) runner.kick()
     })
   }
   for (const id of host.loadedIds()) {

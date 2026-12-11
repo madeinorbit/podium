@@ -255,7 +255,7 @@ export async function runHousekeeping(
       enabled: true,
       nextRunAt: automation.nextRunAt,
       now: new Date(nowMs),
-      liveSessionIds: new Set(modules.sessions.runningSessionFacts().map((s) => s.sessionId)),
+      liveSessionIds: new Set(modules.sessions.residentRunningFacts().map((s) => s.sessionId)),
     })
     return await ctx.commit(
       async () => {
@@ -316,7 +316,7 @@ export async function runHousekeeping(
   if (name === 'connect-scans') {
     const machine = await store.machines.getMachine(asMachineId(ctx.key))
     if (!machine || machine.revokedAt || machine.id === work.localMachineId) return 'done'
-    if (!modules.machines.onlineMachineIds().includes(machine.id))
+    if (!modules.machines.linkedHereIds().includes(machine.id))
       return { again: { delayMs: 60_000 } }
     const runKey = connectScanRunKey({
       machineId: machine.id,

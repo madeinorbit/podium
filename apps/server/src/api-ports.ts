@@ -21,7 +21,6 @@ import type { InteractionServiceDeps } from './modules/interactions/service'
 import type { IssueCommandDeps } from './modules/issues/command-ctx'
 import type { IssueDeps } from './modules/issues/service/types'
 import type { DaemonRpcService } from './modules/machines/rpc'
-import type { MachinesService } from './modules/machines/service'
 import type { MessageDeliveryDeps } from './modules/messages/service'
 import type { SessionLifecycle } from './modules/sessions/lifecycle'
 import type { RegistryModules } from './relay'
@@ -39,7 +38,6 @@ export type ApiPortOwner =
   | 'POD-8127'
   | 'POD-8131'
   | 'POD-8161'
-  | 'POD-8162'
   | 'POD-8167'
   | 'POD-8190'
 
@@ -115,21 +113,6 @@ export function openPorts<P extends PortGroup<P>>(
 // a group (or its rows) in one diff, and the machine process binds a group to one object.
 // ---------------------------------------------------------------------------
 
-/** A session's facts and the lists of sessions, as the registry answers them (resident or row). */
-export type SessionFactPorts = Pick<
-  SessionLifecycle,
-  | 'sessionById'
-  | 'sessionsById'
-  | 'listSessionsForIssue'
-  | 'runningSessionFacts'
-  | 'readSessionFacts'
-  | 'readSessionSeatFacts'
-  | 'readSessionFactsById'
-  | 'readSessionFactsByIssue'
-  | 'readSessionFactsByIssues'
-  | 'readSessionFactsByWorktree'
->
-
 /** Starting a session, and what a start reads of the machine process. */
 export interface SessionRunPorts {
   readonly createSession: SessionLifecycle['createSession']
@@ -149,19 +132,6 @@ export interface SessionInboxPorts {
   readonly queuedMessagePosition: NonNullable<InboxDelivery['queuedMessagePosition']>
   readonly receiptSend: NonNullable<InboxDelivery['receiptSend']>
 }
-
-/** What the machines service answers from its daemon links (and the rows beside them). */
-export type MachineLinkPorts = Pick<
-  MachinesService,
-  | 'hasDaemon'
-  | 'listMachines'
-  | 'resolveMachine'
-  | 'resolveMachineForAgent'
-  | 'defaultMachine'
-  | 'ownershipRows'
-  | 'onlineMachineIds'
-  | 'machineHome'
->
 
 /** The daemon request plane (`rpc`): a request answered over this process's link. */
 export type DaemonRpcPorts = Pick<DaemonRpcService, 'listDir'>
@@ -201,10 +171,8 @@ export interface RegistryPorts {
 /** Every port group of a workspace's api services. */
 export interface ApiPortGroups {
   readonly registry: OpenPorts<RegistryPorts>
-  readonly sessionFacts: OpenPorts<SessionFactPorts>
   readonly sessionRuns: OpenPorts<SessionRunPorts>
   readonly sessionInbox: OpenPorts<SessionInboxPorts>
-  readonly machineLinks: OpenPorts<MachineLinkPorts>
   readonly daemonRpc: OpenPorts<DaemonRpcPorts>
   readonly answers: OpenPorts<AnswerPorts>
   readonly modelCalls: OpenPorts<ModelCallPorts>
@@ -214,18 +182,6 @@ export interface ApiPortGroups {
 /** Open every port group of `workspaceId`'s api services. */
 export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
   return {
-    sessionFacts: openPorts<SessionFactPorts>('sessionFacts', workspaceId, {
-      sessionById: true,
-      sessionsById: true,
-      listSessionsForIssue: true,
-      runningSessionFacts: true,
-      readSessionFacts: true,
-      readSessionSeatFacts: true,
-      readSessionFactsById: true,
-      readSessionFactsByIssue: true,
-      readSessionFactsByIssues: true,
-      readSessionFactsByWorktree: true,
-    }),
     sessionRuns: openPorts<SessionRunPorts>('sessionRuns', workspaceId, {
       createSession: true,
       findRepoOnMachine: true,
@@ -238,16 +194,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
       hasQueuedMessage: true,
       queuedMessagePosition: true,
       receiptSend: true,
-    }),
-    machineLinks: openPorts<MachineLinkPorts>('machineLinks', workspaceId, {
-      hasDaemon: true,
-      listMachines: true,
-      resolveMachine: true,
-      resolveMachineForAgent: true,
-      defaultMachine: true,
-      ownershipRows: true,
-      onlineMachineIds: true,
-      machineHome: true,
     }),
     daemonRpc: openPorts<DaemonRpcPorts>('daemonRpc', workspaceId, {
       listDir: true,
@@ -286,76 +232,6 @@ const row = (
  * without a row, or a row names no port.
  */
 export const API_PORTS: readonly ApiPortRow[] = [
-  row(
-    'sessionFacts',
-    'sessionById',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'sessionsById',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'listSessionsForIssue',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'runningSessionFacts',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'readSessionFacts',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'readSessionSeatFacts',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'readSessionFactsById',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'readSessionFactsByIssue',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'readSessionFactsByIssues',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'readSessionFactsByWorktree',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
   row(
     'sessionRuns',
     'createSession',
@@ -418,62 +294,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8062',
     'the resident session inbox: a message handed on, its queue in memory (messages)',
     'a session.deliver record created with the queue row',
-  ),
-  row(
-    'machineLinks',
-    'hasDaemon',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
-  ),
-  row(
-    'machineLinks',
-    'listMachines',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
-  ),
-  row(
-    'machineLinks',
-    'resolveMachine',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
-  ),
-  row(
-    'machineLinks',
-    'resolveMachineForAgent',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
-  ),
-  row(
-    'machineLinks',
-    'defaultMachine',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
-  ),
-  row(
-    'machineLinks',
-    'ownershipRows',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
-  ),
-  row(
-    'machineLinks',
-    'onlineMachineIds',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
-  ),
-  row(
-    'machineLinks',
-    'machineHome',
-    'POD-8162',
-    'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
-    'the machine rows and their stored presence',
   ),
   row(
     'daemonRpc',

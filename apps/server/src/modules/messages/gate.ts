@@ -76,9 +76,9 @@ export interface MessageGateDeps {
    *  another workspace's capability, or a human who is not a member here, is
    *  refused. The served gate passes the session service's `principalFor`. */
   principalFor(capability: Capability): Promise<CommandPrincipal>
-  /** The server's own daemon link to a machine, for the shown session status
-   *  (`shownSessionStatus`, ADR 12 D1). Absent: not known. */
-  machineOnline?(machineId: MachineId): boolean
+  /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
+   *  shown session status (`shownSessionStatus`, ADR 12 D1). Absent: not known. */
+  connectedMachines?(): Promise<ReadonlySet<MachineId>>
   /** A person's own chat message records, by id, as the feed scopes them
    *  (`readMessageRecords`, POD-4811) — `mail.records`. */
   messageRecords(

@@ -37,7 +37,10 @@ const query = <I extends z.ZodTypeAny, Out>(
 export const CREDENTIAL_QUERIES = {
   list: query(z.object({}).passthrough().optional(), async (state) => {
     const views = await listCredentials(state.store, state.callerUserId)
-    return state.native ? withNativeLoginViews(views, state.native, state.callerUserId) : views
+    if (!state.nativeViews) return views
+    // Who is connected is `machine_links`, after one check of each other link holder (POD-8162).
+    await state.confirmLinks?.()
+    return withNativeLoginViews(views, state.nativeViews, state.callerUserId)
   }),
   /** The background role's native transport and last refusal, independently of credential identity. */
   serverAiStatus: query(z.object({}).passthrough().optional(), async (state) =>

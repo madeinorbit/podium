@@ -181,7 +181,7 @@ import {
   type ServerProcess,
   SocketPlanePort,
 } from './server-process-context'
-import { createServerReadiness } from './server-readiness'
+import { createServerReadiness, readinessWithAgentMachines } from './server-readiness'
 import { registerSetupRoute } from './setup-route'
 import { closeServerFast } from './shutdown'
 import type { SignInCarryOver } from './sign-in-carry-over'
@@ -1237,12 +1237,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   }
   const configuredReadiness = createServerReadiness({
     bootConfig: config,
-    // Any workspace live here with a machine online (POD-8102: process-wide).
-    hasLiveAgentMachine: () =>
-      (liveHost?.loadedIds() ?? []).some(
-        (id) =>
-          (liveHost?.loaded(id)?.registry.modules.machines.onlineMachineIds().length ?? 0) > 0,
-      ),
+    // The machine check is the client readiness's below, from rows (POD-8162).
+    hasLiveAgentMachine: () => true,
     // An env-set mode is this process's mode, and the file cannot contradict it.
     ...(envMode ? { envMode } : {}),
   })
@@ -1254,6 +1250,15 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           dataPlane: 'blocked',
         } as const)
       : configuredReadiness()
+  // WHAT A CLIENT APP READS (POD-8162): any workspace loaded here with a connected machine, read
+  // from its `machine_links` rows, so every process answers the same.
+  const clientReadiness = readinessWithAgentMachines(readiness, async () => {
+    for (const id of dataHost.loadedIds()) {
+      const data = dataHost.loaded(id)
+      if (data && (await data.store.machineLinks.machineIds()).length > 0) return true
+    }
+    return false
+  })
   let targetsResolvedOnBoot = recoveryOnly
   const app = new Hono()
   // The dev resolver pulls this server's own feed. The listener must therefore
@@ -1535,7 +1540,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   app.use('/readiness', cors())
   registerReadinessRoute(
     app,
-    readiness,
+    clientReadiness,
     async (request) => {
       // Readiness is unbound on hosted. Self-hosted installation catch-up remains available
       // before a workspace is selected, without capturing a permanent data composition.
@@ -1554,7 +1559,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   )
   if (capabilities.setupRoutes) {
     registerSetupRoute(app, {
-      readiness,
+      readiness: clientReadiness,
       // A source launcher is not enough on its own: PODIUM_HOST=0.0.0.0 is an explicit
       // reachability choice, so that server must retain password/reachability setup.
       localSetupDefault:

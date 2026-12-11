@@ -56,11 +56,11 @@ export interface IssueEffectRunServices {
   readonly effects?: Pick<NonNullable<RegistryModules['effects']>, 'awaitSettled'>
   readonly issues: RegistryModules['issues']
   readonly syncWrite: RegistryModules['syncWrite']
-  /** The fleet's machines, for a run that checks machine use (the daemon links: POD-8162). */
+  /** The fleet's machines, for a run that checks machine use; who is connected from rows. */
   readonly machines: import('../../machine-access').AsyncMachineRowSource &
     Pick<
-      import('../machines/service').MachinesService,
-      'hasDaemon' | 'onlineMachineIds' | 'machineName'
+      import('../machines/machine-reads').MachineReads,
+      'connected' | 'connectedIds' | 'machineName'
     >
 }
 

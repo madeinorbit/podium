@@ -408,7 +408,7 @@ export interface StewardDeps {
    * projection, four times per tick. Every nudge target is a RUNNING session,
    * so membership reads only the resident running ones (POD-6160).
    */
-  runningSessionFacts: () => SessionFacts[]
+  residentRunningFacts: () => SessionFacts[]
   /** These sessions' facts, running or parked, from the database where they
    *  are not resident (POD-6160). Unknown and deleted ids are absent. */
   readSessionFactsByIds: (sessionIds: readonly SessionId[]) => Promise<SessionFacts[]>
@@ -895,7 +895,7 @@ export class StewardService {
 
   /** The running sessions plus these sessions by id, running or parked. */
   private async factsFor(sessionIds: readonly SessionId[]): Promise<SessionFacts[]> {
-    const running = this.deps.runningSessionFacts()
+    const running = this.deps.residentRunningFacts()
     const resident = new Set(running.map((s) => s.sessionId))
     const wanted = [...new Set(sessionIds)].filter((id) => !resident.has(id))
     return [...running, ...(wanted.length ? await this.deps.readSessionFactsByIds(wanted) : [])]
@@ -1120,7 +1120,7 @@ export class StewardService {
       // the note lives in the issue comment only.
       const candidates = sessionsForIssue(
         dependent.worktreePath,
-        this.deps.runningSessionFacts(),
+        this.deps.residentRunningFacts(),
         dependent.id,
       ).filter(
         (s) =>
@@ -1329,7 +1329,7 @@ export class StewardService {
     // transition drove this coalesced nudge.
     const candidates = sessionsForIssue(
       parent.worktreePath,
-      this.deps.runningSessionFacts(),
+      this.deps.residentRunningFacts(),
       parent.id,
     ).filter(
       (s) =>

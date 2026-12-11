@@ -142,6 +142,14 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:repos.list',
   'trpc:repos.listDetailed',
   'trpc:repos.inferFromPath',
+  // The repository writes and a person's rescan: the fleet gate and the default machine from
+  // rows (POD-8162); the machine queries go through the relay (POD-8196).
+  'trpc:repos.add',
+  'trpc:repos.addMany',
+  'trpc:repos.setPrefix',
+  'trpc:repos.setDefaultParentBranch',
+  'trpc:repos.remove',
+  'trpc:discovery.refreshRepos',
   'trpc:issues.blocked',
   'trpc:issues.children',
   'trpc:issues.comments',
@@ -197,13 +205,13 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   // A client app's and a daemon's log level, by row (POD-8164).
   'trpc:logs.setLevel',
   'trpc:logs.setDaemonLevel',
-  // A session's transcript and its context, asked of the machine (POD-8163). `usage.summary`
-  // joins when the machines' ownership is read from rows (POD-8162): its machine check reads
-  // the open port `machineLinks.ownershipRows` today.
+  // A session's transcript and its context, asked of the machine (POD-8163), and the usage
+  // summary, whose machine check reads the ownership rows (POD-8162).
   'trpc:sessions.transcriptRead',
   'trpc:sessions.read',
   'trpc:sessions.recap',
   'trpc:sessions.contextRead',
+  'trpc:usage.summary',
   // The session commands created from rows: each writes its rows and its record or machine
   // command in the request, and the machine process runs it (POD-8161).
   'trpc:sessions.create',
@@ -227,6 +235,31 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:cloud.createAgent',
   'trpc:cloud.wake',
   'trpc:cloud.moveSession',
+  // Session and machine reads from rows (POD-8162).
+  'trpc:sessions.list',
+  'trpc:sessions.status',
+  'trpc:sessions.resolve',
+  'trpc:messages.inbox',
+  'trpc:messages.dismiss',
+  'trpc:messages.dismissNotice',
+  'trpc:messages.show',
+  'trpc:messages.status',
+  'trpc:messages.ledger',
+  'trpc:issues.deck',
+  'trpc:issues.get',
+  'trpc:issues.list',
+  'trpc:issues.tree',
+  'trpc:issues.seat',
+  'trpc:issues.prime',
+  'trpc:issues.epicStatus',
+  'trpc:issues.stale',
+  'trpc:issues.ready',
+  'trpc:issues.markRead',
+  'trpc:machines.list',
+  'trpc:machines.descriptors',
+  'trpc:discovery.lastMachineScan',
+  'trpc:credentials.list',
+  'trpc:credentials.serverAiStatus',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -263,7 +296,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['sendText', 'resumeAndSend', 'ask'], spec('c', 'POD-8062')],
     [['handoff'], spec('c', 'POD-8072')],
     [['uploadImage'], spec('b', 'POD-8109', 'POD-8161')],
-    [['list', 'status', 'resolve'], spec('b', 'POD-8162')],
+    // From rows (POD-8162).
+    [['list', 'status', 'resolve'], A],
     [['read', 'recap', 'transcriptRead', 'contextRead'], spec('d', 'POD-8163')],
     [['concurrencyHistory'], spec('b', 'POD-8049')],
     [['activityHistory'], A],
@@ -273,14 +307,13 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('sync', [[['submit'], spec('b', 'POD-8158')]]),
   ...procedures('messages', [
     [['send', 'reply', 'cancel'], spec('c', 'POD-8062')],
-    // The start is a record on rows (POD-8161), but the mail gate's policy reads machine ownership
-    // through the open port `machineLinks.ownershipRows` (POD-8364 drove it: 503 in the api process).
-    [['spawnAgent'], spec('c', 'POD-8068', 'POD-8161', 'POD-8162')],
+    // The start is a record on rows (POD-8161); the mail gate's policy reads machine ownership from
+    // rows (POD-8162).
+    [['spawnAgent'], spec('c', 'POD-8068', 'POD-8161')],
     [['awaitAgent'], spec('b', 'POD-8164')],
     [['records'], A],
-    // The mail gate's policy reads machine ownership, whose link state is the machine process's
-    // (machineLinks.ownershipRows, POD-8187 harness).
-    [['inbox', 'dismiss', 'dismissNotice', 'show', 'status', 'ledger'], spec('b', 'POD-8162')],
+    // The mail gate's policy reads machine ownership from rows (POD-8162).
+    [['inbox', 'dismiss', 'dismissNotice', 'show', 'status', 'ledger'], A],
   ]),
   ...procedures('interactions', [
     [['list', 'forSession'], A],
@@ -337,13 +370,14 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
       ],
       A,
     ],
-    [['orphans'], spec('b', 'POD-8025', 'POD-8162')],
+    [['orphans'], spec('b', 'POD-8025')],
+    // Their sessions and machines from rows (POD-8162).
     [
       ['deck', 'get', 'list', 'tree', 'seat', 'prime', 'epicStatus', 'stale', 'ready', 'markRead'],
-      spec('b', 'POD-8162'),
+      A,
     ],
     [['doctor', 'preflight'], spec('d', 'POD-8025')],
-    [['artifactRead'], spec('d', 'POD-8024', 'POD-8162')],
+    [['artifactRead'], spec('d', 'POD-8024')],
     // What they do to the issue's sessions is rows, in every process (POD-8156).
     [['applySuggestion', 'supersede', 'duplicate', 'restore'], A],
     // A parent-branch change's git refresh is one machine query after the commit, no timer and
@@ -370,9 +404,10 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['bindings', 'get', 'list', 'prime', 'runs', 'status'], A],
     // An agent caller's session from its row (POD-8187).
     [['create', 'fork', 'publish', 'revise'], A],
-    // The coordinator notice is saved in the advance's transaction (POD-8188); the message
-    // service reads the coordinator's session through the session facts (POD-8162).
-    [['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'], spec('b', 'POD-8162')],
+    // The coordinator notice is saved in the advance's transaction (POD-8188), its session read
+    // from rows (POD-8162); its hand-over to a running session after the commit is the
+    // resident inbox's (POD-8062).
+    [['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'], spec('b', 'POD-8062')],
   ]),
   ...procedures('automations', [
     [['list', 'runs'], A],
@@ -396,38 +431,40 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ]),
   ...procedures('machineQueries', [[['ask'], spec('d', 'POD-8030')]]),
   ...procedures('machines', [
-    [['list', 'descriptors'], spec('b', 'POD-8162')],
+    // Rows, and `machine_links` for who is connected (POD-8162).
+    [['list', 'descriptors'], A],
     // The writes are rows (POD-8188, `modules/machines/writes.ts`); each answers with the
-    // caller's machines (`listMachines`, `ownershipRows`: POD-8162), and the synced ones run in
-    // the fleet sync path, whose registry reads POD-8196 removes.
+    // caller's machines from rows (POD-8162), and the synced ones run in the fleet sync path,
+    // whose registry reads POD-8196 removes.
     [
       ['adopt', 'share', 'unshare', 'supersede', 'transferOwnership', 'revoke', 'pairingCode'],
-      spec('b', 'POD-8162', 'POD-8196'),
+      spec('b', 'POD-8196'),
     ],
     [['applyUpdate', 'moveServer', 'uninstall'], spec('c', 'POD-8127')],
   ]),
   ...procedures('repos', [
     [['list', 'listDetailed', 'inferFromPath'], A],
     // The repository registry is an api service (POD-8196): rows, and the `checkout.scan` and
-    // `git.read` queries through the relay. What still reads the machine process is the fleet
-    // gate's ownership and a default machine for a write that names none (POD-8162's ports).
-    [['remove', 'setPrefix'], spec('b', 'POD-8162')],
-    [['setDefaultParentBranch', 'add', 'addMany'], spec('d', 'POD-8162')],
+    // `git.read` queries through the relay. The fleet gate's ownership and a default machine
+    // for a write that names none are rows (POD-8162).
+    [['remove', 'setPrefix'], A],
+    [['setDefaultParentBranch', 'add', 'addMany'], spec('d', 'POD-8196')],
     [['cloneGithub', 'createFolder', 'createRepo', 'renameFolder'], spec('c', 'POD-8060')],
   ]),
   ...procedures('discovery', [
-    // Under the scan's fleet gate, which reads machine ownership (machineLinks.ownershipRows).
-    [['lastMachineScan'], spec('b', 'POD-8162')],
-    // A person's rescan asks each machine `machine.refresh`; the machines it may use are the
-    // machine list (POD-8162).
-    [['refreshRepos'], spec('d', 'POD-8162')],
+    // Under the scan's fleet gate, which reads machine ownership from rows (POD-8162).
+    [['lastMachineScan'], A],
+    // A person's rescan asks each machine `machine.refresh` (POD-8196); the machines it may use
+    // are the machine list, from rows (POD-8162).
+    [['refreshRepos'], spec('d', 'POD-8196')],
     // Effect records whose executors ask `checkout.scan` (POD-8191); creating one in an api
     // process needs the effect kinds as data (POD-8161).
     [['scanFolder', 'scanMachine'], spec('c', 'POD-8161')],
   ]),
   ...procedures('hosts', [[['reclaimInventory'], spec('d', 'POD-8026')]]),
   ...procedures('credentials', [
-    [['list', 'serverAiStatus'], spec('b', 'POD-8162')],
+    // Rows, and `machine_links` for who is connected (POD-8162).
+    [['list', 'serverAiStatus'], A],
     [['signInStatus'], spec('b', 'POD-8111', 'POD-8106')],
     // The attempt row and its listener's command row (POD-8189).
     [['chatgptSignInStatus'], A],
@@ -523,12 +560,12 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['effects.cancel', spec('c', 'POD-8015')],
   ['effects.dismiss', A],
   // A row and a machine nudge (POD-8188); the answer and the fleet sync path as machines.*.
-  ['machines.setAssignment', spec('b', 'POD-8162', 'POD-8196')],
+  ['machines.setAssignment', spec('b', 'POD-8196')],
   ['mail.send', spec('c', 'POD-8062')],
   ['mail.reply', spec('c', 'POD-8062')],
   ['mail.ask', spec('c', 'POD-8062')],
   ['mail.cancel', spec('c', 'POD-8062')],
-  ['mail.spawnAgent', spec('c', 'POD-8068', 'POD-8161', 'POD-8162')],
+  ['mail.spawnAgent', spec('c', 'POD-8068', 'POD-8161')],
   ['mail.awaitObserved', spec('b', 'POD-8164')],
   ['mail.dismiss', A],
   ['mail.dismissNotice', A],
@@ -540,8 +577,8 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['notices.markRead', A],
   ['notices.markAllRead', A],
   // By row, in every process (POD-8156).
-  // The seat check reads the calling session through the session facts (POD-8162).
-  ['offer.set', spec('b', 'POD-8162')],
+  // The seat check reads the calling session from rows (POD-8162).
+  ['offer.set', A],
   ['offer.clear', A],
   ['records.agentProfile.create', A],
   ['records.agentProfile.edit', A],
@@ -554,7 +591,7 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['records.issueUserState.edit', A],
   // Rows (POD-8188); its gate reads the ownership rows (POD-8162), and a channel pin asks the
   // update target after the commit (a port until POD-8131).
-  ['records.machine.edit', spec('b', 'POD-8162', 'POD-8131')],
+  ['records.machine.edit', spec('b', 'POD-8131')],
   ['records.pin.create', A],
   ['records.pin.remove', A],
   // A lifecycle wish and the name label by row (POD-8158); archiving and a work state answer
@@ -749,9 +786,10 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:GET /updates/*', '/updates/', A),
   route('http:ALL /platform/*', '/platform/', A),
   route('http:GET /version', '/version', spec('b', 'POD-8091')),
-  route('http:GET /readiness', '/readiness', spec('b', 'POD-8090', 'POD-8162')),
-  route('http:GET /setup/config', '/setup/', spec('b', 'POD-8162')),
-  route('http:GET /setup/mobile', '/setup/', spec('b', 'POD-8162')),
+  route('http:GET /readiness', '/readiness', spec('b', 'POD-8090')),
+  // Its machine check from `machine_links` (POD-8162).
+  route('http:GET /setup/config', '/setup/', A),
+  route('http:GET /setup/mobile', '/setup/', A),
   route('http:GET /auth/status', '/auth/status', A),
   route('http:POST /auth/logout', '/auth/logout', A),
   route('http:POST /auth/login', '/auth/login', spec('b', 'POD-8090')),
@@ -788,7 +826,7 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:GET /sync/delta', '/sync/', A),
   route('http:POST /sync/collections', '/sync/', A),
   route('http:POST /trpc/*', '/trpc/', spec('b', 'POD-8187')),
-  route('http:POST /live/grant', '/live/', spec('b', 'POD-8091', 'POD-8162')),
+  route('http:POST /live/grant', '/live/', spec('b', 'POD-8091')),
   route('http:GET /files/asset', '/files/', spec('d', 'POD-8091', 'POD-8024')),
   route('http:GET /files/artifact/:issueId/:artifactId/*', '/files/', spec('b', 'POD-8091')),
   route(

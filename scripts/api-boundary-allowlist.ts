@@ -15,7 +15,6 @@ export type ApiBoundaryOwner =
   | 'POD-8127'
   | 'POD-8156'
   | 'POD-8161'
-  | 'POD-8162'
   | 'POD-8164'
   | 'POD-8167'
   | 'POD-8168'

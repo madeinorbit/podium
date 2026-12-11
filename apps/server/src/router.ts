@@ -74,7 +74,7 @@ import type { AnyCommandContract } from '@podium/commands'
  */
 import { discoveryReadProcedures, fleetProcedures } from './modules/fleet/trpc'
 import { MAIL_COMMANDS, type MailProcName } from './modules/messages/registry'
-import { visibleMachinesFor } from './modules/sessions/command-ctx'
+import { machinesForPrincipal } from './modules/sessions/command-ctx'
 import { sessionFamilyProcedures } from './modules/sessions/trpc'
 import { workflowFamilyProcedures } from './modules/workflows/trpc'
 import { syncRoute } from './modules/write-routes/sync'
@@ -390,9 +390,16 @@ export const appRouter = t.router({
      * costs four lines. When POD-1075 lands a real principal this is where it
      * belongs.
      */
-    list: t.procedure.query(
-      async ({ ctx }) => await visibleMachinesFor(familyState(ctx).modules, ctx.capability),
-    ),
+    list: t.procedure.query(async ({ ctx }) => {
+      // Rows (POD-8162): who is connected is `machine_links`, after one check of each other
+      // link holder, so a killed holder's machines show offline.
+      const services = familyState(ctx).services
+      await services.machines.confirmLinks()
+      return await machinesForPrincipal(
+        services,
+        await services.sessionPrincipals.principalFor(ctx.capability),
+      )
+    }),
     /**
      * Served harness descriptors for one machine (POD-4475): the ones its
      * daemon last reported (`machineHarnessDescriptors`, saved on the machine
@@ -404,10 +411,13 @@ export const appRouter = t.router({
     descriptors: t.procedure
       .input(z.object({ machineId: MachineIdField }))
       .query(async ({ ctx, input }) => {
-        const modules = familyState(ctx).modules
-        const visible = await visibleMachinesFor(modules, ctx.capability)
+        const services = familyState(ctx).services
+        const visible = await machinesForPrincipal(
+          services,
+          await services.sessionPrincipals.principalFor(ctx.capability),
+        )
         if (!visible.some((machine) => machine.id === input.machineId)) return []
-        return (await modules.machines.harnessDescriptorsFor(input.machineId)) ?? []
+        return (await services.machines.savedHarnessDescriptors(input.machineId)) ?? []
       }),
     // rename · revoke · pairingCode — DERIVED (POD-384). All three are hub-role
     // by contract (`serverRole: 'hub'`), which is where the 404 now comes from.

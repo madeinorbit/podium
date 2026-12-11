@@ -238,8 +238,8 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     ready: (_record, input) => {
       const machines = deps.modules().machines
       return input.machineId !== undefined
-        ? machines.hasDaemon(input.machineId)
-        : machines.onlineMachineIds().length > 0
+        ? machines.linkedHere(input.machineId)
+        : machines.linkedHereIds().length > 0
     },
     run: async (ctx) => await run(ctx.record, ctx.input),
     recover: async (ctx) => {

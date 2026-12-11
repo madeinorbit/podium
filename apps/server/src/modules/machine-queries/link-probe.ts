@@ -34,7 +34,7 @@ export const LINK_PROBE_TIMEOUT_MS = 2_000
 export type LinkProbeResult = 'no-row' | 'held' | 'released' | 'undecided'
 
 export interface LinkProbeDeps {
-  readonly links: Pick<MachineLinksRepository, 'of' | 'release'>
+  readonly links: Pick<MachineLinksRepository, 'of' | 'release' | 'otherHolders' | 'releaseAll'>
   readonly workspaceId: WorkspaceId
   /** This process's pipe and holder id; without one nothing is decided. */
   readonly relay?: { readonly holder: string; readonly pipe: Pick<LinkHolderPipe, 'holds'> }
@@ -70,10 +70,52 @@ export class LinkProbe {
     return 'released'
   }
 
-  private async ask(holder: string, address: string): Promise<Asked> {
+  /**
+   * ASK EVERY OTHER HOLDER ONCE (POD-8162): before a machine list, so that a machine whose link
+   * holder was killed shows offline at the next list. The holders are asked in parallel, all of
+   * them within one {@link LINK_PROBE_TIMEOUT_MS}. Only a holder whose connection is refused
+   * (twice in a row) has its rows deleted; a timeout, a stalled holder or a holder that answers
+   * leaves the rows as they are, and the list shows the machines as the rows say.
+   * Without a pipe in this process nothing is asked.
+   */
+  async probeHolders(): Promise<void> {
+    const relay = this.deps.relay
+    if (relay === undefined) return
+    const others = await this.deps.links.otherHolders(relay.holder)
+    if (others.length === 0) return
+    const abort = new AbortController()
+    const limit = this.deps.callTimeoutMs ?? LINK_PROBE_TIMEOUT_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        abort.abort(new DOMException('the holder check timed out', 'TimeoutError'))
+        resolve()
+      }, limit)
+    })
+    const checks = others.map(async ({ holder, address }) => {
+      let asked = await this.ask(holder, address, abort.signal)
+      if (asked === 'gone' && !abort.signal.aborted)
+        asked = await this.ask(holder, address, abort.signal)
+      if (asked !== 'gone' || abort.signal.aborted) return
+      const released = await this.deps.links.releaseAll(holder)
+      log.info('a link holder that is gone: its machine link rows deleted', {
+        holder,
+        machines: released.length,
+      })
+    })
+    try {
+      await Promise.race([Promise.allSettled(checks), deadline])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  private async ask(holder: string, address: string, outer?: AbortSignal): Promise<Asked> {
     const relay = this.deps.relay
     if (relay === undefined) return 'undecided'
     const abort = new AbortController()
+    const onOuter = () => abort.abort(outer?.reason)
+    outer?.addEventListener('abort', onOuter, { once: true })
     let timer: ReturnType<typeof setTimeout> | undefined
     const limit = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
@@ -97,6 +139,7 @@ export class LinkProbe {
       return 'undecided'
     } finally {
       if (timer !== undefined) clearTimeout(timer)
+      outer?.removeEventListener('abort', onOuter)
     }
   }
 }

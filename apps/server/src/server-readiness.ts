@@ -114,3 +114,26 @@ export function createServerReadiness(source: ServerReadinessSource): () => Serv
     return withPlanes({ state: 'ready', reason: null, dataPlane: 'available' })
   }
 }
+
+/**
+ * THE READINESS A CLIENT APP READS (`/readiness`, `/setup/config`), with the machine check from
+ * rows (POD-8162): a process that is otherwise ready is `degraded` / `agent_unavailable` while no
+ * machine of a workspace it has loaded is connected (`machine_links`, POD-8030). The process's
+ * own readiness (`readiness`) stays synchronous and decides the planes; whether a machine is
+ * connected never blocks one.
+ */
+export function readinessWithAgentMachines(
+  readiness: () => ServerReadiness,
+  hasLiveAgentMachine: () => Promise<boolean>,
+): () => Promise<ServerReadiness> {
+  return async () => {
+    const status = readiness()
+    if (status.state !== 'ready' || (await hasLiveAgentMachine())) return status
+    return {
+      ...status,
+      state: 'degraded',
+      reason: 'agent_unavailable',
+      controlPlane: controlPlaneFor('degraded'),
+    }
+  }
+}

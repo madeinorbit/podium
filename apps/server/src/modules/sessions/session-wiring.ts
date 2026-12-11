@@ -128,7 +128,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.funnel = deps.funnel
   bag.concurrencyHistory = new AgentConcurrencyHistory({
     sessions: () => bag.sessions.values(),
-    machineConnected: (machineId) => machines.hasDaemon(machineId),
+    machineConnected: (machineId) => machines.linkedHere(machineId),
     // POD-8049: one statement per sample, for the sessions it may count.
     readActivityAt: async (sessionIds) =>
       new Map(
@@ -535,7 +535,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     daemon: {
       canSendInput: (sessionId) => {
         const session: Session | undefined = bag.sessions.get(sessionId)
-        return session?.terminal.hasBoundPty === true && machines.hasDaemon(session.machineId)
+        return session?.terminal.hasBoundPty === true && machines.linkedHere(session.machineId)
       },
       sendInput: (machineId, input) => bag.toPtyInput(machineId, input),
     },

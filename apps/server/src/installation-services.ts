@@ -111,13 +111,13 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       const machine = byId.get(machineId)
       return {
         exists: machine !== undefined && !machine.revokedAt,
-        online: machines.hasDaemon(machineId),
+        online: machines.linkedHere(machineId),
         capable:
           machine?.wireSchemaDigest === digest && machine.serverMoveEligibility?.eligible === true,
         // POD-2700. `undefined` components mean NOT RECORDED, which must not
         // refuse — same reading as everywhere else — so only an evaluated row
         // that lacks the component answers `false`.
-        hasDaemon:
+        linkedHere:
           machine?.serviceAssignment?.agentExecution === true &&
           machine.availability?.daemon === true,
         vaultKeyHandover:
@@ -187,7 +187,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
               machine.availability?.daemon === true,
           )
           .map((machine) => machine.id),
-      onlineMachineIds: () => machines.onlineMachineIds(),
+      linkedHereIds: () => machines.linkedHereIds(),
       probeCandidate: async (input) => {
         const endpoint = new URL(`/server-transfer/candidate/${input.transferId}`, input.publicUrl)
         const response = await fetch(endpoint, {

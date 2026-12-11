@@ -22,6 +22,9 @@ import {
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
 import type { RegistryModules } from '../../relay'
+import { answerThroughEffect, settledResult } from '../interactions/answer-submit'
+import type { MachineReads } from '../machines/machine-reads'
+import type { MachineListing } from '../machines/service'
 import {
   SessionCommandCtx,
   type SessionCommandDeps,
@@ -206,6 +209,9 @@ export async function sessionCommandCtx(
  * Today's single-account default sees everything and uses everything, so this is
  * behaviour-preserving; it is the seam POD-1079 fills, not a new policy.
  */
+/** What a principal's machine list reads: the listing and the ownership rows. */
+export type MachineListSource = Pick<MachineReads, 'listMachines'> & AsyncMachineRowSource
+
 export async function visibleMachinesFor(
   modules: Pick<RegistryModules, 'machines' | 'sessions'>,
   capability: Capability,
@@ -224,13 +230,10 @@ export async function visibleMachinesFor(
  * it. The router uses the wrapper; the wrapper is one line over this.
  */
 export async function machinesForPrincipal(
-  // The registry's machines or the api services' (POD-8188): the list and the ownership rows.
-  modules: {
-    readonly machines: Pick<RegistryModules['machines'], 'listMachines'> & AsyncMachineRowSource
-  },
+  modules: { readonly machines: MachineListSource },
   principal: CommandPrincipal,
   ownership?: MachineOwnershipIndex,
-): Promise<Awaited<ReturnType<RegistryModules['machines']['listMachines']>>> {
+): Promise<MachineListing[]> {
   const resolvedOwnership = ownership ?? (await ownershipSnapshotFromMachines(modules.machines))
   return (
     await modules.machines.listMachines(

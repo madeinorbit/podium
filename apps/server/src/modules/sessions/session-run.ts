@@ -145,7 +145,7 @@ export interface SessionRunPorts {
     reason: string,
     fn: (session: Session | undefined) => Promise<T>,
   ): Promise<T>
-  machines: Pick<MachinesService, 'hasDaemon'>
+  machines: Pick<MachinesService, 'linkedHere'>
   /** Awaited for a frame that carries a secret: its link is judged at the send. */
   toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
   broadcastSessions(): void
@@ -364,7 +364,7 @@ export class SessionRun {
       ok: true,
       requested: true,
       commandId: outcome.command.id,
-      ...(this.ports.machines.hasDaemon(row.machineId) ? {} : { offline: true as const }),
+      ...(this.ports.machines.linkedHere(row.machineId) ? {} : { offline: true as const }),
       ...(selection ? { wakeSelection: { model: selection.model, effort: selection.effort } } : {}),
     }
   }

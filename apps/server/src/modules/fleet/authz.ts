@@ -397,8 +397,7 @@ export async function machineRefusal(
 export async function fleetAuthzDeps(ctx: Context): Promise<FleetAuthzDeps> {
   // The capability's own workspace must be this registry's, and its human a
   // member here (POD-7558).
-  // From rows (POD-8187): the api services' principals and machines; a machine's link state is
-  // the machine process's (an open port until POD-8162).
+  // From rows (POD-8187, POD-8162): the api services' principals and machines.
   const state = familyState(ctx)
   const principal = await state.services.sessionPrincipals.principalFor(ctx.capability)
   return await fleetAuthzDepsFor(

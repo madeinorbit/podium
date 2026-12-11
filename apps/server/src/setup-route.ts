@@ -17,11 +17,14 @@ import type { Hono } from 'hono'
  */
 export function registerSetupRoute(
   app: Hono,
-  opts: { readiness: () => ServerReadiness; localSetupDefault?: boolean },
+  opts: {
+    readiness: () => ServerReadiness | Promise<ServerReadiness>
+    localSetupDefault?: boolean
+  },
 ): void {
-  app.get('/setup/config', (c) => {
+  app.get('/setup/config', async (c) => {
     const config = loadConfig()
-    const readiness = opts.readiness()
+    const readiness = await opts.readiness()
     const required = readiness.state === 'unconfigured' || readiness.state === 'activation_pending'
     if (readiness.state === 'unconfigured' && opts.localSetupDefault === true) {
       c.header('X-Podium-Local-Setup', 'all-in-one')

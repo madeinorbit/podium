@@ -57,7 +57,7 @@ export async function resolveReadableIdentifier(
   state: FamilyState,
   identifier: string,
 ): Promise<SessionIdentifierResolution> {
-  const match = await state.modules.readToolkit.resolveIdentifier(identifier)
+  const match = await state.services.readToolkit.resolveIdentifier(identifier)
   if (match.kind === 'absent') return match
   if (match.kind === 'session') {
     return (await state.privateAccess.ownsSession(match.sessionId)) ? match : { kind: 'absent' }
@@ -92,7 +92,7 @@ export const SESSION_QUERIES = {
     z.object({}).passthrough().optional(),
     async (s) =>
       await filterAsync(
-        await s.modules.sessions.listSessions(s.caller.sessionState, 'rpc'),
+        await s.services.sessionRecords.list(s.caller.sessionState, 'rpc'),
         (session) => s.privateAccess.ownsSession(session.sessionId),
       ),
   ),
@@ -137,11 +137,11 @@ export const SESSION_QUERIES = {
   status: q(z.object({ ref: z.string() }), async (s, input) => {
     // A ref may name a session or a task; either way the session it lands on
     // must be the caller's own, and someone else's answers like no session.
-    const found = await s.modules.readToolkit.resolveTarget(input.ref)
+    const found = await s.services.readToolkit.resolveTarget(input.ref)
     if (!found || !(await s.privateAccess.ownsSession(found.sessionId))) {
       throw new TRPCError({ code: 'NOT_FOUND', message: `no session found for ${input.ref}` })
     }
-    return await s.modules.readToolkit.status(
+    return await s.services.readToolkit.status(
       found.sessionId,
       s.caller.actorSessionId ?? 'operator',
     )

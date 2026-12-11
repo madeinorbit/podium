@@ -7,7 +7,6 @@ import {
 } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
-import type { MachineLinkPorts } from './api-ports'
 import { scanCheckouts } from './modules/checkouts/query'
 import { writeRegisteredCheckoutRoots } from './modules/checkouts/service'
 import { type GitReader, resolveGitMachine } from './modules/git/read'
@@ -16,6 +15,7 @@ import type { IssueWriter } from './modules/issues/service/types'
 import { nudgeMachine } from './modules/machine-nudges'
 import type { MachineQueryService } from './modules/machine-queries/service'
 import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
+import type { MachineReads } from './modules/machines/machine-reads'
 import {
   checkRepoHost,
   checkRepoPath,
@@ -106,7 +106,7 @@ export interface RepoRegistryDeps {
   /** The branch check of a default parent branch: the `git.read` query. */
   readonly readRepo: GitReader
   /** The machine a request names none of, and the fleet a rescan asks (POD-8162 reads them from rows). */
-  readonly machines: Pick<MachineLinkPorts, 'defaultMachine' | 'listMachines'>
+  readonly machines: Pick<MachineReads, 'defaultMachine' | 'listMachines'>
 }
 
 export class RepoRegistry {

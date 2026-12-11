@@ -53,7 +53,7 @@ const commandableAs =
       ownership: await storedMachineOwnership(state.store),
       sessionById: async (id) => {
         if ((await liveSessionRow(state.store, id)) === undefined) return undefined
-        const record = (await state.services.sessionRecords.read([id])).get(id)
+        const record = (await state.services.sessionRecords.records().read([id])).get(id)
         return record === undefined ? undefined : subjectMeta(record)
       },
     })

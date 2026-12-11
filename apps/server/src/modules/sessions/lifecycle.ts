@@ -525,7 +525,7 @@ export class SessionLifecycle {
    * always resident. For the readers that only ever act on running sessions
    * (nudge targets, worktree guards, live counts).
    */
-  runningSessionFacts(): SessionFacts[] {
+  residentRunningFacts(): SessionFacts[] {
     return this.facts.running()
   }
 

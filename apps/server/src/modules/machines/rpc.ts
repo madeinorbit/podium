@@ -74,12 +74,12 @@ interface DaemonRpcDeps {
   defaultMachine(): MachineId | Promise<MachineId>
   resolveMachine(requested: string | undefined, cwd: string): string | Promise<string>
   daemonSupports?(machineId: MachineId, capability: string): boolean
-  hasDaemon(machineId: MachineId): boolean
+  linkedHere(machineId: MachineId): boolean
   daemonSupports?(machineId: MachineId, capability: string): boolean
   machineName(id: MachineId): string | Promise<string>
   /** {@link machineName} for many machines in one read; every asked id gets an entry. */
   machineNames(ids: readonly MachineId[]): Promise<ReadonlyMap<string, string>>
-  onlineMachineIds(): MachineId[]
+  linkedHereIds(): MachineId[]
   /** The registered repository roots on a machine (POD-7501). A root-addressed file
    *  request carries the one its root is under, for the daemon's
    *  realpath check; absent, every root-addressed request is refused. */
@@ -181,7 +181,7 @@ export class DaemonRpcService {
       new DaemonRequestBroker({
         toMachine: deps.toMachine,
         defaultMachine: deps.defaultMachine,
-        linked: (machineId) => deps.hasDaemon(machineId),
+        linked: (machineId) => deps.linkedHere(machineId),
       })
   }
 
@@ -386,7 +386,7 @@ export class DaemonRpcService {
   ): Promise<DesktopActionResult> {
     const sessionId = session.sessionId
     const machineId = session.machineId
-    if (!this.deps.hasDaemon(machineId)) {
+    if (!this.deps.linkedHere(machineId)) {
       return {
         ok: false,
         error: "The session's machine is offline.",
@@ -448,7 +448,7 @@ export class DaemonRpcService {
     const repoRoot = inferRepoFromRoots(roots, spec.root)
     if (repoRoot === undefined) return spec.refuse(UNKNOWN_ROOT)
     if (
-      this.deps.hasDaemon(machineId) &&
+      this.deps.linkedHere(machineId) &&
       this.deps.daemonSupports?.(machineId, CAP_REPO_ROOT_CHECK) !== true
     )
       return spec.refuse(REPO_ROOT_UNCHECKED)

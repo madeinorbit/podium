@@ -44,7 +44,7 @@ import { gitProbeTargetToWire } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
 import { type LedgerWriter, MutationLedger, type WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
-import { type ApiPortGroups, type MachineLinkPorts, openApiPorts } from './api-ports'
+import { type ApiPortGroups, openApiPorts } from './api-ports'
 import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { capabilityPrincipalResolver } from './capability-principal'
 import {
@@ -114,6 +114,7 @@ import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/re
 import { IssueService } from './modules/issues/service/index'
 import { issueWorkEffectPort } from './modules/issues/work-effects'
 import { LayoutService } from './modules/layout/service'
+import { SavedReadings } from './modules/live-readings/saved-readings'
 import { LockCommandDispatcher } from './modules/lock/registry'
 import { LockService } from './modules/lock/service'
 import { FleetLogLevelDirector } from './modules/logs/fleet-director'
@@ -134,6 +135,7 @@ import {
   transferMachineOwnership,
 } from './modules/machines/enrollment'
 import { HostSetup } from './modules/machines/host-setup'
+import { MachineRows } from './modules/machines/machine-rows'
 import { repoHostRefusal } from './modules/machines/repo-host'
 import type { MachinesService, PairingCodes } from './modules/machines/service'
 import { supersedeMachine } from './modules/machines/supersession'
@@ -167,13 +169,16 @@ import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { createSpawnLaunchInUnit, spawnThroughLaunchRecord } from './modules/sessions/launch-submit'
 import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
 import { registerOfferCommands } from './modules/sessions/offer-sync-write'
+import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { SessionRecords } from './modules/sessions/records'
+import { readSessionRefs } from './modules/sessions/refs'
 import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
 import { registerSessionColumnCommands } from './modules/sessions/session-column-sync-write'
 import { SessionColumnWrites } from './modules/sessions/session-column-writes'
 import { SESSION_LAUNCH_KIND } from './modules/sessions/session-launch-kind'
 import { SessionPrincipals } from './modules/sessions/session-principals'
+import { SessionRowReads } from './modules/sessions/session-row-reads'
 import { SessionRows } from './modules/sessions/session-rows'
 import { sessionStatePrincipalFor } from './modules/sessions/session-state/registry'
 import { SessionUserState } from './modules/sessions/session-user-state'
@@ -207,18 +212,8 @@ import { systemIssueNoticeInTransaction } from './system-notices'
 const log = createLogger('server:api-services')
 
 /** One-shot effect records, as a request creates and reads them; the runner is the machine's. */
-/**
- * The fleet's machines as a request reads them. The grants, a machine's name and its repo host
- * structure are its rows; every other answer reads the daemon links of the machine process
- * (open ports until POD-8162).
- */
-export interface ApiMachines extends MachineLinkPorts {
-  grantsForMachine: MachinesService['grantsForMachine']
-  grantsForMachines: MachinesService['grantsForMachines']
-  requireRepoHostStructure(machineId: MachineId, repoPath?: string): Promise<void>
-  machineName(machineId: MachineId): Promise<string>
-  effectiveOwner: MachinesService['effectiveOwner']
-  // THE MACHINE WRITES, FROM ROWS (POD-8188; `modules/machines/writes.ts`).
+/** The machine writes a request makes, from rows (POD-8188; `modules/machines/writes.ts`). */
+export interface ApiMachineWrites {
   shareMachine: MachinesService['shareMachine']
   unshareMachine: MachinesService['unshareMachine']
   transferMachineOwnership: MachinesService['transferMachineOwnership']
@@ -238,6 +233,9 @@ export interface ApiMachines extends MachineLinkPorts {
   /** The workspace's pairing codes, when this process serves the hub role; the live composition's too. */
   readonly pairing: PairingCodes | undefined
 }
+
+/** The fleet's machines as a request reads and writes them: rows only (POD-8162, POD-8188). */
+export type ApiMachines = MachineRows & ApiMachineWrites
 
 export interface ApiEffects {
   /** One record as the Authority holds it now, tombstones included. */
@@ -305,7 +303,9 @@ export interface ApiServices {
    * The durable session records, from rows only: an api process holds no session object, and
    * a machine process's request path reads the row as an api process does.
    */
-  readonly sessionRecords: SessionRecords
+  readonly sessionRecords: SessionRowReads
+  /** `sessions.status` and `resolve`, and the agents' session reads, from rows (POD-8162). */
+  readonly readToolkit: SessionReadToolkit
   /**
    * A person's read marks and snoozes, by row (POD-8157): no session object and no write turn,
    * since they are not columns of the session row. The machine process's own writes (new
@@ -330,10 +330,7 @@ export interface ApiServices {
   readonly mutations: MutationLedger
   /** The sync write entry point (ADR 12 D2) and its registry of registrations. */
   readonly syncWrite: SyncWriteEntry
-  /**
-   * The fleet's machines as a request reads them: the machine process's service, whose answers
-   * read its daemon links (an open port until POD-8162).
-   */
+  /** The fleet's machines as a request reads them: rows, and `machine_links` (POD-8162). */
   readonly machines: ApiMachines
   /** Asking a machine (POD-8022): over this process's link, else through its link holder. */
   readonly machineQueries: ApiMachineQueries
@@ -493,8 +490,15 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const { store, ledger, serving, now } = parts
   const writes = ledger.writes
   const ports = openApiPorts(store.workspaceId)
-  const facts = ports.sessionFacts.call
-  const machineLinks = ports.machineLinks.call
+  // Whether a machine's link row is still true, asked of the holder it names (POD-8158), and
+  // before a machine list, of every other holder (POD-8162).
+  const linkProbe = new LinkProbe({
+    links: store.machineLinks,
+    workspaceId: store.workspaceId,
+    ...(parts.machineQueryPipe === undefined
+      ? {}
+      : { relay: { holder: parts.machineQueryPipe.holder, pipe: parts.machineQueryPipe.pipe } }),
+  })
   // The machine writes (POD-8188): rows and the store's hooks, no daemon link.
   const pairing = parts.pairingCodes?.(store, parts.installationId)
   const machineWrites: MachineWriteHost = {
@@ -506,26 +510,15 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       ...(pairing ? { pairing } : {}),
     },
   }
-  // The machine rows' own answers (POD-8187); the daemon links stay the machine process's.
-  const machines: ApiMachines = {
-    ...machineLinks,
-    grantsForMachine: async (machineId) => await store.grants.loadForResource('machine', machineId),
-    grantsForMachines: async (machineIds) =>
-      await store.grants.listForResources('machine', machineIds),
-    requireRepoHostStructure: async (machineId, repoPath) => {
-      const machine = await store.machines.getMachine(machineId)
-      if (!machine)
-        throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
-      const refusal = repoHostRefusal(machine, repoPath)
-      if (refusal !== undefined)
-        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: refusal })
-    },
-    machineName: async (id) => (await store.machines.getMachine(id))?.name ?? id,
-    // The custodian of an enrolled machine; undefined for one that is not.
-    effectiveOwner: async (machineId) =>
-      (await store.machines.getMachine(machineId))
-        ? await store.machines.custodian(machineId)
-        : undefined,
+  // The fleet's machines from rows (POD-8162): `machine_links` for who is connected; and
+  // their writes, from rows (POD-8188).
+  const machineRows = new MachineRows({
+    store,
+    hostMachine: parts.hostMachine,
+    fleetUpdateChannel: () => store.settings.resolve('updateChannel').value,
+    linkProbe,
+  })
+  const machineWriteAnswers: ApiMachineWrites = {
     shareMachine: async (id, grantee, verb, attribution) =>
       await machineWriteRows.shareMachine(machineWrites, id, grantee, verb, attribution),
     unshareMachine: async (id, grantee, verb, owner, context) =>
@@ -558,6 +551,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       await machineWriteRows.ownerAuthzGeneration(machineWrites, owner),
     pairing,
   }
+  const machines: ApiMachines = Object.assign(machineRows, machineWriteAnswers)
   const legacyReceiptOwner = await store.settings.retiredSoloMemberId()
   const legacyReceiptCutoff = await store.settings.legacyMutationReceiptCutoff(now())
   // Its unit is this workspace's write transaction: `apply` reads the receipt inside it, under
@@ -588,7 +582,22 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const isConcertmaster = async (sessionId: SessionId): Promise<boolean> =>
     (await featureEnabled('concertmaster')) &&
     (await store.sessions.getSession(sessionId))?.concertmaster === true
-  const sessionRecords = new SessionRecords({ store, sessions: NO_RESIDENT_SESSIONS })
+  const records = new SessionRecords({ store, sessions: NO_RESIDENT_SESSIONS })
+  // The saved readings (POD-8050), read only: no process's own link is consulted; a value is
+  // live while its machine's `machine_links` row names a holder.
+  const savedReadings = new SavedReadings({
+    repository: store.savedReadings,
+    links: { linkedHere: () => false, holder: undefined },
+    publish: () => {},
+  })
+  // THE session reads of request code (POD-8162): rows, satellites and saved readings only.
+  const sessionRecords = new SessionRowReads({
+    records,
+    store,
+    // Read-only: no process's own link is consulted, a value is live while its machine's
+    // `machine_links` row names a holder.
+    readings: savedReadings,
+  })
   const sessionRows = new SessionRows(store)
   // A session's columns by row (POD-8156). The participant record and the mail a park fails are
   // the issue and message services', built below.
@@ -611,7 +620,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const issueAccess = new DurableIssueAccessIndex(store.issues, store.grants, store.repos)
   const sessionPrincipals = new SessionPrincipals({
     store,
-    records: sessionRecords,
+    records,
     residents: NO_RESIDENT_SESSIONS,
     issueForCwd: async (cwd) => await issueAccess.issueForCwd(cwd),
   })
@@ -702,11 +711,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const agentProfiles = new AgentProfileService({
     store: store.agentProfiles,
     now: () => new Date(now()).toISOString(),
-    listMachines: async () => await machineLinks.listMachines(),
+    listMachines: async () => await machines.listMachines(),
     machineNames: async () =>
       new Map((await store.machines.listMachines()).map((m) => [m.id as string, m.name])),
     requireRunnable: async ({ machineId, cwd, agentKind }) => {
-      await machineLinks.resolveMachineForAgent(machineId ?? undefined, cwd, agentKind as AgentKind)
+      await machines.resolveMachineForAgent(machineId ?? undefined, cwd, agentKind as AgentKind)
     },
     roleOf: async (userId) => await store.users.roleOf(userId),
   })
@@ -878,28 +887,27 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     }),
     artifacts: issueArtifacts,
     pendingUploads,
-    // The issue service's session reads: the registry's (POD-8162 reads them from rows).
-    runningSessionFacts: () => facts.runningSessionFacts(),
-    readSessionFacts: async () => await facts.readSessionFacts(),
-    readSessionSeatFacts: async (query) => await facts.readSessionSeatFacts(query),
-    readSessionFactsById: async (sessionId) => await facts.readSessionFactsById(sessionId),
+    // The issue service's session reads, from rows (POD-8162).
+    readSessionFacts: async () => await sessionRecords.facts(),
+    readSessionSeatFacts: async (query) => await sessionRecords.seatFacts(query),
+    readSessionFactsById: async (sessionId) => await sessionRecords.factsById(sessionId),
     readSessionFactsByIssue: async (worktreePath, issueId) =>
-      await facts.readSessionFactsByIssue(worktreePath, issueId),
-    readSessionFactsByIssues: async (list) => await facts.readSessionFactsByIssues(list),
-    sessionById: async (sessionId) => await facts.sessionById(sessionId),
+      await sessionRecords.factsByIssue(worktreePath, issueId),
+    readSessionFactsByIssues: async (list) => await sessionRecords.factsByIssues(list),
+    sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
     // A read handed to a person carries only the sessions THEY may read (POD-6285); the
     // reader's principal is a row read (POD-8187).
     listSessionsForIssue: async (worktreePath, issueId, forUser) =>
-      await facts.listSessionsForIssue(
+      await sessionRecords.listForIssue(
         worktreePath,
         issueId,
         forUser ? await sessionReaderFor(forUser) : undefined,
       ),
     sessionsById: async (sessionIds, forUser) =>
-      await facts.sessionsById(sessionIds, forUser ? await sessionReaderFor(forUser) : undefined),
+      await sessionRecords.byIds(sessionIds, forUser ? await sessionReaderFor(forUser) : undefined),
     machineName: async (machineId) =>
       (await store.machines.getMachine(machineId))?.name ?? machineId,
-    machineOnline: (machineId) => machineLinks.hasDaemon(machineId),
+    connectedMachines: async () => await machines.connectedSet(),
     getSettings: async (forUser) =>
       forUser ? await store.settings.getSettingsFor(forUser) : await store.settings.getSettings(),
     complete: async (input) => await ports.modelCalls.call.complete(input),
@@ -948,7 +956,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     readRepo,
     resolveMachine: async (requested, cwd) => {
       try {
-        return await machineLinks.resolveMachine(requested, cwd)
+        return await machines.resolveMachine(requested, cwd)
       } catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'PRECONDITION_FAILED')
           return undefined
@@ -961,19 +969,17 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       await ports.sessionRuns.call.findRepoOnMachine(repoPath, machineId),
     // An issue's member sessions from their rows (POD-8156): no session object in any process.
     issueMemberRows: async (worktreePath, issueId) =>
-      (await sessionRecords.issueMembers(worktreePath, issueId, 'issueMemberRows')).map(
-        (record) => {
-          const actsFor = record.delegation?.onBehalfOf ?? record.createdBy?.onBehalfOf
-          return {
-            sessionId: record.sessionId,
-            ...(record.issueId ? { issueId: record.issueId } : {}),
-            status: record.status,
-            archived: record.archived === true,
-            hasOffer: record.offer !== undefined,
-            ...(actsFor ? { actsFor } : {}),
-          }
-        },
-      ),
+      (await records.issueMembers(worktreePath, issueId, 'issueMemberRows')).map((record) => {
+        const actsFor = record.delegation?.onBehalfOf ?? record.createdBy?.onBehalfOf
+        return {
+          sessionId: record.sessionId,
+          ...(record.issueId ? { issueId: record.issueId } : {}),
+          status: record.status,
+          archived: record.archived === true,
+          hasOffer: record.offer !== undefined,
+          ...(actsFor ? { actsFor } : {}),
+        }
+      }),
     // A session's issue is a request column: its row is the truth (POD-8156).
     readSessionIssueId: async (sessionId) => {
       const row = await store.sessions.getSession(sessionId)
@@ -991,7 +997,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     // the machine to look now: a machine query, through this process's link or its holder.
     onWorktreesChanged: (_repoPath, machineId) => {
       void (async () => {
-        const id = machineId ? asMachineId(machineId) : await machineLinks.defaultMachine()
+        const id = machineId ? asMachineId(machineId) : await machines.defaultMachine()
         await machineQueries.ask(MACHINE_QUERY_KINDS.machineRefresh, id, { what: ['checkouts'] })
       })().catch((err: unknown) => log.warn('checkout refresh failed', { err }))
     },
@@ -1020,7 +1026,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     repoWrites: issues.reports.store,
     machineQueries,
     readRepo,
-    machines: machineLinks,
+    machines,
   })
 
   // ---- the mail policy, one object for the delivery and the gate ----
@@ -1067,6 +1073,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     ceilingFor: (principal) => mailCeiling(principal),
     policyFor: async (principal) => {
       const ownership = await machineOwnership()
+      const connected = await machines.connectedSet()
       return {
         ceiling: mailCeiling(principal),
         machines: {
@@ -1074,7 +1081,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
           mayUse: (machineId) =>
             principal.kind === 'system' ||
             checkMachineUse(principal, machineId, ownership) === undefined,
-          isReachable: (machineId) => machineLinks.hasDaemon(machineId),
+          isReachable: (machineId) => connected.has(machineId),
         },
       }
     },
@@ -1097,13 +1104,13 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     transact: store.transact.bind(store),
     issues,
     sessions: {
-      sessionById: async (sessionId) => await facts.sessionById(sessionId),
+      sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
       listSessionsForIssue: async (worktreePath, issueId) =>
-        await facts.listSessionsForIssue(worktreePath, issueId),
+        await sessionRecords.listForIssue(worktreePath, issueId),
       readSessionFactsByIssue: async (worktreePath, issueId) =>
-        await facts.readSessionFactsByIssue(worktreePath, issueId),
+        await sessionRecords.factsByIssue(worktreePath, issueId),
       readSessionFactsByWorktree: async (worktreePath) =>
-        await facts.readSessionFactsByWorktree(worktreePath),
+        await sessionRecords.factsByWorktree(worktreePath),
       // Handing a message to a session, and its queue: the resident inbox (POD-8062).
       ...ports.sessionInbox.call,
     },
@@ -1132,7 +1139,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     // Cross-machine provenance [POD-658]: the sender's machine, from its row.
     machineName: async (id) => (await store.machines.getMachine(id))?.name ?? id,
     programVersion: async (sessionId, program) => {
-      const session = await facts.readSessionFactsById(sessionId)
+      const session = await sessionRecords.factsById(sessionId)
       if (!session) return undefined
       const machine = await store.machines.getMachine(session.machineId)
       return machine?.harnessVersions?.find((report) => report.harness === program)?.version
@@ -1311,9 +1318,10 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       machinesFor: async (workflowPrincipal) => {
         let principal: CommandPrincipal | undefined
         if (workflowPrincipal.onBehalfOf === null) {
+          const connected = await machines.connectedSet()
           return {
             mayUse: () => false,
-            isReachable: (machineId: MachineId) => machineLinks.hasDaemon(machineId),
+            isReachable: (machineId: MachineId) => connected.has(machineId),
           }
         }
         if (workflowPrincipal.actor.startsWith('session:')) {
@@ -1331,11 +1339,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
           principal = role ? userCommandPrincipal(store.workspaceId, userId, role) : undefined
         }
         const ownership = await machineOwnership()
+        const connected = await machines.connectedSet()
         return {
           mayUse: (machineId: MachineId) =>
             principal !== undefined &&
             checkMachineUse(principal, machineId, ownership) === undefined,
-          isReachable: (machineId: MachineId) => machineLinks.hasDaemon(machineId),
+          isReachable: (machineId: MachineId) => connected.has(machineId),
         }
       },
       ledger: {
@@ -1345,6 +1354,35 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       },
     },
   )
+
+  // ---- the session read toolkit (`sessions.status`, `resolve`, the agents' reads) ----
+  // Rows only (POD-8162): select on facts, wire only the survivors [POD-3857].
+  const readToolkit = new SessionReadToolkit({
+    readSessionFactsByIds: async (ids) => await sessionRecords.factsByIds(ids),
+    readSessionFactsByIdPrefix: async (prefix) => await sessionRecords.factsByIdPrefix(prefix),
+    readSessionFactsByBirthRef: async (ref) => await sessionRecords.factsByBirthRef(ref),
+    readSessionFactsByIssue: async (worktreePath, issueId) =>
+      await sessionRecords.factsByIssue(worktreePath, issueId),
+    readSessionFactsSpawnedBy: async (parentIds) => await sessionRecords.factsSpawnedBy(parentIds),
+    liveBusy: async (sessionIds) => {
+      const readings = await savedReadings.readSavedReadings('session.activity', sessionIds)
+      return new Set(
+        [...readings]
+          .filter(([, reading]) => reading.state === 'live' && reading.value.busy)
+          .map(([id]) => asSessionId(id)),
+      )
+    },
+    sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
+    sessionsById: async (sessionIds) => await sessionRecords.byIds(sessionIds),
+    issues,
+    messages,
+    sessionRefs: async (sessions) => await readSessionRefs(store, sessions),
+    machineName: async (machineId) => await machines.machineName(machineId),
+    connectedMachines: async () => await machines.connectedSet(),
+    events: store.events,
+    readRepo: async (op, cwd, machineId) => await readRepo(op, cwd, undefined, machineId),
+    now: () => new Date(now()).toISOString(),
+  })
 
   // ---- the mail command surface ----
   // Its writes and spawn records go through these services (POD-8187): read per call, because
@@ -1393,9 +1431,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       workspaceId: store.workspaceId,
       messages,
       issues,
-      sessionById: async (sessionId) => await facts.sessionById(sessionId),
+      sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
       principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
-      machineOnline: (machineId) => machineLinks.hasDaemon(machineId),
+      connectedMachines: async () => await machines.connectedSet(),
       // A session's mail is its own owner's (POD-6284): the row, not its task.
       sessionOwnerUserId: async (sessionId) =>
         (await store.sessions.getSession(sessionId))?.ownerUserId,
@@ -1470,7 +1508,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   // ---- automations ----
   const automations = new AutomationsService({
     store: store.automations,
-    machines: machineLinks,
+    machines,
     // The parking facts follow automation records in the machine process (POD-8187).
     ledger: writes.system('automations.schedule'),
     createSession: async (o) =>
@@ -1478,7 +1516,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     deliverPrompt: automationPromptSender({
       messages,
       writer: writes.system('automations.schedule'),
-      sessionById: async (sessionId) => await facts.sessionById(sessionId),
+      sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
     }),
     createIssue: async (o) => {
       const issue = await issues.crud.create(writes.system('automations.schedule'), {
@@ -1492,16 +1530,15 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       })
       return { id: issue.id }
     },
-    liveSessionIds: async () => new Set(facts.runningSessionFacts().map((s) => s.sessionId)),
+    liveSessionIds: async () =>
+      new Set((await sessionRecords.factsOfRunning()).map((s) => s.sessionId)),
     principalForOwner: async (ownerUserId) => {
       const role = await store.users.roleOf(ownerUserId)
       return role ? userCommandPrincipal(store.workspaceId, ownerUserId, role) : undefined
     },
     mayUseDefaultMachine: async (principal) => {
       const ownership = await machineOwnership()
-      return (
-        checkMachineUse(principal, await machineLinks.defaultMachine(), ownership) === undefined
-      )
+      return checkMachineUse(principal, await machines.defaultMachine(), ownership) === undefined
     },
     // An automation runs only into its owner's own sessions (POD-6284).
     sessionOwnerUserId: async (sessionId) =>
@@ -1542,7 +1579,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         userCommandPrincipal(store.workspaceId, asUserId(id), 'admin'),
       ),
     sessionIssueId: async (sessionId) => {
-      const s = await facts.sessionById(sessionId)
+      const s = await sessionRecords.byId(sessionId)
       return s ? (s.issueId ?? (await issues.reports.issueForCwd(s.cwd))) : null
     },
     issueInfo: async (issueId) => {
@@ -1595,7 +1632,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
               ? op.target.sessionId
               : null
         const existing =
-          existingSessionId === null ? null : await facts.sessionById(existingSessionId)
+          existingSessionId === null ? null : await sessionRecords.byId(existingSessionId)
         if (existingSessionId !== null && !existing) {
           throw new TRPCError({
             code: 'NOT_FOUND',
@@ -1657,7 +1694,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     workspaceId: store.workspaceId,
     store,
     issues,
-    records: sessionRecords,
+    records,
     now,
     failMessagesToRemovedSessions: async (scope, sessionIds, opts) =>
       await messages.failMessagesToRemovedSessions(scope, sessionIds, opts),
@@ -1691,11 +1728,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     deleteIssue: async (writer, id, by) => await issueSessionRows.deleteIssue(writer, id, by),
     restoreIssue: async (writer, id) => await issueSessionRows.restoreIssue(writer, id),
     mutations,
-    sessionById: async (sessionId) => await facts.sessionById(sessionId),
+    sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
     // Relayed and MCP capabilities, resolved in this store (POD-7558), from rows (POD-8187).
     principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
     listSessionsForIssue: async (worktreePath, issueId, forUser) =>
-      await facts.listSessionsForIssue(
+      await sessionRecords.listForIssue(
         worktreePath,
         issueId,
         forUser ? await sessionReaderFor(forUser) : undefined,
@@ -1739,7 +1776,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     store: store.interactions,
     // A sign-in ask on a session that runs on a credential names it (§7).
     loginProviderForSession: async (sessionId) => {
-      const credentialId = (await facts.sessionById(sessionId))?.credentialId
+      const credentialId = (await sessionRecords.byId(sessionId))?.credentialId
       if (!credentialId) return undefined
       const label = (await store.credentials.get(credentialId))?.label
       return label ? `The credential "${label}"` : undefined
@@ -1750,7 +1787,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         return await write(session === undefined || session.status === 'exited')
       }),
     now: () => new Date(now()).toISOString(),
-    driverFamilyForSession: async (sessionId) => (await facts.sessionById(sessionId))?.driverFamily,
+    driverFamilyForSession: async (sessionId) =>
+      (await sessionRecords.byId(sessionId))?.driverFamily,
     causalFailuresOwned: async (sessionId) => {
       const checkpoint = await store.events.runtimeEventCheckpoint(sessionId)
       if (!checkpoint) return false
@@ -1794,7 +1832,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     dockShells: store.dockShells,
     sessions: {
       sessionById: async (sessionId) => {
-        const view = await facts.sessionById(sessionId)
+        const view = await sessionRecords.byId(sessionId)
         if (view !== undefined) return view
         const launch = await store.effects.newestOnTarget(
           SESSION_LAUNCH_KIND,
@@ -1823,18 +1861,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     },
   })
 
-  const linkProbe = new LinkProbe({
-    links: store.machineLinks,
-    workspaceId: store.workspaceId,
-    ...(parts.machineQueryPipe === undefined
-      ? {}
-      : { relay: { holder: parts.machineQueryPipe.holder, pipe: parts.machineQueryPipe.pipe } }),
-  })
   const services: ApiServices = {
     sessionRows,
     sessionColumns,
     issueSessions: issueSessionRows,
     sessionRecords,
+    readToolkit,
     sessionUserState: new SessionUserState({ store, now }),
     lifecycleWishes: new LifecycleWishes({
       store,

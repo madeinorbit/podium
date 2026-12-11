@@ -1,11 +1,12 @@
 /** The credential commands on the plain path (ADR 12 D8). Routes: `trpc.ts`. */
 
-import { asUserId } from '@podium/model'
+import { asUserId, type HarnessAgent, type UserId } from '@podium/model'
 import { resolveRole } from '@podium/runtime'
 import { codexAuthorizerFor } from '../../codex-machine'
 import { definePlainFamily } from '../plain-command/declare'
 import { CREDENTIAL_COMMANDS_TRPC, type CredentialsState } from './commands'
 import { DurableStops } from './durable-stops'
+import { nativeLoginAttempt } from './native-login'
 import { assembleCodexServerAiMarker, type CodexServerAiMarker } from './server-ai-status'
 
 export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
@@ -38,25 +39,38 @@ export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
         machineStanding: async () => await state.privateAccess.machineStanding(),
       }
     },
+    // The list's machine controls, from rows (POD-8162): the machine list of the api services
+    // and the latest login attempt's row.
+    get nativeViews() {
+      return {
+        store: state.store,
+        machineService: state.services.machines,
+        nativeLogin: {
+          attempt: async (owner: UserId, harness: HarnessAgent) =>
+            await nativeLoginAttempt(state.store, owner, harness),
+        },
+        machineStanding: async () => await state.privateAccess.machineStanding(),
+      }
+    },
+    confirmLinks: async () => await state.services.machines.confirmLinks(),
     resolveServerAi: async (): Promise<CodexServerAiMarker | undefined> => {
       if (!state.users) return undefined
       try {
         const viewer = asUserId(state.caller.userId)
         const role = resolveRole(await state.services.settings.getSettingsFor(viewer), 'background')
+        // Rows (POD-8162): the api services' machines and `machine_links`.
+        const machines = state.services.machines
         const authorize = await codexAuthorizerFor(
-          {
-            workspaceId: state.modules.workspaceId,
-            users: state.users,
-            machines: state.modules.machines,
-          },
+          { workspaceId: state.store.workspaceId, users: state.users, machines },
           viewer,
         )
+        const connected = await machines.connectedSet()
         return assembleCodexServerAiMarker({
           role,
           authorize,
-          listings: await state.modules.machines.listMachines(),
-          isOnline: (id) => state.modules.machines.hasDaemon(id),
-          defaultMachineId: await state.modules.machines.defaultMachine().catch(() => undefined),
+          listings: await machines.listMachines(),
+          isOnline: (id) => connected.has(id),
+          defaultMachineId: await machines.defaultMachine().catch(() => undefined),
           lastError: state.services.issues.gitWorkflow.backgroundLastError(),
         })
       } catch {

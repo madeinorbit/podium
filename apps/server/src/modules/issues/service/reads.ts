@@ -907,6 +907,7 @@ export class IssueReportsModule {
         )
       ).map((session) => [session.sessionId, session]),
     )
+    const connected = await this.store.deps.connectedMachines?.()
     for (const entry of wiring) {
       for (const member of entry.members) {
         const s = wired.get(member.sessionId)
@@ -916,7 +917,7 @@ export class IssueReportsModule {
         entry.node.sessions.push(
           toIssueTreeSession({
             ...s,
-            machineOnline: s.machineId ? this.store.deps.machineOnline?.(s.machineId) : undefined,
+            machineOnline: s.machineId ? connected?.has(s.machineId) : undefined,
             // OBSERVED beats configured: what the harness is actually running is
             // what a reader of the tree needs (ab75ab1e).
             model: s.observedModel ?? s.model,

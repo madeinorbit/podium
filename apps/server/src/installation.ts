@@ -963,7 +963,7 @@ export async function startLiveInstallation(
             machineId: hostMachine?.id,
             targetOnline:
               targetMachineId !== undefined &&
-              registry.modules.machines.hasDaemon(asMachineId(targetMachineId)),
+              registry.modules.machines.linkedHere(asMachineId(targetMachineId)),
             now: Date.now(),
           }
         }
@@ -1124,7 +1124,7 @@ export async function startLiveInstallation(
         stopDeferredSourceMovePoll()
         return
       }
-      const targetOnline = registry.modules.machines.hasDaemon(deferredSourceMove.targetMachineId)
+      const targetOnline = registry.modules.machines.linkedHere(deferredSourceMove.targetMachineId)
       if (!targetOnline) return
       settling = true
       try {
@@ -1337,13 +1337,12 @@ export async function startLiveInstallation(
       /**
        * THIS HOST's daemon, not "any daemon anywhere". The parent's handover
        * health gate (disposition 24) asks whether the LOCAL daemon reached the new
-       * server; `onlineMachineIds().length > 0` answered yes on a multi-machine
+       * server; `linkedHereIds().length > 0` answered yes on a multi-machine
        * host with the local daemon dead, which would let a handover complete onto
        * a stack that is missing a child (review finding 7).
        */
       daemonConnected: () =>
-        hostMachine === null ||
-        registry.modules.machines.onlineMachineIds().includes(hostMachine.id),
+        hostMachine === null || registry.modules.machines.linkedHereIds().includes(hostMachine.id),
     },
     startServing: () => {
       if (!rehearsal) startDeferredSourceMovePoll()

@@ -49,6 +49,7 @@ import { pastedIdentity } from './fingerprint'
 import type { CredentialHealth } from './health'
 import { CREDENTIAL_RESOURCE_KIND, type CredentialAccessLevel, mayUse } from './may-use'
 import { type NativeLoginState, useOnMyMachines } from './native-login-actions'
+import type { NativeLoginViewState } from './native-login-views'
 import type { CredentialRenewal } from './renewal'
 import type { CodexServerAiMarker } from './server-ai-status'
 import { SignInRefused as HomeSignInRefused } from './sign-in'
@@ -82,6 +83,10 @@ export interface CredentialsState {
    */
   readonly signInStore?: SessionStore
   readonly native?: NativeLoginState
+  /** What `credentials.list` reads for its machine controls, from rows (POD-8162). */
+  readonly nativeViews?: NativeLoginViewState
+  /** Before a list: check the other machine link holders once (POD-8162). */
+  readonly confirmLinks?: () => Promise<void>
   readonly resolveServerAi?: () => Promise<CodexServerAiMarker | undefined>
 }
 

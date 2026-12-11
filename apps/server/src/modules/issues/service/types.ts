@@ -181,9 +181,6 @@ export interface IssueDeps {
   store: SessionStore
   /** Mentions in comments (POD-6881). Absent: comments store and raise none. */
   commentMentions?: CommentMentionsPort
-  /** The resident RUNNING sessions' facts (live, starting, reconnecting):
-   *  synchronous and free of I/O, for the worktree occupancy guards (POD-6160). */
-  runningSessionFacts(): SessionFacts[]
   /** Every live (not deleted) session's facts, from the database (POD-6160). */
   readSessionFacts(): Promise<SessionFacts[]>
   /** A flight deck's seat candidates (POD-7431): the live sessions on these
@@ -219,9 +216,9 @@ export interface IssueDeps {
   sessionsById(sessionIds: Iterable<SessionId>, forUser?: UserId): Promise<SessionMeta[]>
   /** Current label from MachinesService; omitted by fixtures that only know ids. */
   machineName?(machineId: MachineId): Promise<string>
-  /** The server's own daemon link to a machine, for the shown session status
-   *  (`shownSessionStatus`, ADR 12 D1); omitted by fixtures (not known). */
-  machineOnline?(machineId: MachineId): boolean
+  /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
+   *  shown session status (`shownSessionStatus`, ADR 12 D1); omitted by fixtures (not known). */
+  connectedMachines?(): Promise<ReadonlySet<MachineId>>
   /** Settings as `forUser` sees them: their personal preferences on the
    *  instance's. Omitted means workspace defaults, with no member's personal
    *  overlay. Launches resolve their member through IssueStore.settingsFor. */

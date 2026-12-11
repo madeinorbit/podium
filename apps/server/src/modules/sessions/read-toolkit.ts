@@ -72,9 +72,9 @@ export interface SessionReadToolkitDeps {
   sessionRefs(sessions: readonly SessionRefFacts[]): Promise<ReadonlyMap<SessionId, string>>
   /** Current machine label from the machines service, including its id fallback. */
   machineName(machineId: MachineId): Promise<string>
-  /** The server's own daemon link to a machine, for the shown status
-   *  (`shownSessionStatus`, ADR 12 D1). */
-  machineOnline(machineId: MachineId): boolean
+  /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
+   *  shown status (`shownSessionStatus`, ADR 12 D1). One read per call. */
+  connectedMachines(): Promise<ReadonlySet<MachineId>>
   issues: IssueService
   messages: MessageDeliveryService
   events: Pick<EventsRepository, 'appendEvent'>
@@ -181,6 +181,7 @@ export class SessionReadToolkit {
     const refs = await this.deps.sessionRefs(
       found.filter(({ child }) => visible.has(child.sessionId)).map(({ child }) => child),
     )
+    const connected = await this.deps.connectedMachines()
     for (const { child, parentSessionId } of found) {
       if (!visible.has(child.sessionId)) continue
       const displayRef = refs.get(child.sessionId)
@@ -193,7 +194,7 @@ export class SessionReadToolkit {
         effort: child.observedEffort ?? child.requestedEffort ?? child.effort ?? null,
         contextUsagePercent: child.contextUsagePercent ?? null,
         contextUse: child.contextUse ?? null,
-        status: this.shownStatus(child),
+        status: this.shownStatus(child, connected),
         phase: this.phaseOf(child, busy.has(child.sessionId)),
       })
     }
@@ -314,11 +315,11 @@ export class SessionReadToolkit {
 
   /** The status as the CLI shows it: `reconnecting` over a running session
    *  whose machine this server has no daemon link to now. */
-  private shownStatus(s: { status: string; machineId?: MachineId | undefined }): string {
-    return shownSessionStatus(
-      s.status,
-      s.machineId ? this.deps.machineOnline(s.machineId) : undefined,
-    )
+  private shownStatus(
+    s: { status: string; machineId?: MachineId | undefined },
+    connected: ReadonlySet<MachineId>,
+  ): string {
+    return shownSessionStatus(s.status, s.machineId ? connected.has(s.machineId) : undefined)
   }
 
   async status(ref: string, reader: ReaderRef): Promise<SessionStatusResult> {
@@ -361,7 +362,7 @@ export class SessionReadToolkit {
       harness: target.agentKind,
       driverId: target.driverId ?? null,
       requestedDriverId: target.requestedDriverId ?? null,
-      status: this.shownStatus(target),
+      status: this.shownStatus(target, await this.deps.connectedMachines()),
       phase,
       machine:
         (target.machineId ? await this.deps.machineName(target.machineId) : null) ||
