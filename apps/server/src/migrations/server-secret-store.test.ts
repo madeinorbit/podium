@@ -159,7 +159,8 @@ function nestedSecrets(): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const key of LIFTED_KEYS) {
     const [group, leaf] = key.split('.') as [string, string]
-    const node = (out[group] ??= {}) as Record<string, unknown>
+    out[group] ??= {}
+    const node = out[group] as Record<string, unknown>
     node[leaf] = SEEDED[key]
   }
   // The two groups that also carry preferences merge rather than replace.

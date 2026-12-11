@@ -222,7 +222,9 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
   )
 
   it('every reply that only settles a request runs no statement', async () => {
-    expect(BROKER_SETTLED.length).toBeGreaterThan(40)
+    // Not vacuous: some replies still only settle a request. The count falls as replies move to
+    // machine commands and queries (POD-8074 and after: 14 left at 05d21e21db), so no floor.
+    expect(BROKER_SETTLED.length).toBeGreaterThan(0)
     await expectConstantStatements(settled, 0)
   })
 

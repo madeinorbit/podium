@@ -45,7 +45,7 @@ async function start(
   store = await openTestStore(':memory:')
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   handle = attachWebSockets(
-    registryHosts(registry),
+    registryHosts(registry, now),
     {
       bindWorkspace: bindToRegistry(registry),
       authorizeClient,

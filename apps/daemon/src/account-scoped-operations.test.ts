@@ -263,6 +263,34 @@ function folderOf(w: World, path: string | undefined): Label {
   return best?.label ?? 'none'
 }
 
+/**
+ * The model listing's own temporary folder (POD-7390): a probe child's harness folder
+ * variable names it, so the listing writes nothing into a person's folders; only the login
+ * file is linked in, from the account's roots (asserted on the context). Neither A nor a
+ * sentinel.
+ */
+const LISTING_FOLDER = join(tmpdir(), 'podium-models-')
+
+/** {@link folderOf} for a probe child's folder variable, which may name the listing's own. */
+function probeFolderOf(w: World, path: string | undefined): Label {
+  return path?.startsWith(LISTING_FOLDER) ? 'contained' : folderOf(w, path)
+}
+
+/** The rows a probe child answers with its listing's own folder. */
+const CONTAINED_ROWS = new Set([
+  'probe codex CODEX_HOME',
+  'probe grok GROK_HOME',
+  'probe pi PI_CODING_AGENT_DIR',
+  'probe opencode child XDG_DATA_HOME',
+])
+
+/** Every row reads `label`, except a probe child's own listing folder. */
+function allRead(rows: Record<string, Label>, label: Label): Record<string, Label> {
+  return Object.fromEntries(
+    Object.keys(rows).map((row) => [row, CONTAINED_ROWS.has(row) ? 'contained' : label]),
+  )
+}
+
 /** Ambient decoys in the daemon's own environment. */
 function stubDaemonEnv(w: World): void {
   vi.stubEnv('HOME', w.machineHome)
@@ -397,7 +425,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
       const record = await recordOf(w, kind).catch(() => ({}) as Record<string, string>)
       rows[`probe ${kind} HOME`] = folderOf(w, record.HOME)
       const selector = own[kind]
-      if (selector) rows[`probe ${kind} ${selector}`] = folderOf(w, record[selector])
+      if (selector) rows[`probe ${kind} ${selector}`] = probeFolderOf(w, record[selector])
     }
     const models = [...seen].find(([url]) => url.includes('api.anthropic.com/v1/models'))
     rows['probe claude OAuth token'] = bearerLabel(models?.[1])
@@ -491,7 +519,7 @@ describe('account-scoped operations read the account home, never a sentinel', ()
     const w = await world()
     stubDaemonEnv(w)
     const rows = await matrix(w, snapshotFor(w, decoyCommandEnv(w)))
-    expect(rows).toEqual(Object.fromEntries(Object.keys(rows).map((row) => [row, 'account'])))
+    expect(rows).toEqual(allRead(rows, 'account'))
     // The matrix is complete: one row per operation and harness.
     expect(Object.keys(rows)).toEqual([
       'probe codex HOME',
@@ -538,7 +566,7 @@ describe('account-scoped operations read the account home, never a sentinel', ()
     // The OpenCode probe CHILD: its HOME, and the operator's XDG folders.
     const record = await recordOf(w, 'opencode')
     const unsetOr = (value: string | undefined) =>
-      value === '<unset>' ? 'account' : folderOf(w, value)
+      value === '<unset>' ? 'account' : probeFolderOf(w, value)
     const observed: Record<string, Label> = {
       'context claude-code roots.state': folderOf(w, claude.roots.state),
       'context claude-code env CLAUDE_CONFIG_DIR': unsetOr(
@@ -551,10 +579,8 @@ describe('account-scoped operations read the account home, never a sentinel', ()
       'probe opencode child XDG_CONFIG_HOME': unsetOr(record.XDG_CONFIG_HOME),
     }
     // Every observation reads A ("account" for an unset selector: the child
-    // then derives the folder from its HOME, which is A).
-    expect(observed).toEqual(
-      Object.fromEntries(Object.keys(observed).map((row) => [row, 'account'])),
-    )
+    // then derives the folder from its HOME, which is A), or the listing's own folder.
+    expect(observed).toEqual(allRead(observed, 'account'))
   }, 60_000)
 
   it("the machine's own account keeps following a command-env CLAUDE_CONFIG_DIR / XDG_DATA_HOME, in the context and every reader (guard)", async () => {
@@ -588,12 +614,14 @@ describe('account-scoped operations read the account home, never a sentinel', ()
     expect(Object.fromEntries(claudeRows.map((row) => [row, rows[row]]))).toEqual(
       Object.fromEntries(claudeRows.map((row) => [row, 'selected'])),
     )
-    expect(folderOf(w, (await recordOf(w, 'opencode')).XDG_DATA_HOME)).toBe('selected')
+    // The OpenCode listing moves its data folder into its own; the login it links in comes
+    // from the selected data folder (the context's roots.state, above).
+    expect(probeFolderOf(w, (await recordOf(w, 'opencode')).XDG_DATA_HOME)).toBe('contained')
     // Everything else reads the machine home (its own selectors overridden).
-    const others = Object.entries(rows).filter(([row]) => !claudeRows.includes(row))
-    expect(Object.fromEntries(others)).toEqual(
-      Object.fromEntries(others.map(([row]) => [row, 'machine'])),
+    const others = Object.fromEntries(
+      Object.entries(rows).filter(([row]) => !claudeRows.includes(row)),
     )
+    expect(others).toEqual(allRead(others, 'machine'))
   }, 60_000)
 })
 

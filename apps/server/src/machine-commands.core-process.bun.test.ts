@@ -167,9 +167,12 @@ test.each([
         value: { minutes: 30 },
       })
       expect(result).toBe('not-connected')
+      // Its own key: the server's hibernation setting goes out at revision 1 on connect too.
       const set = await link.waitFor(
         (frame): frame is Extract<ControlMessage, { type: 'machineSettingSet' }> =>
-          frame.type === 'machineSettingSet' && frame.revision === 1,
+          frame.type === 'machineSettingSet' &&
+          frame.key === TEST_MACHINE_SETTING &&
+          frame.revision === 1,
       )
       expect(set).toMatchObject({
         scope: 'machine',

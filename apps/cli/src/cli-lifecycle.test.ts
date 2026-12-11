@@ -63,19 +63,16 @@ describe('renderStatus', () => {
       ]),
     )
   })
-  it('a host (all-in-one) box reports the split — server + janitor + daemon', () => {
+  it('a host (all-in-one) box reports the split — server + daemon', () => {
     const out = renderStatus({
-      live: [
-        rec({ role: 'server', pid: 42, port: 18787 }),
-        rec({ role: 'janitor', pid: 44 }),
-        rec({ role: 'daemon', pid: 43 }),
-      ],
+      live: [rec({ role: 'server', pid: 42, port: 18787 }), rec({ role: 'daemon', pid: 43 })],
       config: { mode: 'all-in-one', persistence: 'detached', port: 18787 },
       nowMs: T0 + 90_000,
     })
     expect(out).toContain('● server  up :18787  pid 42')
-    expect(out).toContain('● janitor  up  pid 44')
     expect(out).toContain('● daemon  up  pid 43')
+    // The server owns its background worker: no janitor line (3074f7fd7a).
+    expect(out).not.toContain('janitor')
   })
 
   it('an in-process all-in-one record (desktop sidecar) is surfaced directly', () => {
@@ -107,7 +104,7 @@ describe('renderStatus', () => {
       nowMs: T0,
     })
     expect(out).toContain('○ server  down')
-    expect(out).toContain('○ janitor  down')
+    expect(out).not.toContain('janitor')
   })
 
   it('reports a healthy server when its advisory run record is missing', () => {

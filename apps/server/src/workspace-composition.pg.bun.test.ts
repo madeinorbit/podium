@@ -31,7 +31,7 @@ let store: StoreDatabase
 const opened: DataComposition[] = []
 const priorStateDir = process.env.PODIUM_STATE_DIR
 
-/** A hosted process over `store`: no machine of its own, one proxy hop. */
+/** A hosted `api` process over `store`: no machine of its own, one proxy hop. */
 function hostedProcess(identity?: IdentitySeam): DataProcess {
   const fence = new PortableStateFence()
   return {
@@ -39,6 +39,8 @@ function hostedProcess(identity?: IdentitySeam): DataProcess {
     files: createServerFileStorage({ backend: 'local' }, { stateDir, fence }).storage,
     capabilities: serverCapabilities({ mode: 'hosted' }),
     options: identity ? { identity } : {},
+    runs: { api: true, machine: false, worker: false },
+    rehearsal: false,
     recoveryOnly: false,
     trustedProxyHops: 0,
     hostMachine: null,

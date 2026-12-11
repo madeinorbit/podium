@@ -319,8 +319,6 @@ describe('normalizeSettings — Codex harness migration into roles', () => {
   })
 })
 
-describe('normalizeSettings — notification targets', () => {})
-
 describe('normalizeSettings — autoContinue', () => {
   it('defaults autoContinue to disabled and not-yet-prompted', () => {
     expect(normalizeSettings({}).autoContinue).toEqual({ enabled: false, promptDismissed: false })

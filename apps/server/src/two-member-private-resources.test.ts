@@ -449,6 +449,10 @@ describe('usage and plan quota are read by the people who run on the machine', (
   })
 
   it('each member sees the plan quota of their own machine only', async () => {
+    // Each machine reports its plan quota (an empty sample is still its reading); the summary
+    // reads the saved readings of the caller's machines (35b3eaf4a2), never asking a machine.
+    await f.setQuota(f.machines.alice, [])
+    await f.setQuota(f.machines.bob, [])
     const machines = async (name: MemberName) =>
       ((await (await trpc(name)).quota.summary.query()) as Array<{ machineId: string }>).map(
         (row) => row.machineId,

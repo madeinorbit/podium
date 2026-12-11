@@ -26,18 +26,20 @@ export const noUpgradeExpected = async (): Promise<WsWorkspaceBinding> => {
  * ONE REGISTRY AS THE PROCESS'S TWO HOSTS (POD-8102), for a socket test built on a registry of
  * its own: the registry's workspace is the only one they serve, held for the test's whole life.
  * A hold of another workspace is refused `workspace_not_served`, as the hosts refuse one that
- * does not exist.
+ * does not exist. `now` is the sockets' clock: give the one the socket plane is given, so a
+ * check's due time and the time it was stamped are read on the same clock.
  */
-export function registryHosts(registry: {
-  readonly sessionStore: { readonly workspaceId: WorkspaceId }
-}): SocketHosts {
+export function registryHosts(
+  registry: { readonly sessionStore: { readonly workspaceId: WorkspaceId } },
+  now?: () => number,
+): SocketHosts {
   const id = registry.sessionStore.workspaceId
   const data = { id, store: registry.sessionStore } as unknown as DataComposition
   const live = {
     id,
     data,
     registry,
-    sockets: new WorkspaceSockets(),
+    sockets: new WorkspaceSockets(now),
   } as unknown as LiveComposition
   const hold =
     <C>(workspace: C) =>

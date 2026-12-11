@@ -15,6 +15,12 @@ import { describe, expect, it } from 'vitest'
 import { REPO_ROOT } from '../test-support/definition-census'
 
 const TRANSPORT = 'apps/server/src/store/workspace-wake-up-pg.ts'
+/**
+ * The one other notify, and not the workspace wake-up: a separate identity database announces
+ * a change INSIDE its own transaction on purpose (POD-7947; that file says why). It never runs
+ * against a workspace database.
+ */
+const IDENTITY_NOTICES = 'packages/identity/src/change-notices.ts'
 /** Upper-case statements only: `NOTIFY_SOCKET` and the word "notify" in names do not match. */
 const STATEMENT = /pg_notify|\b(?:NOTIFY|LISTEN)\b/
 const COMMENT = /^\s*(?:\/\/|\*|\/\*)/
@@ -52,7 +58,7 @@ describe('the workspace wake-up notify', () => {
     const files = sourceFiles()
     expect(files).toContain(TRANSPORT)
     const naming = files.filter((file) => statementLines(file).length > 0)
-    expect(naming).toEqual([TRANSPORT])
+    expect(naming.sort()).toEqual([TRANSPORT, IDENTITY_NOTICES].sort())
   })
 
   it('goes out on a client that never opens a transaction', () => {

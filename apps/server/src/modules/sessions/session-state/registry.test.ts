@@ -36,7 +36,7 @@ import { SessionRegistry } from '../../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../../self-hosted-workspace'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { OPERATOR } from '../../../test-support/capabilities'
-import { attachHostDaemon } from '../../../test-support/host-daemon'
+import { attachHostDaemon, grantMachineUse } from '../../../test-support/host-daemon'
 import { openTestStore } from '../../../test-support/open-test-store'
 import { type SessionStatePrincipal, SessionStateRegistry } from './registry'
 
@@ -59,6 +59,8 @@ async function fixture() {
       createdAt: new Date().toISOString(),
       disabledAt: null,
     })
+    // Each starts a session on the host machine, which the first admin owns (POD-7758).
+    await grantMachineUse(store, store.hostMachine!.id, id)
   }
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)

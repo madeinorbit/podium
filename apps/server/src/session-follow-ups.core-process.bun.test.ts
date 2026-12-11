@@ -24,6 +24,16 @@ async function until<T>(
     await delay(20)
   }
 }
+/**
+ * The serving process (`api,machine`) runs no follow-up: its only runner is its machine-link
+ * lane's housekeeping (connect scans, the steward poll), which needs the daemon links it holds.
+ */
+async function servingRunsNoFollowUp(cluster: Cluster): Promise<void> {
+  const runners = (await cluster.jobDiagnostics(0)).runners
+  expect(runners.filter((runner) => runner.lane !== 'machine-link')).toEqual([])
+  const kinds = runners.flatMap((runner) => Object.keys(runner.kinds))
+  expect(kinds.filter((kind) => !kind.startsWith('housekeeping.'))).toEqual([])
+}
 const rowsOf = async (cluster: Cluster, sessionId: string, process = 0) =>
   (await cluster.sessionRow(process, { op: 'readFollowUps', sessionId })) as Rows
 const closed = (rows: Rows) =>
@@ -52,7 +62,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
       await cluster.sessionRow(0, { op: 'seed', row: { ...row, status: 'exited' } })
       await until(() => rowsOf(cluster, row.sessionId), closed)
       expect(Date.now() - started).toBeLessThan(2_000)
-      expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+      await servingRunsNoFollowUp(cluster)
       const kinds = (await cluster.jobDiagnostics(1)).runners.flatMap((runner) =>
         Object.keys(runner.kinds),
       )
@@ -79,7 +89,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
       const runs = (await cluster.jobRuns(0)).filter((run) => run.key === 'end-session')
       expect(runs).toHaveLength(1)
       expect(runs[0]?.pid).toBe(cluster.route(1).pid)
-      expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+      await servingRunsNoFollowUp(cluster)
     } finally {
       await cluster.close()
     }
@@ -143,7 +153,7 @@ for (const engine of ['pg', 'sqlite'] as const) {
       })
       await delay(150)
       expect((await rowsOf(cluster, row.sessionId)).conversation).toEqual(once.conversation)
-      expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+      await servingRunsNoFollowUp(cluster)
     } finally {
       await cluster.close()
     }
