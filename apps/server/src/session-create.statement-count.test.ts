@@ -263,7 +263,12 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 44 -> 48.
     // POD-7758: first-start command creation, ownership recheck and hand-over replace direct spawn; start material is separate: 48 -> 67.
     // POD-7955: skip housekeeping reactions for a new live session; keep the pre-housekeeping 67.
-    const counts = await expectConstantStatements(draft, 67)
+    // POD-8238 (statement diff against dd7fd24a1a, at c67725f614): no parking facts (their
+    // read and insert, -2) and no automation-run lookup (two reads, -2); the draft ref is
+    // claimed and set by column writes (+2) after a repo registry read inside the write (repos
+    // and repo_prefixes, +2); one more session id check, session row, offers read,
+    // observation-checkpoint join and command-cancel read (+5): 67 -> 72.
+    const counts = await expectConstantStatements(draft, 72)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -297,7 +302,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-7843: the saved-session mail re-check's two reads run in the local refresh: 56 -> 54.
     // POD-7759: the same session write-turn pass adds six round trips: 54 -> 60.
     // POD-7758: include command creation and completed hand-over, excluding the daemon's start-material request: 60 -> 85.
-    await expectConstantRoundTrips(draft, 85)
+    // POD-8238: the five statements above, less the parking-facts transaction (begin, commit): 85 -> 88.
+    await expectConstantRoundTrips(draft, 88)
   }, 90_000)
 
   it('in process, a session on an issue', async () => {
@@ -320,7 +326,9 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 51 -> 55.
       // POD-7758: command creation and completed hand-over replace direct spawn; start material is separate: 55 -> 72.
       // POD-7955: remove the creation-time housekeeping batch and restore 73 -> 72.
-      72,
+      // POD-8238: measured 77 at c67725f614, the same +5 as a draft (no reference list was
+      // captured for this pin at dd7fd24a1a): 72 -> 77.
+      77,
     )
   })
 
@@ -376,6 +384,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     120_000,
   )
 
+  const trpcStatements = 154
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
@@ -392,12 +401,16 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // have waiting mail, in place of the session read and the per-target VALUES check: 156 -> 155.
     // POD-7964 (83d9189aaa): removing the issue-event feed drops its capture/publication reads and writes: 155 -> 148.
     // POD-8045 (a97808d0d8, 440b557c89): projection draft reads replace the record's read: 148 -> 149.
-    await expectConstantStatements(trpc, 149)
+    // POD-8238 (statement diff against dd7fd24a1a, at c67725f614): no parking-fact reads and
+    // insert (-4, one delete +1), no automation lookups (-6), no issue stage reads (-3); the ref
+    // column writes (+2), a repo registry read (+2), and more session, issue, command, offers
+    // and observation-checkpoint reads (+13): 149 -> 154.
+    await expectConstantStatements(trpc, trpcStatements)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
     // POD-7964/POD-8045: retain the planted-loop guard at the same current-projection budget.
-    await expectArmed(trpc, 149, plantPerSession)
+    await expectArmed(trpc, trpcStatements, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -416,7 +429,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-7917, as above: 210 -> 209.
       // POD-7964 (83d9189aaa): the removed event publication also drops two transaction steps: 209 -> 200.
       // POD-8045 (a97808d0d8, 440b557c89): the net draft-time read adds one round trip: 200 -> 201.
-      await expectConstantRoundTrips(trpc, 201)
+      // POD-8238: the five statements, less the parking-facts transaction: 201 -> 204.
+      await expectConstantRoundTrips(trpc, 204)
     },
     60_000,
   )

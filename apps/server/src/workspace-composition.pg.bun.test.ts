@@ -42,9 +42,8 @@ function hostedProcess(identity?: IdentitySeam): DataProcess {
     database: store,
     files: createServerFileStorage({ backend: 'local' }, { stateDir, fence }).storage,
     capabilities: serverCapabilities({ mode: 'hosted' }),
-    options: identity ? { identity } : {},
-    runs: { api: true, machine: false, worker: false },
-    rehearsal: false,
+    // Hosted: the seam is asked per workspace (POD-8102), not taken from `options.identity`.
+    options: identity ? { workspaces: { identity: () => identity } } : {},
     recoveryOnly: false,
     trustedProxyHops: 0,
     hostMachine: null,

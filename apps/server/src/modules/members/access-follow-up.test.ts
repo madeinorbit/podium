@@ -399,7 +399,10 @@ describe('statement counts', () => {
         await runJobNow(store.database, f.kinds, target())
         await memberFacts(store).enable(MEMBER)
       }),
-      15,
+      // POD-8267 (statement diff against 94880b17f59, at c67725f614): the disable, its run and
+      // the re-enable read one more session row, the session's queued input and one more of
+      // its machine commands: 15 -> 18.
+      18,
     )
   })
 
@@ -407,7 +410,9 @@ describe('statement counts', () => {
     await expectConstantStatements(
       pin('member removal follow-up', () => memberFacts(store).removeMember(MEMBER, MEMBER)),
       // POD-7907: the access stop skips the backlog count: 26 -> 25.
-      25,
+      // POD-8267 (statement diff against 94880b17f59, at c67725f614): the removal deletes one
+      // job row by kind and key: 25 -> 26.
+      26,
     )
   })
 })

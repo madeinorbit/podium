@@ -117,7 +117,9 @@ export async function seedPersonMessage(
     lifecycle: 'wait',
     body: 'A confirmed person message',
     expiresAt: null,
-    createdAt: FOLLOW_UP_AT,
+    // Fresh, not FOLLOW_UP_AT: housekeeping's message expiry ages a stored message from its
+    // creation, and would expire a back-dated one before the test confirms it.
+    createdAt: new Date().toISOString(),
     deliveryStatus: 'stored',
     deliveredAt: null,
     deliveredTo: null,

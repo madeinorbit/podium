@@ -26,13 +26,17 @@ async function until<T>(
 }
 /**
  * The serving process (`api,machine`) runs no follow-up: its only runner is its machine-link
- * lane's housekeeping (connect scans, the steward poll), which needs the daemon links it holds.
+ * lane's housekeeping (connect scans, the steward poll), which needs the daemon links it holds,
+ * and message delivery, which runs there until POD-7344 (see modules/messages/delivery-job.ts).
+ * A seeded person message may give it a delivery run; that is not a follow-up.
  */
 async function servingRunsNoFollowUp(cluster: Cluster): Promise<void> {
   const runners = (await cluster.jobDiagnostics(0)).runners
   expect(runners.filter((runner) => runner.lane !== 'machine-link')).toEqual([])
   const kinds = runners.flatMap((runner) => Object.keys(runner.kinds))
-  expect(kinds.filter((kind) => !kind.startsWith('housekeeping.'))).toEqual([])
+  expect(
+    kinds.filter((kind) => !kind.startsWith('housekeeping.') && kind !== 'messages.deliver'),
+  ).toEqual([])
 }
 const rowsOf = async (cluster: Cluster, sessionId: string, process = 0) =>
   (await cluster.sessionRow(process, { op: 'readFollowUps', sessionId })) as Rows

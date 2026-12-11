@@ -438,12 +438,17 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // POD-7682: the session record no longer reads the runtime checkpoint's turn state in either of its two session reads: 79 -> 77.
   // Removing the retired thread, cursor and event collections removes four
   // reads: 77 -> 73. Complete, unique ordinary records are still checked above.
+  // POD-8238 (statement diff against 54adc171f0c, at c67725f614): the shipper's records are
+  // gone (8c9fbeac11: ship orders, holds and delivery receipts, two reads each, and the
+  // stack edges, -7); the quota summary reads the saved readings (+1); one workspace_meta
+  // key read (+1); the draft-time reads become the listed-at reads (0): 73 -> 68.
+  const bootstrapStatements = 68
   it('a bootstrap for the owner', async () => {
-    await expectConstantStatements(bootstrap, 73)
+    await expectConstantStatements(bootstrap, bootstrapStatements)
   })
 
   it('a bootstrap pin is armed', async () => {
-    await expectArmed(bootstrap, 73, plantPerSessionRead)
+    await expectArmed(bootstrap, bootstrapStatements, plantPerSessionRead)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the worker's read
@@ -454,7 +459,9 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
     // The four retired-collection reads each cost a trip: 72 -> 68. The two
     // turn state reads POD-7682 removed shared pipelines with the other record reads.
     // POD-8045: the session records read no draft time; the session projection reads it: 68 -> 70.
-    await expectConstantRoundTrips(bootstrap, 70, (_w, go) => countWorkerTrips(go))
+    // POD-8238: the shipper's seven reads are gone, the saved quota readings and one
+    // workspace_meta key read are one trip each: 70 -> 65.
+    await expectConstantRoundTrips(bootstrap, 65, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 
   const delta = pin(

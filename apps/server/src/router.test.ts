@@ -173,7 +173,8 @@ describe('appRouter', () => {
         readSlice: async () => ({ ok: false as const, error: 'unused' }),
         listDir: async () => ({ ok: false, path: '', entries: [], error: 'unused' }),
       }
-      registry.modules.issueArtifacts = artifactStoreOnDisk(base, stubRpc)
+      // files.read takes the store from the api services (64dc4f8fec), not the registry modules.
+      Object.assign(registry.services, { issueArtifacts: artifactStoreOnDisk(base, stubRpc) })
       // No daemon round-trip, no root allowlist: the bytes come from the store.
       const r = await call.files.read({
         issueId: 'iss_1',

@@ -308,7 +308,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         // POD-7955: the inserts check the saved job key; covered expiry, queue and
         // steward reasons issue no housekeeping statements, with either policy.
         for (const tally of [counts.small, counts.large]) {
-          expect(tally.statements).toBe(97)
+          expect(tally.statements).toBe(trpcSessionStatements)
           expect(
             [...tally.byQuery.keys()].filter((key) => /from "workspace_meta"/.test(key)),
           ).toEqual([])
@@ -336,7 +336,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7916 retains one queued-input retry upsert: 90 -> 91.
   // POD-8045: no session object holds a draft time; each of the send's session projection
   // passes reads the draft times from the table: 91 -> 97.
-  const trpcSessionStatements = 97
+  // POD-8238 (statement diff against 3a179e6eaf, at c67725f614): each of the six session
+  // projection passes in the send's write resolves the draft ref's repo id, and the repo
+  // registry is not held inside a transaction: a repos and a repo_prefixes read each, +12.
+  // The draft clear is a write of its own (an update, its capture drain and the head read,
+  // less the draft read it replaces): +2. Two more session reads (+2), no session insert (-1).
+  // 97 -> 112.
+  const trpcSessionStatements = 112
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -407,7 +413,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7913 adds two hop-row upserts; POD-7955 removes seven housekeeping calls.
       // POD-7916 retains the queue retry upsert: 132 -> 133.
       // POD-8045: one draft-time read per session projection pass: 133 -> 139.
-      139,
+      // POD-8238: the statements above (+15), the draft clear's own transaction (begin and
+      // commit, +2) and two more savepoints (+4): 139 -> 160.
+      160,
     )
   })
 
@@ -539,7 +547,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7916 retains one queued-input retry upsert: 75 -> 76.
   // POD-8045: no session object holds a draft time; each of the send's session projection
   // passes reads the draft times from the table: 76 -> 84.
-  const relaySessionStatements = 84
+  // POD-8238: as over tRPC, six repo registry reads in the projection passes (+12), the
+  // draft clear's own write (+2), two more session reads (+2), no session insert (-1): 84 -> 99.
+  const relaySessionStatements = 99
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -567,7 +577,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7955: remove seven housekeeping calls: 118 -> 111.
     // POD-7916 retains the queue retry upsert: 111 -> 112.
     // POD-8045: one draft-time read per session projection pass: 112 -> 120.
-    await expectConstantRoundTrips(relayToSession, 120)
+    // POD-8238: the statements (+15), the draft clear's transaction (+2), two savepoints (+4): 120 -> 141.
+    await expectConstantRoundTrips(relayToSession, 141)
   })
 
   it('through the agent relay, to its own issue', async () => {

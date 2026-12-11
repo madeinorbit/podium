@@ -1,8 +1,15 @@
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { S3Fake } from '@podium/blob-store/s3-fake'
+import { AUDITED_ROOTS } from './modules/files/orphan-audit'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 
+/**
+ * Runs one cycle of each timer takes. The orphan audit pages (a6ad1f7212): over empty storage
+ * it runs once per audited root, the transcript lake included, so its one cycle is that many
+ * runs. A second process running the cycle too would double it.
+ */
+const runsPerCycle = (kind: string) => (kind === 'files.orphan-audit' ? AUDITED_ROOTS.length : 1)
 const kinds = [
   'credentials.expiry',
   'files.pending-upload-expiry',
@@ -46,7 +53,8 @@ for (const engine of ['sqlite', 'pg'] as const)
       const deadline = Date.now() + 30_000
       while (true) {
         const current = await snapshots()
-        if (kinds.every((kind) => count(current, kind) > count(before, kind))) break
+        if (kinds.every((kind) => count(current, kind) - count(before, kind) >= runsPerCycle(kind)))
+          break
         if (Date.now() > deadline) throw new Error('converted timers did not run')
         await delay(20)
       }
@@ -55,7 +63,7 @@ for (const engine of ['sqlite', 'pg'] as const)
       for (const kind of kinds)
         expect(await cluster.recurringTimer(0, { action: 'state', kind }), kind).toBe(true)
       for (const kind of kinds) {
-        expect(count(after, kind) - count(before, kind), kind).toBe(1)
+        expect(count(after, kind) - count(before, kind), kind).toBe(runsPerCycle(kind))
         for (const process of after)
           for (const runner of process.runners)
             expect(runner.kinds[kind]?.failed ?? 0, runner.kinds[kind]?.lastError).toBe(0)
