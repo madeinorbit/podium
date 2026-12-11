@@ -39,7 +39,7 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { seedAgentSessions } from './test-support/agent-session-rows'
-import { confirmingRetirement } from './test-support/host-daemon'
+import { confirmingRetirement, holdInProcessLink } from './test-support/host-daemon'
 import { addMember } from './test-support/live-grant-fixture'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -77,6 +77,8 @@ beforeAll(async () => {
       if (msg.type === 'agentRelayResult') replies.push(msg)
     }),
   )
+  // The link's `machine_links` row, which a server writes on attach (POD-8162).
+  await holdInProcessLink(registry, asMachineId(machineId))
   const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
     repoPath,
     title: 'subject',

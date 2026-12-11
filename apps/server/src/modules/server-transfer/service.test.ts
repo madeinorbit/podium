@@ -243,7 +243,7 @@ function makeService(
     sourceSchemaVersion: async () => 'schema-1',
     sourceWireSchemaDigest: 'wire-1',
     rpc,
-    targetState: () => ({ exists: true, online: true, capable: true, hasDaemon: true }),
+    targetState: () => ({ exists: true, online: true, capable: true, linkedHere: true }),
     localPromotedTransfer: () => undefined,
     sourceHealthy: vi.fn(async () => undefined),
     checkpoint: vi.fn(async () => undefined),
@@ -330,7 +330,7 @@ describe('ServerTransferService final-fence flow', () => {
     const fence = vi.fn()
     const service = makeService(fake.rpc, {
       fence,
-      targetState: () => ({ exists: true, online: false, capable: true, hasDaemon: true }),
+      targetState: () => ({ exists: true, online: false, capable: true, linkedHere: true }),
     })
 
     await expect(service.transfer(input, allow)).rejects.toMatchObject({ code: 'target-offline' })
@@ -595,7 +595,7 @@ describe('ServerTransferService vault key hand-over', () => {
     exists: true,
     online: true,
     capable: true,
-    hasDaemon: true,
+    linkedHere: true,
     vaultKeyHandover: true,
   })
 
@@ -766,7 +766,7 @@ describe('ServerTransferService vault key hand-over', () => {
     const wire = new DaemonRpcService({
       toMachine: machines.toMachine,
       defaultMachine: () => input.targetMachineId,
-      hasDaemon: (machineId: MachineId) => machines.hasDaemon(machineId),
+      linkedHere: (machineId: MachineId) => machines.linkedHere(machineId),
     } as never)
     const fake = fakeRpc()
     fake.rpc.serverTransferPromote = vi.fn(serverTransferRpcAdapter(wire).serverTransferPromote)

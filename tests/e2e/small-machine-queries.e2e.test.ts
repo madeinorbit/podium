@@ -106,7 +106,7 @@ esac
   })
   machineId = loadIdentity({ dir: state }).machineId
   await vi.waitFor(
-    () => expect(instance.handle.registry.modules.machines.hasDaemon(machineId)).toBe(true),
+    () => expect(instance.handle.registry.modules.machines.linkedHere(machineId)).toBe(true),
     { timeout: 25_000 },
   )
   await instance.handle.registry.sessionStore.repos.addRepo(root, machineId)

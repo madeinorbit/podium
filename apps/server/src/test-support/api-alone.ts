@@ -27,7 +27,9 @@
  * `<time>`; a change-log or receipt position (`seq`) becomes `<seq>`; an id-like string that
  * a world's database did not hold before the harness's first request is named by when the world
  * minted it, `<minted N.k>` ({@link MintedIds}): each side is judged against its own snapshots,
- * so an id minted on A matches the one minted on C in its own case and in every later one.
+ * so an id minted on A matches the one minted on C in its own case and in every later one;
+ * a machine's attach `epoch` becomes `<epoch>` (each process attaches the daemon itself) and a
+ * search `score` is rounded to four places (it weighs an age at the request's moment).
  * Tables the processes write on their own, whatever the request, are left out of the row
  * comparison and named in {@link BACKGROUND_TABLES}; a process's own rows and stamps in a table
  * a request also writes, in {@link BACKGROUND_ROWS} and {@link BACKGROUND_COLUMNS}.
@@ -422,6 +424,9 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
     // A sealed secret and a record's own id the process minted (a crash's short id): each
     // process draws its own.
     if (value.startsWith('vault:v1:') || key === 'wrapped_data_key') return '<sealed>'
+    // A machine's attach epoch: each process that holds the daemon's link attached it itself
+    // (M for A's database, C for its copy; POD-8162).
+    if (key === 'epoch') return '<epoch>'
     if (ID_LIKE.test(value) || key === 'id') {
       const named = ids(value)
       if (named !== undefined) return named
@@ -432,6 +437,8 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
   }
   if (typeof value === 'number') {
     if (key === 'seq') return '<seq>'
+    // A search hit's score weighs its age at the moment of the request (POD-8162).
+    if (key === 'score') return Number(value.toFixed(4))
     if (/(At|_at)$/.test(key)) return '<time>'
     if (Math.abs(value - Date.now()) < DAY_MS) return '<time>'
     return value
@@ -510,6 +517,27 @@ const show = (value: unknown): string => {
   return text.length > 1500 ? `${text.slice(0, 1500)}…` : text
 }
 
+/** Where two answers first differ, and what each holds there: a long answer is clipped. */
+function firstDifference(a: unknown, c: unknown, path = ''): string {
+  if (JSON.stringify(a) === JSON.stringify(c)) return ''
+  if (Array.isArray(a) && Array.isArray(c)) {
+    for (let i = 0; i < Math.min(a.length, c.length); i++) {
+      const found = firstDifference(a[i], c[i], `${path}[${i}]`)
+      if (found) return found
+    }
+    return `${path}: A has ${a.length} items, C ${c.length}`
+  }
+  if (a && c && typeof a === 'object' && typeof c === 'object' && !Array.isArray(a)) {
+    const left = a as Record<string, unknown>
+    const right = c as Record<string, unknown>
+    for (const key of [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()) {
+      const found = firstDifference(left[key], right[key], `${path}.${key}`)
+      if (found) return found
+    }
+  }
+  return `${path}: A ${show(a)} | C ${show(c)}`
+}
+
 /**
  * The answer with its per-process values (the case's `perProcess` keys of the tRPC answer's data)
  * replaced by `<per-process>`: two processes cannot agree on them, and the comparison leaves
@@ -562,6 +590,12 @@ export interface ApiAloneHarness {
   linkDaemon(caps: readonly string[]): Promise<WebSocket>
   /** A client app's request socket (`/client`) on M, signed in as the harness's person. */
   openClient(): Promise<FeedTestClient>
+  /** Kill process M with SIGKILL: its `machine_links` rows stay behind (POD-8162). */
+  killMachine(): Promise<void>
+  /** Close the daemon's socket to M, M still running (POD-8162). */
+  dropDaemon(): Promise<void>
+  /** Link the daemon to M again, as the harness linked it. */
+  relinkDaemon(): Promise<void>
   /** An op on the machine process (M), which holds every service: a fixture A cannot write. */
   machineOp(op: CoreApiAloneOp): Promise<unknown>
   close(): Promise<void>
@@ -841,6 +875,26 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         credentialId: sharedCredentialId,
       },
     })
+    // An issue the session's agent creates, on that machine: the issue and deck reads read its
+    // sessions (POD-8162).
+    const created = (await world.apiAlone(M, {
+      op: 'agent',
+      sessionId,
+      call: {
+        kind: 'sync',
+        command: 'issues.create',
+        mutationId: 'mut_api_alone_fixture_issue',
+        input: {
+          title: 'an issue of the fixture session',
+          repoPath: '/core-test',
+          machineId: daemon.machineId,
+          startNow: false,
+        },
+      },
+    })) as { ok?: { outcome?: string; result?: unknown }; error?: unknown }
+    const issueId = JSON.stringify(created.ok?.result ?? null).match(/"id":"([^"]+)"/)?.[1]
+    if (created.ok?.outcome !== 'applied' || issueId === undefined)
+      throw new Error(`the machine process created no issue: ${JSON.stringify(created)}`)
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
@@ -860,7 +914,8 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     await world.start(M)
     // The same daemon linked to the machine process and to the reference: a fake one, which
     // says hello and answers the machine queries the driven rows ask, the same on both links.
-    sockets.push(await linkDaemon(world, M, daemon))
+    let machineSocket: WebSocket | undefined = await linkDaemon(world, M, daemon)
+    sockets.push(machineSocket)
     sockets.push(await linkDaemon(reference, 0, daemon))
 
     const fixtures: ApiAloneFixtures = {
@@ -877,6 +932,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       granteeId,
       sharedCredentialId,
       granteeSessionId,
+      issueId,
     }
     const ref = reference
     const a: ApiAloneProcess = {
@@ -956,7 +1012,9 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       const shownA = normalize(withoutPerProcess(answerA, which), idsA)
       const shownC = normalize(withoutPerProcess(answerC, which), idsC)
       if (JSON.stringify(shownA) !== JSON.stringify(shownC)) {
-        problems.push(`the answers differ: A ${show(shownA)} | C ${show(shownC)}`)
+        problems.push(
+          `the answers differ: A ${show(shownA)} | C ${show(shownC)} (first at ${firstDifference(shownA, shownC)})`,
+        )
       }
       const logA = changesA.map((change) => normalize(change, idsA))
       const logC = changesC.map((change) => normalize(change, idsC))
@@ -995,15 +1053,27 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       },
       async startMachine() {
         await world.start(M)
-        sockets.push(await linkDaemon(world, M, daemon))
+        machineSocket = await linkDaemon(world, M, daemon)
+        sockets.push(machineSocket)
       },
       async stopApi() {
         await world.stop(A)
       },
       async linkDaemon(caps) {
         const socket = await world.connectDaemon(M, daemon, caps)
+        machineSocket = socket
         sockets.push(socket)
         return socket
+      },
+      async killMachine() {
+        await world.kill(M)
+      },
+      async dropDaemon() {
+        machineSocket?.terminate()
+      },
+      async relinkDaemon() {
+        machineSocket = await linkDaemon(world, M, daemon)
+        sockets.push(machineSocket)
       },
       async openClient() {
         const route = world.route(M)

@@ -207,8 +207,8 @@ describe('real daemon-to-daemon login propagation', () => {
       await waitUntil('both daemon inventories', async () => {
         return (
           daemons.every((daemon) => daemon.connected) &&
-          server?.registry.modules.machines.hasDaemon(DONOR_ID) === true &&
-          server?.registry.modules.machines.hasDaemon(TARGET_ID) === true &&
+          server?.registry.modules.machines.linkedHere(DONOR_ID) === true &&
+          server?.registry.modules.machines.linkedHere(TARGET_ID) === true &&
           (await claudeLoginState(server, DONOR_ID)) === 'in' &&
           (await claudeLoginState(server, TARGET_ID)) === 'out'
         )
@@ -217,7 +217,7 @@ describe('real daemon-to-daemon login propagation', () => {
           [DONOR_ID, TARGET_ID].map(async (id, i) => ({
             id,
             connected: daemons[i]?.connected,
-            attached: server?.registry.modules.machines.hasDaemon(id),
+            attached: server?.registry.modules.machines.linkedHere(id),
             agents: (await server?.registry.sessionStore.machines.getMachine(id))?.inventory
               ?.agents,
           })),

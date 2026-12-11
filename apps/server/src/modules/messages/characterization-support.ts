@@ -277,7 +277,6 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
   const factReads = sessionReadPorts(() => sessions)
   const issueDeps: IssueDeps = {
     store,
-    runningSessionFacts: factReads.runningSessionFacts,
     readSessionFacts: factReads.readSessionFacts,
     readSessionSeatFacts: factReads.readSessionSeatFacts,
     readSessionFactsById: factReads.readSessionFactsById,

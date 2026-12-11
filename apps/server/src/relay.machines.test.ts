@@ -438,8 +438,8 @@ describe('multi-daemon routing', () => {
     // (ADR 12 D1), which the server now reports as down.
     expect((await meta(a))?.status).toBe('live')
     expect((await meta(b))?.status).toBe('live')
-    expect(reg.modules.machines.hasDaemon('m1' as never)).toBe(false)
-    expect(reg.modules.machines.hasDaemon('m2' as never)).toBe(true)
+    expect(reg.modules.machines.linkedHere('m1' as never)).toBe(false)
+    expect(reg.modules.machines.linkedHere('m2' as never)).toBe(true)
   })
 
   it('lists machines with their online status from the registry', async () => {

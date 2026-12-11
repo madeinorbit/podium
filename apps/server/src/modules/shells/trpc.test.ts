@@ -102,7 +102,7 @@ describe('shells.forWorktree', () => {
   it('a shell whose start is still under way is live: a second open attaches to it', async () => {
     const o = await makeShellsOracle()
     // Hold the start pending: no daemon can take it.
-    const ready = vi.spyOn(o.reg.modules.machines, 'onlineMachineIds').mockReturnValue([])
+    const ready = vi.spyOn(o.reg.modules.machines, 'linkedHereIds').mockReturnValue([])
     const first = await o.call.shells.forWorktree({ worktreePath: '/r/.worktrees/p' })
     const second = await o.call.shells.forWorktree({ worktreePath: '/r/.worktrees/p' })
     expect(second).toEqual({ sessionId: first.sessionId, created: false })

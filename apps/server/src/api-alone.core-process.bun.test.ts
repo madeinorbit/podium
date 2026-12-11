@@ -91,8 +91,28 @@ function agentRows(): DrivenRow[] {
     agent('lock.release', [
       { name: 'the lock it holds', call: () => ({ kind: 'lock', proc: 'release', input: LOCK }) },
     ]),
-    // The agent's own offer, by row (POD-8156): its clear. Its set waits on POD-8162 (the seat
-    // check reads the calling session through the session facts).
+    // The agent's own offer, by row (POD-8156); its set's seat check reads the calling session
+    // from rows (POD-8162). The set: an offer, and one with no message (refused).
+    agent('offer.set', [
+      {
+        name: 'an offer of the fixture session',
+        call: () => ({
+          kind: 'sync',
+          command: 'offer.set',
+          mutationId: 'mut_api_alone_agent_offer_set',
+          input: { message: 'Ready to merge', actions: [{ label: 'Merge', prompt: 'merge it' }] },
+        }),
+      },
+      {
+        name: 'an offer with no message',
+        call: () => ({
+          kind: 'sync',
+          command: 'offer.set',
+          mutationId: 'mut_api_alone_agent_offer_empty',
+          input: { message: '', actions: [] },
+        }),
+      },
+    ]),
     agent('offer.clear', [
       {
         name: 'the offer standing',
@@ -138,27 +158,52 @@ async function openPortAnswer(
   return await sendProcedure(harness.a, name, type, input)
 }
 
-/** An issue the machine process creates as the fixture session's agent; its id. */
-async function seededIssue(harness: ApiAloneHarness): Promise<string> {
-  const created = (await harness.machineOp({
-    op: 'agent',
-    sessionId: harness.fixtures.sessionId,
-    call: {
-      kind: 'sync',
-      command: 'issues.create',
-      mutationId: 'mut_api_alone_open_port_issue',
-      input: {
-        title: 'an issue for the open ports',
-        repoPath: '/core-test',
-        machineId: harness.fixtures.machineId,
-        startNow: false,
-      },
-    },
-  })) as { ok?: { outcome?: string; result?: unknown }; error?: unknown }
-  const id = JSON.stringify(created.ok?.result ?? null).match(/"id":"([^"]+)"/)?.[1]
-  if (created.ok?.outcome !== 'applied' || id === undefined)
-    throw new Error(`the machine process created no issue: ${JSON.stringify(created)}`)
-  return id
+/** The fixture machine in a `machines.list` answer, or undefined. */
+function listedMachine(
+  answer: ApiAloneAnswer,
+  machineId: string,
+): Record<string, unknown> | undefined {
+  const found: Record<string, unknown>[] = []
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) for (const item of value) walk(item)
+    else if (value !== null && typeof value === 'object') {
+      const record = value as Record<string, unknown>
+      if (record.id === machineId && 'online' in record) found.push(record)
+      else for (const item of Object.values(record)) walk(item)
+    }
+  }
+  walk(answer.body)
+  return found[0]
+}
+
+/** Whether A lists the fixture machine as online. */
+async function listedOnline(harness: ApiAloneHarness): Promise<boolean | undefined> {
+  const answer = await sendProcedure(harness.a, 'machines.list', 'query', undefined)
+  const machine = listedMachine(answer, harness.fixtures.machineId)
+  return machine === undefined ? undefined : machine.online === true
+}
+
+/** Ms until A lists the machine as `online`, asked again until `withinMs` has passed; -1 if never. */
+async function msUntilListed(
+  harness: ApiAloneHarness,
+  online: boolean,
+  withinMs: number,
+): Promise<number> {
+  const started = performance.now()
+  while (performance.now() - started < withinMs) {
+    if ((await listedOnline(harness)) === online) return performance.now() - started
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return -1
+}
+
+/** A listing with its times and connection fields taken out: what a restart must not change. */
+function apartFromConnection(machine: Record<string, unknown> | undefined): unknown {
+  return JSON.parse(
+    JSON.stringify(machine ?? null, (key, value) =>
+      key === 'online' || key === 'availability' || /At$|lastSeen/.test(key) ? undefined : value,
+    ),
+  )
 }
 
 interface PerfAnswer {
@@ -457,31 +502,20 @@ for (const engine of ENGINES) {
       // POD-8164 acceptance 1 (A): log levels set through A reach M's clients and daemon.
       await levelsReachMachine(harness)
 
-      // POD-8187 acceptance 3: an open port met in A answers 503 `machine_role_required` naming
-      // the port, and A's log names it. A session fact and a machine link read (the issue
-      // service's session writes are rows since POD-8156, `issues.attachSession` among them).
-      // The issue is the machine process's write (its create is c).
-      const issueId = await seededIssue(harness)
-      for (const [name, type, input, port] of [
-        ['issues.get', 'query', { id: issueId }, 'sessionFacts.listSessionsForIssue'],
-        ['models.catalog', 'query', {}, 'machineLinks.defaultMachine'],
-      ] as const) {
-        const answer = await openPortAnswer(harness, name, type, input)
-        const error = (answer.body as { error?: { message?: string; data?: { code?: string } } })
-          .error
-        expect({
-          name,
-          status: answer.status,
-          code: error?.data?.code,
-          message: error?.message,
-        }).toEqual({
-          name,
-          status: 503,
-          code: 'SERVICE_UNAVAILABLE',
-          message: `machine_role_required: ${port} needs the machine process of workspace ${harness.fixtures.workspaceId}`,
-        })
-        expect(harness.apiOutput()).toContain(`an open port was called`)
-        expect(harness.apiOutput()).toContain(`port=${port}`)
+      // POD-8187 acceptance 3 (an open port met in A answers 503 `machine_role_required` and A's
+      // log names it) has no driven example left: the session and machine reads have no port
+      // since POD-8162 and the session writes none since POD-8156. `api-ports.test.ts` keeps the
+      // mechanism.
+
+      // POD-8162: the readiness a client app reads answers on A as on C.
+      for (const path of ['/readiness', '/setup/config']) {
+        const [onA, onC] = await Promise.all(
+          [harness.a, harness.c].map(async (to) => {
+            const response = await fetch(`${to.route.httpUrl}${path}`)
+            return { path, status: response.status, body: await response.text() }
+          }),
+        )
+        expect(onA).toEqual(onC)
       }
 
       // POD-8187 acceptance 6: M restarts while A serves. A answers its rows with M down, and
@@ -540,6 +574,41 @@ for (const engine of ENGINES) {
       )
       // And still nothing live in A.
       expect(harness.liveProblems(await harness.census())).toEqual([])
+
+      // POD-8162 acceptance 4 and 5, after the planted rows (a relink makes M push its settings,
+      // which a planted row's window must not see): who is connected is `machine_links`. A daemon that drops
+      // its link shows offline on A within 3 s, and online again once linked; M killed (its rows
+      // left behind) shows offline at A's next list, which asks M and finds it gone; M started
+      // again changes nothing in the listing but the connection.
+      const before = listedMachine(
+        await sendProcedure(harness.a, 'machines.list', 'query', undefined),
+        harness.fixtures.machineId,
+      )
+      expect(before?.online).toBe(true)
+      await harness.dropDaemon()
+      const offlineMs = await msUntilListed(harness, false, 3_000)
+      expect(offlineMs, 'offline after a dropped link').toBeGreaterThanOrEqual(0)
+      await harness.relinkDaemon()
+      expect(
+        await msUntilListed(harness, true, 3_000),
+        'online once linked',
+      ).toBeGreaterThanOrEqual(0)
+      await harness.killMachine()
+      const killedMs = await msUntilListed(harness, false, 3_000)
+      expect(killedMs, 'offline after M is killed').toBeGreaterThanOrEqual(0)
+      await harness.startMachine()
+      expect(
+        await msUntilListed(harness, true, 3_000),
+        'online once M is back',
+      ).toBeGreaterThanOrEqual(0)
+      const after = listedMachine(
+        await sendProcedure(harness.a, 'machines.list', 'query', undefined),
+        harness.fixtures.machineId,
+      )
+      expect(apartFromConnection(after)).toEqual(apartFromConnection(before))
+      console.info(
+        `machine presence (${engine}): offline ${Math.round(offlineMs)} ms after a dropped link, ${Math.round(killedMs)} ms after M was killed`,
+      )
       console.info(
         `api-alone harness (${engine}): ${rows.length} driven rows; boot, copy and the driven set ${Math.round(drivenSetMs)} ms; with the planted rows ${Math.round(performance.now() - started)} ms`,
       )

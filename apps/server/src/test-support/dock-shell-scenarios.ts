@@ -269,7 +269,7 @@ async function triggerDockClaim(registry: SessionRegistry) {
         )) !== undefined,
       openedSessions: watch.opened,
       residentSessions: [...registry.modules.sessions.sessions.keys()],
-      daemonLinks: registry.modules.machines.onlineMachineIds(),
+      daemonLinks: registry.modules.machines.linkedHereIds(),
     }
   } finally {
     watch.restore()

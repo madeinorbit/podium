@@ -262,7 +262,7 @@ it('reclaim inventory protects a database session without consulting resident se
   const sessionsWithStatuses = vi.fn(async () => [
     { id: 'active-session', status: 'live', cwd: '/repo/tree', machineId },
   ])
-  const runningSessionFacts = vi.fn(() => {
+  const residentRunningFacts = vi.fn(() => {
     throw new Error('an API process holds no sessions')
   })
   const stored = {
@@ -284,7 +284,7 @@ it('reclaim inventory protects a database session without consulting resident se
   const core = {
     d: {
       store: stored,
-      runningSessionFacts,
+      residentRunningFacts,
       getSettings: async () => ({ worktreeGc: { afterDays: 0 } }),
     },
     deps: { store: stored },
@@ -296,7 +296,7 @@ it('reclaim inventory protects a database session without consulting resident se
     (await gc.listReclaimableWorktrees(Date.parse('2026-12-09'), machineId)).candidates,
   ).toEqual([])
   expect(sessionsWithStatuses).toHaveBeenCalledExactlyOnceWith(['live', 'starting'])
-  expect(runningSessionFacts).not.toHaveBeenCalled()
+  expect(residentRunningFacts).not.toHaveBeenCalled()
   sessionsWithStatuses.mockResolvedValueOnce([])
   expect(
     (await gc.listReclaimableWorktrees(Date.parse('2026-12-09'), machineId)).candidates,

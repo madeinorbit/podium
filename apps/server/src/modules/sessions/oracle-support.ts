@@ -59,7 +59,7 @@ import { appRouter } from '../../router'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
-import { confirmingRetirement } from '../../test-support/host-daemon'
+import { confirmingRetirement, holdInProcessLink } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
 import { followingStarts, followStart, runningSessionRuns } from '../../test-support/session-run'
@@ -309,6 +309,7 @@ export async function makeOracle(
   )
   reg.daemonLinks.connected(machineId, IN_PROCESS_DAEMON_LINK, peer)
   await reg.gateway.attachDaemon(machineId, peer, [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1])
+  await holdInProcessLink(reg, machineId)
   // It runs machine commands (POD-7688): it states its mark, so the server hands them over.
   if (opts.machineCommandMark !== false) stateMachineCommandMark(reg, machineId, 0)
   // The machine's inventory report (POD-8005): every harness installed and signed in, so a

@@ -434,7 +434,7 @@ describe('a daemon reattach storm', () => {
     // reconnect wins the slot
     await handle.registry.gateway.attachDaemon(machineId, freshSend, [CAP_MACHINE_QUERIES_V1])
     handle.registry.gateway.detachDaemon(machineId, staleSend) // …then the late close arrives
-    expect(machines.hasDaemon(machineId)).toBe(true)
+    expect(machines.linkedHere(machineId)).toBe(true)
 
     // Routed to the LIVE socket, and the counterfactual: the superseded sink must
     // receive nothing. Asserting only "fresh got it" would pass for a fan-out to
@@ -451,9 +451,9 @@ describe('a daemon reattach storm', () => {
     expect(stale).toEqual([])
 
     // The instrument must be able to say YES: a close from the CURRENT socket
-    // does detach. Without this, "hasDaemon stayed true" is equally satisfied by
+    // does detach. Without this, "linkedHere stayed true" is equally satisfied by
     // a detach path that never removes anything.
     handle.registry.gateway.detachDaemon(machineId, freshSend)
-    expect(machines.hasDaemon(machineId)).toBe(false)
+    expect(machines.linkedHere(machineId)).toBe(false)
   })
 })

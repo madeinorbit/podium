@@ -21,7 +21,6 @@ async function harness() {
     resolveMachine: async () => TEST_MACHINE_ID,
     store,
     // Every fleet read goes through the one spy, so "not called" covers them all.
-    runningSessionFacts: sessionFacts,
     readSessionFacts: async () => sessionFacts(),
     readSessionSeatFacts: async () => sessionFacts(),
     readSessionFactsById: async () => undefined,

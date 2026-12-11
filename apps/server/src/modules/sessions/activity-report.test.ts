@@ -14,7 +14,7 @@ import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
-import { attachHostDaemon } from '../../test-support/host-daemon'
+import { attachHostDaemon, releaseInProcessLinks } from '../../test-support/host-daemon'
 import {
   reportBatchToServer,
   reportToServer,
@@ -264,7 +264,8 @@ describe('the sessionActivity report on the server', () => {
       quietMs: 600_000,
     })
     // A server that just started, no machine linked: the value is last known, and the rule
-    // takes it all the same.
+    // takes it all the same. The first server's link row goes, as at its stop (POD-8162).
+    await releaseInProcessLinks(s.store)
     const reg2 = await SessionRegistry.create(s.store, undefined, { instanceId: 'default' })
     registries.push(reg2)
     const known = await reg2.modules.savedReadings!.readSavedReading(

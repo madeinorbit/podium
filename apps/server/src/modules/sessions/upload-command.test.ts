@@ -391,7 +391,7 @@ describe('upload.place staged request', () => {
     expect(await defaultUploadMachine(f.store)).toBeUndefined()
     await f.store.machineLinks.hold(f.machineId, 'another-machine-process', 'test-pipe', Date.now())
     expect(await defaultUploadMachine(f.store)).toBe(f.machineId)
-    expect(f.reg.modules.machines.onlineMachineIds()).toEqual([])
+    expect(f.reg.modules.machines.linkedHereIds()).toEqual([])
     const { commandId } = await create(f, { machineId: undefined })
     expect(await getMachineCommand(f.store, commandId)).toMatchObject({ machineId: f.machineId })
   })

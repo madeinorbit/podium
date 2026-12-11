@@ -214,7 +214,7 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
     if (op.op === 'linkSettled') {
       const rows = (live() as unknown as { machineLinkRows: LinkRows }).machineLinkRows
       return {
-        linked: live().modules.machines.hasDaemon(asMachineId(op.machineId)),
+        linked: live().modules.machines.linkedHere(asMachineId(op.machineId)),
         pending: rows.pending,
       }
     }
@@ -226,7 +226,7 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
       }
       return {
         connections: machines.credentialConnections.get(machineId)?.size ?? 0,
-        linked: live().modules.machines.hasDaemon(machineId),
+        linked: live().modules.machines.linkedHere(machineId),
         revoked: machines.revokedMachines.has(machineId),
       } satisfies CredentialHeld
     }
@@ -249,7 +249,9 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
             store,
             queries,
             ...(registry
-              ? { linked: (machineId: MachineId) => registry.modules.machines.hasDaemon(machineId) }
+              ? {
+                  linked: (machineId: MachineId) => registry.modules.machines.linkedHere(machineId),
+                }
               : {}),
           }),
         },

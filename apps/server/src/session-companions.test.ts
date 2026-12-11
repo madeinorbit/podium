@@ -231,6 +231,7 @@ describe('S1 session companion records', () => {
     const asCaller = (userId: typeof f.A, sessionState: typeof f.a) =>
       ({
         caller: { userId, sessionState },
+        services: f.reg.services,
         modules: f.reg.modules,
         privateAccess: privateResourceAccess(
           {

@@ -116,7 +116,8 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
       // Finish retained setup work and stop unrelated refresh reads before the probe.
       await quietBackgroundWork(reg)
       reg.modules.sessions.residency.sweep()
-      const asked = vi.spyOn(reg.modules.sessions, 'readSessionFactsByIssues')
+      // The issue service's session reads are the api services' rows (POD-8162).
+      const asked = vi.spyOn(reg.services.sessionRecords, 'factsByIssues')
       const tally = await countStatements(store, () =>
         settledCommand(async () => {
           const archived = await reg.modules.issues.attention.sweepAutoArchive(

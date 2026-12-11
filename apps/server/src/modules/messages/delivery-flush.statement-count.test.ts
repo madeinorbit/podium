@@ -50,8 +50,10 @@ const SENDER = asSessionId('sFrom')
  *  have mail moved to the trigger (-1); the read back of the page's rows, which decides when the
  *  job is due again, is new (+1). POD-7974: 6, the read back is skipped when every row of the
  *  pass waits for its recipient (-1): such rows have no time, and the pass wrote none of them.
- *  POD-8045: 7, the session projection reads the members' draft times from the table (+1). */
-const PASS_STATEMENTS = 7
+ *  POD-8045: 7, the session projection reads the members' draft times from the table (+1).
+ *  POD-8162: 10, the delivery reads its sessions from rows, never from a resident object (+3): an
+ *  id read of the members, their offers and their observation checkpoints, once a pass. */
+const PASS_STATEMENTS = 10
 
 const row = (
   id: string,

@@ -130,7 +130,7 @@ const nativePin: StatementPin<Fixture> = {
           health: undefined as never,
           renewal: undefined as never,
           stops: undefined as never,
-          native: {
+          nativeViews: {
             store: f.store,
             machineService: {
               listMachines: async () =>

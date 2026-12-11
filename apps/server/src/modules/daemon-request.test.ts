@@ -331,7 +331,7 @@ describe('server transfer RPC', () => {
       },
       serverPlacement: { kind: 'fleet', machineId: asMachineId('source-machine') },
       defaultMachine: () => 'source-machine',
-      hasDaemon: () => true,
+      linkedHere: () => true,
     } as never)
 
     await rpc.serverTransferPrepare(
@@ -470,12 +470,12 @@ describe('server transfer RPC', () => {
       },
       serverPlacement: { kind: 'fleet', machineId: asMachineId('promoted-host') },
       defaultMachine,
-      onlineMachineIds: () => [
+      linkedHereIds: () => [
         asMachineId('unrelated-online-daemon'),
         asMachineId('promoted-host'),
         asMachineId('next-target'),
       ],
-      hasDaemon: () => true,
+      linkedHere: () => true,
     } as never)
 
     await expect(
@@ -658,7 +658,7 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
       toMachine,
       defaultMachine: () => asMachineId('laptop'),
       resolveMachine: () => 'laptop',
-      hasDaemon: () => false,
+      linkedHere: () => false,
       daemonSupports: () => false,
       machineName: async () => 'Laptop',
       repoPaths: async () => ['/repo'],

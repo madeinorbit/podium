@@ -280,7 +280,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     // here lost a message sent during a 3-second daemon restart without a word.
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     expect((await o.meta(sessionId)).status).toBe('live')
-    expect(o.reg.modules.machines.hasDaemon(o.reg.sessionStore.hostMachine!.id)).toBe(false)
+    expect(o.reg.modules.machines.linkedHere(o.reg.sessionStore.hostMachine!.id)).toBe(false)
     o.daemon.length = 0
 
     const sent = await o.call.sessions.sendText({ sessionId, text: 'anyone there' })

@@ -74,6 +74,7 @@ import { attachDaemonWithInventory, fixtureInventory } from './test-support/daem
 import {
   assignHostMachine,
   attachHostDaemon as attachHostDaemonBase,
+  releaseInProcessLinks,
 } from './test-support/host-daemon'
 import {
   reportAnyToServer,
@@ -4189,7 +4190,9 @@ describe('hibernation', () => {
       observedAt: outputAt,
     })
     // New registry on the SAME store — simulates a restart. No daemon has linked to it yet,
-    // so the value is the last known one, with its time (POD-8050, acceptance 7).
+    // so the value is the last known one, with its time (POD-8050, acceptance 7). The first
+    // registry's link row goes, as at its stop (POD-8162).
+    await releaseInProcessLinks(store)
     const reg2 = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     expect(
       await reg2.modules.savedReadings!.readSavedReading('session.activity', sessionId),

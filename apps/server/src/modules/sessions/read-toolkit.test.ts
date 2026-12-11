@@ -75,7 +75,12 @@ function harness(opts?: {
     },
     sessionRefs: async (sessions) => await readSessionRefs(refSource, sessions),
     machineName: async () => 'buildbox',
-    machineOnline: (machineId) => !opts?.offline?.has(machineId),
+    connectedMachines: async () =>
+      new Set(
+        all().flatMap((s) =>
+          s.machineId && !opts?.offline?.has(s.machineId) ? [s.machineId] : [],
+        ),
+      ),
     issues: {
       reports: {
         resolveRef: (ref: string) => {

@@ -1210,7 +1210,7 @@ process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'savedReadings') return
   savedReadings ??= coreTestSavedReadings(
     store,
-    (id) => live?.registry.modules.machines.hasDaemon(id) ?? false,
+    (id) => live?.registry.modules.machines.linkedHere(id) ?? false,
   )
   void savedReadings(command).then(
     (value) =>

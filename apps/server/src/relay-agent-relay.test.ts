@@ -5,7 +5,11 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
-import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
+import {
+  attachHostDaemon,
+  confirmingRetirement,
+  holdInProcessLink,
+} from './test-support/host-daemon'
 import { endCommandAsMachine } from './test-support/machine-command-end'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
@@ -28,15 +32,17 @@ type RelayResult = Extract<ControlMessage, { type: 'agentRelayResult' }>
 /** Attach the relaying machine's fake daemon. Like a real daemon it confirms
  *  every process retirement it is asked for (722704624), so a stop or close of
  *  a session it runs is not left waiting on an answer this fixture never sends. */
-function attachRelayDaemon(
+async function attachRelayDaemon(
   registry: SessionRegistry,
   machineId: string,
   transport: (msg: ControlMessage) => void,
 ): Promise<void> {
-  return registry.gateway.attachDaemon(
+  await registry.gateway.attachDaemon(
     machineId,
     confirmingRetirement(registry, machineId, transport),
   )
+  // The link's `machine_links` row, which a server writes on attach (POD-8162).
+  await holdInProcessLink(registry, asMachineId(machineId))
 }
 
 // Capture the agentRelayResult the registry sends back to a machine. attachDaemon registers

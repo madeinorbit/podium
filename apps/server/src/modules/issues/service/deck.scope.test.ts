@@ -36,8 +36,10 @@ import {
   measureAtSizes,
   type StatementPin,
 } from '../../../test-support/statement-count'
-import { SessionRecords, subjectFacts, subjectMeta } from '../../sessions/records'
+import { SavedReadings } from '../../live-readings/saved-readings'
+import { SessionRecords, subjectFacts } from '../../sessions/records'
 import type { Session } from '../../sessions/session'
+import { SessionRowReads } from '../../sessions/session-row-reads'
 import { IssueStore } from './core'
 import { IssueReportsModule } from './reads'
 import type { IssueDeps } from './types'
@@ -212,6 +214,9 @@ async function fixture(
     }
   })
   await store.sessions.softDeleteSessions(fixtureWriteScope(), [sid('gone')], AT, 'standalone')
+  // Some process holds the machine's daemon link (`machine_links`): its running sessions show as
+  // running, not reconnecting (POD-8162).
+  await store.machineLinks.hold(TEST_MACHINE_ID, 'holder-deck-test', 'address-deck-test', 0)
   for (const name of ['coord', 'worker', 'author', 'twin-old', 'twin-new'])
     await checkpoint(store, sid(name))
   for (let n = 1; n <= unrelated; n++) await checkpoint(store, sid(`history-${n}`))
@@ -254,6 +259,15 @@ async function fixture(
   const resident = new Map<SessionId, Session>()
   const records = new SessionRecords({ store, sessions: resident })
   const hidden = new Set<SessionId>()
+  const rowReads = new SessionRowReads({
+    records,
+    store,
+    readings: new SavedReadings({
+      repository: store.savedReadings,
+      links: { linkedHere: () => false, holder: undefined },
+      publish: () => {},
+    }),
+  })
   const reports = new IssueReportsModule(
     new IssueStore({
       store,
@@ -266,10 +280,11 @@ async function fixture(
       readSessionFacts: async () => {
         throw new Error('a deck reads no whole session table')
       },
+      // As the api services wire them (POD-8162): the row projection, and the connected
+      // machines read once per deck.
       sessionsById: async (ids: readonly SessionId[]) =>
-        [...(await records.resolve(ids)).values()]
-          .filter((s) => !hidden.has(s.sessionId))
-          .map(subjectMeta),
+        (await rowReads.byIds(ids)).filter((s) => !hidden.has(s.sessionId)),
+      connectedMachines: async () => new Set(await store.machineLinks.machineIds()),
     } as unknown as IssueDeps),
   )
   return {
@@ -372,7 +387,10 @@ describe('the flight deck reads only its mission', () => {
   it('runs the same statements and fetches the same rows as unrelated history grows', async () => {
     rowsBySize.length = 0
     // POD-7682: the session records no longer read the runtime checkpoint's turn state: 23 -> 22.
-    await expectConstantStatements(scopePin, 22)
+    // POD-8162: the seats wired as production wires them, by the row projection (its satellite
+    // reads, which the resident view's `byIds` made too: +4), and the connected machines read
+    // once (+1): 22 -> 27.
+    await expectConstantStatements(scopePin, 27)
     expect(rowsBySize).toHaveLength(2)
     expect(rowsBySize[1]).toEqual(rowsBySize[0])
   })

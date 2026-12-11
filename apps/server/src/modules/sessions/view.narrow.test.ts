@@ -487,7 +487,7 @@ describe('SessionFactsReader [POD-3857]', () => {
         view: { wire, list },
       },
     )
-    const facts = lifecycle.runningSessionFacts()
+    const facts = lifecycle.residentRunningFacts()
     expect(facts.map((f) => f.sessionId)).toContain('mine-explicit')
     expect(wire).not.toHaveBeenCalled()
     expect(list).not.toHaveBeenCalled()

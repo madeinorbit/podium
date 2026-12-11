@@ -93,7 +93,7 @@ async function harness(
     facts: store.notificationFacts,
     messages: store.messages,
     issues,
-    runningSessionFacts: () => sessionReadPorts(() => sessions).runningSessionFacts(),
+    residentRunningFacts: () => sessionReadPorts(() => sessions).residentRunningFacts(),
     readSessionFactsByIds: async (ids) =>
       await sessionReadPorts(() => sessions).readSessionFactsByIds(ids),
     sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),

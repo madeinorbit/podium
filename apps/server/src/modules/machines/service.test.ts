@@ -159,7 +159,7 @@ describe('MachinesService daemon socket identity', () => {
     const detached = svc.detach(MACHINE, old.send) // the dead socket's late close
 
     expect(detached).toBe(false)
-    expect(svc.hasDaemon(MACHINE)).toBe(true)
+    expect(svc.linkedHere(MACHINE)).toBe(true)
 
     // and control messages still reach the live socket rather than queueing forever
     svc.toMachine(MACHINE, keystroke)
@@ -175,7 +175,7 @@ describe('MachinesService daemon socket identity', () => {
     const detached = svc.detach(MACHINE, only.send)
 
     expect(detached).toBe(true)
-    expect(svc.hasDaemon(MACHINE)).toBe(false)
+    expect(svc.linkedHere(MACHINE)).toBe(false)
   })
 
   test('an unidentified detach still drops the socket (legacy callers)', async () => {
@@ -183,7 +183,7 @@ describe('MachinesService daemon socket identity', () => {
     await svc.attach(MACHINE, recorder().send)
 
     expect(svc.detach(MACHINE)).toBe(true)
-    expect(svc.hasDaemon(MACHINE)).toBe(false)
+    expect(svc.linkedHere(MACHINE)).toBe(false)
   })
 
   test('one local participant owns update grants while the daemon keeps session traffic', async () => {
@@ -542,7 +542,7 @@ describe('promoted server host identity', () => {
     } satisfies MachinesDeps)
     const before = (await store.machines.listMachines()).map(({ id }) => id)
 
-    expect(svc.onlineMachineIds()).toEqual([])
+    expect(svc.linkedHereIds()).toEqual([])
     expect(await svc.ensureHostMachine('promoted-hostname', 'promoted-secret')).toBe(target)
     expect((await store.machines.listMachines()).map(({ id }) => id)).toEqual(before)
     expect(await store.machines.getMachine(target)).toMatchObject({
@@ -565,8 +565,9 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
         ...(machine as object),
       }))
     // No descriptors reported: the refusals name the harness by its built-in label.
-    ;(svc as unknown as { harnessDescriptorsFor: () => Promise<undefined> }).harnessDescriptorsFor =
-      async () => undefined
+    ;(
+      svc as unknown as { savedHarnessDescriptors: () => Promise<undefined> }
+    ).savedHarnessDescriptors = async () => undefined
     return svc
   }
   async function refusal(machines: unknown[], agentKind: AgentKind = 'codex'): Promise<TRPCError> {
@@ -664,7 +665,7 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
     ])
     const descriptor = bundledDescriptorFor('codex')
     if (!descriptor) throw new Error('Missing bundled Codex descriptor')
-    vi.spyOn(svc, 'harnessDescriptorsFor').mockResolvedValue([
+    vi.spyOn(svc, 'savedHarnessDescriptors').mockResolvedValue([
       { ...descriptor, label: 'Machine Codex' },
     ])
     await expect(svc.requireAgent(MACHINE, 'codex')).rejects.toMatchObject({
@@ -1021,7 +1022,7 @@ describe('MachinesService inventory persistence (#222)', () => {
       tokenHash: 'x',
       ownerUserId: firstAdminMemberId(),
     })
-    expect(await svc.harnessDescriptorsFor(MACHINE)).toBeUndefined()
+    expect(await svc.savedHarnessDescriptors(MACHINE)).toBeUndefined()
     const descriptors: HarnessDescriptorWire[] = [
       {
         schemaVersion: 1,
@@ -1036,9 +1037,9 @@ describe('MachinesService inventory persistence (#222)', () => {
       },
     ]
     await applyInventory(svc, store, MACHINE, INV, descriptors)
-    expect(await svc.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)
+    expect(await svc.savedHarnessDescriptors(MACHINE)).toEqual(descriptors)
     svc.retireIncarnation(MACHINE)
-    expect(await svc.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)
+    expect(await svc.savedHarnessDescriptors(MACHINE)).toEqual(descriptors)
     // Not on the machine's synced record.
     expect(JSON.stringify(await store.machines.getMachine(MACHINE))).not.toContain('accepts')
   })
@@ -1077,7 +1078,7 @@ describe('MachinesService inventory persistence (#222)', () => {
       bus: { emit: metadata } as unknown as MachinesDeps['bus'],
     } satisfies MachinesDeps)
     expect((await restarted.listMachines()).find((m) => m.id === MACHINE)?.inventory).toEqual(INV)
-    expect(await restarted.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)
+    expect(await restarted.savedHarnessDescriptors(MACHINE)).toEqual(descriptors)
 
     // The daemon sends the same reports again (a batch it was never told was saved): nothing is
     // written and nobody is told.

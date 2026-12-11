@@ -46,6 +46,8 @@ export interface ApiAloneFixtures {
   readonly sharedCredentialId: string
   /** The grantee's session on the machine, `live`, running on {@link sharedCredentialId}. */
   readonly granteeSessionId: string
+  /** An issue the session's agent created on that machine (POD-8162). */
+  readonly issueId: string
 }
 
 /**
@@ -813,6 +815,96 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
         grantee: { userId: granteeId },
       }),
     },
+  ],
+  // The repository writes and a person's rescan (POD-8162): their fleet gate and default
+  // machine read rows. The fixture's root takes a prefix and a base branch; a root not there is
+  // removed; new roots are added on the fixture machine, whose `checkout.scan` the harness does
+  // not answer (both processes refuse alike).
+  'trpc:repos.remove': [
+    {
+      name: 'a root that is not there',
+      input: ({ machineId }) => ({ path: '/srv/absent', machineId }),
+    },
+  ],
+  'trpc:repos.setPrefix': [
+    {
+      name: 'the fixture root',
+      input: ({ machineId }) => ({ path: '/srv/repo', prefix: 'APIA', machineId }),
+    },
+    {
+      name: 'a root that is not there',
+      input: ({ machineId }) => ({ path: '/srv/absent', prefix: 'ABS', machineId }),
+    },
+  ],
+  'trpc:repos.setDefaultParentBranch': [
+    {
+      name: 'the fixture root',
+      input: ({ machineId }) => ({ path: '/srv/repo', branch: 'develop', machineId }),
+    },
+    {
+      name: 'back to the instance default',
+      input: ({ machineId }) => ({ path: '/srv/repo', branch: null, machineId }),
+    },
+  ],
+  'trpc:repos.add': [
+    { name: 'a new root', input: ({ machineId }) => ({ path: '/srv/added', machineId }) },
+  ],
+  'trpc:repos.addMany': [
+    {
+      name: 'two new roots',
+      input: ({ machineId }) => ({ paths: ['/srv/many-a', '/srv/many-b'], machineId }),
+    },
+  ],
+  'trpc:discovery.refreshRepos': [{ name: 'every machine', input: () => undefined }],
+  // A session's status and what a link names, from rows (POD-8162): the fixture session, its
+  // short prefix, and one that is not there.
+  'trpc:sessions.status': [
+    { name: 'a running session', input: ({ sessionId }) => ({ ref: sessionId }) },
+    { name: 'a session that does not exist', input: () => ({ ref: ABSENT_SESSION }) },
+  ],
+  'trpc:sessions.resolve': [
+    { name: 'a full id', input: ({ sessionId }) => ({ identifier: sessionId }) },
+    {
+      name: 'a prefix both sessions share (ambiguous)',
+      input: () => ({ identifier: 'sess-api-alone-' }),
+    },
+    { name: 'a session that does not exist', input: () => ({ identifier: ABSENT_SESSION }) },
+  ],
+  // The issue reads that read its sessions, from rows (POD-8162).
+  'trpc:issues.get': [{ name: 'the fixture issue', input: ({ issueId }) => ({ id: issueId }) }],
+  'trpc:issues.deck': [{ name: 'the fixture issue', input: ({ issueId }) => ({ id: issueId }) }],
+  'trpc:issues.tree': [{ name: 'the fixture issue', input: ({ issueId }) => ({ id: issueId }) }],
+  'trpc:issues.epicStatus': [
+    { name: 'the fixture issue', input: ({ issueId }) => ({ id: issueId }) },
+  ],
+  'trpc:issues.markRead': [
+    {
+      name: 'the fixture issue',
+      input: ({ issueId }) => ({ id: issueId, mutationId: 'mut_api_alone_issue_read' }),
+    },
+  ],
+  // A person's mail, its policy reading machine ownership from rows (POD-8162): the inbox, of
+  // every issue and of the fixture issue; the ledger of the issue and of the session; a message
+  // that is not there, shown, asked after and dismissed, and its notice.
+  'trpc:messages.inbox': [
+    { name: 'every issue', input: () => ({}) },
+    { name: 'the fixture issue', input: ({ issueId }) => ({ issue: issueId }) },
+  ],
+  'trpc:messages.ledger': [
+    { name: 'the fixture issue', input: ({ issueId }) => ({ issueId }) },
+    { name: 'the fixture session', input: ({ sessionId }) => ({ sessionId, limit: 10 }) },
+  ],
+  'trpc:messages.show': [
+    { name: 'a message that is not there', input: () => ({ id: 'msg_api_alone_absent' }) },
+  ],
+  'trpc:messages.status': [
+    { name: 'a message that is not there', input: () => ({ id: 'msg_api_alone_absent' }) },
+  ],
+  'trpc:messages.dismiss': [
+    { name: 'a message that is not there', input: () => ({ id: 'msg_api_alone_absent' }) },
+  ],
+  'trpc:messages.dismissNotice': [
+    { name: 'a notice that is not there', input: () => ({ id: 'msg_api_alone_absent' }) },
   ],
   // A person's notices: one that is not there, and all of them.
   'sync:notices.markRead': [

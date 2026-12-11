@@ -142,7 +142,7 @@ describe('repo actions refuse a machine that runs no daemon', () => {
     // The gate that matters is DURABLE, not live: dropping the socket must not
     // retract a repo host, or "offline" and "incapable" have been collapsed again.
     dropLaptopDaemon()
-    expect(registry.modules.machines.hasDaemon(laptop)).toBe(false)
+    expect(registry.modules.machines.linkedHere(laptop)).toBe(false)
     await call.repos.add({ path: '/home/mgw/src/other', machineId: laptop })
     expect(await registry.sessionStore.repos.listRepoPaths(laptop)).toContain('/home/mgw/src/other')
   })

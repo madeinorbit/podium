@@ -100,7 +100,7 @@ describe('the steward poll job hold', () => {
       facts: store.notificationFacts,
       messages: store.messages,
       issues,
-      runningSessionFacts: () => sessionReadPorts(() => sessions).runningSessionFacts(),
+      residentRunningFacts: () => sessionReadPorts(() => sessions).residentRunningFacts(),
       readSessionFactsByIds: async (ids) =>
         await sessionReadPorts(() => sessions).readSessionFactsByIds(ids),
       sessionById: async (sessionId) => sessions.find((x) => x.sessionId === sessionId),

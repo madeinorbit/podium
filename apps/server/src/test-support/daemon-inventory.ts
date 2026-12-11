@@ -18,7 +18,7 @@ import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
-import { confirmingRetirement, withSessionRuns } from './host-daemon'
+import { confirmingRetirement, holdInProcessLink, withSessionRuns } from './host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from './machine-reports'
 
 /**
@@ -96,6 +96,7 @@ export async function attachDaemonWithInventory(
   // As the socket accept path does: the link first, then the attach.
   registry.daemonLinks.connected(asMachineId(machineId), opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)
+  await holdInProcessLink(registry, asMachineId(machineId))
   if (commands) {
     await registry.gateway.routeDaemonFrame(machineId, {
       type: 'machineCommandsReceived',

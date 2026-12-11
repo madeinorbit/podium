@@ -103,7 +103,7 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
         expect([first.created, second.created].sort()).toEqual([false, true])
         expect(first.sessionId).not.toBe(DEAD_DOCK_SESSION)
         await expectClaim(registry, first.sessionId, state)
-        expect(registry.modules.machines.onlineMachineIds()).toEqual([])
+        expect(registry.modules.machines.linkedHereIds()).toEqual([])
         if (state !== 'exited') {
           expect(watch.opened).toEqual([])
           expect(registry.modules.sessions.sessions.size).toBe(0)

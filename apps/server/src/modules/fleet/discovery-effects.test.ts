@@ -242,7 +242,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const receipt = () => o.store.maintenance.getCommand('connect-scan', runKey)
     try {
       expect(machine).toMatchObject({ id: host, revokedAt: null })
-      expect(o.reg.modules.machines.onlineMachineIds()).toContain(host)
+      expect(o.reg.modules.machines.linkedHereIds()).toContain(host)
       expect(await receipt()).toBeUndefined()
       await scheduleHousekeeping(o.store.database, o.store.workspaceId, 'connect-scans', host)
       const first = runner()

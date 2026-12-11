@@ -55,6 +55,38 @@ export async function assignHostMachine(store: SessionStore): Promise<void> {
 }
 
 /** Attach a fake daemon for the host machine, registering the machine (and any `repos` it reports) first. */
+/** The holder of an in-process registry's link rows: a test registry has no pipe. */
+const IN_PROCESS_HOLDER = 'in-process'
+const releasesRows = new WeakSet<SessionRegistry>()
+
+/**
+ * THE `machine_links` ROW OF AN IN-PROCESS DAEMON LINK (POD-8162). A server writes the row when a
+ * daemon attaches and deletes it when the link ends (`LinkRows`), but only while its pipe
+ * listens, and a test registry has no pipe. Request code reads who is connected from that row
+ * alone, so a test that links a daemon in process writes it here, and the end of the link
+ * deletes it as the server's would.
+ */
+export async function holdInProcessLink(
+  registry: SessionRegistry,
+  machineId: MachineId,
+): Promise<void> {
+  const links = registry.sessionStore.machineLinks
+  const machines = registry.modules.machines
+  if (!releasesRows.has(registry)) {
+    releasesRows.add(registry)
+    machines.onLinkEnded((id) => {
+      if (machines.linkedHere(id)) return
+      void links.release(id, IN_PROCESS_HOLDER).catch(() => undefined)
+    })
+  }
+  await links.hold(machineId, IN_PROCESS_HOLDER, IN_PROCESS_HOLDER, Date.now())
+}
+
+/** Delete the rows of every in-process link, as a clean stop of their server would. */
+export async function releaseInProcessLinks(store: SessionStore): Promise<void> {
+  await store.machineLinks.releaseAll(IN_PROCESS_HOLDER)
+}
+
 export async function attachHostDaemon(
   registry: SessionRegistry,
   transport: DaemonControlPeer = () => {},
@@ -108,6 +140,7 @@ export async function attachHostDaemon(
   // The socket accept path records the link before the attach; so does this.
   registry.daemonLinks.connected(machineId, opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)
+  await holdInProcessLink(registry, machineId)
   // A daemon that runs machine commands states its mark, so the server hands them over.
   if (caps.includes(CAP_MACHINE_COMMANDS_V1)) {
     await registry.gateway.routeDaemonFrame(machineId, {
@@ -158,6 +191,7 @@ export async function attachCommandDaemon(
 ): Promise<DaemonControlPeer> {
   const attached = withSessionRuns(registry, machineId, transport)
   await registry.gateway.attachDaemon(machineId, attached, [...caps, CAP_MACHINE_COMMANDS_V1])
+  await holdInProcessLink(registry, machineId as MachineId)
   // A daemon that connects again holds what it was handed before: it states that mark, so
   // nothing it already holds is handed to it twice.
   const heads = await registry.sessionStore.machineCommands.heads(

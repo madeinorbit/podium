@@ -168,7 +168,10 @@ export function coreTestSavedReadings(
           readSessionFactsByIdPrefix: (prefix: string) => facts.readByIdPrefix(prefix),
           readSessionFactsSpawnedBy: (ids: readonly SessionId[]) => facts.readChildren(ids),
           sessionById: async () => (await metadata())[0],
-          machineOnline: () => context?.state === 'live',
+          connectedMachines: async () => {
+            const machineId = (await metadata())[0]?.machineId
+            return new Set(context?.state === 'live' && machineId ? [machineId] : [])
+          },
           machineName: async () => 'Test machine',
           liveBusy: async () => new Set(),
           readRepo: async () => ({ ok: false, output: '' }),

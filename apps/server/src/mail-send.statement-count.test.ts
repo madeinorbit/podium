@@ -356,7 +356,11 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // 97 -> 112.
   // POD-8329: VM baseline ed483de65f runs 121 (the historical 112 pin had drifted).
   // Six registry reads become one per unit across the send's three units: 121 -> 115.
-  const trpcSessionStatements = 115
+  // POD-8162: the session is restored from rows (its id read, offers, observation checkpoints and
+  // snooze: 4 statements) five times more in one send, and who is connected is read
+  // from machine_links twice: 115 -> 137.
+  // VM baseline 2a64444d3c runs 117 (the 115 pin had drifted): 137 -> 139.
+  const trpcSessionStatements = 139
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -432,7 +436,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // commit, +2) and two more savepoints (+4): 139 -> 160.
       // POD-8329: VM baseline ed483de65f runs 169 (the historical 160 pin had drifted).
       // One registry read per transaction removes six round trips: 169 -> 163.
-      163,
+      // POD-8162: the statements above (+22): 163 -> 185.
+      // VM baseline 2a64444d3c makes 165 (the 163 pin had drifted): 185 -> 187.
+      187,
     )
   })
 
@@ -542,7 +548,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 20 -> 19.
       // POD-7955: covered housekeeping removes the policy read and two upserts: 22 -> 19.
       // POD-8045: one draft-time read per session projection pass: 19 -> 20.
-      20,
+      // POD-8162: the members' sessions are read from rows (an id read, their offers, their
+      // observation checkpoints: +3) and who is connected from machine_links (+2): 20 -> 25.
+      25,
     )
   })
 
@@ -568,7 +576,11 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // draft clear's own write (+2), two more session reads (+2), no session insert (-1): 84 -> 99.
   // POD-8329: VM baseline ed483de65f runs 101 (the historical 99 pin had drifted).
   // Six registry reads become one per unit across the send's three units: 101 -> 95.
-  const relaySessionStatements = 95
+  // POD-8162: the session is restored from rows (its id read, offers, observation checkpoints and
+  // snooze: 4 statements) seven times more in one send, and who is connected is read
+  // from machine_links twice: 95 -> 125.
+  // VM baseline 2a64444d3c runs 97 (the 95 pin had drifted): 125 -> 127.
+  const relaySessionStatements = 127
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -601,7 +613,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-8238: the statements (+15), the draft clear's transaction (+2), two savepoints (+4): 120 -> 141.
     // POD-8329: VM baseline ed483de65f runs 143 (the historical 141 pin had drifted).
     // One registry read per transaction removes six round trips: 143 -> 137.
-    await expectConstantRoundTrips(relayToSession, 137)
+    // POD-8162: the statements above (+30): 137 -> 167.
+    // VM baseline 2a64444d3c makes 139 (the 137 pin had drifted): 167 -> 169.
+    await expectConstantRoundTrips(relayToSession, 169)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -615,7 +629,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 34 -> 33.
       // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 30 -> 26.
       // POD-8045: one draft-time read per session projection pass: 26 -> 27.
-      27,
+      // POD-8162: the members' sessions are read from rows (an id read, their offers, their
+      // observation checkpoints: +3) and who is connected from machine_links (+2): 27 -> 32.
+      32,
     )
   })
 
@@ -632,7 +648,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 29 -> 28.
       // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 27 -> 23.
       // POD-8045: one draft-time read per session projection pass: 23 -> 24.
-      24,
+      // POD-8162: the members' sessions are read from rows (an id read, their offers, their
+      // observation checkpoints): 24 -> 27.
+      27,
     )
   })
 })

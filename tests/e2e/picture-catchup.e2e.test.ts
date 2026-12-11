@@ -491,7 +491,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       await daemon.close()
       await until(
         () =>
-          !srv.registry.modules.machines.hasDaemon(srv.registry.modules.machines.hostMachine!.id),
+          !srv.registry.modules.machines.linkedHere(srv.registry.modules.machines.hostMachine!.id),
         () => 'the server never saw the daemon connection go',
       )
       expect(sessionOf(sid).status).toBe('live')

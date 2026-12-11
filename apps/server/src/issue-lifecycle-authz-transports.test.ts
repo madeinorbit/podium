@@ -1,6 +1,6 @@
 import type { IssueProc, IssueTrpc } from '@podium/issue-client'
 import { makeRelayIssueClient } from '@podium/issue-client'
-import { asIssueId, asSessionId, type IssueId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, type IssueId } from '@podium/model'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import { runIssueCli } from '../../cli/src/issue-cli'
@@ -12,7 +12,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { seedAgentSessions } from './test-support/agent-session-rows'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
-import { confirmingRetirement } from './test-support/host-daemon'
+import { confirmingRetirement, holdInProcessLink } from './test-support/host-daemon'
 
 type LifecycleName = 'archive' | 'depRemove' | 'reparent' | 'supersede' | 'duplicate'
 
@@ -113,7 +113,7 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
       const caller = appRouter.createCaller({
         registry,
         repos: {} as never,
-        
+
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,
@@ -201,6 +201,8 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
           if (msg.type === 'agentRelayResult') hub.onResult(msg)
         }),
       )
+      // The link's `machine_links` row, which a server writes on attach (POD-8162).
+      await holdInProcessLink(registry, asMachineId(machineId))
       await registry.issues.crud.update(registry.issues.reports.store.serverWriter, f.root.id, {
         worktreePath: '/wt/lifecycle-root',
       })

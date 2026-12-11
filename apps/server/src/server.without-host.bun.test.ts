@@ -135,7 +135,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           })
         },
       })
-      await until(() => server.registry.modules.machines.hasDaemon(machineId))
+      await until(() => server.registry.modules.machines.linkedHere(machineId))
       expect(daemon.connected).toBe(true)
       const { sessionId } = await caller.sessions.create({
         agentKind: 'shell',
@@ -144,7 +144,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       })
       await until(() =>
         server.registry.modules.sessions
-          .runningSessionFacts()
+          .residentRunningFacts()
           .some((s) => s.sessionId === sessionId && s.status === 'live'),
       )
       expect(launches).toContain(remoteRoot)

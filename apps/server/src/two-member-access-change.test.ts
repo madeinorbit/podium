@@ -265,7 +265,7 @@ it("Bob's daemon reconnecting after Bob is disabled gets none of his queued work
   expect(sent.some((msg) => msg.type === 'input' && msg.data === marker)).toBe(false)
   expect(sent.some((msg) => msg.type === 'kill' && msg.sessionId === inst.sessions.bob)).toBe(true)
   // The daemon is back for everyone else, but Bob's agents act for nobody.
-  expect(machines.hasDaemon(inst.machines.bob)).toBe(true)
+  expect(machines.linkedHere(inst.machines.bob)).toBe(true)
   await expect(
     inst.agent(inst.sessions.bob).client.issues.update.mutate({
       id: inst.tasks.bob,

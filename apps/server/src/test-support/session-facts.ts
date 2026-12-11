@@ -83,14 +83,14 @@ export const metasAsFacts = (metas: readonly SessionMeta[]): SessionFacts[] =>
  * `listSessions` port gave a fixture for free and what a hand-written stub of
  * many ports can silently lose.
  *
- * `sessionFacts` and `runningSessionFacts` are synchronous because the
+ * `sessionFacts` and `residentRunningFacts` are synchronous because the
  * production reads are: they touch the resident map and return. The `read*`
  * facts reads are asynchronous because production answers them from the
  * database (POD-6160). A fixture that wants to observe reads can still wrap the
  * supplier.
  */
 export function sessionReadPorts(source: () => readonly SessionMeta[]): {
-  runningSessionFacts(): SessionFacts[]
+  residentRunningFacts(): SessionFacts[]
   readSessionFacts(): Promise<SessionFacts[]>
   readSessionFactsByIds(sessionIds: Iterable<SessionId>): Promise<SessionFacts[]>
   readSessionFactsById(sessionId: SessionId): Promise<SessionFacts | undefined>
@@ -128,7 +128,7 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
           .map((meta) => meta.sessionId),
       )
     },
-    runningSessionFacts: () => facts().filter(running),
+    residentRunningFacts: () => facts().filter(running),
     readSessionFacts: async () => facts(),
     readSessionFactsByIds: async (sessionIds) => {
       const byId = new Map(facts().map((s) => [s.sessionId, s]))
