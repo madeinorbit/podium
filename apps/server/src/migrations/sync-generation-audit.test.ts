@@ -78,6 +78,31 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'marks seen are exactly those a later input made stale, which the session record already ' +
     'read as absent (records.ts), and asks_user is recomputed to the value it had ' +
     '(migrations/saved-readings.test.ts)',
+  '20261209223408_effect-machine-id':
+    'adds nullable effects.machine_id and its partial index without a backfill (POD-8015); ' +
+    'effectRecordOf carries machineId and reads the command input only when it is set, so an ' +
+    'existing effect builds the same record',
+  '20261210022150_found-conversation-reports':
+    'adds conversations.report_epoch (default 0) and machines.conversation_scan_diagnostics ' +
+    '(null) without a backfill (POD-8013); the conversation record leaves report_epoch out and ' +
+    'the machine and machineAccess records leave the diagnostics out (record-sources.ts)',
+  '20261210135954_effects-decided-by':
+    'adds nullable effects.decided_by without a backfill; effectRecordOf does not carry it, so ' +
+    'no effect record changes',
+  '20261210163328_add-issue-worktree-pending':
+    'adds nullable issues.worktree_pending_since without a backfill (POD-8068); the issue ' +
+    'projection shows worktreePending only when it is set (issue-storage.ts), and no other ' +
+    'record reads it',
+  '20261210192607_session-start-waits-on':
+    'adds nullable sessions.start_waits_on and start_run_json without a backfill; the session ' +
+    'record shows startWaitsOn only when it is set (records.ts) and reads no start_run_json, and ' +
+    'the message and session user state records read neither',
+  '20261210202724_add-pending-conversation-move':
+    'adds nullable sessions.pending_conversation_move_json without a backfill; no record reads ' +
+    'it (session-columns.ts: a request and machine column, never in the object)',
+  '20261211011920_session-move-record':
+    'creates machine_moves, which no record reads, and adds nullable sessions.adopt_move_id ' +
+    'without a backfill; no record reads that column either',
   '20261209142014_machine-harness-descriptors':
     'adds nullable machines.harness_descriptors without a backfill (POD-8005): the served ' +
     'descriptors, which the machine record and the machineAccess record both leave out ' +
@@ -141,6 +166,46 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'adds users.removed_at without a backfill (POD-7850): the retained removal state the ' +
     'access follow-ups read. The records that read users (machineAccess, sessionUserState) ' +
     'read only its role and disabled_at, so no record value changes',
+}
+
+/**
+ * Migrations that DO change records and bump those kinds, but rewrite a table that also feeds
+ * other kinds whose values they leave unchanged. Each entry names the migration and the exact
+ * kinds it may leave unbumped, with the reason; any other kind the rewrite reaches is still
+ * required. A kind listed here that the audit would not ask for fails the test.
+ */
+const UNCHANGED_KINDS: Readonly<Record<string, { kinds: readonly string[]; reason: string }>> = {
+  '20261210081013_remove-chat-bridge': {
+    kinds: ['instancePreferences', 'machine'],
+    reason:
+      "removes the retired chat keys from the 'settings' blob in meta and workspace_meta and " +
+      "bumps userPreferences. The machine record reads only meta's fleet, server-move and " +
+      'update keys, never settings; instancePreferences parses notifications with a schema that ' +
+      'already drops those keys (normalizeSettings), so its value is the same before and after',
+  },
+  '20261210142708_remove-headless-sessions': {
+    kinds: [
+      'issueBrief',
+      'issueDep',
+      'issueDescription',
+      'issueGitState',
+      'issuePanelArtifact',
+      'issuePanelDeferred',
+      'issuePanelState',
+      'issuePanelTodo',
+      'issueUserState',
+    ],
+    reason:
+      'clears issues.coordinator_session_id and started_by_session where they named a removed ' +
+      'session, and bumps issueProjection, the one issue record that carries them ' +
+      '(issue-storage.ts, collection-sql.ts); the other issue records read neither column',
+  },
+  '20261210224952_remove-epic-integration': {
+    kinds: ['session'],
+    reason:
+      "deletes podium_events of kind 'issue.integration' and bumps effect. The session record " +
+      "reads only 'session.runtime' events (RUNTIME_EVENT_LOG_KIND in record-sources.ts)",
+  },
 }
 
 // Released migrations are immutable. Each exception names a later corrective
@@ -211,7 +276,23 @@ describe('synced data migration generations', () => {
       const repair = DRIZZLE_MIGRATIONS.find(
         (candidate) => candidate.name === LATER_GENERATION_BUMPS[migration.name],
       )
-      expect(missingBumps(`${migration.sql}\n${repair?.sql ?? ''}`), migration.name).toEqual([])
+      const unchanged = new Set(UNCHANGED_KINDS[migration.name]?.kinds ?? [])
+      expect(
+        missingBumps(`${migration.sql}\n${repair?.sql ?? ''}`).filter(
+          (kind) => !unchanged.has(kind),
+        ),
+        migration.name,
+      ).toEqual([])
+    }
+  })
+
+  it('lists as unchanged only kinds the rewrite reaches and does not bump', () => {
+    for (const [name, entry] of Object.entries(UNCHANGED_KINDS)) {
+      const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === name)
+      expect(migration, name).toBeDefined()
+      expect(NO_RECORD_CHANGE[name], name).toBeUndefined()
+      const missing = missingBumps(migration?.sql ?? '')
+      for (const kind of entry.kinds) expect(missing, `${name}: ${kind}`).toContain(kind)
     }
   })
 
