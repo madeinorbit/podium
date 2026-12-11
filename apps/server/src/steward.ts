@@ -17,6 +17,7 @@ import type { IssueService } from './modules/issues/service'
 import type { MessageDeliveryService } from './modules/messages/service'
 import type { SessionFacts } from './modules/sessions/facts'
 import type { MessageLifecycle, SessionStore, Subscription } from './store'
+import { withOwnOperation } from './store/executor/operation-scope'
 import { withReadBatch } from './store/executor/read-batch'
 import { NotificationArbiter } from './store/notification-facts'
 
@@ -578,6 +579,12 @@ export class StewardService {
   /** One poll under the housekeeping.steward-poll job hold: read past the
    *  cursor, coalesce, handle, then advance. Tests can drive it directly. */
   async tick(options: StewardTickOptions = {}): Promise<void> {
+    // One poll is one unit of work: its own operation, so its reads of the same rows (the
+    // repos registry, POD-8378) are memoised for the poll and never beyond it.
+    await withOwnOperation(async () => await this.tickOnce(options))
+  }
+
+  private async tickOnce(options: StewardTickOptions): Promise<void> {
     if (!(await this.deps.getSettings()).steward?.enabled) return
     if (options.owner === 'job') {
       const seededAt = await this.deps.store.activateBackgroundSteward()

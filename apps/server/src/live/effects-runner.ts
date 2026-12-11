@@ -57,6 +57,7 @@ import type {
 } from '../modules/effects/registry'
 import type { LocalRefreshFeed } from '../modules/local-refresh'
 import type { EffectRow, EffectsRepository } from '../store/effects'
+import { withOwnOperation } from '../store/executor/operation-scope'
 import { withWriteProvenance } from '../write-provenance'
 import { clearLiveTimer, countLiveConstruction, liveInterval } from './live-census'
 
@@ -466,7 +467,9 @@ export class EffectsRunner {
     try {
       const fn = which === 'run' ? executor.run : executor.recover
       if (fn === undefined) return { status: 'unknown', error: LOST_TRACK }
-      return await fn.call(executor, ctx)
+      // One effect run is one unit of work: its own operation, so its phases share the
+      // per-operation memos (the repos registry read, POD-8378) and no caller's leak in.
+      return await withOwnOperation(async () => await fn.call(executor, ctx))
     } catch (error) {
       // The executor lost track after the effect may have happened.
       log.warn('effects: executor threw', {

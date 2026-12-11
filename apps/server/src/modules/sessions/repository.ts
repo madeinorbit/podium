@@ -24,6 +24,7 @@ import type { WriteScope } from '@podium/sync'
 import { type BaselineFoldPort, StagedOverlay } from '@podium/sync'
 import type { AutoContinueController } from '../../auto-continue'
 import type { SessionRow, SessionStore } from '../../store'
+import { withOwnOperation } from '../../store/executor/operation-scope'
 import {
   type SessionColumnCondition,
   type SessionColumnPatch,
@@ -1471,6 +1472,12 @@ export class SessionRepository {
    * superset (`ReposRepository.prefixedPlaces`), so each is still asked here.
    */
   async backfillBirthRefs(): Promise<void> {
+    // One operation for the whole pass: each candidate asks the repos registry, which is
+    // memoised per operation and read once here, not once per session (POD-8378).
+    await withOwnOperation(async () => await this.backfillBirthRefsOnce())
+  }
+
+  private async backfillBirthRefsOnce(): Promise<void> {
     const places = await this.store.repos.prefixedPlaces()
     // Logged so a deployment shows whether the fallback ever runs.
     if (places === 'everywhere')
