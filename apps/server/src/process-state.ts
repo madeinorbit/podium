@@ -293,6 +293,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
   ),
   nothing(`${S}http-cors.ts`, 'NO_ALLOWED_ORIGINS', 'none', 'an empty set, never filled'),
   nothing(
+    `${S}api-services.ts`,
+    'NO_RESIDENT_SESSIONS',
+    'none',
+    'an empty map, never filled: no session is resident where the api services read',
+  ),
+  nothing(
     `${S}static-web.ts`,
     'compressedCache',
     'file path, size and time',
