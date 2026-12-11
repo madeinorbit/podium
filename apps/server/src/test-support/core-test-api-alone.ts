@@ -3,7 +3,10 @@
  *
  * - `settle`: wait until the workspace's after-commit work has run (`store.effectsSettled()`),
  *   so a `MachineRoleRequired` thrown in a fire-and-forget callback is counted before the
- *   harness reads the live census.
+ *   harness reads the live census. In a process with a live part (M, C), also until its effects
+ *   runner has run every record it can run now (POD-8364): a sweep dispatches each pending
+ *   record, whichever process wrote it, and `idle` waits for the runs. A start that answers
+ *   before its record ran is then compared after the run, in both worlds.
  * - `snapshot`: every table of the database, each row as sorted JSON, and the change log's head.
  * - `changes`: the change-log rows after a position, in order.
  * - `resident`: the name this process's resident copy of a session holds (a machine process),
@@ -224,9 +227,16 @@ export function coreTestApiAlone(deps: {
 
   return async (op: CoreApiAloneOp): Promise<unknown> => {
     switch (op.op) {
-      case 'settle':
+      case 'settle': {
         await store.effectsSettled()
+        const runner = live?.registry.modules.effects?.runner
+        if (runner !== undefined) {
+          await runner.sweep()
+          await runner.idle()
+          await store.effectsSettled()
+        }
         return null
+      }
       case 'snapshot':
         return await snapshot()
       case 'changes':

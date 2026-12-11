@@ -14,7 +14,8 @@
  * 1. reads A's census: no live constructor built, no `live/` timer armed;
  * 2. snapshots both databases (every table, and the change log's head);
  * 3. sends the same request with the same input to A and to C;
- * 4. waits until both have run their after-commit work (`settle`);
+ * 4. waits until both have run their after-commit work and the records they wrote (`settle`:
+ *    A, then M, which runs A's records; C runs its own);
  * 5. reads A's census again: still nothing live, and NO `MachineRoleRequired` thrown during
  *    the call or its after-commit work (a throw a fire-and-forget callback swallowed counts);
  * 6. checks that A did not answer `machine_role_required`;
@@ -24,8 +25,9 @@
  * NORMALIZED BEFORE THEY ARE COMPARED (`normalize`): a time (an ISO date, an epoch in
  * milliseconds within a day of now, or any number under a key ending in `At`/`_at`) becomes
  * `<time>`; a change-log or receipt position (`seq`) becomes `<seq>`; an id-like string that
- * the process's database did not hold before the request becomes `<new>` (each side is judged
- * against its own snapshot, so an id minted by the request on A matches the one minted on C).
+ * a world's database did not hold before the harness's first request is named by when the world
+ * minted it, `<minted N.k>` ({@link MintedIds}): each side is judged against its own snapshots,
+ * so an id minted on A matches the one minted on C in its own case and in every later one.
  * Tables the processes write on their own, whatever the request, are left out of the row
  * comparison and named in {@link BACKGROUND_TABLES}; a process's own rows and stamps in a table
  * a request also writes, in {@link BACKGROUND_ROWS} and {@link BACKGROUND_COLUMNS}.
@@ -52,6 +54,7 @@ import type WebSocket from 'ws'
 import { API_SURFACE } from '../api-surface'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
 import { appRouter } from '../router'
+import { startApiAloneCloud } from './api-alone-cloud'
 import {
   API_ALONE_INPUTS,
   API_ALONE_ISSUES,
@@ -363,17 +366,55 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/
 const ID_LIKE = /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9_:.-]{7,}$/
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** {@link normalize} with `known`: every string the process's database held before the request. */
 /** A UUID and an ISO time inside a longer string. */
 const ISO_TIME_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g
 const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 
-export function normalize(value: unknown, known: (text: string) => boolean, key = ''): unknown {
+/**
+ * How {@link normalize} shows an id-like string: `undefined` keeps it (the process's database
+ * held it before the request, and no request of the harness minted it); otherwise the name it is
+ * compared under.
+ */
+export type IdNames = (text: string) => string | undefined
+
+/**
+ * THE IDS A WORLD MINTED, NAMED BY CREATION ORDER (POD-8364). A start mints a session id, an
+ * issue id, an effect id, each world its own, and every later read shows them. Each world names
+ * an id the first time a case shows it `<minted N.k>`: the case's number in the drive, and the
+ * id's place in what the case showed, in this order: the answer, the change-log rows by log
+ * number (the order the writes committed), then each table's added and removed rows (tables by
+ * name, rows by their content with every new id as `<new>`). The two worlds run the same
+ * requests in the same order, so their k-th id of case N is the same record, whatever its value;
+ * a later case that shows it on A and on C shows the same name.
+ */
+export class MintedIds {
+  private readonly names = new Map<string, string>()
+
+  /** The names of `known`'s world for one case; `caseNo` names what this case mints. */
+  namesFor(known: (text: string) => boolean, caseNo: number): IdNames {
+    let next = 0
+    return (text) => {
+      const named = this.names.get(text)
+      if (named !== undefined) return named
+      if (known(text)) return undefined
+      const name = `<minted ${caseNo}.${++next}>`
+      this.names.set(text, name)
+      return name
+    }
+  }
+
+  /** The same names, minting none: a new id is `<new>` (a sort key). */
+  static peek(names: MintedIds, known: (text: string) => boolean): IdNames {
+    return (text) => names.names.get(text) ?? (known(text) ? undefined : '<new>')
+  }
+}
+
+export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
   if (typeof value === 'string') {
     if (ISO_TIME.test(value)) return '<time>'
     if (value.startsWith('{') || value.startsWith('[')) {
       try {
-        return normalize(JSON.parse(value), known, key)
+        return normalize(JSON.parse(value), ids, key)
       } catch {
         // Not JSON.
       }
@@ -381,13 +422,13 @@ export function normalize(value: unknown, known: (text: string) => boolean, key 
     // A sealed secret and a record's own id the process minted (a crash's short id): each
     // process draws its own.
     if (value.startsWith('vault:v1:') || key === 'wrapped_data_key') return '<sealed>'
-    if (ID_LIKE.test(value) && !known(value)) return '<new>'
-    if (key === 'id' && !known(value)) return '<new>'
+    if (ID_LIKE.test(value) || key === 'id') {
+      const named = ids(value)
+      if (named !== undefined) return named
+    }
     // A fault's sentence names its log reference and the times of the row it tried, fresh in
     // each process (POD-7617).
-    return value
-      .replace(UUID_IN_TEXT, (id) => (known(id) ? id : '<new>'))
-      .replace(ISO_TIME_IN_TEXT, '<time>')
+    return value.replace(UUID_IN_TEXT, (id) => ids(id) ?? id).replace(ISO_TIME_IN_TEXT, '<time>')
   }
   if (typeof value === 'number') {
     if (key === 'seq') return '<seq>'
@@ -395,13 +436,13 @@ export function normalize(value: unknown, known: (text: string) => boolean, key 
     if (Math.abs(value - Date.now()) < DAY_MS) return '<time>'
     return value
   }
-  if (Array.isArray(value)) return value.map((item) => normalize(item, known))
+  if (Array.isArray(value)) return value.map((item) => normalize(item, ids))
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
         .filter(([field]) => field !== 'stack')
         .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([field, inner]) => [field, normalize(inner, known, field)]),
+        .map(([field, inner]) => [field, normalize(inner, ids, field)]),
     )
   }
   return value
@@ -436,16 +477,31 @@ export function rowChanges(
   return changed
 }
 
+/**
+ * Each table's changes, normalized. The rows are named in the order {@link MintedIds} says:
+ * tables by name, rows by their content with every new id `<new>` (`sortKey`), so the k-th new
+ * id is found at the same row in both worlds whatever the ids' values.
+ */
 function normalizedChanges(
   changes: Record<string, { added: string[]; removed: string[] }>,
-  known: (text: string) => boolean,
+  ids: IdNames,
+  sortKey: IdNames,
 ): Record<string, { added: string[]; removed: string[] }> {
-  const norm = (row: string) => JSON.stringify(normalize(JSON.parse(row), known))
+  const ordered = (rows: readonly string[]) =>
+    rows
+      .map((row) => ({ row, key: JSON.stringify(normalize(JSON.parse(row), sortKey)) }))
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  const norm = (rows: readonly string[]) =>
+    ordered(rows)
+      .map(({ row }) => JSON.stringify(normalize(JSON.parse(row), ids)))
+      .sort()
   return Object.fromEntries(
-    Object.entries(changes).map(([table, { added, removed }]) => [
-      table,
-      { added: added.map(norm).sort(), removed: removed.map(norm).sort() },
-    ]),
+    Object.entries(changes)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([table, { added, removed }]) => [
+        table,
+        { added: norm(added), removed: norm(removed) },
+      ]),
   )
 }
 
@@ -646,13 +702,21 @@ function machineAnswer(kind: string, request: unknown): unknown {
  * then C (every role) on a copy of it.
  */
 export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHarness> {
-  const env = await pipeEnv(engine)
-  const world = await startCoreTestCluster(engine, {
-    postgresProcesses: 2,
-    sqliteProcesses: 2,
-    roles: { [A]: 'api', [M]: 'machine' },
-    ...(env ? { env } : {}),
-  })
+  const pipe = await pipeEnv(engine)
+  // Every process provisions through the harness's own cloud control plane (POD-8364).
+  const cloud = await startApiAloneCloud()
+  let world: Cluster
+  try {
+    world = await startCoreTestCluster(engine, {
+      postgresProcesses: 2,
+      sqliteProcesses: 2,
+      roles: { [A]: 'api', [M]: 'machine' },
+      env: { [A]: { ...pipe?.[A], ...cloud.env }, [M]: { ...pipe?.[M], ...cloud.env } },
+    })
+  } catch (error) {
+    await cloud.close()
+    throw error
+  }
   let reference: Cluster | undefined
   const sockets: WebSocket[] = []
   const clients: FeedTestClient[] = []
@@ -661,6 +725,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     for (const socket of sockets) socket.terminate()
     await reference?.close()
     await world.close()
+    await cloud.close()
   }
   try {
     // THE FIXTURES, seeded through the machine process: a paired machine and a live session on it.
@@ -698,6 +763,18 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         },
       })
     }
+    // A claude-code agent with a conversation to resume: a cloud move lifts it (POD-8364).
+    const movableSessionId = `sess-api-alone-${mintDeviceId('mv_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: {
+        sessionId: movableSessionId,
+        machineId: daemon.machineId,
+        status: 'live',
+        agentKind: 'claude-code',
+        resume: { kind: 'session-id', value: 'conv-api-alone-movable' },
+      },
+    })
     // A repository on it: the lock rows take their lock in it.
     await world.session(M, { op: 'addRepo', machineId: daemon.machineId, path: '/srv/repo' })
     // THE ISSUES AND SESSIONS OF THE ISSUE WRITES (POD-8156): one issue per case that consumes
@@ -728,7 +805,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     for (const name of API_ALONE_ISSUES) {
       issues[name] = await issue(
         `api-alone ${name}`,
-        name === 'proposed' ? { stage: 'proposed' } : {},
+        name === 'proposed' || name === 'startProposed' ? { stage: 'proposed' } : {},
       )
     }
     const columnSessionId = await live('ac')
@@ -767,6 +844,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
+    cloud.seed(workspaceId)
 
     // THE COPY: A and M stopped, so the database and the state folder are still.
     await world.stop(M)
@@ -776,6 +854,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       postgresProcesses: 1,
       sqliteProcesses: 1,
       copyOf: { root: world.root, cookie, ...(databaseUrl ? { databaseUrl } : {}) },
+      env: { 0: cloud.env },
     })
     await world.start(A)
     await world.start(M)
@@ -792,6 +871,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       erroredShellId,
       parkedShellId,
       columnSessionId,
+      movableSessionId,
       issues,
       userId,
       granteeId,
@@ -810,7 +890,8 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       op: (op) => ref.apiAlone(0, op),
     }
 
-    const settle = async (to: ApiAloneProcess) => {
+    const machine = { op: (op: CoreApiAloneOp) => world.apiAlone(M, op) }
+    const settle = async (to: Pick<ApiAloneProcess, 'op'>) => {
       // Twice, with a turn between: work an after-commit step started without awaiting it
       // (a fire-and-forget refresh) gets one more chance to run and throw.
       await to.op({ op: 'settle' })
@@ -818,7 +899,13 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       await to.op({ op: 'settle' })
     }
 
+    // The ids each world minted, by creation order, over every case driven (POD-8364).
+    const mintedA = new MintedIds()
+    const mintedC = new MintedIds()
+    let cases = 0
+
     async function driveCase(row: DrivenRow, which: ApiAloneCase): Promise<string[]> {
+      const caseNo = ++cases
       const problems: string[] = []
       const census0 = await censusOf(a.route)
       problems.push(...liveProblems(census0).map((problem) => `before: ${problem}`))
@@ -833,7 +920,15 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
           : input
       const answerA = await row.send(a, sent, which)
       const answerC = await row.send(c, sent, which)
-      await Promise.all([settle(a), settle(c)])
+      // A's world runs what A wrote on M: settled there too, after A, and again for a record a
+      // run wrote.
+      await Promise.all([
+        (async () => {
+          await settle(a)
+          await settle(machine)
+        })(),
+        settle(c),
+      ])
       const census1 = await censusOf(a.route)
       problems.push(...liveProblems(census1).map((problem) => `after: ${problem}`))
       const thrown = census1.machineRoleRequired - census0.machineRoleRequired
@@ -853,26 +948,37 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         a.op({ op: 'changes', after: beforeA.head }),
         c.op({ op: 'changes', after: beforeC.head }),
       ])) as [CoreChangeRow[], CoreChangeRow[]]
+      // Named in each world's creation order (`MintedIds`): the answer, the log, the rows.
       const knownA = knownIn(beforeA)
       const knownC = knownIn(beforeC)
-      const shownA = normalize(withoutPerProcess(answerA, which), knownA)
-      const shownC = normalize(withoutPerProcess(answerC, which), knownC)
+      const idsA = mintedA.namesFor(knownA, caseNo)
+      const idsC = mintedC.namesFor(knownC, caseNo)
+      const shownA = normalize(withoutPerProcess(answerA, which), idsA)
+      const shownC = normalize(withoutPerProcess(answerC, which), idsC)
       if (JSON.stringify(shownA) !== JSON.stringify(shownC)) {
         problems.push(`the answers differ: A ${show(shownA)} | C ${show(shownC)}`)
       }
-      const rowsA = normalizedChanges(rowChanges(beforeA, afterA), knownA)
-      const rowsC = normalizedChanges(rowChanges(beforeC, afterC), knownC)
+      const logA = changesA.map((change) => normalize(change, idsA))
+      const logC = changesC.map((change) => normalize(change, idsC))
+      if (JSON.stringify(logA) !== JSON.stringify(logC)) {
+        problems.push(`the change-log entries differ: A ${show(logA)} | C ${show(logC)}`)
+      }
+      const rowsA = normalizedChanges(
+        rowChanges(beforeA, afterA),
+        idsA,
+        MintedIds.peek(mintedA, knownA),
+      )
+      const rowsC = normalizedChanges(
+        rowChanges(beforeC, afterC),
+        idsC,
+        MintedIds.peek(mintedC, knownC),
+      )
       for (const table of new Set([...Object.keys(rowsA), ...Object.keys(rowsC)])) {
         if (JSON.stringify(rowsA[table]) !== JSON.stringify(rowsC[table])) {
           problems.push(
             `the rows of ${table} differ: A ${show(rowsA[table] ?? 'none')} | C ${show(rowsC[table] ?? 'none')}`,
           )
         }
-      }
-      const logA = changesA.map((change) => normalize(change, knownA))
-      const logC = changesC.map((change) => normalize(change, knownC))
-      if (JSON.stringify(logA) !== JSON.stringify(logC)) {
-        problems.push(`the change-log entries differ: A ${show(logA)} | C ${show(logC)}`)
       }
       return problems
     }

@@ -53,7 +53,7 @@ export interface SurfaceRow {
  * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics and the
  * log levels, POD-8156 a session's columns and an issue's sessions, POD-8163 the transcript,
  * context reads (their machine answers through `answerMachineQueries` in the harness), POD-8161
- * the session commands created from rows.
+ * the session commands created from rows, POD-8364 the starts whose ids a later read shows.
  * Add a row here in the commit that converts it; a write's inputs go in
  * `test-support/api-alone-inputs.ts`.
  */
@@ -215,6 +215,18 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:shells.forWorktree',
   'sync:concertmaster.assign',
   'trpc:issues.stop',
+  // The starts: each mints ids a later read shows, named by creation order in each world
+  // (POD-8364); `refreshAssistant` runs on M (POD-8161 acceptance 5b).
+  'trpc:issues.start',
+  'trpc:issues.addSession',
+  'trpc:issues.addShell',
+  'trpc:issues.refreshAssistant',
+  'trpc:issues.create',
+  'sync:issues.create',
+  // Provisioning through a hosted control plane; a move's local hibernate is a wish by row.
+  'trpc:cloud.createAgent',
+  'trpc:cloud.wake',
+  'trpc:cloud.moveSession',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -261,7 +273,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('sync', [[['submit'], spec('b', 'POD-8158')]]),
   ...procedures('messages', [
     [['send', 'reply', 'cancel'], spec('c', 'POD-8062')],
-    [['spawnAgent'], spec('c', 'POD-8068', 'POD-8161')],
+    // The start is a record on rows (POD-8161), but the mail gate's policy reads machine ownership
+    // through the open port `machineLinks.ownershipRows` (POD-8364 drove it: 503 in the api process).
+    [['spawnAgent'], spec('c', 'POD-8068', 'POD-8161', 'POD-8162')],
     [['awaitAgent'], spec('b', 'POD-8164')],
     [['records'], A],
     // The mail gate's policy reads machine ownership, whose link state is the machine process's
@@ -514,7 +528,7 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['mail.reply', spec('c', 'POD-8062')],
   ['mail.ask', spec('c', 'POD-8062')],
   ['mail.cancel', spec('c', 'POD-8062')],
-  ['mail.spawnAgent', spec('c', 'POD-8068', 'POD-8161')],
+  ['mail.spawnAgent', spec('c', 'POD-8068', 'POD-8161', 'POD-8162')],
   ['mail.awaitObserved', spec('b', 'POD-8164')],
   ['mail.dismiss', A],
   ['mail.dismissNotice', A],

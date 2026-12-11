@@ -3,7 +3,8 @@
  * api-alone shape (`test-support/api-alone.ts`): process A with only the `api` role takes the
  * request, process M with only the `machine` role runs what it wrote.
  *
- * - 5b: A registers no effect executor (its registry is empty); M holds every served kind.
+ * - 5b: A registers no effect executor (its registry is empty); M holds every served kind; a
+ *   `refreshAssistant` record created through A runs once, on M.
  * - 5 and 3: with M stopped, a start created through A answers at once and its record stays
  *   `pending`: no executor code ran in A. Two requests with one mutation id write one record;
  *   two different ones write two (4, on the receipt).
@@ -14,6 +15,7 @@
 import { expect, test } from 'bun:test'
 import { mintDeviceId } from '@podium/model'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { ISSUE_WORK_EFFECT_KIND } from './modules/issues/work-effects'
 import { SESSION_LAUNCH_KIND } from './modules/sessions/session-launch-kind'
 import type { EffectRow } from './store/effects'
 import {
@@ -122,6 +124,25 @@ for (const engine of ENGINES) {
         attempts: 1,
         error: { code: 'interrupted' },
       })
+      expect(h.liveProblems(await h.census())).toEqual([])
+
+      // 5b: a `refreshAssistant` record created through A runs once, on M (POD-8364).
+      const assistantId = mintDeviceId('eff_')
+      const assistant = await sendProcedure(h.a, 'sync.submit', 'mutation', {
+        mutationId: 'mut_8364_assistant',
+        command: 'effects.create',
+        version: 1,
+        input: {
+          id: assistantId,
+          kind: ISSUE_WORK_EFFECT_KIND.refreshAssistant,
+          target: { kind: 'issue', id: h.fixtures.issues.assistant },
+          input: {},
+        },
+      })
+      expect(JSON.stringify(assistant.body)).toContain('"applied"')
+      expect(
+        await until(async () => ended(await effectOn(machine, assistantId)), 'the assistant run'),
+      ).toMatchObject({ status: 'succeeded', attempts: 1 })
       expect(h.liveProblems(await h.census())).toEqual([])
 
       // 2: A stops right after the commit of a create; M starts the session all the same.

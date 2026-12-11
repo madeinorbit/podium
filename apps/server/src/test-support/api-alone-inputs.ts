@@ -17,6 +17,7 @@
  */
 
 import { asSessionId, asUserId, sessionUserStateRowId } from '@podium/model'
+import { API_ALONE_WAKE_RUNTIME } from './api-alone-cloud'
 
 /** What every case may name: rows the harness seeds before it copies the database. */
 export interface ApiAloneFixtures {
@@ -33,6 +34,8 @@ export interface ApiAloneFixtures {
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
+  /** A running claude-code session of that machine with a conversation to resume: a cloud move's. */
+  readonly movableSessionId: string
   /** The issues of `/srv/repo` the issue writes take, one per case that consumes it (POD-8156). */
   readonly issues: Readonly<Record<ApiAloneIssue, string>>
   /** The person the harness signs in: the session's owner. */
@@ -66,6 +69,12 @@ export const API_ALONE_ISSUES = [
   'canonical',
   'record',
   'stop',
+  // The starts (POD-8364): a task started, one proposed, one never started, one whose
+  // assistant is refreshed.
+  'start',
+  'startProposed',
+  'unstarted',
+  'assistant',
 ] as const
 export type ApiAloneIssue = (typeof API_ALONE_ISSUES)[number]
 
@@ -103,6 +112,44 @@ export interface ApiAloneCase {
 
 /** A session id no row has. */
 const ABSENT_SESSION = 'sess-api-alone-absent-0001'
+
+/** An issue id no row has, of the new-id shape. */
+const ABSENT_ISSUE = 'iss_00000000-0000-4000-8000-0000000a1001'
+
+/** A cloud agent's request: what every case of `cloud.createAgent` starts from. */
+const CLOUD_AGENT = {
+  displayName: 'api-alone agent',
+  repo: { provider: 'github', owner: 'example', name: 'api-alone' },
+} as const
+
+/**
+ * A task's creation (POD-8364): filed and started at once on the machine, filed only, and filed
+ * by a person with no machine named (the start places it).
+ */
+const ISSUE_CREATES: readonly ApiAloneCase[] = [
+  {
+    name: 'started at once on the machine',
+    input: ({ machineId }) => ({
+      repoPath: '/srv/repo',
+      machineId,
+      title: 'api-alone started at once',
+      startNow: true,
+    }),
+  },
+  {
+    name: 'started at once, placed by the start',
+    input: () => ({ repoPath: '/srv/repo', title: 'api-alone placed', startNow: true }),
+  },
+  {
+    name: 'filed only',
+    input: ({ machineId }) => ({
+      repoPath: '/srv/repo',
+      machineId,
+      title: 'api-alone filed',
+      startNow: false,
+    }),
+  },
+]
 
 /** A person's rename: a name, an empty name (cleared), and a session that is not there. */
 const RENAMES: readonly ApiAloneCase[] = [
@@ -329,7 +376,7 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       input: (fixtures) => ({ sessionId: fixtures.sessionId }),
     },
   ],
-  // A provider call (no wish): with no hosted-runtime provider, the same refusal everywhere.
+  // A provider call (no wish), to the harness's control plane: an id it does not know.
   'trpc:cloud.stop': [
     { name: 'a runtime that does not exist', input: () => ({ id: 'rt-absent' }) },
   ],
@@ -872,4 +919,79 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   // An issue's stop is an effect record, created on rows now that the kinds are data (POD-8161);
   // its run stops the issue's session by row (POD-8156).
   'trpc:issues.stop': [byId('stop', 'issue_stop')],
+  // THE STARTS (POD-8364). Each start mints its session, issue and record ids, each world its
+  // own; the harness names them by creation order, so a later read compares them too. A start
+  // that answers before its record ran is compared after M (and C) ran it.
+  'trpc:issues.start': [
+    byId('start', 'start'),
+    // Started already: the projection, nothing spawned again.
+    byId('start', 'start_again'),
+    byId('startProposed', 'start_proposed'),
+    { name: 'a task that does not exist', input: () => ({ id: ABSENT_ISSUE }) },
+  ],
+  'trpc:issues.addSession': [
+    byId('start', 'add_session'),
+    byId('unstarted', 'add_session_unstarted'),
+  ],
+  'trpc:issues.addShell': [byId('start', 'add_shell'), byId('unstarted', 'add_shell_unstarted')],
+  // Podium's own model call, run on M (POD-8161 acceptance 5b): a task with no worktree answers
+  // its projection; the started one asks its machine for git status and log first.
+  'trpc:issues.refreshAssistant': [
+    byId('assistant', 'assistant'),
+    byId('start', 'assistant_started'),
+  ],
+  'trpc:issues.create': throughRoute(ISSUE_CREATES, 'issue_create'),
+  'sync:issues.create': ISSUE_CREATES,
+  // Provisioning through the harness's control plane, which answers with the request it got.
+  'trpc:cloud.createAgent': [
+    { name: 'a new agent of a repository', input: () => ({ ...CLOUD_AGENT }) },
+    {
+      name: 'seeded from a session, built from its row',
+      input: ({ movableSessionId }) => ({
+        ...CLOUD_AGENT,
+        sourceSession: { sessionId: movableSessionId, agent: 'claude-code' },
+      }),
+    },
+    {
+      name: "a session's stated folder that is not its row's",
+      input: ({ movableSessionId }) => ({
+        ...CLOUD_AGENT,
+        sourceSession: { sessionId: movableSessionId, agent: 'claude-code', cwd: '/elsewhere' },
+      }),
+    },
+    {
+      name: 'seeded from a session that does not exist',
+      input: () => ({
+        ...CLOUD_AGENT,
+        sourceSession: { sessionId: ABSENT_SESSION, agent: 'claude-code' },
+      }),
+    },
+  ],
+  'trpc:cloud.wake': [
+    { name: "the workspace's runtime", input: () => ({ id: API_ALONE_WAKE_RUNTIME }) },
+    { name: 'a runtime that does not exist', input: () => ({ id: 'rt-absent' }) },
+  ],
+  'trpc:cloud.moveSession': [
+    {
+      name: 'a copy, the local session kept',
+      input: ({ movableSessionId }) => ({ sessionId: movableSessionId, repo: CLOUD_AGENT.repo }),
+    },
+    {
+      // The local hibernate is the person's wish, by row (POD-8158), after the runtime exists.
+      name: 'moved, the local session hibernated',
+      input: ({ movableSessionId }) => ({
+        sessionId: movableSessionId,
+        repo: CLOUD_AGENT.repo,
+        hibernateLocal: true,
+      }),
+    },
+    {
+      name: 'a session with no conversation to resume',
+      input: ({ sessionId }) => ({ sessionId, repo: CLOUD_AGENT.repo }),
+    },
+    {
+      name: 'a session that does not exist',
+      input: () => ({ sessionId: ABSENT_SESSION, repo: CLOUD_AGENT.repo }),
+    },
+  ],
 }

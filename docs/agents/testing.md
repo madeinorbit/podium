@@ -249,8 +249,10 @@ are seeded). Every row of `API_SURFACE` (`apps/server/src/api-surface.ts`) in th
 (`/version` `process.liveCensus`) shows a live constructor built or a `live/` timer armed before
 or after it, when A threw any `MachineRoleRequired` during the call or its after-commit work
 (swallowed or not), when A answered `machine_role_required`, or when A's and C's answers, the
-rows each wrote or their change-log entries differ after normalization (times, `seq`, ids the
-request minted). Tables the processes write on their own are named in `BACKGROUND_TABLES`; in a
+rows each wrote or their change-log entries differ after normalization (times, `seq`, and ids
+each world minted, named by creation order so a later case's read of a started session or task
+compares too). Before it compares, the harness waits for the effect records the request wrote to
+run: on M for A's world, in C for C's. Tables the processes write on their own are named in `BACKGROUND_TABLES`; in a
 table a request also writes, a process's own rows (a job's) are named in `BACKGROUND_ROWS` and
 its own stamps (a sign-in's last use) in `BACKGROUND_COLUMNS`. A tRPC write that takes a
 `mutationId` gets one in its cases: the route mints its own per process otherwise.
