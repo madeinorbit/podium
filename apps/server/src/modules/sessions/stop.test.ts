@@ -96,15 +96,6 @@ async function makeRegistry(
     'git@github.com:example/r.git',
   )
   const repoOps: { op: string; cwd: string; args?: Record<string, string> }[] = []
-  // Both sessions.rpc.repoOp and issues.deps.repoOp close over the same DaemonRpc
-  // instance — stubbing rpc.repoOp covers free/ensure/status for stop.
-  const rpc = (
-    reg.modules.sessions as unknown as {
-      rpc: {
-        repoOp: RepoOpStub
-      }
-    }
-  ).rpc
   // The path `status` was last asked about IS the worktree the free path is
   // inspecting — `freeWorktreeKeepBranch` calls `status(worktreePath)` and then
   // `worktreeList(repoPath)` — so the git registry answer is built from it
@@ -139,7 +130,6 @@ async function makeRegistry(
     return answer
   }
   mockGitReadQueries(reg, impl)
-  rpc.repoOp = (op, cwd, args, machineId) => impl(op, cwd, args, machineId)
   return {
     reg,
     daemon,
