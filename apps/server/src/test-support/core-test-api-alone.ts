@@ -21,7 +21,14 @@
  *   call reaches them (POD-8187): a lock command (`LockCommandDispatcher.dispatch`) or a synced
  *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
  */
-import { asIssueId, asMachineId, asMutationId, asSessionId, asUserId } from '@podium/model'
+import {
+  asIssueId,
+  asMachineId,
+  asMutationId,
+  asSessionId,
+  asUserId,
+  SESSION_INTERRUPT_KIND,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { ApiServices } from '../api-services'
@@ -67,6 +74,14 @@ export type CoreApiAloneOp =
   | { op: 'effect'; effectId: string }
   /** Mark a pending effect record `running`, as a run the machine process stopped in leaves it. */
   | { op: 'claimEffect'; effectId: string }
+  /**
+   * Seed the record of a person's stop of a session's turn (`session.interrupt`, a machine command
+   * kind) on the machine, pending or already ended `succeeded` (POD-8164: `effects.wait`). The
+   * harness's daemon holds no machine commands, so nothing runs a pending one.
+   */
+  | { op: 'commandRecord'; effectId: string; machineId: string; sessionId: string; ended: boolean }
+  /** End a pending record `succeeded`, as its machine's report does (POD-8164). */
+  | { op: 'endEffect'; effectId: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -105,6 +120,12 @@ export function coreTestApiAlone(deps: {
   readonly executors: EffectExecutorRegistry | undefined
 }) {
   const { store, live, services, executors } = deps
+
+  /** A pending record claimed and ended `succeeded`, in two commits as a run's end is. */
+  async function endEffect(effectId: string) {
+    await store.effects.claim(fixtureWriteScope(), effectId, Date.now())
+    return await store.effects.settle(fixtureWriteScope(), effectId, 'succeeded', {}, Date.now())
+  }
 
   /** The agent's call: its answer, or the error it met (the same words in every process). */
   async function asAgent(id: string, call: AgentCall): Promise<unknown> {
@@ -275,6 +296,27 @@ export function coreTestApiAlone(deps: {
         return (await store.effects.get(op.effectId)) ?? null
       case 'claimEffect':
         return await store.effects.claim(fixtureWriteScope(), op.effectId, Date.now())
+      case 'commandRecord': {
+        const owner = await store.users.earliestAdmin()
+        if (!owner) throw new Error('the fixture has no administrator')
+        await store.effects.insert(
+          fixtureWriteScope(),
+          {
+            id: op.effectId,
+            kind: SESSION_INTERRUPT_KIND,
+            target: { kind: 'session', id: op.sessionId },
+            input: { sessionId: op.sessionId, waitMs: 60_000 },
+            deadlineAt: undefined,
+            createdBy: asUserId(owner.id),
+            machineId: asMachineId(op.machineId),
+          },
+          Date.now(),
+        )
+        if (op.ended) await endEffect(op.effectId)
+        return (await store.effects.get(op.effectId)) ?? null
+      }
+      case 'endEffect':
+        return (await endEffect(op.effectId)) ?? null
       case 'resident': {
         const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined

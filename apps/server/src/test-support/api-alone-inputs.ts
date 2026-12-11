@@ -125,6 +125,16 @@ export interface ApiAloneCase {
   }) => string[]
 }
 
+/**
+ * The machine command records `effects.wait` reads (POD-8164), seeded through the machine process
+ * before the copy: one already ended, one nothing runs, one a case ends while it waits.
+ */
+export const WAIT_RECORDS = {
+  ended: 'eff-api-alone-wait-ended',
+  pending: 'eff-api-alone-wait-pending',
+  endsWhileWaiting: 'eff-api-alone-wait-ends',
+} as const
+
 /** A session id no row has. */
 const ABSENT_SESSION = 'sess-api-alone-absent-0001'
 
@@ -773,6 +783,23 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
         mutationId: 'mut_api_alone_await_observed',
         input: { sessionId },
       }),
+    },
+  ],
+  // A machine command's record, read until it ends or the wait's time is out (POD-8164): from rows,
+  // woken by the change notice of any process. The record a case ends while it waits is driven by
+  // `effectEndsWhileWaiting` in the test, which ends it in M for A and in C for C.
+  'trpc:effects.wait': [
+    {
+      name: 'a record already ended',
+      input: () => ({ id: WAIT_RECORDS.ended, waitMs: 20_000 }),
+    },
+    {
+      name: 'a record that does not end in its time',
+      input: () => ({ id: WAIT_RECORDS.pending, waitMs: 500 }),
+    },
+    {
+      name: 'a record no row has',
+      input: () => ({ id: 'eff-api-alone-wait-absent', waitMs: 500 }),
     },
   ],
   'trpc:logs.crash': [

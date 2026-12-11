@@ -8,6 +8,8 @@
  * - Every row of `API_SURFACE` in the driven set answers on A as on C (since POD-8186 a person's
  *   rename and the agent's title; each task that converts an entry point adds its rows).
  * - `perf.*` answers name the process that gave them, and a reset resets only it (POD-8164).
+ * - A machine command record's wait through A ends when the record ends in M, at its time
+ *   limit, or at once for an ended record, as C's (POD-8164).
  * - An agent's wait through A ends when the turn's end is written in M, or in a second api
  *   process B, with M up or down; at its time limit otherwise (POD-8164).
  * - The harness says no: a planted entry point that answers from a process-local session object
@@ -32,7 +34,7 @@ import {
   sendProcedure,
   startApiAlone,
 } from './test-support/api-alone'
-import type { ApiAloneFixtures } from './test-support/api-alone-inputs'
+import { type ApiAloneFixtures, WAIT_RECORDS } from './test-support/api-alone-inputs'
 import type { AgentCall } from './test-support/core-test-api-alone'
 
 const ENGINES = ['sqlite', 'pg'] as const
@@ -162,6 +164,34 @@ function agentRows(): DrivenRow[] {
       },
     ]),
   ]
+}
+
+/**
+ * POD-8164: `effects.wait` on a record that ends while it waits, driven as a row. Each world's
+ * request waits; a second later the record is ended in that world, in M for A (a process other
+ * than the one waiting) and in C for C. The answers, the rows and the change log compare as for
+ * every row; `endedAfterMs` collects how long after the end each wait answered.
+ */
+function effectEndsWhileWaiting(harness: ApiAloneHarness, endedAfterMs: number[]): DrivenRow {
+  return {
+    entry: 'trpc:effects.wait',
+    cases: [
+      {
+        name: 'a record that ends while it waits',
+        input: () => ({ id: WAIT_RECORDS.endsWhileWaiting, waitMs: 20_000 }),
+      },
+    ],
+    send: async (to, input) => {
+      const waiting = sendProcedure(to, 'effects.wait', 'query', input)
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      const effectId = WAIT_RECORDS.endsWhileWaiting
+      const ended = performance.now()
+      await (to.name === 'A' ? harness.machineOp : to.op)({ op: 'endEffect', effectId })
+      const answer = await waiting
+      endedAfterMs.push(performance.now() - ended)
+      return answer
+    },
+  }
 }
 
 /** What A answers for an entry that meets an open port: 503, the port named, logged. */
@@ -598,8 +628,19 @@ for (const engine of ENGINES) {
       // POD-8187: an agent of a running session, through A as through C.
       const agentFailures = await harness.drive(agentRows())
       for (const failure of agentFailures) console.info(JSON.stringify(failure))
+      // POD-8164: a record's wait through A ends when the record ends in M, as C's in C.
+      const waitAnsweredMs: number[] = []
+      const waitFailures = await harness.drive([effectEndsWhileWaiting(harness, waitAnsweredMs)])
+      for (const failure of waitFailures) console.info(JSON.stringify(failure))
       expect(drivenFailures).toEqual([])
       expect(agentFailures).toEqual([])
+      expect(waitFailures).toEqual([])
+      // Each answer came from the change notice, well inside the wake-up's 5 s heal poll.
+      expect(waitAnsweredMs).toHaveLength(2)
+      for (const ms of waitAnsweredMs) expect(ms).toBeLessThan(4_000)
+      console.info(
+        `effects.wait (${engine}): answered ${waitAnsweredMs.map((ms) => Math.round(ms)).join(' ms (A), ')} ms (C) after the record ended`,
+      )
       await duplicateWorkflowAnswers(harness)
       const drivenSetMs = performance.now() - started
 

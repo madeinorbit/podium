@@ -51,7 +51,7 @@ export interface SurfaceRow {
 /**
  * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
  * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics, the
- * log levels and an agent's wait, POD-8156 a session's columns and an issue's sessions, POD-8163 the transcript,
+ * log levels, an agent's wait and a record's wait, POD-8156 a session's columns and an issue's sessions, POD-8163 the transcript,
  * context reads (their machine answers through `answerMachineQueries` in the harness), POD-8161
  * the session commands created from rows, POD-8364 the starts whose ids a later read shows.
  * Add a row here in the commit that converts it; a write's inputs go in
@@ -208,6 +208,8 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   // An agent's wait, woken by the change log of any process; its claim is a row (POD-8164).
   'trpc:messages.awaitAgent',
   'sync:mail.awaitObserved',
+  // A machine command's record, read until it ends; woken by any process's change (POD-8164).
+  'trpc:effects.wait',
   // A session's transcript and its context, asked of the machine (POD-8163), and the usage
   // summary, whose machine check reads the ownership rows (POD-8162).
   'trpc:sessions.transcriptRead',
@@ -544,7 +546,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('usage', [[['summary'], spec('d', 'POD-8163')]]),
   ...procedures('effects', [
     [['list'], A],
-    [['wait'], spec('b', 'POD-8164')],
+    // From rows, woken by the change notice of any process (POD-8164).
+    [['wait'], A],
   ]),
 ])
 

@@ -65,6 +65,7 @@ import {
   type ApiAloneFixtures,
   type ApiAloneIssue,
   ISSUES_WITH_A_SESSION,
+  WAIT_RECORDS,
 } from './api-alone-inputs'
 import type { CoreApiAloneOp, CoreChangeRow, CoreSnapshot } from './core-test-api-alone'
 import {
@@ -911,6 +912,21 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     const issueId = JSON.stringify(created.ok?.result ?? null).match(/"id":"([^"]+)"/)?.[1]
     if (created.ok?.outcome !== 'applied' || issueId === undefined)
       throw new Error(`the machine process created no issue: ${JSON.stringify(created)}`)
+    // The records `effects.wait` reads (POD-8164): a stop of the second session's turn, ended,
+    // pending, and pending until a case ends it while it waits.
+    for (const [effectId, ended] of [
+      [WAIT_RECORDS.ended, true],
+      [WAIT_RECORDS.pending, false],
+      [WAIT_RECORDS.endsWhileWaiting, false],
+    ] as const) {
+      await world.apiAlone(M, {
+        op: 'commandRecord',
+        effectId,
+        machineId: daemon.machineId,
+        sessionId: otherSessionId,
+        ended,
+      })
+    }
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
