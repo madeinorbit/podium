@@ -443,6 +443,16 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'trpc:issues.delete': [byId('delete', 'delete')],
   'trpc:issues.restore': [byId('restore', 'restore')],
   'trpc:issues.update': [
+    // A parent-branch change (POD-8188): the column, and after the commit one git-state machine
+    // query; no timer and no in-flight map in the process that took the request.
+    {
+      name: 'parent branch moved',
+      input: ({ issues }) => ({
+        id: issues.update,
+        patch: { parentBranch: 'api-alone-next' },
+        mutationId: 'mut_api_alone_update_parent',
+      }),
+    },
     {
       name: 'archived',
       input: ({ issues }) => ({
