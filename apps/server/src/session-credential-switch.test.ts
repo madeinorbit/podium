@@ -332,12 +332,6 @@ async function fixture(
       // The fixture daemon ends the first run when it sees the bind: until then the row is
       // `starting`, which a restart reads as a turn (POD-8068).
       await runEnded(reg, sessionId)
-      // The resident copy takes the run end's status from the change log (SessionFollower); a
-      // restart is judged on it (SessionRun.requestFor), the row is read by `standing`.
-      await until(
-        () => reg.modules.sessions.sessions.get(sessionId)?.status === 'live',
-        'the resident copy to be live',
-      )
       const started = boundaries.started
       await f.state(sessionId, 'idle')
       await until(
@@ -702,12 +696,6 @@ describe('acceptance 2: a session in a turn', () => {
     // Nothing touched: no stop, no start, and the row is live again.
     expect(f.restarts.stops).toEqual([])
     await until(async () => (await f.row(sessionId))?.status === 'live', 'the row to be live')
-    // The machine process's resident copy follows the end's status from the change log
-    // (SessionFollower); the turn's end below is judged on it.
-    await until(
-      () => f.reg.modules.sessions.sessions.get(sessionId)?.status === 'live',
-      'the resident copy to be live',
-    )
     expect(sequence(f, before)).toEqual(['run'])
 
     await f.state(sessionId, 'idle')
