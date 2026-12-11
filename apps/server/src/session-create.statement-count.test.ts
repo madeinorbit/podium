@@ -272,7 +272,9 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // claimed and set by column writes (+2) after a repo registry read inside the write (repos
     // and repo_prefixes, +2); one more session id check, session row, offers read,
     // observation-checkpoint join and command-cancel read (+5): 67 -> 72.
-    const counts = await expectConstantStatements(draft, 72)
+    // POD-8378: run in an operation, as production does (a tRPC call or the launch effect): the
+    // operation's memos (the repo registry, accounts, grants, settings) are shared: 72 -> 67.
+    const counts = await expectConstantStatements(draft, 67)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -307,7 +309,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-7759: the same session write-turn pass adds six round trips: 54 -> 60.
     // POD-7758: include command creation and completed hand-over, excluding the daemon's start-material request: 60 -> 85.
     // POD-8238: the five statements above, less the parking-facts transaction (begin, commit): 85 -> 88.
-    await expectConstantRoundTrips(draft, 88)
+    // POD-8378: in an operation, the same five statements fewer: 88 -> 83.
+    await expectConstantRoundTrips(draft, 83)
   }, 90_000)
 
   it('in process, a session on an issue', async () => {
@@ -335,7 +338,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-7955: remove the creation-time housekeeping batch and restore 73 -> 72.
       // POD-8238: measured 77 at c67725f614, the same +5 as a draft (no reference list was
       // captured for this pin at dd7fd24a1a): 72 -> 77.
-      77,
+      // POD-8378: run in an operation, as production does: 77 -> 71.
+      71,
     )
   })
 
