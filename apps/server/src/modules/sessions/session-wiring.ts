@@ -123,7 +123,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.clients = deps.clients ?? new ClientRegistry()
   bag.bus = deps.bus
   bag.machines = machines
-  bag.rpc = deps.rpc
   bag.activityFlushTimer?.unref?.()
   bag.funnel = deps.funnel
   bag.concurrencyHistory = new AgentConcurrencyHistory({
@@ -1293,7 +1292,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     machineReconciler,
     machines,
     repository: bag.repository,
-    rpc: bag.rpc,
+    memory: bag.deps.memory,
     state: bag.state,
     observerIdentity: bag.observerIdentity,
   })

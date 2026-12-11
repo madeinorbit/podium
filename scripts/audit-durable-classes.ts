@@ -1633,11 +1633,6 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Serves and stages files the operator explicitly points at inside their own repos. The bytes are the repo’s, not the instance’s; what Podium stores about them is the artifact row.',
     },
     {
-      file: 'apps/server/src/modules/machines/rpc.ts',
-      reason:
-        'Relays file operations to a daemon on behalf of a caller. A transport, not a store: every byte it moves lands in a store that is classified at its destination.',
-    },
-    {
       file: 'apps/desktop/scripts/stage-sidecar.ts',
       reason:
         'BUILD tooling — stages the sidecar binary into the Tauri bundle. Runs at package time, never at runtime, and writes into the build output.',

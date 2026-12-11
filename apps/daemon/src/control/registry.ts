@@ -15,7 +15,7 @@ import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
 import type { ControlHandlers, DaemonContext } from './context'
 import './exec'
-import { fileHandlers } from './files'
+import './files'
 import { machineSettingsHandlers } from './machine-settings'
 import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
@@ -32,7 +32,6 @@ import { topicHandlers } from './topics'
 export const CONTROL_HANDLERS: ControlHandlers = {
   ...sessionHandlers,
   ...runtimeHandlers,
-  ...fileHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,
   ...serverTransferHandlers,

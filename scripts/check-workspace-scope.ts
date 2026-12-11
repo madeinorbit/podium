@@ -151,7 +151,6 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason:
       "an effect kind's schema and callbacks; workspace rows and services are supplied per call",
   },
-  { name: 'daemonRequestKind', reason: 'a daemon request kind: its id prefix' },
   { name: 'refuseTarget', reason: 'a constant refusal' },
   {
     name: 'define',

@@ -1,7 +1,7 @@
 import { TranscriptItem } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { ControlMessage, DaemonMessage } from './daemon'
-import { DirListRequestMessage, DirListResultMessage } from './messages'
+import { DirListAnswer } from './messages'
 import {
   MACHINE_COMMAND_FILE_CHUNK_BYTES,
   MachineCommandFileDataMessage,
@@ -166,17 +166,11 @@ describe('command file frames (POD-8060)', () => {
   })
 })
 
-describe('dir list messages', () => {
-  it('parses a dirListRequest in ControlMessage', () => {
-    const msg = { type: 'dirListRequest', requestId: 'dl1', root: '/w', path: '/w/src' }
-    expect(DirListRequestMessage.parse(msg).path).toBe('/w/src')
-    expect(ControlMessage.parse(msg).type).toBe('dirListRequest')
-  })
-
-  it('parses a dirListResult carrying entries in DaemonMessage', () => {
-    const msg = {
-      type: 'dirListResult',
-      requestId: 'dl1',
+describe('dir list', () => {
+  it('a folder listing is the file.list query; the old request and result are gone (POD-8079)', () => {
+    const types = [...Object.keys(CONTROL_PLANE_CLASS), ...Object.keys(DAEMON_PLANE_CLASS)]
+    expect(types.filter((type) => type.startsWith('dirList'))).toEqual([])
+    const answer = {
       ok: true,
       path: '/w/src',
       entries: [
@@ -184,7 +178,6 @@ describe('dir list messages', () => {
         { name: 'index.ts', isDir: false },
       ],
     }
-    expect(DirListResultMessage.parse(msg).entries).toHaveLength(2)
-    expect(DaemonMessage.parse(msg).type).toBe('dirListResult')
+    expect(DirListAnswer.parse(answer).entries).toHaveLength(2)
   })
 })

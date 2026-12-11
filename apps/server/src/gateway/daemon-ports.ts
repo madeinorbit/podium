@@ -23,7 +23,7 @@
 import type { MachineId, WorkspaceId } from '@podium/model'
 import type { DaemonPtyInputBatch, DaemonPtyOutputBatch, MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
-import type { RpcDaemonFrame, SessionsDaemonFrame } from './daemon-frame-routing'
+import type { SessionsDaemonFrame } from './daemon-frame-routing'
 
 /** A frame of a given type. */
 export type DaemonFrame<T extends DaemonMessage['type']> = Extract<DaemonMessage, { type: T }>
@@ -98,25 +98,6 @@ export interface UpdatesDaemonPort {
  *  so is the memory-breakdown reply, which the correlator checks the sender of. */
 export interface HostsDaemonPort {
   onHostMetrics(machineId: MachineId, sample: Omit<DaemonFrame<'hostMetrics'>, 'type'>): void
-}
-
-/**
- * RPC REPLIES — ONE METHOD, because there is one correlator (POD-318).
- *
- * This used to be twenty-three hand-paired `on*Result` methods, each mirroring a
- * consumer-owned pending map. The maps are gone, so the pairing has nothing left
- * to mirror: a correlated reply is settled by `requestId`, and which frame
- * carried it is the OWNING MODULE's business, not the gateway's. The frame union
- * is derived from `DAEMON_FRAME_PORTS`, so a new reply frame routed to `rpc`
- * arrives here without touching this interface — and the module's own settle
- * table is a compile error until it handles it.
- *
- * `machineId` is the ANSWERING machine, from the authenticated transport. It is
- * the whole reason this port changed shape: without it the correlator cannot
- * tell a reply to your request from a reply to someone else's (POD-1175).
- */
-export interface RpcDaemonPort {
-  settleDaemonReply(machineId: MachineId, msg: RpcDaemonFrame): void
 }
 
 /**
@@ -212,7 +193,6 @@ export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
   hosts: HostsDaemonPort
-  rpc: RpcDaemonPort
   agentRelay: AgentRelayDaemonPort
   updates: UpdatesDaemonPort
   logs: LogsDaemonPort

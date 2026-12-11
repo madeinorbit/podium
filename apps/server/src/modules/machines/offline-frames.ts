@@ -91,8 +91,7 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   machineReportsResume: 'refuse',
   machineReportsSaved: 'refuse',
   machineSessionsHeldRequest: 'refuse',
-  // Requests: each carries a request id its caller waits on.
-  dirListRequest: 'refuse',
+  // The server move's legs: each carries a request id its caller waits on (POD-8122).
   serverTransferPrepareRequest: 'refuse',
   serverTransferChunkRequest: 'refuse',
   serverTransferValidateRequest: 'refuse',

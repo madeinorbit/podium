@@ -39,7 +39,6 @@ import { resolveFileRootMachine } from './root-machine'
 /** Exactly what the file family reaches, named. Nothing else is reachable from a
  *  handler here — in particular no capability and no registry. */
 export interface FileState {
-  readonly rpc: RegistryModules['rpc']
   readonly artifacts: RegistryModules['issueArtifacts']
   readonly repos: RepoRegistry
   /** The caller's private-class decisions (POD-6284): whose session, which machine. */

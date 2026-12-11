@@ -59,7 +59,6 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
 import { cancelMachineCommand } from './modules/machine-commands'
-import { REPO_ROOT_UNCHECKED } from './modules/machines/refused-send'
 import { sessionCommandCtx } from './modules/sessions/command-ctx'
 import { dispatchSessionCommand } from './modules/sessions/command-plane'
 import { SessionRuntimeGateway } from './modules/sessions/runtime-gateway'
@@ -4214,12 +4213,7 @@ describe('hibernation', () => {
 
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
-    expect(
-      daemon.filter(
-        (m) =>
-          m.type === 'kill' && m.sessionId === sessionId,
-      ),
-    ).toEqual([])
+    expect(daemon.filter((m) => m.type === 'kill' && m.sessionId === sessionId)).toEqual([])
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
       sessionId,
       status: 'hibernated',
@@ -7151,38 +7145,9 @@ describe('output-relay priority + frame batch', () => {
   })
 })
 
-describe('listDir routing', () => {
-  it('routes listDir to the worktree machine and resolves entries', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    await reg.sessionStore.repos.addRepo('/w', reg.sessionStore.hostMachine!.id)
-
-    const p = reg.modules.rpc.listDir({
-      machineId: reg.sessionStore.hostMachine!.id,
-      root: '/w',
-      path: '/w',
-    })
-    await expect.poll(() => daemon.some((m) => m.type === 'dirListRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'dirListRequest') as
-      | { requestId: string; path: string }
-      | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('dirListRequest not sent')
-
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'dirListResult',
-      requestId: req.requestId,
-      ok: true,
-      path: req.path,
-      entries: [{ name: 'src', isDir: true }],
-    })
-
-    const r = await p
-    expect(r.ok).toBe(true)
-    expect(r.entries).toEqual([{ name: 'src', isDir: true }])
-  })
-
+// A folder listing is the `file.list` machine query (POD-8024); the snapshot walk asks it too
+// (POD-8079), so every root-addressed read here is a machine query.
+describe('root-addressed file reads', () => {
   // POD-7501: the daemon realpaths the root and this repository, so a root that is a
   // symlink inside the repository (text match) still cannot leave it on disk.
   it('hands every root-addressed file request the registered repository it matched', async () => {
@@ -7193,7 +7158,9 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w', machineId)
     await reg.sessionStore.repos.addRepo('/w/nested', machineId)
     const root = '/w/nested/escape'
-    void reg.modules.rpc.listDir({ machineId, root })
+    void reg.modules.machineQueries
+      .ask(MACHINE_QUERY_KINDS.fileList, machineId, { root, path: root })
+      .catch(() => {})
     void reg.modules.machineQueries
       .ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
         root,
@@ -7203,19 +7170,14 @@ describe('listDir routing', () => {
       })
       .catch(() => {})
     // A save names its repository in its `file.write` command's body (write-command.test.ts).
-    const types = ['dirListRequest']
-    const asset = () =>
-      daemon.find((m) => m.type === 'machineQuery' && m.kind === 'file.asset') as
+    const asked = (kind: string) =>
+      daemon.find((m) => m.type === 'machineQuery' && m.kind === kind) as
         | Extract<ControlMessage, { type: 'machineQuery' }>
         | undefined
-    await expect
-      .poll(() => types.every((type) => daemon.some((m) => m.type === type)) && !!asset())
-      .toBe(true)
-    for (const type of types) {
-      const frame = daemon.find((m) => m.type === type) as { repoRoot?: string } | undefined
-      expect(frame?.repoRoot, type).toBe('/w/nested')
+    await expect.poll(() => !!asked('file.list') && !!asked('file.asset')).toBe(true)
+    for (const kind of ['file.list', 'file.asset']) {
+      expect((asked(kind)?.request as { repoRoot?: string }).repoRoot, kind).toBe('/w/nested')
     }
-    expect((asset()?.request as { repoRoot?: string }).repoRoot, 'file.asset').toBe('/w/nested')
   })
 
   it('refuses a root under no registered repository without asking the daemon', async () => {
@@ -7226,10 +7188,9 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w', machineId)
     const root = '/elsewhere'
     const refusal = 'root is not a known repository path'
-    expect(await reg.modules.rpc.listDir({ machineId, root })).toMatchObject({
-      ok: false,
-      error: refusal,
-    })
+    await expect(
+      reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.fileList, machineId, { root, path: root }),
+    ).rejects.toMatchObject({ reason: 'forbidden', message: refusal })
     await expect(
       reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
         root,
@@ -7238,12 +7199,7 @@ describe('listDir routing', () => {
         length: 1,
       }),
     ).rejects.toMatchObject({ reason: 'forbidden', message: refusal })
-    expect(
-      daemon.filter(
-        (m) =>
-          m.type.startsWith('file') || m.type === 'dirListRequest' || m.type === 'machineQuery',
-      ),
-    ).toEqual([])
+    expect(daemon.filter((m) => m.type.startsWith('file') || m.type === 'machineQuery')).toEqual([])
   })
 
   // POD-7503: the git panel and file search name a folder by the caller's text too.
@@ -7301,9 +7257,9 @@ describe('listDir routing', () => {
     const machineId = reg.sessionStore.hostMachine!.id
     await reg.sessionStore.repos.addRepo('/w', machineId)
     const root = '/w'
-    const error = REPO_ROOT_UNCHECKED
-    const rpc = reg.modules.rpc
-    expect(await rpc.listDir({ machineId, root })).toMatchObject({ ok: false, error })
+    await expect(
+      reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.fileList, machineId, { root, path: root }),
+    ).rejects.toMatchObject({ reason: 'machine-too-old' })
     await expect(
       reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
         root,
@@ -7327,10 +7283,12 @@ describe('listDir routing', () => {
     await assignHostMachine(reg.sessionStore)
     const machineId = reg.sessionStore.hostMachine!.id
     await reg.sessionStore.repos.addRepo('/w', machineId)
-    expect(await reg.modules.rpc.listDir({ machineId, root: '/w' })).toMatchObject({
-      ok: false,
-      error: "machine 'Host' is offline",
-    })
+    await expect(
+      reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.fileList, machineId, {
+        root: '/w',
+        path: '/w',
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-offline' })
     await expect(
       reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
         op: 'lsFiles',

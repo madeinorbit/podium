@@ -1566,10 +1566,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'an authorization check: it refuses, it does not publish',
   },
-  'apps/server/src/modules/machines/rpc.ts#DaemonRpcDeps.resolveMachine': {
-    kind: 'contained',
-    why: 'a machine-identity read',
-  },
   'packages/sync/src/change-log.ts#ChangeLogStore.appendChanges': {
     kind: 'contained',
     why: 'the durable change append: mechanism 1, atomic with the entity write',
@@ -1763,12 +1759,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/executor/context.ts#TransactionFrame.alive': {
     kind: 'contained',
     why: "a liveness predicate on the frame's external lifetime — the same family as `BaselineFoldPort.spanOpen` and `CommitRegistration.live`. It reads whether the scope that owns this frame is still going and returns a boolean; it writes nothing and registers nothing.",
-  },
-
-  /* --- a caller-supplied message BUILDER, not the send --------------------- */
-  'apps/server/src/modules/daemon-request.ts#DaemonRequestSpec.build': {
-    kind: 'opaque',
-    why: "the request spec's own build callback, supplied at the call site the same way `IssueStore.write` is, and analysed there where it is written down. It CONSTRUCTS a control message; the act that leaves the process is the broker's send, which is `ControlSend` and is classified observable above.",
   },
 
   /* --- EXEMPT: another issue owns the model, or it IS the mechanism -------- */

@@ -57,7 +57,6 @@ import {
   type DaemonPortId,
   daemonPlaneClassFor,
   daemonPortsFor,
-  type RpcDaemonFrame,
   type SessionsDaemonFrame,
 } from '../../gateway/daemon-frame-routing'
 import type { DaemonControlPeer, DaemonFeaturePorts, DaemonFrame } from '../../gateway/daemon-ports'
@@ -111,10 +110,6 @@ const toSessions = (
   msg: SessionsDaemonFrame,
 ): void => ports.sessions.onSessionDaemonFrame(principal, msg)
 
-/** Every request-correlated reply, to the one correlator, with its answerer. */
-const toRpc = (ports: DaemonFeaturePorts, principal: MachinePrincipal, msg: RpcDaemonFrame): void =>
-  ports.rpc.settleDaemonReply(principal.machine, msg)
-
 const DISPATCH: Dispatcher = {
   // ---- sessions ----
   driverSelected: toSessions,
@@ -153,17 +148,6 @@ const DISPATCH: Dispatcher = {
     ports.machines.recordDaemonReadiness(principal.machine, msg.daemonReadiness)
     return result
   },
-
-  // ---- RPC replies: ONE correlator, and it is told WHO answered ----
-  //
-  // Twenty-three near-identical `(ports, _p, msg) => ports.rpc.onXResult(msg)`
-  // lines used to sit here, one per consumer-owned pending map. They were the
-  // gateway-side half of a correlator spread across a dozen files. There is one
-  // correlator now (`modules/daemon-request.ts`), so there is one line per frame
-  // and every one of them carries `principal.machine` — the answering machine,
-  // resolved from the AUTHENTICATED TRANSPORT, which the correlator checks
-  // against the machine the request was sent to (POD-1175).
-  dirListResult: toRpc,
 
   // ---- fleet daemon logs: filed under the AUTHENTICATED machine (POD-3156) ----
   daemonLogBatch: (ports, principal, msg) => ports.logs.onDaemonLogBatch(principal.machine, msg),

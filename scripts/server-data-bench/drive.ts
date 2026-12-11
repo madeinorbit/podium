@@ -6,7 +6,7 @@
  *   machine token (`peerHello`), reports a minimal inventory, then sends a fixed frame
  *   mix for that machine's live sessions at `--frames-per-minute` in total, spread by
  *   live-session share. `hostMetrics` goes every 5 s per machine, as a real daemon does.
- *   It answers `runtimeLifecycleRequest` the way a daemon does and ignores the rest.
+ *   It ignores the rest.
  * - CLIENTS: `--clients` logged-in `/client` sockets that say hello and read the feed.
  * - WRITES: tRPC `sessions.rename` and `issues.update` at fixed per-minute rates.
  *   `--session-write-targeting` picks the renamed session: `running` (default) sends
@@ -320,15 +320,6 @@ async function main(): Promise<void> {
         } else if (message.type === 'peerHelloRejected') {
           clearTimeout(timer)
           reject(new Error(`daemon ${machine.name} rejected: ${event.data}`))
-        } else if (message.type === 'runtimeLifecycleRequest') {
-          socket.send(
-            JSON.stringify({
-              type: 'runtimeLifecycleResult',
-              requestId: message.requestId,
-              sessionId: message.sessionId,
-              result: { ok: true, retirement: 'confirmed' },
-            }),
-          )
         }
       }
       socket.onerror = (event) =>

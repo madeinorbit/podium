@@ -363,7 +363,7 @@ export function stageDirFor(home: string): string {
 
 /** How long a staged package may sit untouched before a sweep reclaims it.
  *  Deliberately ~120x the worst in-flight window: a transfer pulls the file in
- *  8MB chunks whose per-chunk RPC times out at 30s (machines/rpc.ts), and a
+ *  8MB chunks whose per-chunk leg times out at 30s (the server move transport), and a
  *  timed-out chunk aborts the whole transfer — so a package still legitimately
  *  being read is at most 30s-per-remaining-chunk from its last write, never an
  *  hour. Anything past this has no reader left. */

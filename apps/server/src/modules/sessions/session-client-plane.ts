@@ -19,8 +19,8 @@ import type { ClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { ObservationLeaseRecord } from '../../store/types'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService } from '../machines/service'
+import type { MemoryService } from '../memory/service'
 import { authorReattachBinding } from './binding-mint'
 import type { SessionMachineReconciler } from './machine-reconciler'
 import type { SessionObserverIdentity } from './observer-identity'
@@ -37,7 +37,8 @@ export interface SessionClientPlanePorts {
   machineReconciler: SessionMachineReconciler
   machines: Pick<MachinesService, 'ownershipRows' | 'grantsForMachine' | 'toMachine'>
   repository: any
-  rpc: Pick<DaemonRpcService, 'transcriptPathHint'>
+  /** The recorded segment path a reattach carries, read from rows (POD-8079 moved it here). */
+  memory: Pick<MemoryService, 'transcriptPathHint'>
   state: any
   observerIdentity: Pick<SessionObserverIdentity, 'fence' | 'fenceMany'>
 }
@@ -92,7 +93,7 @@ export class SessionClientPlane {
     observationLease: ObservationLeaseRecord | undefined,
     recoveryMachineAccess: 'allowed' | 'denied',
   ): Promise<ControlMessage> {
-    const transcriptHint = await this.ports.rpc.transcriptPathHint(
+    const transcriptHint = await this.ports.memory.transcriptPathHint(
       { kind: 'system', id: 'session-attach' },
       {
         id: session.sessionId,

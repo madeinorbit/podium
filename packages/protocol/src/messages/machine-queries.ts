@@ -60,7 +60,7 @@ import {
   DesktopPerson,
 } from './desktop'
 import { GitReadOp } from './discovery'
-import { DirListResultMessage, FileReadAnswer } from './files'
+import { DirListAnswer, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
 import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
@@ -443,7 +443,7 @@ export const MACHINE_QUERY_KINDS = {
       path: z.string().max(4096).optional(),
       repoRoot: z.string().max(4096).optional(),
     }),
-    answer: DirListResultMessage.omit({ type: true, requestId: true }),
+    answer: DirListAnswer,
     maxAnswerBytes: 512 * 1024,
     timeoutMs: 10_000,
     askedBy: ['member', 'server'],

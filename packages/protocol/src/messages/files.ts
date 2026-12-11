@@ -13,22 +13,6 @@ import { z } from 'zod'
  */
 export const CAP_REPO_ROOT_CHECK = 'files.repoRoot.v1'
 
-// ---- Daemon <-> server: file/directory ops on a session's host ----
-export const DirListRequestMessage = z.object({
-  type: z.literal('dirListRequest'),
-  requestId: z.string(),
-  /** Containment root — the daemon enforces the listed path stays inside it. */
-  root: z.string(),
-  /** Directory to list; equal to or nested under `root`. */
-  path: z.string(),
-  /** The registered repository the server matched `root` to; the daemon refuses
-   *  unless `root` resolves to it or inside it, and refuses a listing without it
-   *  (POD-7503). Optional in the schema only so an older server's frame parses and
-   *  is answered with that refusal rather than dropped. */
-  repoRoot: z.string().optional(),
-})
-export type DirListRequestMessage = z.infer<typeof DirListRequestMessage>
-
 export const FileReadAnswer = z.object({
   ok: z.boolean(),
   path: z.string(),
@@ -48,13 +32,12 @@ export const FILE_READ_TOO_LARGE = 'File is too large to show (max 2 MiB).'
 export const DirEntry = z.object({ name: z.string(), isDir: z.boolean() })
 export type DirEntry = z.infer<typeof DirEntry>
 
-export const DirListResultMessage = z.object({
-  type: z.literal('dirListResult'),
-  requestId: z.string(),
+/** A folder's entries: the answer of the `file.list` machine query (POD-8024). */
+export const DirListAnswer = z.object({
   ok: z.boolean(),
   /** The resolved directory that was listed (realpath of the request path). */
   path: z.string(),
   entries: z.array(DirEntry).default([]),
   error: z.string().optional(),
 })
-export type DirListResultMessage = z.infer<typeof DirListResultMessage>
+export type DirListAnswer = z.infer<typeof DirListAnswer>

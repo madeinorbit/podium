@@ -1,6 +1,7 @@
 /**
  * `file.asset` on the server (POD-8194): the sandbox comes from rows, a session's machine from its
- * row, and a refusal keeps the old request's words. The machine is played by the test through the
+ * row, and a refusal keeps the old request's words. The artifact snapshot's folder walk asks
+ * `file.list` the same way (POD-8079). The machine is played by the test through the
  * real query service; no Session, no SessionRegistry, no request broker.
  */
 import { asMachineId, asSessionId, type MachineId } from '@podium/model'
@@ -8,7 +9,12 @@ import { ASSET_SLICE_BYTES, MACHINE_QUERY_KINDS, type MachineQueryMessage } from
 import { describe, expect, it, vi } from 'vitest'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import { MachineQueryService } from '../machine-queries/service'
-import { type AssetReadPorts, assetRootMachine, readAssetSlice } from './asset-query'
+import {
+  type AssetReadPorts,
+  assetRootMachine,
+  listMachineDir,
+  readAssetSlice,
+} from './asset-query'
 
 const MACHINE = asMachineId('laptop')
 const SESSION = asSessionId('session')
@@ -206,5 +212,44 @@ describe('file.asset on the server', () => {
     expect(await assetRootMachine(store, '/repo/sub')).toBe('a')
     expect(await assetRootMachine(store, '/other')).toBeUndefined()
     expect(await assetRootMachine(store, '/nowhere')).toBeUndefined()
+  })
+})
+
+describe('file.list for the artifact snapshot walk', () => {
+  it('asks the root’s machine with its registered repository and hands back the entries', async () => {
+    const h = harness()
+    const listing = listMachineDir(h.ports, {
+      machineId: MACHINE,
+      root: '/repo',
+      path: '/repo/src',
+    })
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1))
+    expect(h.sent[0]).toMatchObject({ kind: 'file.list' })
+    expect(h.sent[0]?.request).toEqual({ root: '/repo', path: '/repo/src', repoRoot: '/repo' })
+    const entries = [{ name: 'a.ts', isDir: false }]
+    h.service.onAnswer(MACHINE, {
+      type: 'machineQueryAnswer',
+      id: h.sent[0]!.id,
+      ok: true,
+      answer: { ok: true, path: '/repo/src', entries },
+    })
+    expect(await listing).toEqual({ ok: true, path: '/repo/src', entries })
+  })
+
+  it('answers a refusal as a listing that is not ok, in the slice’s words', async () => {
+    const h = harness()
+    expect(
+      await listMachineDir(h.ports, { machineId: MACHINE, root: '/elsewhere', path: '/elsewhere' }),
+    ).toEqual({
+      ok: false,
+      path: '/elsewhere',
+      entries: [],
+      error: 'root is not a known repository path',
+    })
+    const offline = harness({ linked: false })
+    expect(
+      await listMachineDir(offline.ports, { machineId: MACHINE, root: '/repo', path: '/repo' }),
+    ).toEqual({ ok: false, path: '/repo', entries: [], error: "machine 'Laptop' is offline" })
+    expect([...h.sent, ...offline.sent]).toHaveLength(0)
   })
 })

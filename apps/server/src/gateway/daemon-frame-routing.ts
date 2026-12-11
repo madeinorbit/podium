@@ -26,7 +26,6 @@ export const DAEMON_PORT_IDS = [
   'sessions',
   'machines',
   'hosts',
-  'rpc',
   'agentRelay',
   'updates',
   'logs',
@@ -91,9 +90,6 @@ export const DAEMON_FRAME_PORTS = {
   // ---- host-owned ----
   hostMetrics: ['hosts', 'machines'],
 
-  // ---- RPC replies, settled by the generic correlator (POD-318) ----
-  dirListResult: ['rpc'],
-
   // ---- THE AGENT COMMAND RELAY, and nothing else (ADR 7 D2 / ADR 5 D7) ----
   agentRelayRequest: ['agentRelay'],
 
@@ -134,19 +130,6 @@ export type SessionsDaemonFrameType = {
 export type SessionsDaemonFrame = Extract<DaemonMessage, { type: SessionsDaemonFrameType }>
 
 /**
- * The RPC-owned subset, as a type — DERIVED from the table above rather than
- * restated, so the correlator's fan-in stays total over exactly the frames the
- * gateway routes to it.
- */
-export type RpcDaemonFrameType = {
-  [K in keyof typeof DAEMON_FRAME_PORTS]: 'rpc' extends (typeof DAEMON_FRAME_PORTS)[K][number]
-    ? K
-    : never
-}[keyof typeof DAEMON_FRAME_PORTS]
-
-export type RpcDaemonFrame = Extract<DaemonMessage, { type: RpcDaemonFrameType }>
-
-/**
  * HOW A MACHINE-ADJACENT FRAME CARRIES ITS MACHINE SCOPE.
  *
  * `docs/multi-user-readiness.md` §3.1.1: every per-machine fact — repos and
@@ -168,12 +151,11 @@ export type RpcDaemonFrame = Extract<DaemonMessage, { type: RpcDaemonFrameType }
  * THE GAP THIS USED TO RECORD IS CLOSED (POD-1175, by POD-318). The
  * `request-correlated` rows settled in pending maps keyed by `requestId` ALONE,
  * so the claim above was an assertion nothing enforced: machine B's reply could
- * settle a request sent to machine A. The maps are gone; every correlated reply
- * now settles through `modules/daemon-request.ts`, which is handed
- * `principal.machine` on the delivery path and REFUSES an answer from any
- * machine other than the one the request was sent to (the request is left to
- * time out). The gateway still re-creates no correlator of its own — it only
- * carries the principal to the one that exists.
+ * settle a request sent to machine A. Each remaining reply goes to its owner with
+ * `principal.machine` on the delivery path, and the owner refuses an answer from
+ * any machine other than the one it asked: the machine query transport
+ * (POD-8022) and the server move's legs (POD-8356). The general request broker
+ * is gone (POD-8079); the gateway re-creates no correlator of its own.
  */
 export const MACHINE_SCOPE_CARRIER = {
   updateStatus: 'principal',

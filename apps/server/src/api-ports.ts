@@ -20,7 +20,6 @@ import { MachineRoleRequired } from './machine-role-required'
 import type { InteractionServiceDeps } from './modules/interactions/service'
 import type { IssueCommandDeps } from './modules/issues/command-ctx'
 import type { IssueDeps } from './modules/issues/service/types'
-import type { DaemonRpcService } from './modules/machines/rpc'
 import type { MessageDeliveryDeps } from './modules/messages/service'
 import type { SessionLifecycle } from './modules/sessions/lifecycle'
 import type { RegistryModules } from './relay'
@@ -130,9 +129,6 @@ export interface SessionInboxPorts {
   readonly retractQueuedMessage: NonNullable<InboxDelivery['retractQueuedMessage']>
 }
 
-/** The daemon request plane (`rpc`): a request answered over this process's link. */
-export type DaemonRpcPorts = Pick<DaemonRpcService, 'listDir'>
-
 /** Answering an agent's question: the keystrokes or the driver's reply, on the live session. */
 export interface AnswerPorts {
   /** Deliver a person's answer to the agent (transcript menu, else typed text). */
@@ -170,7 +166,6 @@ export interface ApiPortGroups {
   readonly registry: OpenPorts<RegistryPorts>
   readonly sessionRuns: OpenPorts<SessionRunPorts>
   readonly sessionInbox: OpenPorts<SessionInboxPorts>
-  readonly daemonRpc: OpenPorts<DaemonRpcPorts>
   readonly answers: OpenPorts<AnswerPorts>
   readonly modelCalls: OpenPorts<ModelCallPorts>
   readonly updateTarget: OpenPorts<UpdateTargetPorts>
@@ -185,9 +180,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
     }),
     sessionInbox: openPorts<SessionInboxPorts>('sessionInbox', workspaceId, {
       retractQueuedMessage: true,
-    }),
-    daemonRpc: openPorts<DaemonRpcPorts>('daemonRpc', workspaceId, {
-      listDir: true,
     }),
     answers: openPorts<AnswerPorts>('answers', workspaceId, {
       deliver: true,
@@ -243,13 +235,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8062',
     'the resident session inbox: a message handed on, its queue in memory (messages)',
     'a session.deliver record created with the queue row',
-  ),
-  row(
-    'daemonRpc',
-    'listDir',
-    'POD-8024',
-    'the daemon request plane: a directory listing over the link (issueArtifacts)',
-    'a machine query',
   ),
   row(
     'answers',

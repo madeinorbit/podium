@@ -56,12 +56,10 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
       const requests: ControlMessage[] = [
         directSend,
         {
-          type: 'dirListRequest',
-          requestId: 'dl-1',
-          root: '/repo',
-          path: '/repo',
-          repoRoot: '/repo',
-        },
+          type: 'serverTransferAbortRequest',
+          requestId: 'abort-1',
+          transferId: 'transfer-1',
+        } as ControlMessage,
       ]
       for (const message of requests) {
         let refused: unknown

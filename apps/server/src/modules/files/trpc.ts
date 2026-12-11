@@ -64,7 +64,6 @@ export type FileProcedures = QueryProcedures<typeof FILE_QUERIES> & {
 const fileState = (ctx: Context): FileState => {
   const state = familyState(ctx)
   return {
-    rpc: state.modules.rpc,
     artifacts: state.services.issueArtifacts,
     repos: state.repos,
     access: state.privateAccess,
@@ -153,7 +152,6 @@ export const fileFamilyProcedures = (): FileProcedures => {
   const derived = derivedFamilyProcedures({
     family: 'files',
     service: (state) => ({
-      rpc: state.modules.rpc,
       artifacts: state.services.issueArtifacts,
       repos: state.repos,
       access: state.privateAccess,

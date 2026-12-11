@@ -94,8 +94,8 @@ export class IssueStore {
   }
 
   /**
-   * Freeze the machine choice an implicit operation would otherwise make inside
-   * DaemonRpcService. Explicit pins already bypass that resolver and keep winning.
+   * Freeze the machine choice an implicit operation would otherwise make from the
+   * machines' rows. Explicit pins already bypass that resolver and keep winning.
    */
   async resolveWorktreeMachine(
     machineId: MachineId | null | undefined,

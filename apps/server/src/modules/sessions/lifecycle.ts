@@ -62,7 +62,6 @@ import type { SessionStore } from '../../store'
 import type { EventBus } from '../bus'
 import { credentialIdForRef } from '../credentials/credential-ref'
 import type { WriteFunnel } from '../funnel'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
 import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionClientControl } from './client-control'
@@ -241,7 +240,6 @@ export class SessionLifecycle {
   private readonly machines!: MachinesService
   private readonly toMachine = (machineId: MachineId, msg: ControlMessage): Promise<void> =>
     this.machines.toMachine(machineId, msg)
-  private readonly rpc!: DaemonRpcService
   private readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): void =>
     this.machines.toPtyInput(machineId, input)
   /** The live half of the viewer state (priorities, held and watched) and the shared

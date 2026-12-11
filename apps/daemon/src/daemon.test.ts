@@ -868,11 +868,11 @@ describe('daemon multi-bridge', () => {
             ws.send(JSON.stringify(ok))
             ws.send(
               encode({
-                type: 'dirListRequest',
-                requestId: 'dl-immediate',
-                root,
-                path: root,
-                repoRoot: root,
+                type: 'machineQuery',
+                id: '00000000-0000-4000-8000-0000000000d1',
+                kind: 'file.list',
+                timeoutMs: 10_000,
+                request: { root, path: root, repoRoot: root },
               }),
             )
             r()
@@ -897,8 +897,8 @@ describe('daemon multi-bridge', () => {
     await connected
     try {
       const start = Date.now()
-      while (!received.some((m) => m.type === 'dirListResult')) {
-        if (Date.now() - start > 1000) throw new Error('dirListResult timed out')
+      while (!received.some((m) => m.type === 'machineQueryAnswer')) {
+        if (Date.now() - start > 1000) throw new Error('the file.list answer timed out')
         await new Promise((r) => setTimeout(r, 20))
       }
     } finally {
@@ -907,17 +907,16 @@ describe('daemon multi-bridge', () => {
       warnSpy.mockRestore()
     }
     expect(malformedControlWarnings).toEqual([])
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'dirListResult' }> => m.type === 'dirListResult',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer',
     )
+    expect(frame?.id).toBe('00000000-0000-4000-8000-0000000000d1')
+    const result = MACHINE_QUERY_KINDS.fileList.answer.parse(frame?.answer)
     // The listing's own error first, so a refusal says why.
-    expect(result?.error).toBeUndefined()
-    expect(result).toMatchObject({
-      requestId: 'dl-immediate',
-      ok: true,
-      path: root,
-    })
-    expect(result?.entries.some((e) => e.name === 'file.txt')).toBe(true)
+    expect(result.error).toBeUndefined()
+    expect(result).toMatchObject({ ok: true, path: root })
+    expect(result.entries.some((e) => e.name === 'file.txt')).toBe(true)
   })
 
   it('checkout.scan with no roots discovers repositories under HOME', async () => {
@@ -3973,11 +3972,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
   })
 
   /** Ask the daemon `transcript.read` over the socket, as the server does, and parse the page. */
-  async function readPage(
-    srv: TestServer,
-    id: string,
-    request: Record<string, unknown>,
-  ) {
+  async function readPage(srv: TestServer, id: string, request: Record<string, unknown>) {
     srv.send({ type: 'machineQuery', id, kind: 'transcript.read', timeoutMs: 10_000, request })
     await waitFor(() => srv.received.some((m) => m.type === 'machineQueryAnswer' && m.id === id))
     const frame = srv.received.find(

@@ -39,7 +39,7 @@ import {
   testSessionRecords,
 } from '../apps/daemon/src/fixtures/report-store'
 import { createFrameGuard } from '../apps/daemon/src/frame-guards'
-import { runtimeHandlers } from '../apps/daemon/src/runtime/handlers'
+import { sendRuntimeTurn } from '../apps/daemon/src/runtime/handlers'
 import { createEngineJournal } from '../apps/daemon/src/session/journal.js'
 import { SessionRegistry as DaemonSessions } from '../apps/daemon/src/session/registry.js'
 import { testTerminalRuntime } from '../apps/daemon/src/session/testing.js'
@@ -238,9 +238,7 @@ describe('after a launch with a planted secret, nothing on disk holds it (accept
         ...ctx,
         agentRuntime: { handleFor: () => handle },
       } as unknown as DaemonContext
-      runtimeHandlers.runtimeSendRequest(turnCtx, {
-        type: 'runtimeSendRequest',
-        requestId: 'req-no-disk',
+      void sendRuntimeTurn(turnCtx, {
         turnId: 'turn-no-disk',
         sessionId: asSessionId(sessionId),
         text: 'go',

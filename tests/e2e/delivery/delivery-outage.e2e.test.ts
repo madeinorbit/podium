@@ -638,12 +638,9 @@ describe('message delivery under real failures', { retry: 0 }, () => {
       ).toEqual([])
     } catch (error) {
       const kinds = new Set([
-        'runtimeSendRequest',
-        'runtimeSendResult',
         'runtimeDurableSendRequest',
         'runtimeDurableSendResult',
         'runtimeInterruptRequest',
-        'runtimeLifecycleResult',
         'runtimeDeliveryOutcome',
         'runtimeQueueDrainAbandoned',
         'runtimeEvent',

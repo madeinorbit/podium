@@ -31,7 +31,6 @@ import type { AttachAccessDeps } from '../credentials/attach-access'
 import type { WriteFunnel } from '../funnel'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
 import type { MachineQueryService } from '../machine-queries/service'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService } from '../machines/service'
 import type { TranscriptLake } from '../memory/lake'
 import type { MemoryService } from '../memory/service'
@@ -288,7 +287,6 @@ export interface SessionLifecycleDeps {
    * plan keeper, epic Task 15). Absent: such a credential is refused.
    */
   issueToken?: AttachAccessDeps['issueToken']
-  rpc: DaemonRpcService
   readRepo: GitReader
   /** Machine queries (POD-8022): a machine's home folder for a checkout it lacks. */
   machineQueries: Pick<MachineQueryService, 'ask'>

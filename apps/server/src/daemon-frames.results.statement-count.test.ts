@@ -4,18 +4,12 @@
  * number of sessions on the server, of requests in flight, or of items in the
  * reply [POD-6227, server-data rule 8].
  *
- * Most replies settle a request through the one correlator
- * (`modules/daemon-request.ts`): an in-memory map, so the frame itself runs no
- * statement, and what the awaiting caller does next is the caller's operation,
- * not the frame's. They are pinned together, each settling a real pending
- * request. The replies with a handler of their own (a repo scan's discovery,
- * a kill receipt, a headless turn, an open-URL answer) are pinned one by one.
+ * The general request correlator and the replies that only settled it are gone
+ * (POD-8079); the replies with a handler of their own (a repo scan's discovery,
+ * a kill receipt, an open-URL answer) are pinned one by one.
  */
 import type { ConversationDiscoveryWire, IssueId, MachineId, SessionId } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { DAEMON_FRAME_PORTS } from './gateway/daemon-frame-routing'
-import { DaemonRequestBroker, type DaemonRequestKind } from './modules/daemon-request'
 import type { MachineReportPorts } from './modules/machine-reports/definitions'
 import { foundConversationReport } from './modules/machine-reports/definitions'
 import { SessionRegistry } from './relay'
@@ -122,111 +116,7 @@ const pin = <F extends Fixture>(
   },
 })
 
-/** Plant a read per session of the fixture in front of the gateway's frame router. */
-const plantPerSession = (f: Fixture): (() => void) => {
-  const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
-  const spy = vi.spyOn(f.reg.gateway, 'routeDaemonFrame').mockImplementation(async (...args) => {
-    for (const id of f.ids) await f.store.sessions.getSession(id)
-    return await original(...args)
-  })
-  return () => spy.mockRestore()
-}
-
-/** The reply frames whose only work is settling a request through the correlator. */
-const BROKER_SETTLED = (Object.keys(DAEMON_FRAME_PORTS) as DaemonMessage['type'][]).filter(
-  (type) => {
-    const ports = DAEMON_FRAME_PORTS[type] as readonly string[]
-    return ports.every((port) => port === 'rpc')
-  },
-)
-
-interface Pending extends Fixture {
-  /** Per reply type: the id of the request it settles, and whether it did. */
-  requests: Map<string, { requestId: string; settled: Promise<boolean> }>
-}
-
-/**
- * The broker's request family for each reply type, learned by routing the
- * reply once for an id nobody asked for (the settle is dropped), then one
- * real pending request per type, and `size` more of the first family in
- * flight beside them.
- */
-async function pending(size: number): Promise<Pending> {
-  const f = await fixture(size)
-  const settles = vi.spyOn(DaemonRequestBroker.prototype, 'settle')
-  const kinds = new Map<string, { broker: DaemonRequestBroker; kind: DaemonRequestKind<unknown> }>()
-  try {
-    for (const type of BROKER_SETTLED) {
-      settles.mockClear()
-      await f.reg.gateway.routeDaemonFrame(f.host, { type, requestId: 'nobody-asked' } as never)
-      const call = settles.mock.calls[0]
-      if (!call) throw new Error(`${type} did not settle through the correlator`)
-      kinds.set(type, {
-        broker: settles.mock.contexts[0] as DaemonRequestBroker,
-        kind: call[0] as DaemonRequestKind<unknown>,
-      })
-    }
-  } finally {
-    settles.mockRestore()
-  }
-  const requests = new Map<string, { requestId: string; settled: Promise<boolean> }>()
-  const ask = (broker: DaemonRequestBroker, kind: DaemonRequestKind<unknown>) => {
-    let requestId = ''
-    const settled = broker
-      .request({
-        kind,
-        timeoutMs: 60_000,
-        onTimeout: () => 'timed out',
-        build: (id) => {
-          requestId = id
-          return { type: 'pod6227Probe', requestId: id } as never
-        },
-        machineId: f.host,
-      })
-      .then((value) => value !== 'timed out')
-    return {
-      get requestId() {
-        return requestId
-      },
-      settled,
-    }
-  }
-  for (const [type, { broker, kind }] of kinds) requests.set(type, ask(broker, kind))
-  const [first] = kinds.values()
-  for (let i = 0; i < size; i++) void ask(first!.broker, first!.kind)
-  await settle(f.reg)
-  return { ...f, requests }
-}
-
 describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
-  const settled = pin(
-    `${BROKER_SETTLED.length} correlated replies`,
-    pending,
-    async (f) => {
-      for (const [type, request] of f.requests) {
-        await f.reg.gateway.routeDaemonFrame(f.host, {
-          type,
-          requestId: request.requestId,
-        } as never)
-      }
-      await settle(f.reg)
-    },
-    async (f) => {
-      for (const [type, request] of f.requests) expect(await request.settled, type).toBe(true)
-    },
-  )
-
-  it('every reply that only settles a request runs no statement', async () => {
-    // Not vacuous: some replies still only settle a request. The count falls as replies move to
-    // machine commands and queries (POD-8074 and after: 14 left at 05d21e21db), so no floor.
-    expect(BROKER_SETTLED.length).toBeGreaterThan(0)
-    await expectConstantStatements(settled, 0)
-  })
-
-  it('correlated replies pin is armed', async () => {
-    await expectArmed(settled, 0, plantPerSession)
-  })
-
   const conversations = (size: number) =>
     Array.from({ length: size }, (_, i) => ({
       id: `native-${i}`,

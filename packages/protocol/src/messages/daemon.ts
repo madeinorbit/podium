@@ -2,7 +2,6 @@ import { ResumeRef, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
-import { DirListResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import { HostMetricsMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
@@ -76,7 +75,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   AgentContextMessage,
   HostMetricsMessage,
   TranscriptDeltaMessage,
-  DirListResultMessage,
   SessionOpenUrlMessage,
   SessionOpenUrlResultMessage,
   ServerTransferResultMessage,

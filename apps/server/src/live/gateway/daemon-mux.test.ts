@@ -18,6 +18,7 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import {
   DAEMON_FRAME_PORTS,
+  DAEMON_PORT_IDS,
   type DaemonPortId,
   daemonPortsFor,
   MACHINE_SCOPE_CARRIER,
@@ -63,7 +64,6 @@ function fakePorts() {
     sessions: proxyFor('sessions'),
     machines,
     hosts: proxyFor('hosts'),
-    rpc: proxyFor('rpc'),
     agentRelay: proxyFor('agentRelay'),
     updates: proxyFor('updates'),
     logs: proxyFor('logs'),
@@ -245,123 +245,14 @@ describe('machine scope and the writer class', () => {
     }
   })
 
-  it('hands EVERY rpc-owned reply to the one correlator, answerer first', () => {
-    // Twenty-three `onXResult(msg)` methods collapsed into one
-    // `settleDaemonReply` (POD-318), plus
-    // `inspectServerTransferResult`. The count was
-    // one BEHIND the table when this was bumped — `githubCliResult` had been
-    // routed without moving the ratchet — so it is corrected here as well. This
-    // pins that the collapse is total: no reply frame keeps a private door into
-    // the rpc port, and none of them arrives anonymously. The count is the
-    // ratchet — a new rpc reply must be added here DELIBERATELY, which is how
-    // this test noticed POD-1466's frame rather than absorbing it silently.
-    //
-    // 33 after the runtime snapshot bootstrap; 34 with POD-2408's staging result.
-    // Both reuse the same correlator rather than adding a port.
-    const rpcFrames = (Object.keys(DAEMON_FRAME_PORTS) as DaemonMessage['type'][]).filter((t) =>
-      (DAEMON_FRAME_PORTS[t] as readonly DaemonPortId[]).includes('rpc'),
-    )
-    //
-    // 37 after merging dev/mw into the agent-runtime epic (POD-3070). DERIVED
-    // from the merged table rather than added up from the two sides: the epic
-    // contributed the five contract replies (runtimeSend/Answer/Lifecycle/
-    // Snapshot/StageAttachment) and dev/mw contributed the retired artifact probe reply
-    // and the merged table is exactly that union. The
-    // arithmetic would have given 36, because dev/mw's own ratchet was standing
-    // one behind ITS table at 31 against 32 — the same silent drift the note
-    // above records for `githubCliResult`, which is why this is counted off
-    // `DAEMON_FRAME_PORTS` and not off the previous number.
-    //
-    // 38 with the model change's reply (POD-3081) — the sixth contract reply, a
-    // sticky model/effort change answering back from the driver that granted or
-    // refused it. It takes the same correlator as its five siblings for the same
-    // reason: it is a correlated request/reply whose caller is waiting, not a
-    // new port.
-    //
-    // Still 38 after merging dev/mw into the epic for the dev/mw landing: the
-    // number was re-derived by counting 'rpc' rows in the MERGED
-    // `DAEMON_FRAME_PORTS`, not carried over. dev/mw contributed no new rpc
-    // reply on top of what POD-3070 already absorbed.
-    // 39 after direct server cutover adds the correlated serverEndpointResult reply.
-    // The draft contract adds one correlated get/set reply.
-    // 42 with the server-side Codex LLM reply (POD-4750), a correlated reply
-    // settled by the same correlator; since POD-8028 a machine query instead.
-    // 47 with the credential management epic's five correlated replies:
-    // `oauthLoopbackResult` and the `oauthLoopbackCallback` it relays (Sign in
-    // with ChatGPT, POD-6901), and `homeEnsureResult`, `homeRemoveResult` and
-    // `credentialRemoveResult` (harness homes, POD-6895). Each is a reply a
-    // waiting server call settles; none opens a port of its own. Named here so
-    // the next count cannot drift past them unnoticed, as it did once.
-    // 62 includes the cancel-install reply added in 8583965993. It was already
-    // routed through toRpc; the count missed it when that branch was merged.
-    // 63 with the git state probe's answer (POD-7677); 64 with `desktopResult`
-    // (POD-7526); 65 with `desktopHomeResult` (POD-7732). 64 once folder browsing became the
-    // `dir.browse` machine query (POD-8022): its answer travels as `machineQueryAnswer`, to its
-    // own port, not the correlator.
-    // The removals and the sign-ins clear became machine commands, the sign-ins summary a machine
-    // query (POD-8075): their three replies are gone. A desktop action became the live control
-    // kind `desktop.act` (POD-8123): its answer travels as `machineQueryAnswer`.
-    for (const gone of [
-      'homeRemoveResult',
-      'credentialRemoveResult',
-      'desktopHomeResult',
-      'desktopResult',
-    ]) {
-      expect(rpcFrames).not.toContain(gone)
-    }
-    // The ten harness action replies left when those actions became machine commands (POD-8074).
-    expect(rpcFrames.filter((type) => type.startsWith('harness'))).toEqual([])
-    // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
-    // File reads, git state and model enumeration answer through the shared machine-query port.
-    // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
-    // machine queries. 34 after the Codex, file, harness and clone reply removals.
-    // Folder commands remove the directory-operation reply (POD-8061). 29 once "Uninstall
-    // Podium" became the machine command `machine.uninstall` (POD-8116): its reply is gone.
-    // The shell image reply is a command report too (POD-8063).
-    // 25 once the home, login and sign-in replies went (POD-8075). 24 once a model change became
-    // the machine command `session.configure` (POD-8065): its reply is gone. 21 once a workspace
-    // fetch and clean became machine commands (POD-8073): their three replies are gone. 20 once
-    // a sign-in's home became the machine command `home.ensure` (POD-8117); 19 once a switched
-    // session's conversation is placed by its next start (POD-8118): the conversation placement
-    // reply is gone. 14 once a session's move became machine commands (POD-8072): the five
-    // handoff replies (export, chunk read, chunk write, import, binding finalize) are gone.
-    // 11 once the transcript read, the usage and the context read became machine queries
-    // (POD-8163): `transcriptReadResult`, `usageResult` and `runtimeContextReadResult` are gone.
-    // 9 once a ChatGPT sign-in's listener became the machine command `chatgpt.listen` (POD-8189):
-    // `oauthLoopbackResult` is gone and the relayed return goes to the machine-commands port.
-    // 8 once an answer the driver applies became the machine command `session.answer`
-    // (POD-8064): the answer's reply is gone. 7 once an issue's rebase, pull request and merge
-    // became machine commands (POD-8067): the git request's reply `repoOpResult` is gone.
-    // 5 once a server move's ten legs went to its own transport (POD-8122): its two answers
-    // reach the `serverMove` port, not the correlator. 4 once a desktop action became the live
-    // control kind `desktop.act` (POD-8123): `desktopResult` is gone.
-    expect(rpcFrames.length).toBe(4)
-    for (const gone of [
-      'serverTransferResult',
-      'serverEndpointResult',
-      'repoOpResult',
-      'transcriptReadResult',
-      'usageResult',
-      'runtimeContextReadResult',
-      'oauthLoopbackResult',
-      'oauthLoopbackCallback',
-    ]) {
-      expect(rpcFrames).not.toContain(gone)
-    }
-    expect(rpcFrames.filter((type) => type.startsWith('runtimeConfigure'))).toEqual([])
-    expect(rpcFrames.filter((type) => type.startsWith('workspace'))).toEqual([])
-    expect(rpcFrames).not.toContain('machineQueryAnswer')
-    expect(rpcFrames).not.toContain('runtimeDraftResult')
-    for (const type of rpcFrames) {
-      const { ports, calls } = fakePorts()
-      const frame = sampleFrame(type)
-      muxWith(ports).routeDaemonFrame(PRINCIPAL, frame)
-      const rpcCalls = calls.filter((c) => c.port === 'rpc')
-      expect(rpcCalls, `'${type}' must settle exactly once`).toHaveLength(1)
-      const rpcCall = rpcCalls[0]
-      expect(rpcCall?.method, `'${type}' did not reach the correlator`).toBe('settleDaemonReply')
-      expect(rpcCall?.args[0]).toBe(PRINCIPAL.machine)
-      expect(rpcCall?.args[1]).toBe(frame)
+  it('has no correlator port left: every reply goes to the module that owns it', () => {
+    // Thirty-odd correlated replies once settled through one `rpc` port and the request broker
+    // (POD-318). Each became a machine command, a machine query or a transport of its own; the
+    // last four (the runtime send, staging and lifecycle results and the folder listing) went
+    // with the broker itself (POD-8079). `request-broker-absence.test.ts` keeps it that way.
+    expect(DAEMON_PORT_IDS as readonly string[]).not.toContain('rpc')
+    for (const ports of Object.values(DAEMON_FRAME_PORTS)) {
+      expect(ports as readonly string[]).not.toContain('rpc')
     }
   })
 
@@ -370,7 +261,6 @@ describe('machine scope and the writer class', () => {
       const { ports, calls } = fakePorts()
       const frame = sampleFrame(type)
       muxWith(ports).routeDaemonFrame(PRINCIPAL, frame)
-      expect(calls.filter((c) => c.port === 'rpc')).toEqual([])
       const moveCalls = calls.filter((c) => c.port === 'serverMove')
       expect(moveCalls, `'${type}' must reach the server move once`).toHaveLength(1)
       expect(moveCalls[0]?.method).toBe('onResult')

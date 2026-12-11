@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { TopicWatchMessage } from '../planes/topics'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
-import { DirListRequestMessage } from './files'
 import { AgentRelayResultMessage } from './issues'
 import {
   MachineCommandFileDataMessage,
@@ -67,7 +66,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   InputMessage,
   ResizeMessage,
   RedrawMessage,
-  DirListRequestMessage,
   SessionOpenUrlCallbackMessage,
   SessionOpenUrlDismissMessage,
   ServerTransferPrepareRequestMessage,

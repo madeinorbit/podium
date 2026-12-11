@@ -97,7 +97,7 @@ import {
   waitForRecord,
 } from './modules/effects/queries'
 import { registerEffectCommands } from './modules/effects/sync-write'
-import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
+import { assetRootMachine, listMachineDir, readAssetSlice } from './modules/files/asset-query'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
@@ -794,7 +794,18 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
           length,
         )
       },
-      listDir: async (input) => await ports.daemonRpc.call.listDir(input),
+      // The snapshot's folder walk asks `file.list` the same way (POD-8079).
+      listDir: async (input) => {
+        const path = input.path ?? input.root
+        const machineId = input.machineId ?? (await assetRootMachine(store, input.root))
+        if (machineId === undefined) {
+          return { ok: false, path, entries: [], error: 'root is not a known repository path' }
+        }
+        return await listMachineDir(
+          { queries: machineQueries, store },
+          { machineId, root: input.root, path },
+        )
+      },
     },
   })
   const pendingUploads = new PendingUploadStore({

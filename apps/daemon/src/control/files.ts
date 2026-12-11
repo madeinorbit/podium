@@ -1,7 +1,6 @@
 import { FILE_READ_TOO_LARGE, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { listDirSandboxed, readAssetSandboxed, readFileSandboxed } from '../file-access'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
-import type { ControlHandlers } from './context'
 
 function fileRefusal(error: string | undefined): void {
   if (
@@ -66,25 +65,3 @@ registerQueryKind(MACHINE_QUERY_KINDS.fileList, async (request) => {
   fileRefusal(result.error)
   return result
 })
-
-/** Directory listing must answer even when its sandbox or filesystem refuses it. */
-export const fileHandlers: Pick<ControlHandlers, 'dirListRequest'> = {
-  dirListRequest: (ctx, msg) => {
-    void listDirSandboxed({
-      root: msg.root,
-      path: msg.path,
-      ...(msg.repoRoot !== undefined ? { repoRoot: msg.repoRoot } : {}),
-    })
-      .then((r) => ctx.send({ type: 'dirListResult', requestId: msg.requestId, ...r }))
-      .catch((err) =>
-        ctx.send({
-          type: 'dirListResult',
-          requestId: msg.requestId,
-          ok: false,
-          path: msg.path,
-          entries: [],
-          error: String(err),
-        }),
-      )
-  },
-}

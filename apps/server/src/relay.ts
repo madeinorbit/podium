@@ -139,7 +139,6 @@ import {
   signInTerminalExited,
 } from './modules/credentials/sign-in-attempts'
 import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
-import { DaemonRequestBroker } from './modules/daemon-request'
 import { desktopFrameRead } from './modules/desktop/live-control'
 import type { DesktopService } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
@@ -213,7 +212,6 @@ import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from './modules/machin
 import { MachineConditionTopic } from './modules/machines/condition-topic'
 import { LoginPropagationService } from './modules/machines/login-propagation'
 import { type MachineRecordsDeps, storeCheckoutReach } from './modules/machines/records'
-import { DaemonRpcService } from './modules/machines/rpc'
 import { MachinesService, type PairingCodes } from './modules/machines/service'
 import { MACHINE_ASSIGNMENT_NUDGE } from './modules/machines/writes'
 import type { TranscriptLake, TranscriptLakeStorage } from './modules/memory/lake'
@@ -607,7 +605,6 @@ export interface RegistryModules {
    * not a broken one.
    */
   updateFleetBridge?: { onFleetChanged(): Promise<void> }
-  rpc: DaemonRpcService
   /** Asking a machine (POD-8022): the one door, `ask`, for server code and the tRPC query. */
   machineQueries: MachineQueryService
   readRepo: GitReader
@@ -774,7 +771,7 @@ function parkingFactsView(session: Session): ParkingFactsSession {
 /**
  * The server's composition root (issue #13 Phase 2 → #191). The constructor IS
  * the composition: it builds the module graph in dependency order
- * (bus → machines/rpc → settings/notify/hosts → issue wire plumbing → sessions →
+ * (bus → machines → settings/notify/hosts → issue wire plumbing → sessions →
  * conversations → issues → commands), wires the cross-module bus subscriptions,
  * runs the module boot hooks, and exposes the graph as the typed `modules` set.
  * There is NO delegating facade here any more: callers hold `modules.<svc>`
@@ -1524,15 +1521,8 @@ export class SessionRegistry {
         })
       },
     })
-    const requestBroker = new DaemonRequestBroker({
-      toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
-      defaultMachine: async () => await machines.defaultMachine(),
-      // A link in THIS process (POD-8023): a request made in a process that does not
-      // hold the machine's link is refused like an offline one.
-      linked: (machineId) => machines.linkedHere(machineId),
-    })
     // THE SERVER MOVE'S OWN TRANSPORT (POD-8122): its ten legs go over this process's links
-    // only, never the broker; its two answer frames reach it through the `serverMove` port.
+    // only; its two answer frames reach it through the `serverMove` port.
     const serverMoveLegs = createServerMoveLegs({
       send: (machineId, msg) => machines.toMachine(machineId, msg),
       linked: (machineId) => machines.linkedHere(machineId),
@@ -1541,10 +1531,7 @@ export class SessionRegistry {
           ? asMachineId(options.serverPlacement.machineId)
           : undefined,
     })
-    machineLinkClosed = (machineId) => {
-      requestBroker.linkClosed(machineId)
-      serverMoveLegs.linkClosed(machineId)
-    }
+    machineLinkClosed = (machineId) => serverMoveLegs.linkClosed(machineId)
     // config.json writes made by THIS process, published beside settings.changed.
     // Held so shutdown detaches it: the seam is a MODULE-level subscriber list in
     // @podium/runtime, so a relay that came and went without unsubscribing would
@@ -1866,19 +1853,6 @@ export class SessionRegistry {
       now: () => new Date(this.now()).toISOString(),
     })
     this.checkouts = checkouts
-    const rpc = new DaemonRpcService({
-      broker: requestBroker,
-      memory,
-      toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
-      defaultMachine: async () => await machines.defaultMachine(),
-      resolveMachine: async (requested, cwd) => await machines.resolveMachine(requested, cwd),
-      linkedHere: (machineId) => machines.linkedHere(machineId),
-      daemonSupports: (machineId, capability) => machines.daemonSupports(machineId, capability),
-      machineName: async (id) => await machines.machineName(id),
-      machineNames: async (ids) => await machines.machineNames(ids),
-      linkedHereIds: () => machines.linkedHereIds(),
-      repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
-    })
     // The member, with today's role and grants, holds `use` (or `manage`) of the machine (ADR 3
     // D8). Machine commands recheck it at the hand-over; a machine query kind may check `use` in
     // `mayAsk`.
@@ -2224,7 +2198,6 @@ export class SessionRegistry {
         boot: writes.system('boot.reconcile'),
       },
       machines,
-      rpc,
       machineQueries,
       readRepo,
       memory,
@@ -3392,7 +3365,7 @@ export class SessionRegistry {
     /**
      * THE PendingInteraction AGGREGATE (POD-2020, spec §4).
      *
-     * Composed HERE, after `sessionsSvc` and `rpc`, because answering routes
+     * Composed HERE, after `sessionsSvc`, because answering routes
      * through the existing delivery gate and synthesis reads the transcript
      * tail. Its two inputs are BUS SUBSCRIPTIONS, not calls from anywhere:
      * nothing in the existing state-change or session-exit paths knows this
@@ -3531,7 +3504,6 @@ export class SessionRegistry {
       operations: operationsModule,
       ...(installation ? { updatesReconciler: installation.updatesReconciler } : {}),
       updateFleetBridge,
-      rpc,
       machineQueries,
       readRepo,
       costs: new CostService(this.store, machineQueries),
@@ -3593,7 +3565,6 @@ export class SessionRegistry {
         await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
     })
     ports.sessionInbox.bind(sessionsSvc)
-    ports.daemonRpc.bind(rpc)
     ports.answers.bind({
       deliver: async (input) =>
         await deliverAnswerToSession(
@@ -4148,7 +4119,6 @@ export class SessionRegistry {
         sessions: sessionsSvc,
         machines,
         hosts: hostMetrics,
-        rpc,
         agentRelay: {
           // The frame's operation owns every awaited phase of its relay and policy memo.
           run: (machineId, msg, bound) => agentRelayGate.run(machineId, msg, bound),
