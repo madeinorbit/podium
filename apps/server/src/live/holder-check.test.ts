@@ -178,7 +178,7 @@ describe('the check before a live load', () => {
     })
     const links = fakeLinks([{ holder: OTHER, address: ADDRESS }])
     const started = performance.now()
-    expect((await refusalOf(check.check(A, links, mark))).heldElsewhere?.reason).toBe(
+    expect((await refusalOf(check.check(A, links, fakeMark()))).heldElsewhere?.reason).toBe(
       'holder_not_answering',
     )
     expect(performance.now() - started).toBeLessThan(1_000)
