@@ -1130,9 +1130,10 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
     if ((await statusOf(candidate)) === 'exited') {
-      await server.registry.modules.sessions.setArchived(
+      await server.registry.services.sessionColumns.setArchived(
         server.registry.modules.sessions.serverWriter,
-        { sessionId: candidate, archived: true },
+        candidate,
+        true,
       )
       continue
     }
