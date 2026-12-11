@@ -585,10 +585,11 @@ describe('message delivery under real failures', { retry: 0 }, () => {
     }
   }, 300_000)
 
-  // POD-4776: the retract waits with the message while the agent's machine is
-  // away; the server never flips the status on its own, and the daemon answers
-  // it on reconnect.
-  it('second device retracts a queued message while the machine is away; the daemon answers on reconnect', async () => {
+  // POD-8062: a message is a `session.deliver` command, handed over only while the machine is
+  // there. Retracted while the machine is away, the row was never handed on: the server withdraws
+  // it at once (its waiting delivery is cancelled) and no `session.retract` goes to the daemon.
+  // Nothing types it after the reconnect.
+  it('second device retracts a queued message while the machine is away; nothing types it after the reconnect', async () => {
     const world = await open({ sessions: 1, devices: ['phone', 'laptop'] })
     try {
       const session = only(world.sessionIds, 'session')
@@ -603,9 +604,7 @@ describe('message delivery under real failures', { retry: 0 }, () => {
         'the native program completes its initial turn',
         () => world.logs(),
       )
-      // Ordinary chat steers a working agent and can begin typing before a
-      // retract. This case owns a transport cut BEFORE admission instead: the
-      // daemon has never seen the row, so its cancellation creates a tombstone.
+      // The transport is cut BEFORE the delivery is handed over: the daemon never sees the row.
       world.link.cut()
       const retracted = phone.send(session, 'retracted while the machine is away')
       await waitFor(
@@ -618,44 +617,22 @@ describe('message delivery under real failures', { retry: 0 }, () => {
       expect(world.typedCount(retracted.id)).toBe(0)
       await world.device('laptop').retract(session, retracted.id)
       const whileAway = (await world.rows()).find((row) => row.id === retracted.id)
-      expect(['stored', 'dispatched']).toContain(whileAway?.deliveryStatus)
+      expect(whileAway?.deliveryStatus).toBe('cancelled')
       world.link.restore()
-      // The daemon, rather than a server-side status edit, settles the retract.
-      await waitFor(
-        async () =>
-          (await world.rows()).find((row) => row.id === retracted.id)?.deliveryStatus ===
-          'cancelled',
-        30_000,
-        `${retracted.id} cancelled by the daemon after the reconnect`,
-        () => world.logs(),
-      )
-      expect(world.typedCount(retracted.id)).toBe(0)
-      const cancel = world.link
-        .crossed({ dir: 'down', type: 'runtimeInterruptRequest' })
-        .find((frame) => frame.body?.cancelRowId === retracted.id)
-      expect(cancel, 'the cancellation reached the daemon after reconnect').toBeDefined()
-      expect(
-        world.link
-          .crossed({ dir: 'up', type: 'runtimeLifecycleResult' })
-          .filter((frame) => frame.body?.requestId === cancel?.body?.requestId)
-          .map((frame) => frame.body?.result),
-      ).toContainEqual({ ok: true })
-      expect(
-        world.link.crossed({ dir: 'up', type: 'runtimeEvent' }).map((frame) => frame.body?.event),
-        "an unseen row gets the daemon's dropped tombstone",
-      ).toContainEqual(
-        expect.objectContaining({
-          t: 'delivery',
-          rowId: retracted.id,
-          outcome: 'dropped',
-        }),
-      )
       const after = phone.send(session, 'sent after the offline retract')
       await judge(world, 'device-retract-offline', [
         delivered(warm.id, session),
         { id: retracted.id, sessionId: session, expect: 'retracted', sender: 'phone' },
         delivered(after.id, session),
       ])
+      // The later message was typed after the reconnect; the withdrawn one never was, and the
+      // daemon was never asked to pull it back.
+      expect(world.typedCount(retracted.id)).toBe(0)
+      expect(
+        world.link
+          .crossed({ dir: 'down', type: 'machineCommand' })
+          .filter((frame) => frame.body?.kind === 'session.retract'),
+      ).toEqual([])
     } catch (error) {
       const kinds = new Set([
         'runtimeSendRequest',

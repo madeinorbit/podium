@@ -99,6 +99,39 @@ async function waitFor(
   }
 }
 
+/**
+ * A `claude` on PATH that answers the version probe, so discovery reports Claude Code
+ * installed: `createSession` refuses a harness the machine does not report, and the test hosts
+ * have none. Nothing runs it beyond the probe; `fixtureLaunch` is what spawns. Returns the
+ * restore.
+ */
+function stubClaude(tmp: string): () => void {
+  const stubBin = join(tmp, 'bin')
+  mkdirSync(stubBin, { recursive: true })
+  writeFileSync(join(stubBin, 'claude'), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n', {
+    mode: 0o755,
+  })
+  const priorPath = process.env.PATH
+  process.env.PATH = `${stubBin}:${priorPath ?? ''}`
+  return () => {
+    process.env.PATH = priorPath
+  }
+}
+
+/** Online with Claude Code in its inventory: the inventory arrives after the connection, and
+ *  a create before it races the installed check. */
+async function waitClaudeReady(srv: Awaited<ReturnType<typeof startAgentServer>>): Promise<void> {
+  await waitFor(async () => {
+    const machine = (await srv.registry.modules.machines.listMachines()).find(
+      (m) => m.id === hostMachineId(),
+    )
+    return (
+      machine?.online === true &&
+      machine.inventory?.agents.some((a) => a.kind === 'claude-code' && a.installed) === true
+    )
+  })
+}
+
 /** Ended sessions leave the running-session map. Observe the stored lifecycle,
  *  and surface a failed launch instead of timing out waiting for it to be live. */
 async function waitForSessionStatus(
@@ -127,6 +160,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     // admission always builds a driver handle for profile-bearing kinds, so
     // this lane spawns without any env setup and still drives through it.
 
+    const restorePath = stubClaude(tmp)
     const srv = await startAgentServer()
     const daemon = await startDaemon({
       serverUrl: `ws://localhost:${srv.port}`,
@@ -152,11 +186,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       })
 
     try {
-      await waitFor(
-        async () =>
-          (await srv.registry.modules.machines.listMachines()).find((m) => m.id === hostMachineId())
-            ?.online === true,
-      )
+      await waitClaudeReady(srv)
 
       // A HARNESS KIND, not a shell: the flag only reaches a kind whose manifest
       // declares a terminal runtime, and `terminalProfileFor` returns undefined
@@ -172,8 +202,10 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       // name. The driver is the only party that knows which side of that line a
       // session is on, which is why the refusal is its answer and not the
       // server's guess.
-      expect(await gateway.lifecycle(sessionId, 'hibernate')).toMatchObject({
-        reason: 'no_resume_ref',
+      // The gateway has no lifecycle verb any more: the session's hibernate refuses it.
+      expect(await sessions.hibernateSession({ sessionId })).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('no resume ref'),
       })
 
       // Bind the observer's transcript tail the way production does: a hook
@@ -309,7 +341,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       // captured as early as the harness allows, which is what
       // `resumeRefTiming: 'first-turn'` declares — so the same verb that refused
       // at step 0 now parks the session.
-      expect(await gateway.lifecycle(sessionId, 'hibernate')).toMatchObject({ ok: true })
+      expect(await sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
 
       // ---- 6. a parked session refuses, and says why ------------------------
       //
@@ -332,6 +364,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     } finally {
       await daemon.close({ reapSessions: true })
       await srv.close()
+      restorePath()
       rmSync(tmp, { recursive: true, force: true })
     }
   }, 90_000)
@@ -345,6 +378,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'podium-runtime-contract-off-'))
     mkdirSync(join(tmp, 'hooks'), { recursive: true })
 
+    const restorePath = stubClaude(tmp)
     const srv = await startAgentServer()
     const daemon = await startDaemon({
       serverUrl: `ws://localhost:${srv.port}`,
@@ -362,11 +396,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     const sessions = srv.registry.modules.sessions
 
     try {
-      await waitFor(
-        async () =>
-          (await srv.registry.modules.machines.listMachines()).find((m) => m.id === hostMachineId())
-            ?.online === true,
-      )
+      await waitClaudeReady(srv)
       const { sessionId } = await sessions.createSession({ agentKind: 'claude-code', cwd: tmp })
       await waitForSessionStatus(srv, sessionId, 'live')
 
@@ -378,6 +408,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     } finally {
       await daemon.close({ reapSessions: true })
       await srv.close()
+      restorePath()
       rmSync(tmp, { recursive: true, force: true })
     }
   }, 60_000)

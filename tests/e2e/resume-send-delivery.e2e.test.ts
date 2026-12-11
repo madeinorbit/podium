@@ -88,6 +88,16 @@ async function startWorld(prefix: string) {
     args: [recorder],
     cwd: tmp,
   })
+  // `createSession` refuses a harness the machine does not report installed, and the inventory
+  // comes from discovery, which runs the CLI's version probe on PATH. The test hosts have no
+  // Claude Code: a stub answers the probe. Nothing runs it beyond that; `launch` spawns.
+  const stubBin = join(tmp, 'bin')
+  mkdirSync(stubBin, { recursive: true })
+  writeFileSync(join(stubBin, 'claude'), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n', {
+    mode: 0o755,
+  })
+  const priorPath = process.env.PATH
+  process.env.PATH = `${stubBin}:${priorPath ?? ''}`
   const srv = await startServer()
   // The transport fixture enrolls the host as a server only; agents need it
   // assigned to run them too.
@@ -116,12 +126,20 @@ async function startWorld(prefix: string) {
     agentRelay: { port: 0 },
   })
   const sessions = srv.registry.modules.sessions
+  // Online is not enough: the inventory arrives after the connection, and a create before it
+  // races the installed check.
   await waitFor(
-    async () =>
-      (await srv.registry.modules.machines.listMachines()).find((m) => m.id === hostMachineId())
-        ?.online === true,
+    async () => {
+      const machine = (await srv.registry.modules.machines.listMachines()).find(
+        (m) => m.id === hostMachineId(),
+      )
+      return (
+        machine?.online === true &&
+        machine.inventory?.agents.some((a) => a.kind === 'claude-code' && a.installed) === true
+      )
+    },
     15_000,
-    'machine online',
+    'machine online with Claude Code installed',
   )
   return {
     tmp,
@@ -167,6 +185,7 @@ async function startWorld(prefix: string) {
     close: async (): Promise<void> => {
       await daemon.close({ reapSessions: true })
       await srv.close()
+      process.env.PATH = priorPath
       rmSync(tmp, { recursive: true, force: true })
     },
   }

@@ -93,7 +93,7 @@ async function withSettingsHttp(
   const principal = userCommandPrincipal(store.workspaceId, user, 'admin')
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
-    pairing: new PairingManager(),
+    pairing: new PairingManager({ store }),
   })
   const repos = new RepoRegistry(registry, store)
 

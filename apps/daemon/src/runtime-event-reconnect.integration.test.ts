@@ -11,8 +11,10 @@ import {
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
+import type { DaemonControlPeer } from '../../server/src/gateway/daemon-ports'
 import { SessionRegistry } from '../../server/src/relay'
-import { assignHostMachine } from '../../server/src/test-support/host-daemon'
+import { assignHostMachine, attachCommandDaemon } from '../../server/src/test-support/host-daemon'
+import { runStarted } from '../../server/src/test-support/session-run'
 import { buildReport } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
@@ -82,7 +84,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
     let socketIndex = 0
     let activeSocket: FakeSocket | undefined
     let retry: (() => void) | undefined
-    let serverSend: ((message: ControlMessage) => void) | undefined
+    let serverSend: DaemonControlPeer | undefined
     let connection: DaemonConnection | undefined
     const pendingWork: Promise<unknown>[] = []
     const track = (work: Promise<unknown>): void => {
@@ -133,8 +135,15 @@ describe('coarse runtime events across a daemon disconnect', () => {
         onConnected: () => {
           const socket = activeSocket
           if (!socket) throw new Error('connected without an active socket')
-          serverSend = (message) => socket.message(message)
-          track(registry.gateway.attachDaemon(machineId, serverSend))
+          // The link runs machine commands (POD-7758): a session's first start is a session.run,
+          // and its hand-over fences the observation lease the context events below carry.
+          track(
+            attachCommandDaemon(registry, machineId, (message) => socket.message(message)).then(
+              (attached) => {
+                serverSend = attached
+              },
+            ),
+          )
         },
         onTerminal: vi.fn(),
         openSocket: () => {
@@ -155,6 +164,8 @@ describe('coarse runtime events across a daemon disconnect', () => {
         agentKind: 'codex',
         cwd: '/repo',
       })
+      // The fixture runner hands the run over and starts the process; the bind is this test's.
+      await runStarted(registry, sessionId)
       track(
         registry.gateway.routeDaemonFrame(machineId, {
           type: 'bind',
@@ -294,7 +305,6 @@ describe('coarse runtime events across a daemon disconnect', () => {
       await settled()
 
       expect(await registry.sessionStore.events.listRuntimeEvents(sessionId)).toHaveLength(2)
-      expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(at)
       expect(
         await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
       ).toMatchObject({

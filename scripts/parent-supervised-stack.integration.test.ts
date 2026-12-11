@@ -208,6 +208,10 @@ async function bootStack(
   delete inherited.PODIUM_AGENT_RELAY
   delete inherited.PODIUM_STATE_DIR
   delete inherited.NOTIFY_SOCKET
+  // The stack runs as an installed one does: a server that sees the test runner's markers runs
+  // no background worker child (server.ts placement), and this test proves that child.
+  delete inherited.VITEST
+  if (inherited.NODE_ENV === 'test') delete inherited.NODE_ENV
   const args = ['--conditions=@podium/source', CLI, 'parent', ...(takeover ? ['--takeover'] : [])]
   const child = spawn('bun', args, {
     cwd: ROOT,
@@ -263,14 +267,21 @@ async function readVersion(port: number): Promise<VersionBody | undefined> {
 
 /** Wait until the WHOLE stack is up: server on the version, local daemon connected. */
 async function waitHealthy(stack: Stack): Promise<VersionBody> {
-  return await waitFor(async () => {
-    const body = await readVersion(stack.port)
-    return body?.daemonConnected === true &&
-      body.components?.daemon?.state === 'connected' &&
-      body.components?.backgroundWorker?.state === 'running'
-      ? body
-      : undefined
-  }, `stack healthy; log:\n${stack.output()}`)
+  let last: VersionBody | undefined
+  try {
+    return await waitFor(async () => {
+      const body = await readVersion(stack.port)
+      last = body
+      return body?.daemonConnected === true &&
+        body.components?.daemon?.state === 'connected' &&
+        body.components?.backgroundWorker?.state === 'running'
+        ? body
+        : undefined
+    }, `stack healthy; log:\n${stack.output()}`)
+  } catch (error) {
+    // Which part of the stack was not up: the last /version the server answered.
+    throw new Error(`${String(error)}\nlast /version: ${JSON.stringify(last)}`)
+  }
 }
 
 /**

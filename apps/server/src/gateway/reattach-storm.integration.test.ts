@@ -46,6 +46,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, type MachineId } from '@podium/model'
 import {
+  CAP_MACHINE_QUERIES_V1,
   CAP_METADATA_DELTA,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
@@ -427,8 +428,11 @@ describe('a daemon reattach storm', () => {
     const staleSend = (msg: ControlMessage): void => void stale.push(msg)
     const freshSend = (msg: ControlMessage): void => void fresh.push(msg)
 
-    await handle.registry.gateway.attachDaemon(machineId, staleSend)
-    await handle.registry.gateway.attachDaemon(machineId, freshSend) // reconnect wins the slot
+    // Both links take machine queries: the cancel below is refused on a link that does not
+    // (POD-8022), which would say nothing about which socket holds the slot.
+    await handle.registry.gateway.attachDaemon(machineId, staleSend, [CAP_MACHINE_QUERIES_V1])
+    // reconnect wins the slot
+    await handle.registry.gateway.attachDaemon(machineId, freshSend, [CAP_MACHINE_QUERIES_V1])
     handle.registry.gateway.detachDaemon(machineId, staleSend) // …then the late close arrives
     expect(machines.hasDaemon(machineId)).toBe(true)
 
