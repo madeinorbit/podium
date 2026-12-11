@@ -1,4 +1,9 @@
-import { machinePathDirname, machinePathSeparator, normalizeMachinePath } from '@podium/model'
+import {
+  machinePathDirname,
+  machinePathHasDotSegment,
+  machinePathSeparator,
+  normalizeMachinePath,
+} from '@podium/model'
 import { recordSliceDerivation } from '../perf/store-stats'
 import { type SessionView, sessionActivityAt } from '../session-values'
 
@@ -52,11 +57,17 @@ export function createRepositoryUsageSelector() {
         }
         continue
       }
+      // repoUsageAt's containment (isMachinePathWithinRoot) answers only for a path spelled
+      // without `.` or `..`, so such a cwd counts for no root.
+      if (machinePathHasDotSegment(cwd)) continue
       add(cwd)
-      // Exact prefixes before EVERY slash preserve repoUsageAt's literal
-      // `cwd === root || cwd.startsWith(root + '/')`, even for trailing slashes.
+      // Every root that literally contains the cwd: `cwd === root`, or `cwd.startsWith(root)`
+      // for a root ending in a slash (`/` itself among them), or `cwd.startsWith(root + '/')`
+      // for one without. The prefix before the first slash at 0 is the empty root, which
+      // contains nothing (POD-8324).
       for (let slash = cwd.indexOf('/'); slash !== -1; slash = cwd.indexOf('/', slash + 1)) {
-        add(cwd.slice(0, slash))
+        if (slash > 0) add(cwd.slice(0, slash))
+        add(cwd.slice(0, slash + 1))
       }
     }
     usage = index

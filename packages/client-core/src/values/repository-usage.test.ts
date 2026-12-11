@@ -145,6 +145,21 @@ describe('repository usage', () => {
     }
   })
 
+  it('counts a nested session for a trailing-slash root and for /, never for the empty root', () => {
+    const sessions = [session('/a/src'), session('/b/./c', '2026-09-24')]
+    const index = createRepositoryUsageSelector()(sessions)
+    for (const [path, expected] of [
+      ['/a/', Date.parse('2026-09-18T12:00:00Z')],
+      ['/a', Date.parse('2026-09-18T12:00:00Z')],
+      ['/', Date.parse('2026-09-18T12:00:00Z')],
+      ['', 0],
+      ['/b', 0],
+    ] as const) {
+      expect(repoUsageAt(repo(path), sessions), path).toBe(expected)
+      expect(indexedRepoUsageAt(repo(path), index), path).toBe(expected)
+    }
+  })
+
   it('preserves MRU changes, removal of maxima, shell exclusion and independent scopes', () => {
     const select = createRepositoryUsageSelector()
     const repos = [repo('/a', ['/linked']), repo('/b')]
