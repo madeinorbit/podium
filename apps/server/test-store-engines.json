@@ -307,7 +307,6 @@
     "apps/server/src/modules/sessions/inbox-gateway-delivery.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/inbox-wake.test.ts": "Queued text and its session.run wake must commit and roll back together, including repeated sends and bounded statement counts, on both engines (POD-7919).",
     "apps/server/src/modules/sessions/inbox.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/sessions/lifecycle-controller.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/live-topics.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/machine-reconciler.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/message-hop.test.ts": "The idle state report must clear the saved turn hop atomically, including rollback, replay and fixed statement counts on both engines.",
