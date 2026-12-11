@@ -8,8 +8,9 @@
  * a repeated report, a late cancel or a second hand-over changes nothing. `after_seq IS NULL`
  * means "never handed over"; it is set once, by the hand-over.
  *
- * Nothing here is synced to devices: a feature's own record (an effect, a message) keeps what
- * the user sees and points to its command.
+ * Nothing here is synced to client apps: an effect record, or the feature's natural record
+ * (a message, a session row), keeps what the user sees. Declare the command's status as
+ * `docs/agents/command-status.md` describes.
  */
 
 import type { MachineId, UserId } from '@podium/model'
