@@ -129,11 +129,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: expiry of one live view grant on this process’s stream.',
   },
   {
-    file: 'modules/operations/cleanup.ts',
-    name: 'OperationCleanupWorker.tick:this.timer',
-    reason: 'stays, self-hosted only; the operator has not confirmed yet',
-  },
-  {
     file: 'modules/operations/engine.ts',
     name: 'setTimeout:handle',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',

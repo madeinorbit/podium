@@ -16,7 +16,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { createLogger } from '@podium/logger'
+import { createLogger, describeError } from '@podium/logger'
 import { asMachineId, asUserId } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
@@ -82,7 +82,9 @@ import { ConvertingLake } from './migrations/lake-parts-conversion'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { scheduleJob } from './modules/jobs/schedule'
 import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
+import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { serverMoveAuthorization } from './modules/server-transfer/authorization'
 import {
@@ -1027,6 +1029,22 @@ export async function startLiveInstallation(
       { resume: !rehearsal },
     )
   if (!recoveryOnly && parentReport) clearParentOutcome()
+  // A CANCELED OPERATION'S CLEANUP (POD-8127, operations/cleanup.ts): its job is scheduled with
+  // the write that marks it pending; a start schedules it once more when one is on record (a
+  // job parked at its limit comes back with fresh attempts). Like adoption, it never stops
+  // this boot.
+  if (!recoveryOnly) {
+    try {
+      if ((await store.operations.pendingCleanup()).length > 0) {
+        await scheduleJob(store.database, OPERATIONS_CLEANUP, {
+          workspaceId: store.workspaceId,
+          payload: undefined,
+        })
+      }
+    } catch (error) {
+      log.warn('operation cleanup could not be scheduled at start', { error: describeError(error) })
+    }
+  }
   // THE UPDATE EFFECT'S PORTS (POD-6358). An update request is an effect record
   // the Operations engine runs; a record from any client runs with the same
   // process ports a request carries on its tRPC context. Bound after

@@ -44,6 +44,7 @@ import {
 import { scheduleHousekeeping, seedHousekeepingJobs } from './modules/housekeeping/schedule'
 import { scheduleJob } from './modules/jobs/schedule'
 import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
+import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -1721,7 +1722,13 @@ export class SessionStore {
       database.wakeUps.publishEffects(workspaceId, ids),
     )
     this.updateRecovery = new UpdateRecoveryStore(this.queries, this.grants.machineRecordWrites)
-    this.operations = new OperationStore(this.queries)
+    // A pending cleanup's job, in the transaction that marks it (POD-8127).
+    this.operations = new OperationStore(this.queries, async () => {
+      await scheduleJob(this.database, OPERATIONS_CLEANUP, {
+        workspaceId: this.workspaceId,
+        payload: undefined,
+      })
+    })
   }
 
   /**

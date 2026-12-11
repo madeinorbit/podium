@@ -172,6 +172,9 @@ function sentTo(
 /** A session id no row has. */
 const ABSENT_SESSION = 'sess-api-alone-absent-0001'
 
+/** An operation id no row has. */
+const ABSENT_OPERATION = 'op_eff_api-alone-absent'
+
 /** An issue id no row has, of the new-id shape. */
 const ABSENT_ISSUE = 'iss_00000000-0000-4000-8000-0000000a1001'
 
@@ -1478,6 +1481,27 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
         sourceSession: { sessionId: ABSENT_SESSION, agent: 'claude-code' },
       }),
     },
+  ],
+  // An operation's rows in any process (POD-8127): a missing one is answered from the rows; a
+  // start is a record the machine process runs (the update kind, its ports, its refusal).
+  'trpc:operations.cancel': [
+    { name: 'an operation that is not there', input: () => ({ id: ABSENT_OPERATION }) },
+  ],
+  'trpc:operations.action': [
+    {
+      name: 'an operation that is not there',
+      input: () => ({ id: ABSENT_OPERATION, actionId: 'retry' }),
+    },
+  ],
+  'trpc:operations.settleAsk': [
+    {
+      name: 'an operation that is not there',
+      input: () => ({ id: ABSENT_OPERATION, actionId: 'ask' }),
+    },
+  ],
+  'trpc:updates.start': [{ name: 'an update of this server', input: () => undefined }],
+  'trpc:updates.retry': [
+    { name: 'an update that is not on record', input: () => ({ id: ABSENT_OPERATION }) },
   ],
   'trpc:cloud.wake': [
     { name: "the workspace's runtime", input: () => ({ id: API_ALONE_WAKE_RUNTIME }) },

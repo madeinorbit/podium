@@ -6,6 +6,7 @@ import type { MobileWebIdentity, UpdateTarget } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { SnapshotChildRunner } from './migrations/snapshot-verifier'
+import { updateStartPortsOf } from './modules/updates/handlers'
 import { updateOperationDetails } from './modules/updates/operation'
 import { SessionRegistry } from './relay'
 import { appRouter } from './router'
@@ -121,8 +122,8 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
       : opts.servedWebDigest !== undefined
         ? () => opts.servedWebDigest as string
         : undefined
-  const caller = appRouter.createCaller({
-    serverPlacement: { kind: 'fleet', machineId: hostMachineId },
+  const context = {
+    serverPlacement: { kind: 'fleet' as const, machineId: hostMachineId },
     registry,
     repos,
     capability: opts.member
@@ -142,7 +143,13 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
     ...(opts.servedMobileWeb !== undefined
       ? { servedMobileWeb: () => opts.servedMobileWeb as MobileWebIdentity }
       : {}),
-  })
+  }
+  const caller = appRouter.createCaller(context)
+  // The machine process binds its own ports at its start (installation.ts); a request carries
+  // none to the record it creates (POD-8127). This registry's are the harness's options.
+  registry.modules.updateEffects?.bindPorts(
+    updateStartPortsOf(context as unknown as Parameters<typeof updateStartPortsOf>[0]),
+  )
   return { registry, caller }
 }
 
@@ -1669,7 +1676,7 @@ describe('updates tRPC', () => {
     await registry.dispose()
   })
 
-  it('exposes the fleet query and propagates convergence failures', async () => {
+  it('exposes the fleet query and answers a failed start as a failed operation', async () => {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const { registry, caller } = await harness()
     await registry.modules.updates.targets.setTarget(target())
@@ -1681,7 +1688,13 @@ describe('updates tRPC', () => {
     vi.spyOn(registry.modules.updates, 'tick').mockImplementation(() => {
       throw new Error('The update transport is unavailable.')
     })
-    await expect(caller.updates.start()).rejects.toThrow('The update transport is unavailable.')
+    // The start is a record the machine process runs: a step that throws fails the operation
+    // it answers, rather than the call.
+    const { operation } = await caller.updates.start()
+    expect(operation).toMatchObject({
+      state: 'failed',
+      error: { code: 'step-threw', message: "The 'machines' step could not be completed." },
+    })
     await registry.dispose()
   })
 })

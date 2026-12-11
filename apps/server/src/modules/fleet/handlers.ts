@@ -45,6 +45,7 @@ import type { ScanReposResult } from '../checkouts/query'
 import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
 import { linkedOperationId, operationIdForEffect } from '../operations/effects'
+import { SELF_HOSTED_ONLY_MESSAGE } from '../operations/instance-effect-kinds'
 import { cloneThroughCommand } from '../repos/clone-route'
 import { normalizedPublicUrl, resolvedTransferPort } from '../server-transfer/service'
 import { machinesForPrincipal } from '../sessions/command-ctx'
@@ -142,6 +143,13 @@ export type FleetSyncHandler<In, Out> = (args: FleetSyncArgs<In>) => Out | Promi
 const machinesFor = async (env: FleetWriteEnv) =>
   await machinesForPrincipal({ machines: env.machines }, env.principal)
 
+/** The machines a request's caller sees, from the api services' rows in any process (POD-8127). */
+const machinesOfCaller = async (ctx: Context) =>
+  await machinesForPrincipal(
+    { machines: familyState(ctx).services.machines },
+    (await fleetAuthzDeps(ctx)).principal,
+  )
+
 /** A machine or repository write's failure as its caller gets it: a refusal
  *  (an unknown machine, a relative repo path, a taken prefix) with its own code
  *  and words, anything else unchanged, which the transports answer as a fault
@@ -169,7 +177,6 @@ export const machineSetAssignmentHandler = async ({
 
 /** A `machine.update` effect record (POD-6417): the release feed, then the grant. */
 export const machineApplyUpdateHandler = async ({ ctx, input }: FleetArgs<{ id: string }>) => {
-  const modules = mods(ctx)
   const machineId = asMachineId(input.id)
   const row = await runMachineEffect(ctx, {
     command: 'machines.applyUpdate',
@@ -185,7 +192,7 @@ export const machineApplyUpdateHandler = async ({ ctx, input }: FleetArgs<{ id: 
     throw error
   })
   return {
-    machines: await machinesForPrincipal(modules, (await fleetAuthzDeps(ctx)).principal),
+    machines: await machinesOfCaller(ctx),
     outcome: row.result as MachineApplyOutcome,
   }
 }
@@ -335,7 +342,7 @@ export const uninstallMachineHandler = async ({
     ...(input.force ? { force: true } : {}),
   })
   return {
-    machines: await machinesForPrincipal(mods(ctx), (await fleetAuthzDeps(ctx)).principal),
+    machines: await machinesOfCaller(ctx),
     ...answer,
   }
 }
@@ -359,11 +366,11 @@ export const machineMoveServerHandler = async ({
   port?: number
   confirmation: 'TRANSFER SERVER'
 }>) => {
-  if (!mods(ctx).machines.hostMachine)
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: 'Server move is unavailable on this server: it has no host machine.',
-    })
+  // From the data composition's store, in any process (POD-8127); a server without a machine of
+  // its own is not the single-process self-hosted server a move runs on (POD-8160).
+  const store = familyState(ctx).store
+  if (store.hostMachine === null)
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
   // The input's own checks answer as before, before any record exists.
   resolvedTransferPort(input, normalizedPublicUrl(input))
   const id = mintDeviceId('eff_')
@@ -381,10 +388,7 @@ export const machineMoveServerHandler = async ({
     throw refusalAsTrpcError('machines.moveServer', reply.refusal)
   }
   const row = await awaitEffect(
-    {
-      repo: ctx.registry.sessionStore.effects,
-      localRefresh: localRefreshOf(ctx.registry.sessionStore),
-    },
+    { repo: store.effects, localRefresh: localRefreshOf(store) },
     id,
     (r) => linkedOperationId(r) !== undefined,
     SERVER_MOVE_START_WAIT_MS,

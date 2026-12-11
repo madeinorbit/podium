@@ -155,11 +155,9 @@ export function updateProcedures() {
       input: updateEffectRoutes.defs.retry.input,
       run: async ({ ctx, input }) => {
         assertMayUpdate(ctx)
-        const engine = familyState(ctx).modules.operations.engine
-        const row = (await engine.history(UPDATE_OPERATION_KIND, 100)).find(
-          (r) => r.id === input.id,
-        )
-        if (!row) {
+        // The row, in any process (POD-8127).
+        const row = await familyState(ctx).store.operations.get(input.id)
+        if (row?.kind !== UPDATE_OPERATION_KIND) {
           throw new TRPCError({
             code: 'NOT_FOUND',
             message: 'That update is no longer on record.',

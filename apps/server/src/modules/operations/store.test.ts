@@ -1,8 +1,11 @@
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { runDrizzleMigrations } from '../../migrations'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
 import { selfHostedQueriesOver } from '../../test-support/self-hosted-queries'
+import { createJobKinds, type JobRunContext } from '../jobs/kinds'
+import { OPERATION_CLEANUP_RETRY_MS } from './cleanup'
+import { defineOperationCleanupJob } from './cleanup-job'
 import { OperationStore, type PersistedOperation } from './store'
 
 /** A real database over the real migration chain — the operations table has to
@@ -480,5 +483,60 @@ describe('durable update approvals', () => {
     } finally {
       db.close()
     }
+  })
+})
+
+/**
+ * THE CLEANUP RETRY IS A JOB (POD-8127, `cleanup.ts`): the store schedules it in the write that
+ * first marks a terminal row's cleanup pending, and its run answers `again` while one is left.
+ */
+describe('operations.cleanup', () => {
+  const pending = {
+    status: 'pending',
+    pending: [{ what: 'operation cleanup', retryable: true }],
+  }
+  const canceled = (updatedAt: number, cleanup: unknown) =>
+    op({ state: 'canceled', finishedAt: 2000, updatedAt, details: { cleanup } })
+
+  it('is scheduled once, by the write that first marks a terminal row cleanup-pending', async () => {
+    const db = openDatabase(':memory:')
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
+    let scheduled = 0
+    const s = new OperationStore(selfHostedQueriesOver(db), async () => {
+      scheduled++
+    })
+    await s.insert(op())
+    // A live row's details say nothing yet: no job.
+    await s.update(op({ updatedAt: 1500, details: { cleanup: pending } }))
+    expect(scheduled).toBe(0)
+    await s.update(canceled(2000, pending))
+    expect(scheduled).toBe(1)
+    expect((await s.pendingCleanup()).map((row) => row.id)).toEqual(['op_1'])
+    // A retry that leaves it pending schedules nothing: the run answers its own `again`.
+    await s.update(canceled(2100, pending))
+    expect(scheduled).toBe(1)
+    await s.update(canceled(2200, { status: 'complete' }))
+    expect(scheduled).toBe(1)
+    expect(await s.pendingCleanup()).toEqual([])
+  })
+
+  it('retries through the engine, again after a minute while one is pending, then ends', async () => {
+    const job = defineOperationCleanupJob(createJobKinds())
+    expect(job.lane).toBe('machine-link')
+    expect(job.recurring).toBeUndefined()
+    let left = 1
+    const retryPendingCleanup = vi.fn(async () => 0)
+    const ctx = {
+      kind: job.kind,
+      store: { operations: { pendingCleanup: async () => Array.from({ length: left }) } },
+      modules: { operations: { engine: { retryPendingCleanup } } },
+    } as unknown as JobRunContext<undefined>
+    expect(await job.run(ctx)).toEqual({ again: { delayMs: OPERATION_CLEANUP_RETRY_MS } })
+    left = 0
+    expect(await job.run(ctx)).toBe('done')
+    expect(retryPendingCleanup).toHaveBeenCalledTimes(2)
+    await expect(
+      job.run({ ...ctx, modules: undefined } as JobRunContext<undefined>),
+    ).rejects.toThrow('needs its workspace')
   })
 })

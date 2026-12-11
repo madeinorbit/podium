@@ -141,6 +141,18 @@ export type ActionDispatchResult =
       refused: 'not-found' | 'already-finished' | 'not-offered' | 'unsupported'
     }
 
+/**
+ * Whether the row carries a sealed handoff (`details._handoff`, {@link OperationEngine.sealForHandoff}):
+ * the one state whose served form is the kind's projection rather than the stored bytes.
+ */
+export function hasPersistedHandoff(operation: Operation): boolean {
+  const details: Record<string, unknown> =
+    operation.details && typeof operation.details === 'object'
+      ? (operation.details as Record<string, unknown>)
+      : {}
+  return typeof details._handoff === 'object' && details._handoff !== null
+}
+
 /** The one error code the framework itself contributes to the taxonomy (§7). */
 export const STALLED_ERROR_CODE = 'stalled'
 /** An operation whose kind this binary does not register — see {@link OperationEngine.adoptOnBoot}. */
@@ -1580,11 +1592,7 @@ export class OperationEngine {
   }
 
   private hasPersistedHandoff(operation: Operation): boolean {
-    const details: Record<string, unknown> =
-      operation.details && typeof operation.details === 'object'
-        ? (operation.details as Record<string, unknown>)
-        : {}
-    return typeof details._handoff === 'object' && details._handoff !== null
+    return hasPersistedHandoff(operation)
   }
 
   // ─────────────────────────── transitions ────────────────────────────

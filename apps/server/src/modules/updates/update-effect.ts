@@ -13,10 +13,10 @@
  *    restarts the instance for everyone (POD-6358 closed the old routes' gap:
  *    `updates.start`, `retry` and `converge` had no role check).
  *  - PORTS: an update needs the server's process ports (the publisher, the
- *    restart request, the served stamps). The old route hands its own request's
- *    ports to the one record it creates, which is what that route always ran
- *    with; any other record runs with the ports the server bound at boot.
- *    Until one of the two is there, the record is not ready and stays pending.
+ *    restart request, the served stamps). Every record runs with the ports the
+ *    machine process bound at its start; no request hands it any (POD-8127: the
+ *    route runs in any process, an api-only one included). Until they are
+ *    bound, the record is not ready and stays pending.
  */
 
 import { z } from 'zod'
@@ -24,7 +24,7 @@ import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutorRegistry } from '../effects/registry'
 import { OPERATION_EFFECT_DEADLINE_MS, operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
-import { notAvailableOnThisServer, UPDATE_EFFECT_KIND } from '../operations/instance-effect-kinds'
+import { NOT_AVAILABLE_REFUSAL, UPDATE_EFFECT_KIND } from '../operations/instance-effect-kinds'
 import { NO_TARGET } from '../sync-write/registry'
 import { logWaveDecision, type UpdateStartPorts, updateStartPlan } from './handlers'
 import { UPDATE_OPERATION_KIND, type UpdateOperationContext, type UpdateSurface } from './operation'
@@ -48,11 +48,6 @@ export type UpdateEffectInput = z.infer<typeof UpdateEffectInput>
 export interface UpdateEffects {
   /** The server's own ports, once boot has assembled them. */
   bindPorts(ports: UpdateStartPorts): void
-  /**
-   * An old route's own request ports, for the one record it is about to
-   * create. Returns the hand-back the route calls when it has its answer.
-   */
-  handPorts(recordId: string, ports: UpdateStartPorts): () => void
 }
 
 /**
@@ -86,19 +81,15 @@ export function registerUpdateEffect(deps: {
   readonly installed: boolean
 }): UpdateEffects {
   let bound: UpdateStartPorts | undefined
-  /** In-flight route calls' ports, by the record each one created. */
-  const handed = new Map<string, UpdateStartPorts>()
-  const portsFor = (recordId: string) => handed.get(recordId) ?? bound
 
   deps.executors.register(
     operationEffectExecutor<UpdateEffectInput, UpdateOperationContext>(deps.engine, {
       kind: UPDATE_EFFECT_KIND,
       operationKind: UPDATE_OPERATION_KIND,
-      ready: (record) => !deps.installed || portsFor(record.id) !== undefined,
-      prepare: async (record, input) => {
-        if (!deps.installed) return { refused: notAvailableOnThisServer('A server update') }
-        const ports = portsFor(record.id)
-        handed.delete(record.id)
+      ready: () => !deps.installed || bound !== undefined,
+      prepare: async (_record, input) => {
+        if (!deps.installed) return { refused: NOT_AVAILABLE_REFUSAL }
+        const ports = bound
         if (ports === undefined) {
           return {
             refused: { code: 'not-ready', message: 'This server is not ready to update yet.' },
@@ -119,12 +110,6 @@ export function registerUpdateEffect(deps: {
       bound = ports
       // A record that waited for the ports runs now, not at the next sweep.
       void deps.runner.poke(UPDATE_EFFECT_KIND)
-    },
-    handPorts: (recordId, ports) => {
-      handed.set(recordId, ports)
-      return () => {
-        handed.delete(recordId)
-      }
     },
   }
 }

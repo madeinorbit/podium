@@ -18,6 +18,10 @@ import {
   type OperationStartPlan,
   operationIdForEffect,
 } from '../operations/effects'
+import {
+  NOT_AVAILABLE_ON_THIS_SERVER,
+  SELF_HOSTED_ONLY_MESSAGE,
+} from '../operations/instance-effect-kinds'
 import { LIFECYCLE_EXCLUSION_GROUP } from '../operations/lifecycle'
 import { legacyTransferInProgress } from '../server-transfer/journal'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
@@ -613,9 +617,12 @@ export const UPDATE_START_WAIT_MS = 60_000
 /**
  * START ONE UPDATE (§3.2, P6) — the single-flight entry point, as an adapter
  * (POD-6358). The click is an effect record (`server.update`) created through
- * `sync.submit` as this caller; the Operations engine is its executor. The
- * route hands the record its own request ports, waits until the record names
- * its operation, and answers as it always did.
+ * `sync.submit` as this caller; the Operations engine of the machine process is
+ * its executor, with the ports that process bound at its start. The route waits
+ * until the record names its operation and answers from the rows, so it runs in
+ * any server process, an api-only one included (POD-8127). Where the `update`
+ * kind is not registered (a hosted installation) it is refused at once with
+ * {@link SELF_HOSTED_ONLY_MESSAGE}.
  *
  * A second caller is not told "no": its record follows the operation that is
  * already running, which is what makes two tabs pressing Update render the same
@@ -635,59 +642,52 @@ export async function startUpdateOperation(
 }> {
   assertMayUpdate(ctx)
   const state = familyState(ctx)
-  const updateEffects = state.modules.updateEffects
-  if (updateEffects === undefined || state.store.hostMachine === null) {
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: 'This server cannot run update operations.',
-    })
+  const hostMachine = state.store.hostMachine
+  if (hostMachine === null) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
   }
   const id = mintDeviceId('eff_')
-  const handBack = updateEffects.handPorts(id, updateStartPortsOf(ctx))
-  try {
-    const { reply, cause } = await submitFromRoute(ctx, {
-      command: 'effects.create',
-      input: {
-        id,
-        kind: UPDATE_EFFECT_KIND,
-        target: updateEffectTarget(state.store.hostMachine.id),
-        input: {
-          ...(extra.surface ? { surface: extra.surface } : {}),
-          ...(extra.onlyMachines ? { onlyMachines: [...extra.onlyMachines] } : {}),
-          ...(extra.retryOf ? { retryOf: extra.retryOf } : {}),
-        },
-      },
-    })
-    if (reply.outcome !== 'applied') {
-      if (cause !== undefined) throw cause
-      throw refusalAsTrpcError('updates.start', reply.refusal)
-    }
-    const row = await awaitEffect(
-      { repo: state.store.effects, localRefresh: localRefreshOf(state.store) },
+  const { reply, cause } = await submitFromRoute(ctx, {
+    command: 'effects.create',
+    input: {
       id,
-      (r) => linkedOperationId(r) !== undefined,
-      UPDATE_START_WAIT_MS,
-    )
-    const operationId = row === undefined ? undefined : linkedOperationId(row)
-    if (operationId !== undefined) {
-      const engine = state.modules.operations.engine
-      return {
-        operationId,
-        operation: (await engine.get(operationId))?.operation ?? null,
-        alreadyRunning: operationId !== operationIdForEffect(id),
-      }
-    }
-    throw startFailure(id, row)
-  } finally {
-    handBack()
+      kind: UPDATE_EFFECT_KIND,
+      target: updateEffectTarget(hostMachine.id),
+      input: {
+        ...(extra.surface ? { surface: extra.surface } : {}),
+        ...(extra.onlyMachines ? { onlyMachines: [...extra.onlyMachines] } : {}),
+        ...(extra.retryOf ? { retryOf: extra.retryOf } : {}),
+      },
+    },
+  })
+  if (reply.outcome !== 'applied') {
+    if (cause !== undefined) throw cause
+    throw refusalAsTrpcError('updates.start', reply.refusal)
   }
+  const row = await awaitEffect(
+    { repo: state.store.effects, localRefresh: localRefreshOf(state.store) },
+    id,
+    (r) => linkedOperationId(r) !== undefined,
+    UPDATE_START_WAIT_MS,
+  )
+  const operationId = row === undefined ? undefined : linkedOperationId(row)
+  if (operationId !== undefined) {
+    return {
+      operationId,
+      operation: (await state.store.operations.get(operationId))?.operation ?? null,
+      alreadyRunning: operationId !== operationIdForEffect(id),
+    }
+  }
+  throw startFailure(id, row)
 }
 
 /** A record that ended, or never got going, without naming an operation. */
 function startFailure(id: string, row: EffectRow | undefined): TRPCError {
   if (row?.status === 'failed' && row.error !== undefined) {
     const precondition =
-      row.error.code === UPDATE_PRECONDITION || row.error.code === 'no-operation-kind'
+      row.error.code === UPDATE_PRECONDITION ||
+      row.error.code === 'no-operation-kind' ||
+      row.error.code === NOT_AVAILABLE_ON_THIS_SERVER
     return new TRPCError({
       code: precondition ? 'PRECONDITION_FAILED' : 'INTERNAL_SERVER_ERROR',
       message: row.error.message,

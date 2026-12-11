@@ -293,6 +293,14 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:discovery.lastMachineScan',
   'trpc:credentials.list',
   'trpc:credentials.serverAiStatus',
+  // The operations' rows in any process; a start's record runs in the machine process (POD-8127).
+  'trpc:operations.active',
+  'trpc:operations.history',
+  'trpc:operations.cancel',
+  'trpc:operations.action',
+  'trpc:operations.settleAsk',
+  'trpc:updates.start',
+  'trpc:updates.retry',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -476,7 +484,10 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // caller's machines from rows (POD-8162), and the synced ones run in the fleet sync path,
     // which reads no registry (POD-8196).
     [['adopt', 'share', 'unshare', 'supersede', 'transferOwnership', 'revoke', 'pairingCode'], A],
-    [['applyUpdate', 'moveServer', 'uninstall'], spec('c', 'POD-8127')],
+    // A record (`machine.update`, `server.move`) or a command (`machine.uninstall`) on rows, run by
+    // the machine process; the route waits on the rows and answers the caller's machines from
+    // rows (POD-8127).
+    [['applyUpdate', 'moveServer', 'uninstall'], A],
   ]),
   ...procedures('repos', [
     [['list', 'listDetailed', 'inferFromPath'], A],
@@ -520,13 +531,23 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ]),
   ...procedures('models', [[['catalog'], spec('b', 'POD-8008')]]),
   ...procedures('operations', [
-    [['active', 'history', 'action', 'cancel', 'settleAsk'], spec('b', 'POD-8127')],
+    // The `operations` rows through the data composition's store (POD-8127).
+    [['active', 'history'], A],
+    // A missing or ended operation is answered from the rows; a live one reaches the engine,
+    // which runs only on the single-process self-hosted server (POD-8160, operator question 2
+    // option c, pending the operator's answer through POD-6951).
+    [['action', 'cancel', 'settleAsk'], spec('b', 'POD-6951')],
   ]),
   ...procedures('updates', [
     [['fleet', 'proposal'], spec('b', 'POD-8131')],
     [['checkSpace'], spec('d', 'POD-8026')],
     [['approveProposal', 'checkNow'], spec('b', 'POD-8130')],
-    [['start', 'retry', 'repairCompatibility', 'repairPayload'], spec('c', 'POD-8127')],
+    // A `server.update` record the machine process runs with its own ports; the answer from the
+    // rows (POD-8127). A restart for the web app is the request's own server port: an api-only
+    // process has none and refuses in its words.
+    [['start', 'retry', 'repairCompatibility'], A],
+    // A machine's re-delivery is the rollout state of `UpdatesService` (POD-8131).
+    [['repairPayload'], spec('c', 'POD-8131')],
   ]),
   ...procedures('logs', [
     // A stored crash is a data event (POD-8187).

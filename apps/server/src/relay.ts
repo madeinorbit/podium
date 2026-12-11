@@ -1193,14 +1193,9 @@ export class SessionRegistry {
     notificationPushers ??= DEFAULT_NOTIFICATION_PUSHERS
     const { instanceId } = options
     const recoveryOnly = options.recoveryOnly === true
-    // A boot that only recovers or rehearses runs no background work and no
-    // activity flush; a process without the `worker` role (POD-7332) runs no
-    // background work but flushes the activity its own sockets report.
-    const bootOnly = recoveryOnly || options.rehearseBoot === true
     this.liveLoops = options.liveLoops !== false
     this.effectsRunnerOn = options.effectsRunner !== false
     this.holds = options.holds
-    const backgroundDisabled = bootOnly || !this.liveLoops
     this.recoveryOnly = recoveryOnly
     this.capabilities = options.capabilities ?? SELF_HOSTED_CAPABILITIES
     this.memberCredentials = options.memberCredentials
@@ -3338,7 +3333,6 @@ export class SessionRegistry {
     }>('update transition reconciliation')
     const operationsModule = createOperations({
       store: this.store.operations,
-      startCleanupWorker: !backgroundDisabled,
       onChanged: updateOperationObserver(
         updatesService,
         () => updateReconciliation.read().reconciler,

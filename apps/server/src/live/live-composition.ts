@@ -293,13 +293,7 @@ async function composeOnRegistry(
     // An armed operation deadline that outlives the composition would wake into a released
     // store and try to persist a stall against it (POD-2097). Operations are durable: the
     // successor adopts the operation and re-derives it from reality.
-    [
-      'operations.stopTimers',
-      () => {
-        registry.modules.operations.cleanupWorker.stop()
-        registry.modules.operations.engine.stop()
-      },
-    ],
+    ['operations.stopTimers', () => registry.modules.operations.engine.stop()],
     // The detach work of every daemon link still open runs now, with the sockets still open
     // (design 3.6 step 3): its close handler finds a closed composition later.
     ['daemonLinks.detach', () => registry.detachOpenDaemonLinks()],

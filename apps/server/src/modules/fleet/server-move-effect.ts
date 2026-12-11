@@ -27,10 +27,7 @@ import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutorRegistry } from '../effects/registry'
 import { OPERATION_EFFECT_DEADLINE_MS, operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
-import {
-  notAvailableOnThisServer,
-  SERVER_MOVE_EFFECT_KIND,
-} from '../operations/instance-effect-kinds'
+import { NOT_AVAILABLE_REFUSAL, SERVER_MOVE_EFFECT_KIND } from '../operations/instance-effect-kinds'
 import { serverMoveAuthorization } from '../server-transfer/authorization'
 import {
   SERVER_MOVE_OPERATION_KIND,
@@ -84,8 +81,7 @@ export function registerServerMoveEffect(deps: {
       prepare: async (record, input) => {
         const modules = deps.modules()
         const serverTransfer = modules.serverTransfer
-        if (serverTransfer === undefined)
-          return { refused: notAvailableOnThisServer('A server move') }
+        if (serverTransfer === undefined) return { refused: NOT_AVAILABLE_REFUSAL }
         if (!modules.machines.hostMachine)
           return {
             refused: {

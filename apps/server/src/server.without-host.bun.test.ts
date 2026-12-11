@@ -169,7 +169,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     it('refuses self-update through its existing precondition', async () => {
       await expect(caller.updates.start()).rejects.toMatchObject({
         code: 'PRECONDITION_FAILED',
-        message: 'This server cannot run update operations.',
+        message:
+          'Server updates and server moves run only on a self-hosted server. This installation is updated by its deployment.',
       })
       expect(await caller.setup.channel()).toMatchObject({ updateScope: 'fleet-only' })
     })
@@ -201,7 +202,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
         }),
       ).rejects.toMatchObject({
         code: 'PRECONDITION_FAILED',
-        message: 'Server move is unavailable on this server: it has no host machine.',
+        message:
+          'Server updates and server moves run only on a self-hosted server. This installation is updated by its deployment.',
       })
       // The server move is the installation's (POD-8148): a server without its own machine
       // builds none.

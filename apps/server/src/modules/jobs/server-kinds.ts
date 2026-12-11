@@ -40,4 +40,7 @@ export async function loadServerJobKinds(): Promise<void> {
 
   // Message delivery (POD-7917).
   await import('../messages/delivery-job')
+
+  // A canceled operation's cleanup retry (POD-8127).
+  await import('../operations/cleanup-job')
 }

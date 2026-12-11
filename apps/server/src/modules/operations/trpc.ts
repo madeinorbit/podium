@@ -1,9 +1,24 @@
+import type { Operation } from '@podium/protocol'
 import { z } from 'zod'
 import { type Context, t } from '../../trpc'
 import { familyState } from '../derived-family'
 import { plainRoute } from '../write-routes/plain'
-import type { ActionDispatchResult, CancelResult } from './engine'
+import { type ActionDispatchResult, type CancelResult, hasPersistedHandoff } from './engine'
 import type { operationCommands } from './plain-family'
+import type { OperationRow } from './store'
+
+/**
+ * The stored bytes, verbatim (P8), as the engine's `project` serves a row with nothing to
+ * project: null for a row this binary cannot read, the parsed object when the bytes are not JSON.
+ */
+function storedOperation(row: OperationRow): Operation | null {
+  if (!row.operation) return null
+  try {
+    return JSON.parse(row.payload) as Operation
+  } catch {
+    return row.operation
+  }
+}
 
 type OperationRefInput = z.input<typeof operationCommands.defs.cancel.input>
 type OperationActionInput = z.input<typeof operationCommands.defs.action.input>
@@ -21,7 +36,19 @@ type OperationActionInput = z.input<typeof operationCommands.defs.action.input>
  * swapped during the operation it is rendering.
  */
 
-const operationsModule = (ctx: Context) => familyState(ctx).modules.operations
+/**
+ * THE ROWS, IN ANY PROCESS (POD-8127). Both reads answer from the `operations` table through the
+ * data composition's store, so an api-only process serves them. One state is served as the
+ * kind's projection instead of its bytes: a sealed handoff, which only a server move makes. A
+ * server move runs only on the single-process self-hosted server (POD-8160), where the process
+ * that answers the request holds the engine that projects it.
+ */
+async function served(ctx: Context, row: OperationRow): Promise<Operation | null> {
+  if (row.operation && hasPersistedHandoff(row.operation)) {
+    return await familyState(ctx).modules.operations.engine.project(row)
+  }
+  return storedOperation(row)
+}
 
 export function operationProcedures() {
   return {
@@ -29,9 +56,12 @@ export function operationProcedures() {
     active: t.procedure
       .input(z.object({ group: z.string().optional() }).optional())
       .query(async ({ ctx, input }) => {
-        const engine = operationsModule(ctx).engine
-        const row = await engine.active(input?.group)
-        return row ? await engine.project(row) : null
+        const operations = familyState(ctx).store.operations
+        const row =
+          input?.group !== undefined
+            ? await operations.activeByGroup(input.group)
+            : (await operations.active())[0]
+        return row ? await served(ctx, row) : null
       }),
 
     /** The audit trail that today does not exist: "did last night's update finish?" */
@@ -45,7 +75,7 @@ export function operationProcedures() {
           .optional(),
       )
       .query(async ({ ctx, input }) =>
-        (await operationsModule(ctx).engine.history(input?.kind, input?.limit)).map(
+        (await familyState(ctx).store.operations.history(input?.kind, input?.limit)).map(
           (row) => JSON.parse(row.payload) as unknown,
         ),
       ),
