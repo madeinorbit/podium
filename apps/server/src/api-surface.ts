@@ -152,6 +152,21 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:discovery.refreshRepos',
   // An added root's origin and a folder scan, asked of the machine through the relay (POD-8196):
   // the writes through `sync.submit` too, and the scans as effect records M runs.
+  // The machine writes on rows (POD-8188), through a fleet sync path that reads no registry.
+  'trpc:machines.adopt',
+  'trpc:machines.share',
+  'trpc:machines.unshare',
+  'trpc:machines.supersede',
+  'trpc:machines.transferOwnership',
+  'trpc:machines.revoke',
+  'trpc:machines.pairingCode',
+  'sync:machines.adopt',
+  'sync:machines.share',
+  'sync:machines.unshare',
+  'sync:machines.supersede',
+  'sync:machines.transferOwnership',
+  'sync:machines.revoke',
+  'sync:machines.setAssignment',
   'sync:repos.add',
   'sync:repos.addMany',
   'sync:repos.setPrefix',
@@ -454,11 +469,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['list', 'descriptors'], A],
     // The writes are rows (POD-8188, `modules/machines/writes.ts`); each answers with the
     // caller's machines from rows (POD-8162), and the synced ones run in the fleet sync path,
-    // whose registry reads POD-8196 removes.
-    [
-      ['adopt', 'share', 'unshare', 'supersede', 'transferOwnership', 'revoke', 'pairingCode'],
-      spec('b', 'POD-8196'),
-    ],
+    // which reads no registry (POD-8196).
+    [['adopt', 'share', 'unshare', 'supersede', 'transferOwnership', 'revoke', 'pairingCode'], A],
     [['applyUpdate', 'moveServer', 'uninstall'], spec('c', 'POD-8127')],
   ]),
   ...procedures('repos', [
@@ -580,7 +592,7 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['effects.cancel', spec('c', 'POD-8015')],
   ['effects.dismiss', A],
   // A row and a machine nudge (POD-8188); the answer and the fleet sync path as machines.*.
-  ['machines.setAssignment', spec('b', 'POD-8196')],
+  ['machines.setAssignment', A],
   ['mail.send', spec('c', 'POD-8062')],
   ['mail.reply', spec('c', 'POD-8062')],
   ['mail.ask', spec('c', 'POD-8062')],

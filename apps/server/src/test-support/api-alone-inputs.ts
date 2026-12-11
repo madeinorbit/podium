@@ -145,6 +145,58 @@ const ABSENT_SESSION = 'sess-api-alone-absent-0001'
 /** An issue id no row has, of the new-id shape. */
 const ABSENT_ISSUE = 'iss_00000000-0000-4000-8000-0000000a1001'
 
+/** A machine id no row has (POD-8196: the machine writes that would take the fixture's away). */
+const ABSENT_MACHINE = 'machine-api-alone-absent-0001'
+
+const MACHINE_SHARES: readonly ApiAloneCase[] = [
+  {
+    name: 'manage, to the second member',
+    input: ({ machineId, granteeId }) => ({
+      id: machineId,
+      grantee: granteeId,
+      verb: 'manage',
+      acknowledgeSharedMachine: true,
+    }),
+  },
+  {
+    name: 'a machine that is not there',
+    input: ({ granteeId }) => ({ id: ABSENT_MACHINE, grantee: granteeId, verb: 'see' }),
+  },
+]
+const MACHINE_UNSHARES: readonly ApiAloneCase[] = [
+  {
+    name: 'the manage grant the share added',
+    input: ({ machineId, granteeId }) => ({ id: machineId, grantee: granteeId, verb: 'manage' }),
+  },
+  {
+    name: 'a grant that is not there',
+    input: ({ machineId, granteeId }) => ({ id: machineId, grantee: granteeId, verb: 'manage' }),
+  },
+]
+const MACHINE_ADOPTS: readonly ApiAloneCase[] = [
+  { name: 'a machine that is not there', input: () => ({ id: ABSENT_MACHINE }) },
+  { name: 'a machine that has an owner', input: ({ machineId }) => ({ id: machineId }) },
+]
+const MACHINE_TRANSFERS: readonly ApiAloneCase[] = [
+  {
+    name: 'a machine that is not there',
+    input: ({ granteeId }) => ({ id: ABSENT_MACHINE, newOwnerUserId: granteeId }),
+  },
+]
+const MACHINE_SUPERSEDES: readonly ApiAloneCase[] = [
+  {
+    name: 'a machine that is not there',
+    input: ({ machineId }) => ({ id: ABSENT_MACHINE, replacementId: machineId }),
+  },
+  {
+    name: 'by itself',
+    input: ({ machineId }) => ({ id: machineId, replacementId: machineId }),
+  },
+]
+const MACHINE_REVOKES: readonly ApiAloneCase[] = [
+  { name: 'a machine that is not there', input: () => ({ id: ABSENT_MACHINE }) },
+]
+
 /** A cloud agent's request: what every case of `cloud.createAgent` starts from. */
 const CLOUD_AGENT = {
   displayName: 'api-alone agent',
@@ -990,6 +1042,50 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
     {
       name: 'a shallow scan the machine refuses',
       input: ({ machineId }) => ({ machineId, deep: false, atPath: '/srv/found/tree' }),
+    },
+  ],
+  // The machine writes, on rows (POD-8188) and through the fleet sync path, which reads no
+  // registry (POD-8196). The fixture machine stays as every later row needs it: a grant the
+  // share adds the unshare takes back; ownership, revocation and supersession name a machine
+  // that is not there; the assignment keeps agents running there.
+  'trpc:machines.share': MACHINE_SHARES,
+  'trpc:machines.unshare': MACHINE_UNSHARES,
+  'trpc:machines.adopt': MACHINE_ADOPTS,
+  'trpc:machines.transferOwnership': MACHINE_TRANSFERS,
+  'trpc:machines.supersede': MACHINE_SUPERSEDES,
+  'trpc:machines.revoke': MACHINE_REVOKES,
+  'trpc:machines.pairingCode': [
+    {
+      name: 'a code for a new machine',
+      input: () => ({ podiumManaged: false }),
+      perProcess: {
+        keys: ['code', 'joinCommand'],
+        why: 'a pairing code is a fresh secret each process mints; its hash row is compared',
+      },
+    },
+  ],
+  'sync:machines.share': MACHINE_SHARES,
+  'sync:machines.unshare': MACHINE_UNSHARES,
+  'sync:machines.adopt': MACHINE_ADOPTS,
+  'sync:machines.transferOwnership': MACHINE_TRANSFERS,
+  'sync:machines.supersede': MACHINE_SUPERSEDES,
+  'sync:machines.revoke': MACHINE_REVOKES,
+  'sync:machines.setAssignment': [
+    {
+      name: 'agents only, on the fixture machine',
+      input: ({ machineId }) => ({
+        id: machineId,
+        assignment: { server: false, agentExecution: true },
+        requestId: 'api-alone-assignment-1',
+      }),
+    },
+    {
+      name: 'a machine that is not there',
+      input: () => ({
+        id: ABSENT_MACHINE,
+        assignment: { server: false, agentExecution: true },
+        requestId: 'api-alone-assignment-2',
+      }),
     },
   ],
   // The same writes through `sync.submit` (POD-8196): the origin lookups run before the unit of
