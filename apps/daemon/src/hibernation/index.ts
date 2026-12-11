@@ -14,8 +14,8 @@
  *   are the activity keeper's, POD-7679), the agent state, the held
  *   row (resume reference, purpose, ever typed, bound driver), the viewers, readiness
  *   (`readiness.ts`).
- * - A PARK: the held row is marked `parking` with its end; the process is ended the way a
- *   `runtimeLifecycleRequest` ends it; then the row goes and the end report is stored, in one
+ * - A PARK: the held row is marked `parking` with its end; the process is ended
+ *   (`end-process.ts`); then the row goes and the end report is stored, in one
  *   transaction (`HeldSessions.finishParking`). A row found `parking` after a restart, or whose
  *   process did not confirm its end, is finished from the process end on the next pass.
  * - With the link down it keeps working from the last policy and facts it stored.

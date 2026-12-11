@@ -12,7 +12,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { seedAgentSessions } from './test-support/agent-session-rows'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
-import { confirmingRetirement, holdInProcessLink } from './test-support/host-daemon'
+import { holdInProcessLink } from './test-support/host-daemon'
 
 type LifecycleName = 'archive' | 'depRemove' | 'reparent' | 'supersede' | 'duplicate'
 
@@ -197,9 +197,9 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
       )
       await registry.gateway.attachDaemon(
         machineId,
-        confirmingRetirement(registry, machineId, (msg: ControlMessage) => {
+        (msg: ControlMessage) => {
           if (msg.type === 'agentRelayResult') hub.onResult(msg)
-        }),
+        },
       )
       // The link's `machine_links` row, which a server writes on attach (POD-8162).
       await holdInProcessLink(registry, asMachineId(machineId))

@@ -165,12 +165,6 @@ const DISPATCH: Dispatcher = {
   // against the machine the request was sent to (POD-1175).
   dirListResult: toRpc,
 
-  // AGENT RUNTIME CONTRACT (POD-1761 W3) — six request flows, one
-  // correlator; interrupt completes through the event stream, not a receipt.
-  runtimeStageAttachmentResult: toRpc,
-  runtimeSendResult: toRpc,
-  runtimeLifecycleResult: toRpc,
-
   // ---- fleet daemon logs: filed under the AUTHENTICATED machine (POD-3156) ----
   daemonLogBatch: (ports, principal, msg) => ports.logs.onDaemonLogBatch(principal.machine, msg),
 

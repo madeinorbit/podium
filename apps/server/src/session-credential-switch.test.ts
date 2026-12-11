@@ -355,14 +355,13 @@ async function fixture(
 }
 
 /** What the daemon was asked, in order: `stop` the old process ended by the server (a
- *  `session.park` command, a `kill`, a lifecycle stop), `run` a `session.run` command, `spawn` a
+ *  `session.park` command or a `kill`), `run` a `session.run` command, `spawn` a
  *  process start. */
 const sequence = (f: Fixture, from: number) =>
   f.daemon.slice(from).flatMap((m) => {
     if (m.type === 'machineCommand' && m.kind === 'session.park') return ['stop']
     if (m.type === 'machineCommand' && m.kind === 'session.run') return ['run']
     if (m.type === 'kill') return ['stop']
-    if (m.type === 'runtimeLifecycleRequest' && m.verb === 'stop') return ['stop']
     if (m.type === 'spawn') return ['spawn']
     return []
   })
@@ -580,11 +579,7 @@ describe('acceptance 2: a session in a turn', () => {
     expect(
       await f.store.machineCommands.openOfKindInPartition(`session:${sessionId}`, 'session.run'),
     ).toBeUndefined()
-    expect(
-      f.daemon
-        .slice(before)
-        .some((m) => m.type === 'input' || m.type === 'runtimeLifecycleRequest'),
-    ).toBe(false)
+    expect(f.daemon.slice(before).some((m) => m.type === 'input')).toBe(false)
 
     await f.state(sessionId, 'idle')
     await until(() => sequence(f, before).includes('spawn'), 'the restarted spawn')
@@ -614,7 +609,6 @@ describe('acceptance 2: a session in a turn', () => {
           .some(
             (m) =>
               m.type === 'input' ||
-              m.type === 'runtimeLifecycleRequest' ||
               (m.type === 'machineCommand' && m.kind === 'session.interrupt'),
           ) ||
         (

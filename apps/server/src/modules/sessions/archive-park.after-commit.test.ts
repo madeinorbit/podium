@@ -83,7 +83,7 @@ async function liveResumable(reg: SessionRegistry): Promise<SessionId> {
 /** Anything on the link that would end the process: none, since the park is a stored command. */
 const stopsFor = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
-    (m) => (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+    (m) => m.type === 'kill' && m.sessionId === sessionId,
   )
 
 const parksOf = (reg: SessionRegistry, sessionId: SessionId) =>

@@ -18,7 +18,7 @@ import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
-import { confirmingRetirement, holdInProcessLink, withSessionRuns } from './host-daemon'
+import { holdInProcessLink, withSessionRuns } from './host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from './machine-reports'
 
 /**
@@ -67,17 +67,14 @@ export async function reportInventoryToServer(
 }
 
 /**
- * Attach a fake daemon AND feed the inventory report a real one would send. It
- * also confirms process retirement the way a real daemon does (see
- * `confirmingRetirement`); pass `confirmRetirement: false` for a test about an
- * unconfirmed retirement.
+ * Attach a fake daemon AND feed the inventory report a real one would send.
  */
 export async function attachDaemonWithInventory(
   registry: SessionRegistry,
   machineId: MachineId | string,
   transport: DaemonControlPeer = () => {},
   inventory: Inventory = fixtureInventory(),
-  opts: { confirmRetirement?: boolean; caps?: readonly string[]; link?: DaemonLink } = {},
+  opts: { caps?: readonly string[]; link?: DaemonLink } = {},
 ): Promise<void> {
   // A daemon of this build takes a session's credential (`CAP_SESSION_ACCESS`), checks a root
   // against its repository (`CAP_REPO_ROOT_CHECK`) and runs machine commands: a session's
@@ -91,8 +88,7 @@ export async function attachDaemonWithInventory(
   ]
   const commands = caps.includes(CAP_MACHINE_COMMANDS_V1)
   const running = commands ? withSessionRuns(registry, machineId, transport) : transport
-  const peer =
-    opts.confirmRetirement === false ? running : confirmingRetirement(registry, machineId, running)
+  const peer = running
   // As the socket accept path does: the link first, then the attach.
   registry.daemonLinks.connected(asMachineId(machineId), opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)

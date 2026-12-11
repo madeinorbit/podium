@@ -22,7 +22,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
-import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
@@ -103,9 +103,9 @@ async function reattach(o: Oracle): Promise<void> {
   await attachCommandDaemon(
     o.reg,
     machineId,
-    confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
+    (msg: ControlMessage) => {
       o.daemon.push(msg)
-    }),
+    },
   )
   await reportInventory(o)
 }

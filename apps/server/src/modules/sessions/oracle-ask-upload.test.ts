@@ -368,11 +368,7 @@ describe('oracle: sessions.uploadImage', () => {
     })
     // The bytes reach the agent's machine with the message, not now.
     expect(
-      o.daemon.filter(
-        (msg) =>
-          msg.type === 'runtimeStageAttachmentRequest' ||
-          (msg.type === 'machineCommand' && msg.kind === 'upload.place'),
-      ),
+      o.daemon.filter((msg) => msg.type === 'machineCommand' && msg.kind === 'upload.place'),
     ).toEqual([])
   })
 
@@ -473,14 +469,9 @@ describe('oracle: sessions.uploadImage', () => {
       path: '',
       attachment: expect.objectContaining({ filename: 'shot.png' }),
     })
-    expect(otherSeen.filter((m) => m.type === 'runtimeStageAttachmentRequest')).toEqual([])
     expect(uploads(otherSeen)).toHaveLength(1)
     expect(
-      o.daemon.filter(
-        (m) =>
-          (m.type === 'machineCommand' && m.kind === 'upload.place') ||
-          m.type === 'runtimeStageAttachmentRequest',
-      ),
+      o.daemon.filter((m) => m.type === 'machineCommand' && m.kind === 'upload.place'),
     ).toEqual([])
   })
 
@@ -750,6 +741,10 @@ describe('oracle: sessions.uploadImage', () => {
       ok: false,
       reason: expect.stringContaining('file attachment reference was not staged for this session'),
     })
-    expect(o.daemon.filter((message) => message.type === 'runtimeSendRequest')).toEqual([])
+    expect(
+      o.daemon.filter(
+        (message) => message.type === 'machineCommand' && message.kind === 'session.deliver',
+      ),
+    ).toEqual([])
   })
 })

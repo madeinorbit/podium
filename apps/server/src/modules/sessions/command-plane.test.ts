@@ -1069,21 +1069,10 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
     const o = await makeOracle()
     await provisionHost(o)
     const host = o.store.hostMachine!.id
-    // The kill below retires the process through the daemon (POD-4302): answer
-    // the lifecycle RPC the way a real daemon does, or retirement is never
-    // confirmed and the kill fails after the tombstone committed. makeOracle's
-    // own send arm is replicated, not dropped — the create above it still
-    // observes every frame and still gets its repo-op answers.
+    // makeOracle's own send arm is replicated, not dropped: the create below still
+    // observes every frame.
     await attachCommandDaemon(o.reg, host, (msg) => {
       o.daemon.push(msg)
-      if (msg.type === 'runtimeLifecycleRequest') {
-        o.reg.gateway.routeDaemonFrame(host, {
-          type: 'runtimeLifecycleResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          result: { ok: true, retirement: 'confirmed' },
-        })
-      }
     })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -1100,7 +1089,7 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
     const before = o.daemon.length
     expect(await dispatchSessionCommand(asColleague, 'kill', { sessionId })).toBeUndefined()
     expect(
-      o.daemon.slice(before).some((m) => m.type === 'kill' || m.type === 'runtimeLifecycleRequest'),
+      o.daemon.slice(before).some((m) => m.type === 'kill'),
     ).toBe(false)
     expect(await dispatchSessionCommand(asOwner, 'kill', { sessionId })).toBeUndefined()
   })

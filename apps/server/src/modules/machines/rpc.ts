@@ -1,21 +1,8 @@
 import type { MachineId, SessionId } from '@podium/model'
 import { asMachineId } from '@podium/model'
-import type {
-  AccessField,
-  DirListResultMessage,
-  ObservationInputOrigin,
-  SessionPosture,
-} from '@podium/protocol'
+import type { DirListResultMessage } from '@podium/protocol'
 import { CAP_REPO_ROOT_CHECK } from '@podium/protocol'
-import type {
-  ControlMessage,
-  DaemonMessage,
-  RuntimeLifecycleResultMessage,
-  RuntimeStageAttachmentResultMessage,
-  StagedAttachmentRef,
-  TurnDelivery,
-  TurnReceipt,
-} from '@podium/protocol/daemon'
+import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
 import { inferRepoFromRoots } from '../../repo-registry'
 import {
@@ -32,19 +19,6 @@ import { isRefusedSend, REPO_ROOT_UNCHECKED } from './refused-send'
 const FILE_RPC_TIMEOUT_MS = 10_000
 /** The refusal for a root under no registered repository (the allowlist's words). */
 const UNKNOWN_ROOT = 'root is not a known repository path'
-/**
- * How long a `runtimeSendRequest` waits for its receipt.
- *
- * DERIVED FROM THE DRIVER'S OWN WINDOW, not chosen: the terminal driver waits
- * `VERIFICATION_WINDOW_MS` (4.8s) before answering `unverified`, so an RPC
- * deadline shorter than that would time out sends the driver was about to
- * report honestly — turning the one outcome that exists to avoid a guess back
- * into a guess. The margin covers the round trip.
- */
-const RUNTIME_SEND_TIMEOUT_MS = 12_000
-/** The other four verbs are local operations on the machine — a lease check, a
- *  keystroke, a state read — with no verification window to wait out. */
-const RUNTIME_VERB_TIMEOUT_MS = 10_000
 
 /** Identity of the server-side reader requesting personal transcript content.
  * Authorization belongs at this boundary; the daemon and @podium/harness/store run
@@ -87,14 +61,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * reason to renumber the world.
  */
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
-// AGENT RUNTIME CONTRACT (POD-1761 W3). Correlated verbs against a flagged
-// session's driver. They are ordinary RPC families because that is exactly what
-// they are — nothing about the contract needed a new transport, which is the
-// point of putting it in FRONT of the existing stack rather than beside it.
-const RUNTIME_STAGE_ATTACHMENT =
-  daemonRequestKind<Payload<RuntimeStageAttachmentResultMessage>>('rt')
-const RUNTIME_SEND = daemonRequestKind<TurnReceipt>('rs')
-const RUNTIME_LIFECYCLE = daemonRequestKind<Payload<RuntimeLifecycleResultMessage>>('rl')
 
 /** How ONE reply frame settles: pick the family, project the payload, hand both
  *  to the correlator along with the machine that answered. */
@@ -122,12 +88,6 @@ const payloadOf = <M extends { type: string; requestId: string }>(msg: M): Paylo
 const RPC_REPLY_SETTLERS: { [K in RpcDaemonFrameType]: ReplySettler<K> } = {
   dirListResult: (broker, machineId, msg) =>
     void broker.settle(DIR_LIST, msg.requestId, machineId, payloadOf(msg)),
-  runtimeStageAttachmentResult: (broker, machineId, msg) =>
-    void broker.settle(RUNTIME_STAGE_ATTACHMENT, msg.requestId, machineId, payloadOf(msg)),
-  runtimeSendResult: (broker, machineId, msg) =>
-    void broker.settle(RUNTIME_SEND, msg.requestId, machineId, msg.receipt),
-  runtimeLifecycleResult: (broker, machineId, msg) =>
-    void broker.settle(RUNTIME_LIFECYCLE, msg.requestId, machineId, payloadOf(msg)),
 }
 
 /**
@@ -198,124 +158,6 @@ export class DaemonRpcService {
     return cause === 'not-sent'
       ? `machine '${name}' is offline`
       : `machine '${name}' went offline before it answered; the request may have run`
-  }
-
-  // ---- requests ----
-
-  // ---- the Agent Runtime contract (POD-1761 W3) ----
-  //
-  // FOUR VERBS, NO POLICY. Everything these methods know is which frame to build
-  // and how long to wait; whether a session is behind the contract at all is the
-  // DAEMON's answer, and it comes back as a typed refusal rather than as a
-  // question this side has to ask first. A caller that guessed would be a second
-  // place the flag lived.
-
-  /**
-   * Deliver one turn through the contract and answer with its receipt.
-   *
-   * NOTE WHAT A TIMEOUT PRODUCES: `unverified`, not `refused`. The frame really
-   * did go to a machine, so "the keystrokes may well have landed and nobody
-   * proved it" is the true statement — which is precisely what that outcome
-   * means. Reporting `refused` would tell a caller the session declined the
-   * write, and a caller that believed it would send the same text twice.
-   */
-  async runtimeSend(
-    input: {
-      sessionId: SessionId
-      turnId?: string
-      text: string
-      origin: ObservationInputOrigin
-      delivery: TurnDelivery
-      attachments?: readonly StagedAttachmentRef[]
-      /** The turn's launch terms in Podium's words (POD-6858). */
-      posture?: SessionPosture
-      // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-      allowedTools?: string[]
-      // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-      permissionMode?: string
-      toolPolicy?: 'none'
-      mcpConfig?: string
-      resumeValue?: string
-      sessionUuid?: string
-      accountId?: string
-      requestDigest?: string
-      contextPrompt?: string
-      systemPrompt?: string
-      timeoutMs?: number
-      model?: string
-      effort?: string
-      /** A headless turn's credential (POD-6733, credential management §8); never logged. */
-      access?: AccessField
-    },
-    machineId: MachineId,
-  ): Promise<TurnReceipt> {
-    const unanswered = (): TurnReceipt => ({
-      outcome: 'unverified',
-      deliveredAs: input.delivery,
-      verificationWindowMs: RUNTIME_SEND_TIMEOUT_MS,
-      at: new Date().toISOString(),
-    })
-    return await this.request(
-      RUNTIME_SEND,
-      RUNTIME_SEND_TIMEOUT_MS,
-      unanswered,
-      (requestId) => ({
-        type: 'runtimeSendRequest' as const,
-        requestId,
-        turnId: input.turnId ?? requestId,
-        sessionId: input.sessionId,
-        text: input.text,
-        origin: input.origin,
-        delivery: input.delivery,
-        attachments: input.attachments ? [...input.attachments] : undefined,
-        // LEGACY(remove-after: 2027-02): pre-posture daemons read these; removing it drops them
-        ...(input.allowedTools ? { allowedTools: [...input.allowedTools] } : {}),
-        // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-        ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
-        ...(input.toolPolicy ? { toolPolicy: input.toolPolicy } : {}),
-        ...(input.mcpConfig ? { mcpConfig: input.mcpConfig } : {}),
-        ...(input.resumeValue ? { resumeValue: input.resumeValue } : {}),
-        ...(input.sessionUuid ? { sessionUuid: input.sessionUuid } : {}),
-        ...(input.accountId ? { accountId: input.accountId } : {}),
-        ...(input.requestDigest ? { requestDigest: input.requestDigest } : {}),
-        ...(input.contextPrompt ? { contextPrompt: input.contextPrompt } : {}),
-        ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
-        ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-        ...(input.model ? { model: input.model } : {}),
-        ...(input.effort ? { effort: input.effort } : {}),
-        ...(input.access ? { access: input.access } : {}),
-        // Appended at the END, as the frame declares it (POD-6858).
-        ...(input.posture ? { posture: input.posture } : {}),
-      }),
-      machineId,
-      // OFFLINE IS NOT `unverified` (POD-8023): nothing was sent, so nothing can have
-      // been typed. `not_running` proves no write.
-      (cause) =>
-        cause === 'not-sent'
-          ? {
-              outcome: 'refused' as const,
-              refusal: { reason: 'not_running' as const, detail: 'the machine is offline' },
-            }
-          : unanswered(),
-    )
-  }
-
-  async runtimeLifecycle(
-    input: { sessionId: SessionId; verb: 'stop' | 'hibernate' },
-    machineId: MachineId,
-  ): Promise<Payload<RuntimeLifecycleResultMessage>> {
-    return await this.request(
-      RUNTIME_LIFECYCLE,
-      RUNTIME_VERB_TIMEOUT_MS,
-      () => ({ sessionId: input.sessionId, result: { reason: 'not_running' as const } }),
-      (requestId) => ({
-        type: 'runtimeLifecycleRequest',
-        requestId,
-        sessionId: input.sessionId,
-        verb: input.verb,
-      }),
-      machineId,
-    )
   }
 
   /** The recorded segment path for a session's conversation, shaped for message

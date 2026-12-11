@@ -76,7 +76,7 @@ async function goLive(o: Oracle, sessionId: SessionId): Promise<void> {
  */
 const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
-    (m) => (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+    (m) => m.type === 'kill' && m.sessionId === sessionId,
   )
 
 /** The session's park commands that have not ended (POD-7756). */

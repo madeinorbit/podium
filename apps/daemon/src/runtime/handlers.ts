@@ -1,36 +1,23 @@
 /**
  * THE RUNTIME CONTROL FRAMES (POD-1761 W3).
  *
- * FOUR verbs share one shape: find this session's driver handle, call the
- * contract method, answer with the correlated result frame. One more frame is
- * the server's acknowledgement that a durable queue-abandonment correction
- * landed; it retires that named daemon outbox record and sends no reply. A
- * queued message is not one of them: it arrives as the machine command
- * `session.deliver` (POD-8062, `deliver-command.ts`), which calls
- * {@link sendRuntimeTurn} as the direct send does.
+ * What is left are three frames that answer nothing: the server's acknowledgement that a durable
+ * queue-abandonment correction landed (it retires that named daemon outbox record), its ack of a
+ * runtime event, and a viewer's watch level. A turn arrives as the machine command
+ * `session.deliver` (POD-8062, `deliver-command.ts`), which calls {@link sendRuntimeTurn}; the
+ * server's direct send, staging and lifecycle requests are gone (POD-8079).
  *
  * Read-only snapshots use the server-only `session.snapshot` machine query.
- *
- * WHY EVERY VERB MUST ANSWER, ALWAYS. These are correlated request/reply frames
- * over the one RPC correlator. A handler that returned early without sending its
- * `*Result` would leave the server's request pending until its timeout, which is
- * the exact failure mode `readTranscript`'s "must-answer posture" comment already
- * warns about two directories away. So every path below ends in a send.
  */
 
 import type { AgentSessionHandle, LegacyTurnTerms, TurnInput } from '@podium/harness/driver/host'
 import { isDriverRefusal } from '@podium/harness/driver/host'
 import type { AgentKind, SessionId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, type SessionPosture } from '@podium/protocol'
-import type {
-  RuntimeSendRequestMessage,
-  SessionSnapshot,
-  TurnReceipt,
-} from '@podium/protocol/daemon'
+import type { RuntimeTurnRequest, SessionSnapshot, TurnReceipt } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { assertDeliveryPrerequisites, deliveryOverlay } from '../control/access'
 import type { ControlHandlers, DaemonContext } from '../control/context'
-import { stopSessionProcess } from '../control/session'
 import { registerQueryKind } from '../machine-queries/kinds'
 import { runtimeAttachmentBelongsToSession } from './attachment-staging'
 import { driverTiming } from './driver-timing'
@@ -76,7 +63,7 @@ export function runtimeDriverIdFor(
  */
 export function turnTermsFromFrame(
   msg: Pick<
-    RuntimeSendRequestMessage,
+    RuntimeTurnRequest,
     'posture' | 'permissionMode' | 'allowedTools' | 'structuredPermissions'
   >,
 ): Pick<TurnInput, 'posture' | 'legacyTerms'> {
@@ -114,12 +101,12 @@ export function sessionIsBehindContract(ctx: DaemonContext, sessionId: SessionId
   return ctx.agentRuntime?.has(sessionId) === true
 }
 
-/** One turn for the session's driver: what the send frame and `session.deliver` carry. */
-export type RuntimeTurnRequest = Omit<RuntimeSendRequestMessage, 'type' | 'requestId'>
+/** One turn for the session's driver: what `session.deliver` carries. */
+export type { RuntimeTurnRequest }
 
 /**
  * DELIVER ONE TURN THROUGH THE CONTRACT and answer with its receipt (POD-1761 W3; POD-8062: the
- * `session.deliver` machine command calls it too, with the queued row's id as the turn id).
+ * `session.deliver` machine command calls it, with the queued row's id as the turn id).
  *
  * Every path answers one of the four outcomes; nothing rejects. A refusal is proven before any
  * write: no handle (`not_running`), an attachment not staged for this session
@@ -233,18 +220,14 @@ export async function sendRuntimeTurn(
 
 export const runtimeHandlers: Pick<
   ControlHandlers,
-  | 'runtimeStageAttachmentRequest'
-  | 'runtimeSendRequest'
-  | 'runtimeLifecycleRequest'
   | 'runtimeQueueDrainAbandonedAck'
   | 'runtimeEventAck'
   | 'runtimeWatch'
 > = {
   /**
-   * THE ONE VERB THAT ANSWERS NOTHING, AND SHOULD NOT (POD-2293).
+   * A VERB THAT ANSWERS NOTHING, AND SHOULD NOT (POD-2293).
    *
-   * Every frame above ends in a send because it is a correlated request whose
-   * caller is waiting. This one carries a DESIRED STATE — "this session's
+   * This one carries a DESIRED STATE — "this session's
    * viewers want fragments" — and there is no answer worth correlating: a
    * driver's fine watch is best-effort by contract (codex must reconnect for one
    * and declines mid-turn), so a reply could only say "asked", which the sender
@@ -263,88 +246,6 @@ export const runtimeHandlers: Pick<
   },
   runtimeEventAck: (ctx, msg) => {
     ctx.acknowledgeRuntimeEvent(msg.deliveryId)
-  },
-
-  runtimeStageAttachmentRequest: (ctx, msg) => {
-    const handle = handleFor(ctx, msg.sessionId)
-    if (!handle) {
-      ctx.send({
-        type: 'runtimeStageAttachmentResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result: { reason: 'not_running', detail: 'session is not behind the runtime contract' },
-      })
-      return
-    }
-    void handle
-      .stageAttachment({
-        bytes: new Uint8Array(Buffer.from(msg.source.dataBase64, 'base64')),
-        filename: msg.source.filename,
-        mediaType: msg.source.mediaType,
-        ...(msg.source.id ? { id: msg.source.id } : {}),
-      })
-      .then((result) => {
-        ctx.send({
-          type: 'runtimeStageAttachmentResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          result,
-        })
-      })
-      .catch((err: unknown) => {
-        ctx.send({
-          type: 'runtimeStageAttachmentResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          result: { reason: 'staging_failed', detail: String(err) },
-        })
-      })
-  },
-
-  runtimeSendRequest: (ctx, msg) => {
-    void sendRuntimeTurn(ctx, msg).then((receipt) => {
-      ctx.send({
-        type: 'runtimeSendResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        receipt,
-      })
-    })
-  },
-
-  runtimeLifecycleRequest: (ctx, msg) => {
-    const handle = handleFor(ctx, msg.sessionId)
-    const answer = (
-      result:
-        | { ok: true; retirement: 'confirmed' }
-        | { reason: 'not_running' | 'no_resume_ref'; detail?: string },
-    ): void => {
-      ctx.send({
-        type: 'runtimeLifecycleResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result,
-      })
-    }
-    // Refusal is checked before touching any process. Registry loss is not
-    // proof of death: a stop must still reach the host's orphan reapers.
-    if (msg.verb === 'hibernate' && !handle?.binding.resume) {
-      answer({ reason: handle ? 'no_resume_ref' : 'not_running' })
-      return
-    }
-    void (async () => {
-      const retired =
-        handle?.binding.family === 'terminal'
-          ? await (msg.verb === 'hibernate' ? handle.hibernate() : handle.stop()).then(
-              (result) => !result || 'ok' in result,
-            )
-          : await stopSessionProcess(ctx, { sessionId: msg.sessionId })
-      answer(
-        retired
-          ? { ok: true, retirement: 'confirmed' }
-          : { reason: 'not_running', detail: 'process retirement was not confirmed' },
-      )
-    })().catch((error) => answer({ reason: 'not_running', detail: String(error) }))
   },
 }
 

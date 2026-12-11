@@ -59,7 +59,7 @@ import { appRouter } from '../../router'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
-import { confirmingRetirement, holdInProcessLink } from '../../test-support/host-daemon'
+import { holdInProcessLink } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
 import {
@@ -310,11 +310,7 @@ export async function makeOracle(
     daemon.push(msg)
     for (const waiter of relayWaiters) waiter(msg)
   }
-  const peer = confirmingRetirement(
-    reg,
-    machineId,
-    opts.runSessionRuns === false ? record : runningSessionRuns(reg, machineId, record),
-  )
+  const peer = opts.runSessionRuns === false ? record : runningSessionRuns(reg, machineId, record)
   reg.daemonLinks.connected(machineId, IN_PROCESS_DAEMON_LINK, peer)
   await reg.gateway.attachDaemon(machineId, peer, [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1])
   await holdInProcessLink(reg, machineId)

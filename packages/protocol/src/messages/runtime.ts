@@ -767,17 +767,6 @@ export type RuntimeAttachmentRef = z.infer<typeof RuntimeAttachmentRef>
 export const StagedAttachmentRef = RuntimeAttachmentRef.required({ path: true })
 export type StagedAttachmentRef = z.infer<typeof StagedAttachmentRef>
 
-export const RuntimeAttachmentSource = z.object({
-  dataBase64: z.string().max(10 * 1024 * 1024),
-  filename: z.string().min(1),
-  mediaType: z.string().min(1),
-  /** The id to stage under (POD-2148): a chat upload keeps its own id, so a
-   *  re-forward lands on the same path. Absent = the daemon mints one; a daemon
-   *  that predates the field mints one too, which the server detects. */
-  id: z.string().uuid().optional(),
-})
-export type RuntimeAttachmentSource = z.infer<typeof RuntimeAttachmentSource>
-
 /**
  * WHICH PLANE AN EVENT BELONGS ON — asked in ONE place (POD-2293).
  *
@@ -803,15 +792,17 @@ export function isRuntimeFineEvent(event: RuntimeEvent): event is RuntimeFineEve
 // because `ControlMessage`/`DaemonMessage` are `z.discriminatedUnion`s over
 // member schemas — a nested union cannot be an arm of one.
 
-/** server → daemon: deliver one turn through the contract. */
-export const RuntimeSendRequestMessage = z.object({
-  type: z.literal('runtimeSendRequest'),
+/**
+ * ONE TURN FOR A SESSION'S DRIVER: what a `session.deliver` machine command hands the daemon's
+ * `sendRuntimeTurn` (POD-8062). Not a frame: the server's direct send request and its result
+ * frame are gone (POD-8079); a turn reaches a machine only as a machine command.
+ */
+export const RuntimeTurnRequest = z.object({
   rowId: z.string().min(1).optional(),
   deliveryRecovery: z.boolean().optional(),
   initialPrompt: z.boolean().optional(),
-  requestId: z.string(),
   /**
-   * Stable delivery identity, distinct from the one-shot RPC correlation id.
+   * Stable delivery identity.
    *
    * `.min(1)` because the EMPTY STRING is not an identity (POD-2297 review, 5).
    * A driver that loses this turn reports it by id, and the abandonment frame
@@ -897,25 +888,7 @@ export const RuntimeSendRequestMessage = z.object({
    */
   deliveryJournal: z.string().min(1).optional(),
 })
-export type RuntimeSendRequestMessage = z.infer<typeof RuntimeSendRequestMessage>
-
-export const RuntimeStageAttachmentRequestMessage = z.object({
-  type: z.literal('runtimeStageAttachmentRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  source: RuntimeAttachmentSource,
-})
-export type RuntimeStageAttachmentRequestMessage = z.infer<
-  typeof RuntimeStageAttachmentRequestMessage
->
-
-export const RuntimeLifecycleRequestMessage = z.object({
-  type: z.literal('runtimeLifecycleRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  verb: z.enum(['stop', 'hibernate']),
-})
-export type RuntimeLifecycleRequestMessage = z.infer<typeof RuntimeLifecycleRequestMessage>
+export type RuntimeTurnRequest = z.infer<typeof RuntimeTurnRequest>
 
 /**
  * ATTACH STILL HAS NO FRAME. SNAPSHOT NOW DOES (POD-2023, discharging the W5
@@ -1079,53 +1052,12 @@ export const RuntimeWatchMessage = z.object({
 export type RuntimeWatchMessage = z.infer<typeof RuntimeWatchMessage>
 
 export const RuntimeCommandMessage = z.discriminatedUnion('type', [
-  RuntimeStageAttachmentRequestMessage,
-  RuntimeSendRequestMessage,
-  RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,
   RuntimeWatchMessage,
 ])
 export type RuntimeCommandMessage = z.infer<typeof RuntimeCommandMessage>
 
-/**
- * daemon → server: the outcome of one `runtimeSendRequest`.
- *
- * THE OUTCOME IS NOT ALWAYS AN ANSWER, and the consumer of this frame is the
- * party that has to cope with that (POD-2297 review, E1). `unverified` — and an
- * RPC window that closes with no daemon reply at all — means UNKNOWN, not "did
- * not arrive": the server keeps its row queued and the next bind, reconnect or
- * enqueue re-sends it under the SAME `turnId`. THE WRITE PATH IS THEREFORE
- * AT-LEAST-ONCE, deliberately, because under a two-generals gap a duplicate
- * prompt is recoverable by a reader and a vanished one is not.
- *
- * WHAT THAT OBLIGES OF WHOEVER HANDLES THIS FRAME: be IDEMPOTENT UNDER REPEATS,
- * keyed on `turnId`. Idempotent, not necessarily deduplicating — a guarded
- * `delivery_status` move is already safe however often it is replayed,
- * and append-only observation events may legitimately fire once per receipt.
- * The same rule, stated the same way, governs `RuntimeQueueDrainAbandonedMessage`,
- * whose replay-until-acknowledged transport makes repeats routine rather than
- * exceptional. Neither rule reaches the duplicate the AGENT sees — two identical
- * user turns in its provider transcript carry provider ids and no `turnId`, so
- * no consumer here can pair them; that residual is POD-2497's.
- */
-export const RuntimeSendResultMessage = z.object({
-  type: z.literal('runtimeSendResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  receipt: TurnReceipt,
-})
-export type RuntimeSendResultMessage = z.infer<typeof RuntimeSendResultMessage>
-
-export const RuntimeStageAttachmentResultMessage = z.object({
-  type: z.literal('runtimeStageAttachmentResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  result: z.union([StagedAttachmentRef, Refusal]),
-})
-export type RuntimeStageAttachmentResultMessage = z.infer<
-  typeof RuntimeStageAttachmentResultMessage
->
 
 /**
  * WHY A DRIVER QUEUE GAVE UP ON TURNS IT HAD ALREADY ACCEPTED.
@@ -1180,8 +1112,7 @@ export type MessageFailedCause = QueueDrainAbandonedReason | NotInConversationCa
  * and across daemon restarts, and retires it only after the server acknowledges
  * the durable correction. THE DELIVERY it reports on is not retried by anybody.
  * Consumers must therefore be IDEMPOTENT UNDER REPEATS, keyed on turn id, so
- * hearing a replay corrects the same receipt once — the same rule, in the same
- * words, as `RuntimeSendResultMessage`. Idempotent rather than deduplicating:
+ * hearing a replay corrects the same receipt once. Idempotent rather than deduplicating:
  * a guarded `delivery_status` move is already safe however often it is
  * replayed, and append-only observation events may legitimately fire once per
  * report.
@@ -1197,20 +1128,6 @@ export const RuntimeQueueDrainAbandonedMessage = z.object({
 })
 export type RuntimeQueueDrainAbandonedMessage = z.infer<typeof RuntimeQueueDrainAbandonedMessage>
 
-export const RuntimeLifecycleResultMessage = z.object({
-  type: z.literal('runtimeLifecycleResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  /** A refusal is an OUTCOME, not an error: `hibernate` without a resume ref
-   *  is expected and the caller handles it. */
-  // Optional for older peers: ok alone acknowledges the verb, not process death.
-  // `tooLate` answers a `cancelRowId` request only (POD-4776); older servers strip it.
-  result: z.union([
-    z.object({ ok: z.literal(true), retirement: z.literal('confirmed').optional() }),
-    Refusal.extend({ tooLate: RetractTooLate.optional() }),
-  ]),
-})
-export type RuntimeLifecycleResultMessage = z.infer<typeof RuntimeLifecycleResultMessage>
 
 /**
  * daemon → server: the ask that opens an interaction's durable life.
@@ -1251,10 +1168,7 @@ export type RuntimeFineEventMessage = z.infer<typeof RuntimeFineEventMessage>
 
 /** daemon → server: receipts, results, and the causal event stream. */
 export const RuntimeDaemonMessage = z.discriminatedUnion('type', [
-  RuntimeStageAttachmentResultMessage,
-  RuntimeSendResultMessage,
   RuntimeQueueDrainAbandonedMessage,
-  RuntimeLifecycleResultMessage,
   RuntimeInteractionAskedMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
@@ -1277,16 +1191,10 @@ export type RuntimeMessage = z.infer<typeof RuntimeMessage>
  * `extends never` check fails to compile otherwise.
  */
 export const RUNTIME_FRAME_TYPES = [
-  'runtimeStageAttachmentRequest',
-  'runtimeSendRequest',
-  'runtimeLifecycleRequest',
   'runtimeQueueDrainAbandonedAck',
   'runtimeEventAck',
   'runtimeWatch',
-  'runtimeStageAttachmentResult',
-  'runtimeSendResult',
   'runtimeQueueDrainAbandoned',
-  'runtimeLifecycleResult',
   'runtimeInteractionAsked',
   'runtimeEvent',
   'runtimeFineEvent',

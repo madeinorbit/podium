@@ -13,7 +13,7 @@
  * that handled it.
  *
  * WHAT THE FRAME NAMES NOW (POD-4795, 435ac2e70). This file used to hold an
- * interrupt as a DIRECT turn — a `runtimeSendRequest` keyed by the message id,
+ * interrupt as a DIRECT turn — a send frame keyed by the message id,
  * parked in the driver's own FIFO — and pin that each report reason ended it in
  * `dead_letter` with a notice to its sender. POD-4795 deleted that pipeline:
  * every agent send, the interrupt included, is one durable `queued_messages`
@@ -54,7 +54,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
-import { confirmingRetirement } from './test-support/host-daemon'
 import { TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import {
@@ -101,12 +100,8 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     toOther = []
     await registry.gateway.attachDaemon(
       MACHINE,
-      confirmingRetirement(
-        registry,
-        MACHINE,
-        // Its delivery queue takes each row at once, as a real daemon's does.
-        takingDeliveries(registry, MACHINE, (message) => toDaemon.push(message)),
-      ),
+      // Its delivery queue takes each row at once, as a real daemon's does.
+      takingDeliveries(registry, MACHINE, (message) => toDaemon.push(message)),
       [CAP_MACHINE_COMMANDS_V1],
     )
     // It runs machine commands and says which it has (none yet): deliveries are handed to it.
@@ -118,7 +113,7 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     })
     await registry.gateway.attachDaemon(
       OTHER_MACHINE,
-      confirmingRetirement(registry, OTHER_MACHINE, (message) => toOther.push(message)),
+      (message) => toOther.push(message),
     )
     // The report a real daemon files on attach; an agent spawn asks for the
     // headed terminal driver, which the machine must advertise.
@@ -205,8 +200,6 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     })
     // The daemon's queue took it: the delivery has ended.
     await deliveriesSettled(registry, sessionId)
-    // No second pipeline: nothing went to the driver outside the durable row.
-    expect(toDaemon.some((m) => m.type === 'runtimeSendRequest')).toBe(false)
     expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('dispatched')
     return { sessionId, messageId: sent.message.id }
   }

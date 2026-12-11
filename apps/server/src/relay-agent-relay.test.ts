@@ -7,7 +7,6 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import {
   attachHostDaemon,
-  confirmingRetirement,
   holdInProcessLink,
 } from './test-support/host-daemon'
 import { endCommandAsMachine } from './test-support/machine-command-end'
@@ -39,7 +38,7 @@ async function attachRelayDaemon(
 ): Promise<void> {
   await registry.gateway.attachDaemon(
     machineId,
-    confirmingRetirement(registry, machineId, transport),
+    transport,
   )
   // The link's `machine_links` row, which a server writes on attach (POD-8162).
   await holdInProcessLink(registry, asMachineId(machineId))
@@ -782,7 +781,7 @@ describe('sessions.stop relay authz', () => {
     const retiredAt = () =>
       frames.findIndex(
         (m) =>
-          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+          m.type === 'kill' && m.sessionId === sessionId,
       )
     return {
       frames,

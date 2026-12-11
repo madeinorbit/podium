@@ -341,8 +341,8 @@ describe('a durable end report', () => {
  * Neither sends the machine anything, and both drop the session's parking facts.
  */
 describe('a parked or retired end report', () => {
-  /** What would end a process on the machine: a stop, a kill, or a lifecycle request. */
-  const ENDING: readonly string[] = ['stop', 'kill', 'runtimeLifecycleRequest']
+  /** What would end a process on the machine: a stop or a kill. */
+  const ENDING: readonly string[] = ['stop', 'kill']
   const toMachine = (sent: ControlMessage[], from: number) =>
     sent.slice(from).filter((m) => ENDING.includes(m.type))
 

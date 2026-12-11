@@ -16,7 +16,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import { runningSessionRuns, runStarted } from '../../test-support/session-run'
@@ -102,7 +101,7 @@ const retirements = async (o: Oracle, id: SessionId): Promise<unknown[]> => [
   ...(await openParkCommands(o.store, id)),
   ...o.daemon.filter(
     (m) =>
-      (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') &&
+      m.type === 'kill' &&
       (m as { sessionId?: string }).sessionId === id,
   ),
 ]
@@ -122,13 +121,9 @@ async function reattach(o: Oracle): Promise<void> {
   const machineId = o.reg.sessionStore.hostMachine!.id
   await o.reg.gateway.attachDaemon(
     machineId,
-    confirmingRetirement(
-      o.reg,
-      machineId,
-      runningSessionRuns(o.reg, machineId, (msg: ControlMessage) => {
+    runningSessionRuns(o.reg, machineId, (msg: ControlMessage) => {
         o.daemon.push(msg)
       }),
-    ),
     [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1],
   )
   stateMachineCommandMark(o.reg, machineId, 0)

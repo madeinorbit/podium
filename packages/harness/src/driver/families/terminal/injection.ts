@@ -345,10 +345,9 @@ export interface TerminalInjectionPorts {
    * goes terminal on the report (POD-2132) and a queue that typed its retained copy
    * afterwards would deliver bytes the ledger already recorded as undelivered, with
    * no receipt anywhere. What is owed is stated once, here, and then owed by nobody.
-   * (The RULE governing consumers is stated in three places and must agree in all
-   * of them — here, `RuntimeQueueDrainAbandonedMessage` and
-   * `RuntimeSendResultMessage`. It is only the OWING of these particular turns
-   * that ends here.)
+   * (The RULE governing consumers is stated in two places and must agree in both
+   * of them — here and `RuntimeQueueDrainAbandonedMessage`. It is only the OWING of
+   * these particular turns that ends here.)
    *
    * THE HOST MUST MAKE THE TRANSPORT AT-LEAST-ONCE. Before this callback returns,
    * it durably records the report; it replays while connected and across host

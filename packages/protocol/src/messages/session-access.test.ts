@@ -93,12 +93,6 @@ describe('messages that carry access', () => {
     expect(ControlMessage.parse(refresh)).toEqual(refresh)
   })
 
-  it('the headless turn request carries access and no longer an env', () => {
-    const arm = controlArms().find((a) => a.type === 'runtimeSendRequest')
-    expect(arm?.keys).toContain('access')
-    expect(arm?.keys).not.toContain('env')
-  })
-
   it('the excluded-from-logging list is exactly the control types whose shape has access', () => {
     const withAccess = controlArms()
       .filter((arm) => arm.keys.includes('access'))

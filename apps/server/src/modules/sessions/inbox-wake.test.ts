@@ -19,12 +19,12 @@ import {
   QUEUED_WAKE_SCENARIO,
   QUEUED_WAKE_SCENARIOS,
   QUEUED_WAKE_SESSION,
-  QUEUED_WAKE_TEXT,
   queuedWakeDeps,
   queuedWakeState,
   queueWake,
   seedQueuedWake,
 } from '../../test-support/queued-wake'
+import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { completeRun, nextRunCommand } from '../../test-support/session-run'
 import {
   expectArmed,
@@ -191,13 +191,6 @@ describe('saved wake transaction', () => {
     expect(saved.runs).toHaveLength(0)
     expect(saved.alarms).toHaveLength(1)
     authorization.mockRestore()
-    const forwarded = vi.spyOn(o.reg.modules.sessions.runtimeGateway, 'send').mockResolvedValue({
-      outcome: 'accepted',
-      turnEpoch: 1,
-      deliveredAs: 'when-ready',
-      provenBy: 'protocol-ack',
-      at: new Date().toISOString(),
-    })
     await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: QUEUED_WAKE_SESSION })
     await completeRun(
       o.reg,
@@ -205,14 +198,15 @@ describe('saved wake transaction', () => {
       o.daemon,
       await nextRunCommand(o.daemon, QUEUED_WAKE_SESSION),
     )
-    await waitFor(async () => forwarded.mock.calls.length > 0, 'the resumed inbox to forward')
-    expect(forwarded).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionId: QUEUED_WAKE_SESSION,
-        rowId: QUEUED_WAKE_ROW,
-        text: QUEUED_WAKE_TEXT,
-      }),
+    // The resumed inbox hands the row on as a `session.deliver` command (POD-8062).
+    await waitFor(
+      async () => deliverCommandsSent(o.daemon, QUEUED_WAKE_SESSION).length > 0,
+      'the resumed inbox to forward',
     )
+    expect(deliverCommandsSent(o.daemon, QUEUED_WAKE_SESSION)[0]?.body).toMatchObject({
+      sessionId: QUEUED_WAKE_SESSION,
+      rowId: QUEUED_WAKE_ROW,
+    })
   })
 
   it('a session that starts meanwhile gets no command and its forward pass runs', async () => {

@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
-import { confirmingRetirement, holdInProcessLink } from '../../test-support/host-daemon'
+import { holdInProcessLink } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { disposeOracles, makeOracle as makeBareOracle } from '../sessions/oracle-support'
 import {
@@ -198,9 +198,9 @@ describe("an agent's relay through the entry point", () => {
     replies = []
     await registry.gateway.attachDaemon(
       machineId,
-      confirmingRetirement(registry, machineId, (msg) => {
+      (msg) => {
         if (msg.type === 'agentRelayResult') replies.push(msg)
-      }),
+      },
     )
     // The link's `machine_links` row, which a server writes on attach (POD-8162).
     await holdInProcessLink(registry, asMachineId(machineId))

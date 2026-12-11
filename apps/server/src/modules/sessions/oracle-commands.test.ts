@@ -18,7 +18,7 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
-import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import {
@@ -60,7 +60,7 @@ const inputs = (daemon: ControlMessage[]) =>
  */
 const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
-    (m) => (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+    (m) => m.type === 'kill' && m.sessionId === sessionId,
   )
 
 /** The session's park commands that have not ended (POD-7756). */
@@ -79,11 +79,6 @@ const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
  */
 const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
   deliverCommandsSent(daemon, sessionId)
-const runtimeSends = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter(
-    (m): m is Extract<ControlMessage, { type: 'runtimeSendRequest' }> =>
-      m.type === 'runtimeSendRequest' && m.sessionId === sessionId,
-  )
 const interruptRequests = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
     (m): m is Extract<ControlMessage, { type: 'machineCommand' }> =>
@@ -365,7 +360,7 @@ describe('oracle: create', () => {
     await attachCommandDaemon(
       o.reg,
       'other',
-      confirmingRetirement(o.reg, 'other', (m) => other.push(m)),
+      (m) => other.push(m),
     )
 
     const { sessionId } = await o.call.sessions.create({
@@ -753,7 +748,7 @@ describe('oracle: kill', () => {
     await attachCommandDaemon(
       o.reg,
       'other',
-      confirmingRetirement(o.reg, 'other', (m) => otherSeen.push(m)),
+      (m) => otherSeen.push(m),
     )
     const { sessionId } = await o.call.sessions.create({
       agentKind: 'shell',
@@ -1488,7 +1483,6 @@ describe('oracle: continue (the errored-agent retry)', () => {
 
     // Idle is not a retryable state: refused, and nothing is sent.
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: false })
-    expect(runtimeSends(o.daemon, sessionId)).toEqual([])
     expect(durableSends(o.daemon, sessionId)).toEqual([])
 
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
@@ -1511,7 +1505,6 @@ describe('oracle: continue (the errored-agent retry)', () => {
         delivery: 'when-ready',
       }),
     ])
-    expect(runtimeSends(o.daemon, sessionId)).toEqual([])
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
@@ -1540,7 +1533,6 @@ describe('oracle: continue (the errored-agent retry)', () => {
     if (!sent) throw new Error('the shell continue was not handed over')
     expect(sent).toMatchObject({ text: 'continue', origin: 'auto_continue' })
     expect(ptyFrames(o.daemon)).toEqual([])
-    expect(runtimeSends(o.daemon, sessionId)).toEqual([])
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
       epoch: sent.command.epoch,
       id: sent.command.id,

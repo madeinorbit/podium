@@ -43,14 +43,10 @@ async function attachAndFlush(svc: MachinesService): Promise<ControlMessage[]> {
   return delivered
 }
 
+/** A leg of the server move (POD-8122): a request its caller waits on. */
 const directSend: ControlMessage = {
-  type: 'runtimeSendRequest',
-  requestId: 'send-1',
-  sessionId: SESSION,
-  turnId: 'turn-1',
-  text: 'typed while the machine was away',
-  origin: 'controller',
-  delivery: 'steer',
+  type: 'serverTransferInspectRequest',
+  requestId: 'inspect-1',
 }
 
 describe('a frame for a machine with no link here (POD-8023)', () => {

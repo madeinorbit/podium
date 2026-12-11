@@ -108,7 +108,7 @@ async function statusOf(f: Server, sessionId: SessionId) {
 
 const endingFrames = (sent: readonly ControlMessage[], sessionId: SessionId) =>
   sent.filter(
-    (m) => (m.type === 'kill' || m.type === 'runtimeLifecycleRequest') && m.sessionId === sessionId,
+    (m) => m.type === 'kill' && m.sessionId === sessionId,
   )
 
 describe('a park is one stored machine command', () => {

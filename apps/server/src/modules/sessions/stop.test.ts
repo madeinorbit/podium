@@ -102,13 +102,6 @@ async function makeRegistry(
     reg.modules.sessions as unknown as {
       rpc: {
         repoOp: RepoOpStub
-        runtimeLifecycle: (
-          input: { sessionId: string; verb: 'stop' | 'hibernate' | 'kill' },
-          machineId: string,
-        ) => Promise<{
-          sessionId: string
-          result: { ok: true; retirement?: 'confirmed' } | { reason: string }
-        }>
       }
     }
   ).rpc
@@ -147,15 +140,6 @@ async function makeRegistry(
   }
   mockGitReadQueries(reg, impl)
   rpc.repoOp = (op, cwd, args, machineId) => impl(op, cwd, args, machineId)
-  // The fixture reports measured completion and records the lifecycle request.
-  rpc.runtimeLifecycle = async (input) => {
-    daemon.push({
-      type: 'runtimeLifecycleRequest',
-      requestId: 'fixture',
-      ...input,
-    } as ControlMessage)
-    return { sessionId: input.sessionId, result: { ok: true, retirement: 'confirmed' } }
-  }
   return {
     reg,
     daemon,
@@ -564,9 +548,7 @@ describe('stopSession', () => {
     expect(meta).toBeTruthy()
     // One park command stored for the machine; nothing sent to end the process.
     expect(await parksOf(reg, sessionId)).toHaveLength(1)
-    expect(
-      daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toBe(false)
+    expect(daemon.some((m) => m.type === 'kill' && m.sessionId === sessionId)).toBe(false)
     // A stop is no delete: no `session.remove` (POD-8066).
     expect(
       await reg.sessionStore.machineCommands.openAllOfKindInPartition(
@@ -1273,7 +1255,7 @@ describe('stopIssue', () => {
     expect(
       daemon.filter(
         (m) =>
-          (m.type === 'kill' || m.type === 'runtimeLifecycleRequest') &&
+          m.type === 'kill' &&
           (m.sessionId === a || m.sessionId === b),
       ),
     ).toEqual([])

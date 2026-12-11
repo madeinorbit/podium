@@ -288,7 +288,7 @@ describe('cloud router', () => {
     expect(
       daemon.filter(
         (m) =>
-          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+          m.type === 'kill' && m.sessionId === sessionId,
       ),
     ).toEqual([])
     expect(

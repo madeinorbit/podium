@@ -23,10 +23,7 @@ import {
 import { OauthLoopbackCallbackAckMessage } from './oauth-loopback'
 import {
   RuntimeEventAckMessage,
-  RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
-  RuntimeSendRequestMessage,
-  RuntimeStageAttachmentRequestMessage,
   RuntimeWatchMessage,
 } from './runtime'
 import {
@@ -83,13 +80,8 @@ export const ControlMessage = z.discriminatedUnion('type', [
   ServerEndpointProbeRequestMessage,
   ServerEndpointCommitRequestMessage,
   ServerEndpointResumeRequestMessage,
-  // The Agent Runtime contract's write path (POD-1761 W3). One correlated verb
-  // per frame, reaching the flagged session's driver and nothing else — the
-  // legacy `input`/`kill` frames above stay exactly as they are for every
-  // unflagged session.
-  RuntimeStageAttachmentRequestMessage,
-  RuntimeSendRequestMessage,
-  RuntimeLifecycleRequestMessage,
+  // The Agent Runtime contract's acknowledgements (POD-1761 W3). A turn reaches a
+  // driver only as a `session.deliver` machine command (POD-8062, POD-8079).
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,
   /** The desired watch level for a session's live observation (POD-2293).
@@ -144,7 +136,6 @@ export type ControlMessage = z.infer<typeof ControlMessage>
  * shapes by `session-access.test.ts`, so a new carrier cannot be left out.
  */
 export const ACCESS_CARRYING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
-  'runtimeSendRequest',
   'sessionAccessRefresh',
   'sessionStartMaterial',
 ] as const satisfies readonly ControlMessage['type'][])

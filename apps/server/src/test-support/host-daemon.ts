@@ -15,14 +15,6 @@
  * The same commit resolves an issue's repo only through a machine that REPORTED
  * it ("no reporting machine for repo path"), so `repos` are registered on the
  * host the way its daemon's repo scan would register them.
- *
- * Since 722704624 a park, stop, kill or handoff waits for the daemon to confirm
- * the process is retired (`runtimeLifecycleRequest` → `runtimeLifecycleResult`
- * with `retirement: 'confirmed'`). A real daemon always answers; a transport
- * that only records frames never does, and every such teardown then fails with
- * "process retirement was not confirmed". So this daemon answers the way a real
- * one does. A test ABOUT an unconfirmed retirement passes
- * `confirmRetirement: false` and answers (or does not) itself.
  */
 
 import { firstAdminMemberId, type MachineId, type SessionId, type UserId } from '@podium/model'
@@ -92,7 +84,6 @@ export async function attachHostDaemon(
   transport: DaemonControlPeer = () => {},
   opts: {
     repos?: readonly string[]
-    confirmRetirement?: boolean
     /** What this daemon negotiated. Default: a daemon of this build, which
      *  takes a session's credential (`CAP_SESSION_ACCESS`), checks a root
      *  against its repository (`CAP_REPO_ROOT_CHECK`) and lists the sessions it
@@ -135,8 +126,7 @@ export async function attachHostDaemon(
   ]
   const runs = caps.includes(CAP_MACHINE_COMMANDS_V1) && opts.runSessionRuns !== false
   const running = runs ? withSessionRuns(registry, machineId, transport) : transport
-  const peer =
-    opts.confirmRetirement === false ? running : confirmingRetirement(registry, machineId, running)
+  const peer = running
   // The socket accept path records the link before the attach; so does this.
   registry.daemonLinks.connected(machineId, opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)
@@ -216,33 +206,6 @@ export function withSessionRuns(
   if (typeof transport === 'function') return runningSessionRuns(registry, machineId, transport)
   const send = runningSessionRuns(registry, machineId, transport.send.bind(transport))
   return { send, sendInput: (input) => transport.sendInput(input) }
-}
-
-/**
- * Wrap a fake daemon's transport so it answers `runtimeLifecycleRequest` the way
- * a real daemon does: the process is retired, confirmed. Every frame still
- * reaches `transport` first, so a test's recorded frames are unchanged.
- */
-export function confirmingRetirement(
-  registry: SessionRegistry,
-  machineId: MachineId | string,
-  transport: DaemonControlPeer,
-): DaemonControlPeer {
-  const send = typeof transport === 'function' ? transport : transport.send.bind(transport)
-  const answering: ControlSend = (message) => {
-    send(message)
-    if (message.type === 'runtimeLifecycleRequest') {
-      void registry.gateway.routeDaemonFrame(machineId, {
-        type: 'runtimeLifecycleResult',
-        requestId: message.requestId,
-        sessionId: message.sessionId,
-        result: { ok: true, retirement: 'confirmed' },
-      })
-    }
-  }
-  return typeof transport === 'function'
-    ? answering
-    : { send: answering, sendInput: (input) => transport.sendInput(input) }
 }
 
 /**

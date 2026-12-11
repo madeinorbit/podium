@@ -12,7 +12,7 @@ import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { forceFeature } from './test-support/features'
-import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
+import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
@@ -55,7 +55,7 @@ async function attachFixtureDaemon(
   for (const path of ['/repo', '/private']) await store.repos.addRepo(path, asMachineId(machine))
   await registry.gateway.attachDaemon(
     machine,
-    confirmingRetirement(registry, machine, () => {}),
+    () => {},
   )
 }
 

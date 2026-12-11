@@ -51,24 +51,6 @@ async function makeRegistry(): Promise<{ reg: SessionRegistry; daemon: ControlMe
     reg.sessionStore.hostMachine!.id,
     'git@github.com:example/r.git',
   )
-  const rpc = (
-    reg.modules.sessions as unknown as {
-      rpc: {
-        runtimeLifecycle: (
-          input: { sessionId: string; verb: 'stop' | 'hibernate' | 'kill' },
-          machineId: string,
-        ) => Promise<{ sessionId: string; result: { ok: true; retirement?: 'confirmed' } }>
-      }
-    }
-  ).rpc
-  rpc.runtimeLifecycle = async (input) => {
-    daemon.push({
-      type: 'runtimeLifecycleRequest',
-      requestId: 'fixture',
-      ...input,
-    } as ControlMessage)
-    return { sessionId: input.sessionId, result: { ok: true, retirement: 'confirmed' } }
-  }
   return { reg, daemon }
 }
 

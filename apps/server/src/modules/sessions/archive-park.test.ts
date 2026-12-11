@@ -23,9 +23,7 @@ afterEach(async () => {
   for (const r of registries.splice(0)) await r.dispose()
 })
 
-async function makeRegistry(
-  confirmed = true,
-): Promise<{ reg: SessionRegistry; daemon: ControlMessage[] }> {
+async function makeRegistry(): Promise<{ reg: SessionRegistry; daemon: ControlMessage[] }> {
   const store = await openTestStore(':memory:')
   await store.machines.upsertMachine({
     id: store.hostMachine!.id,
@@ -40,13 +38,6 @@ async function makeRegistry(
   const daemon: ControlMessage[] = []
   await attachHostDaemon(reg, (m) => {
     daemon.push(m)
-    if (m.type === 'runtimeLifecycleRequest')
-      void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'runtimeLifecycleResult',
-        requestId: m.requestId,
-        sessionId: m.sessionId,
-        result: confirmed ? { ok: true, retirement: 'confirmed' } : { ok: true },
-      })
   })
   return { reg, daemon }
 }
@@ -123,7 +114,7 @@ describe('archive parks the session process [POD-108]', () => {
     expect(
       daemon.some(
         (c) =>
-          (c.type === 'runtimeLifecycleRequest' || c.type === 'kill') && c.sessionId === sessionId,
+          c.type === 'kill' && c.sessionId === sessionId,
       ),
     ).toBe(false)
   })
@@ -269,7 +260,7 @@ describe('archive parks the session process [POD-108]', () => {
 })
 
 it('a kill answers after its commit: the tombstone, its saved exit and one session.remove (POD-8066)', async () => {
-  const { reg, daemon } = await makeRegistry(false)
+  const { reg, daemon } = await makeRegistry()
   const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/r' })
   await runStarted(reg, sessionId)
   const sentBefore = daemon.length
@@ -281,8 +272,8 @@ it('a kill answers after its commit: the tombstone, its saved exit and one sessi
   ).toBe(true)
   // The resident copy goes after the commit: the follower's reaction to the tombstone.
   await vi.waitFor(async () => expect(await meta(reg, sessionId)).toBeUndefined())
-  // Nothing is asked of the machine in the request: no lifecycle request, no frame.
-  expect(daemon.slice(sentBefore).filter((m) => m.type === 'runtimeLifecycleRequest')).toEqual([])
+  // Nothing is asked of the machine in the request: no frame.
+  expect(daemon.slice(sentBefore).filter((m) => m.type === 'kill')).toEqual([])
   const removals = await reg.sessionStore.machineCommands.openAllOfKindInPartition(
     `session:${sessionId}`,
     'session.remove',

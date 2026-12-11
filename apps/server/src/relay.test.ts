@@ -3032,7 +3032,7 @@ describe('agent state', () => {
    * RE-PINNED ON THE CONTRACT (358ad0ffb POD-4427, POD-4279). This used to pin
    * 'continue\r' typed at the PTY. An agent's continue is now a message from
    * system:auto-continue (POD-4846, `autoContinueSender`): one when-ready
-   * `runtimeSendRequest` carrying 'continue' stamped 'auto_continue'. A plain
+   * `session.deliver` carrying 'continue' stamped 'auto_continue'. A plain
    * shell (POD-4278) keeps the raw keystroke. The gate is unchanged on both:
    * only while errored.
    */
@@ -3041,8 +3041,6 @@ describe('agent state', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const runtimeSends = (sessionId: SessionId) =>
-        daemon.filter((m) => m.type === 'runtimeSendRequest' && m.sessionId === sessionId)
       const ptyInputs = (sessionId: SessionId) =>
         daemon
           .filter(
@@ -3064,7 +3062,6 @@ describe('agent state', () => {
           sessionId,
         }),
       ).toEqual({ ok: false })
-      expect(runtimeSends(sessionId)).toEqual([])
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: STATE,
@@ -3083,7 +3080,6 @@ describe('agent state', () => {
           delivery: 'when-ready',
         }),
       ])
-      expect(runtimeSends(sessionId)).toEqual([])
       expect(ptyInputs(sessionId)).toEqual([])
 
       const shell = (await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/proj' }))
@@ -3110,7 +3106,6 @@ describe('agent state', () => {
         }),
       ).toEqual({ ok: true })
       expect(ptyInputs(shell)).toEqual([{ inputOrigin: 'auto_continue', data: 'continue\r' }])
-      expect(runtimeSends(shell)).toEqual([])
 
       expect(
         await reg.modules.sessions.continueSession(reg.modules.sessions.serverWriter, {
@@ -4222,7 +4217,7 @@ describe('hibernation', () => {
     expect(
       daemon.filter(
         (m) =>
-          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+          m.type === 'kill' && m.sessionId === sessionId,
       ),
     ).toEqual([])
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({

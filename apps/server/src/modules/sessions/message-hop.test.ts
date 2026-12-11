@@ -137,10 +137,6 @@ describe('the state report ends a message-triggered turn', () => {
   it('removing the session deletes its hop row', async () => {
     const f = await fixture()
     try {
-      vi.spyOn(f.registry.modules.rpc, 'runtimeLifecycle').mockImplementation(async (input) => ({
-        sessionId: input.sessionId,
-        result: { ok: true, retirement: 'confirmed' },
-      }))
       await f.registry.modules.sessions.killSession(hopWriter(f.store), { sessionId: HOP_SESSION })
       expect((await f.store.sessions.loadSession(HOP_SESSION))?.deletedAt).toBeTruthy()
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBeUndefined()

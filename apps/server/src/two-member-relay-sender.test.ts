@@ -50,7 +50,6 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
   registry.gateway.detachDaemon(machineId)
   const attached = vi.spyOn(registry.gateway, 'attachDaemon')
   const ws = new WebSocket(`ws://127.0.0.1:${f.handle.port}/daemon`)
-  const send = (message: DaemonMessage): void => ws.send(encodeDaemonMessage(message))
   sockets.push(ws)
   const pending = new Map<string, (result: RelayResult) => void>()
   const dialer = createHandshakeDialer({
@@ -77,14 +76,6 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
       }
       const msg = JSON.parse(raw.toString()) as ControlMessage
       if (msg.type === 'agentRelayResult') pending.get(msg.requestId)?.(msg)
-      if (msg.type === 'runtimeLifecycleRequest') {
-        send({
-          type: 'runtimeLifecycleResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          result: { ok: true, retirement: 'confirmed' },
-        })
-      }
     })
   })
   // helloOk intentionally precedes server attach. Wait for that real attach before the first

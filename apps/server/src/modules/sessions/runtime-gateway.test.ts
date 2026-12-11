@@ -1,71 +1,23 @@
 /**
- * THE SERVER'S HALF OF THE CONTRACT (POD-1761 W3).
- *
- * One thing is decided on this side of the socket and it is the whole reason
- * this module exists: `queue` is DURABLE, so it completes here, from the table
- * that survives a daemon restart. Everything else is a forward. These tests pin
- * that split, and pin that the `steer` downgrade is reported rather than
- * swallowed on the way through.
+ * THE SERVER'S HALF OF THE CONTRACT (POD-1761 W3): the inbound runtime event
+ * stream, paced and committed through the durable gate. A turn reaches a machine
+ * as a `session.deliver` machine command (POD-8062), never through this gateway.
  */
 
 import type { MachineId, SessionId } from '@podium/model'
-import { asUserId } from '@podium/model'
-import type { RuntimeEvent, TurnDelivery, TurnReceipt } from '@podium/protocol/daemon'
+import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { messageTestWriter } from '../../test-support/message-writer'
-import { SYSTEM_INBOX_PRINCIPAL } from './inbox'
-import {
-  type RuntimeDaemonRpcPort,
-  type RuntimeDurableQueuePort,
-  SessionRuntimeGateway,
-  type SessionRuntimeGatewayPorts,
-} from './runtime-gateway'
+import { SessionRuntimeGateway, type SessionRuntimeGatewayPorts } from './runtime-gateway'
 
 const SESSION = 'session-1' as SessionId
 const MACHINE = 'machine-1' as MachineId
 
 function makeGateway(
-  overrides: {
-    machineOf?: (sessionId: SessionId) => MachineId | undefined
-    queue?: Partial<RuntimeDurableQueuePort>
-    forwarded?: Parameters<RuntimeDaemonRpcPort['runtimeSend']>[0][]
-    events?: Partial<SessionRuntimeGatewayPorts['events']>
-  } = {},
-): {
-  gateway: SessionRuntimeGateway
-  forwarded: Parameters<RuntimeDaemonRpcPort['runtimeSend']>[0][]
-  enqueued: Parameters<RuntimeDurableQueuePort['enqueue']>[0][]
-} {
-  const forwarded = overrides.forwarded ?? []
-  const rpc: RuntimeDaemonRpcPort = {
-    runtimeSend: async (input) => {
-      forwarded.push(input)
-      return {
-        outcome: 'accepted',
-        turnEpoch: 1,
-        deliveredAs: input.delivery,
-        provenBy: 'transcript-echo',
-        at: '2026-08-14T00:00:00.000Z',
-      } satisfies TurnReceipt
-    },
-  }
-  const enqueued: Parameters<RuntimeDurableQueuePort['enqueue']>[0][] = []
-  const queue: RuntimeDurableQueuePort = {
-    enqueue:
-      overrides.queue?.enqueue ??
-      (async (input) => {
-        enqueued.push(input)
-        return { ok: true, position: 3 }
-      }),
-  }
+  overrides: { events?: Partial<SessionRuntimeGatewayPorts['events']> } = {},
+): { gateway: SessionRuntimeGateway } {
   const durableEvents: import('@podium/protocol/daemon').RuntimeEvent[] = []
   return {
     gateway: new SessionRuntimeGateway({
-      rpc,
-      queue,
-      machineOf: overrides.machineOf ?? (() => MACHINE),
-      systemPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
-      now: () => Date.UTC(2026, 7, 14),
       events: {
         record: async (_sessionId, event) => {
           durableEvents.push(event)
@@ -78,8 +30,6 @@ function makeGateway(
         ...overrides.events,
       },
     }),
-    forwarded,
-    enqueued,
   }
 }
 
@@ -328,174 +278,6 @@ describe('paced runtime ingress', () => {
     expect(settled.map((outcome) => outcome.status)).toEqual(
       Array.from({ length: 10 }, (_, n) => (n === 5 ? 'rejected' : 'fulfilled')),
     )
-  })
-})
-
-describe('send', () => {
-  it('completes `queue` from the durable table and never forwards it', async () => {
-    const { gateway, forwarded } = makeGateway()
-    const receipt = await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'later',
-      origin: 'mail',
-      delivery: 'queue',
-    })
-    expect(receipt).toMatchObject({ outcome: 'queued', position: 3, deliveredAs: 'queue' })
-    // Forwarding it would move a promise about SURVIVING a restart to the one
-    // place that cannot keep it.
-    expect(forwarded).toEqual([])
-  })
-
-  it('degrades `steer` to the queue and SAYS SO', async () => {
-    const { gateway, forwarded, enqueued } = makeGateway()
-    const receipt = await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'and this too',
-      origin: 'mail',
-      delivery: 'steer',
-    })
-    expect(receipt.outcome).toBe('queued')
-    if (receipt.outcome !== 'queued') return
-    // The caller asked to steer and learns it did not. That difference is what
-    // separates a degraded delivery from a lie.
-    expect(receipt.deliveredAs).toBe('queue')
-    expect(forwarded).toEqual([])
-    // The row keeps the mode the caller named (POD-5855): the daemon steers it
-    // where the agent can take it.
-    expect(enqueued).toEqual([expect.objectContaining({ delivery: 'steer' })])
-  })
-
-  it('forwards the deliveries only a driver can perform', async () => {
-    const { gateway, forwarded } = makeGateway()
-    await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'now',
-      origin: 'human',
-      delivery: 'when-ready',
-    })
-    await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'stop',
-      origin: 'human',
-      delivery: 'interrupt',
-    })
-    expect(forwarded.map((f) => f.delivery)).toEqual(['when-ready', 'interrupt'])
-  })
-
-  it('forwards attachment refs on direct sends and stores them on queued rows (POD-4795)', async () => {
-    const { gateway, forwarded, enqueued } = makeGateway()
-    const attachment = {
-      id: 'attachment-1',
-      path: '/tmp/attachment-1.png',
-      filename: 'diagram.png',
-      mediaType: 'image/png',
-      kind: 'image' as const,
-    }
-    await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'look',
-      origin: 'human',
-      delivery: 'when-ready',
-      attachments: [attachment],
-    })
-    expect(forwarded[0]?.attachments).toEqual([attachment])
-    // The durable row carries the files; `steer` degrades to the same queue
-    // and so carries them too — no path drops a file.
-    for (const delivery of ['queue', 'steer'] as const) {
-      await expect(
-        gateway.send({
-          writer: messageTestWriter(),
-          sessionId: SESSION,
-          text: `later ${delivery}`,
-          origin: 'human',
-          delivery,
-          attachments: [attachment],
-        }),
-      ).resolves.toMatchObject({ outcome: 'queued' })
-    }
-    expect(enqueued).toEqual([
-      expect.objectContaining({ text: 'later queue', attachments: [attachment] }),
-      expect.objectContaining({ text: 'later steer', attachments: [attachment] }),
-    ])
-  })
-
-  it('refuses rather than forwarding into a socket that is not there', async () => {
-    const { gateway, forwarded } = makeGateway({ machineOf: () => undefined })
-    const receipt = await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'anyone?',
-      origin: 'steward',
-      delivery: 'when-ready',
-    })
-    expect(receipt).toEqual({
-      outcome: 'refused',
-      refusal: { reason: 'not_running', detail: 'no machine' },
-    })
-    expect(forwarded).toEqual([])
-  })
-
-  it('reports a queue refusal as a refusal, not as a queued turn nobody holds', async () => {
-    const { gateway } = makeGateway({
-      queue: {
-        enqueue: async () => ({ ok: false, reason: 'no_resume_ref', detail: 'no resume ref' }),
-      },
-    })
-    const receipt = await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'wake up',
-      origin: 'mail',
-      delivery: 'queue',
-    })
-    expect(receipt).toMatchObject({ outcome: 'refused', refusal: { reason: 'no_resume_ref' } })
-  })
-})
-
-describe('the acting principal', () => {
-  it('carries the sender into the durable row rather than defaulting it', async () => {
-    const { gateway, enqueued } = makeGateway()
-    const sender = {
-      kind: 'user' as const,
-      attribution: {
-        actor: { kind: 'user' as const, id: asUserId('user:alice') },
-        onBehalfOf: null,
-      },
-      principalRef: 'user:alice',
-      delegation: null,
-    }
-    await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'mine',
-      origin: 'human',
-      delivery: 'queue',
-      principal: sender,
-    })
-    // `SessionInbox.drain` re-authorizes with exactly this value immediately
-    // before the bytes cross to the daemon. A row that forgot its sender can
-    // only be drained as somebody else — which is a privilege escalation, not a
-    // missing label.
-    expect(enqueued[0]?.principal).toBe(sender)
-  })
-
-  it("falls back to the composition root's system principal, never to a local guess", async () => {
-    const { gateway, enqueued } = makeGateway()
-    await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      text: 'unattributed',
-      origin: 'mail',
-      delivery: 'queue',
-    })
-    // The fallback is a PORT, so "who does an unattributed turn act as" is
-    // answered in one visible place — and W4 can watch it stop being reached.
-    expect(enqueued[0]?.principal).toBe(SYSTEM_INBOX_PRINCIPAL)
   })
 })
 

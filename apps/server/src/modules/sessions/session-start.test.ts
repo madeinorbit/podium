@@ -54,16 +54,6 @@ async function makeRegistry(
   const daemon: ControlMessage[] = []
   await attachHostDaemon(reg, (m) => {
     daemon.push(m)
-    // POD-4302: hibernate parks on confirmed process retirement. The fixture
-    // daemon answers the lifecycle request with a measured confirmation so the
-    // driver-selection tests pin revival without waiting out the 10s RPC timeout.
-    if (m.type === 'runtimeLifecycleRequest')
-      void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'runtimeLifecycleResult',
-        requestId: m.requestId,
-        sessionId: m.sessionId,
-        result: { ok: true, retirement: 'confirmed' },
-      })
   })
   return { reg, daemon }
 }
@@ -351,15 +341,6 @@ describe('Claude SDK continuity projection', () => {
     daemon.length = 0
     await attachHostDaemon(reloaded, (message) => {
       daemon.push(message)
-      // Same confirmed-retirement fixture as makeRegistry: hibernate below must
-      // not wait out the 10s lifecycle timeout on the reloaded registry.
-      if (message.type === 'runtimeLifecycleRequest')
-        void reloaded.gateway.routeDaemonFrame(reloaded.sessionStore.hostMachine!.id, {
-          type: 'runtimeLifecycleResult',
-          requestId: message.requestId,
-          sessionId: message.sessionId,
-          result: { ok: true, retirement: 'confirmed' },
-        })
     })
     await answerHeldAsSurvivors(reloaded, daemon, [sessionId])
     const reattach = daemon.find(

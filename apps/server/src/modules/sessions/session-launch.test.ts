@@ -26,7 +26,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
-import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
 import {
   accepted,
   firstStartRunId,
@@ -78,9 +78,9 @@ async function reattach(o: Oracle): Promise<void> {
   await attachCommandDaemon(
     o.reg,
     machineId,
-    confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
+    (msg: ControlMessage) => {
       o.daemon.push(msg)
-    }),
+    },
   )
   await reportInventoryToServer(o.reg, machineId, {
     os: 'linux',

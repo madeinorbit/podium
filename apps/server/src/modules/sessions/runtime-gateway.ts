@@ -1,13 +1,10 @@
 import type { MachineId, MutationId, SessionId } from '@podium/model'
-import type { AccessField, ObservationInputOrigin, SessionPosture } from '@podium/protocol'
+import type { ObservationInputOrigin } from '@podium/protocol'
 import {
   isRuntimeFineEvent,
   type Refusal,
   type RuntimeAttachmentRef,
   type RuntimeEvent,
-  type StagedAttachmentRef,
-  type TurnDelivery,
-  type TurnReceipt,
 } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
 import type { InboxPrincipalReference, QueuedDelivery } from './inbox'
@@ -90,51 +87,7 @@ export interface RuntimeDurableQueuePort {
  */
 export type ConfigureOutcome = { ok: true; effective: 'immediate' | 'next-turn' } | Refusal
 
-/** The four verbs that reach a machine. Structurally satisfied by
- *  `DaemonRpcService`; named here so this module depends on what it uses.
- *  `attach` and `snapshot` are contract verbs the DRIVER implements and no
- *  frame carries yet — see `packages/protocol/src/messages/runtime.ts`. */
-export interface RuntimeDaemonRpcPort {
-  runtimeSend(
-    input: {
-      sessionId: SessionId
-      turnId?: string
-      text: string
-      origin: ObservationInputOrigin
-      delivery: TurnDelivery
-      attachments?: readonly StagedAttachmentRef[]
-      /** The turn's launch terms in Podium's words (POD-6858). */
-      posture?: SessionPosture
-      // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-      allowedTools?: string[]
-      // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-      permissionMode?: string
-      toolPolicy?: 'none'
-      mcpConfig?: string
-      resumeValue?: string
-      sessionUuid?: string
-      accountId?: string
-      requestDigest?: string
-      contextPrompt?: string
-      systemPrompt?: string
-      timeoutMs?: number
-      model?: string
-      effort?: string
-    },
-    machineId: MachineId,
-  ): Promise<TurnReceipt>
-}
-
 export interface SessionRuntimeGatewayPorts {
-  rpc: RuntimeDaemonRpcPort
-  queue: RuntimeDurableQueuePort
-  /** The principal a send that named none is queued as. Supplied by the
-   *  composition root rather than defaulted here, so "who does an unattributed
-   *  turn act as" is answered in one visible place. */
-  systemPrincipal(): InboxPrincipalReference
-  /** Which machine holds this session, or undefined when nothing does. */
-  machineOf(sessionId: SessionId): MachineId | undefined
-  now(): number
   /** The one durable coarse-event application gate. */
   events: Pick<RuntimeEventGate, 'record' | 'ready' | 'recent' | 'replayBoardProjection'> &
     Partial<Pick<RuntimeEventGate, 'recordBatch'>>
@@ -196,104 +149,6 @@ export class SessionRuntimeGateway {
   private sliceYield: Promise<void> | undefined
 
   constructor(private readonly ports: SessionRuntimeGatewayPorts) {}
-
-  /**
-   * Deliver one turn through the contract.
-   *
-   * Every path returns one of the four outcomes. A session on no machine is
-   * `not_running` — which is what it is, and is the answer that lets a caller
-   * branch instead of retrying into a socket that is not there.
-   */
-  async send(input: {
-    sessionId: SessionId
-    turnId?: string
-    text: string
-    origin: ObservationInputOrigin
-    delivery: TurnDelivery
-    attachments?: readonly StagedAttachmentRef[]
-    /** The turn's launch terms in Podium's words (POD-6858). */
-    posture?: SessionPosture
-    // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-    allowedTools?: string[]
-    // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-    permissionMode?: string
-    toolPolicy?: 'none'
-    mcpConfig?: string
-    resumeValue?: string
-    sessionUuid?: string
-    accountId?: string
-    requestDigest?: string
-    contextPrompt?: string
-    systemPrompt?: string
-    timeoutMs?: number
-    model?: string
-    effort?: string
-    /** A headless turn's credential (POD-6733, credential management §8): direct sends only. */
-    access?: AccessField
-    /**
-     * The party this send acts for.
-     *
-     * THE SERVER'S OWN PRINCIPAL TYPE, not the contract's reduced
-     * `ActingPrincipal`, and deliberately so: this value's destination is the
-     * durable queue row, which carries an attribution and a delegation
-     * REFERENCE that `authorizeAtDrain` resolves against the live world. Passing
-     * the contract's two-field shape here would mean reconstructing that
-     * reference on the way back out, and a reconstructed delegation is exactly
-     * the kind of guess an authorization boundary must not make.
-     *
-     * OPTIONAL ONLY AS A MIGRATION AFFORDANCE. Every caller W4 moves onto
-     * receipts passes it; the fallback below is the composition root's system
-     * default and is the weakness this field exists to close.
-     */
-    principal?: InboxPrincipalReference
-    /** The sender's writer, for a turn queued here (see the queue branch). */
-    writer?: SessionWriter
-  }): Promise<TurnReceipt> {
-    // A QUEUED OR STEERED TURN becomes a row of the durable queue here; the queue hands it to
-    // its machine as a `session.deliver` machine command (POD-8062), never through this send.
-    if (input.delivery === 'queue' || input.delivery === 'steer') {
-      // A turn queued here is its sender's write (POD-6602).
-      if (input.writer === undefined) {
-        throw new Error("runtime gateway: a turn queued here needs its sender's writer")
-      }
-      const queued = await this.ports.queue.enqueue({
-        writer: input.writer,
-        sessionId: input.sessionId,
-        text: input.text,
-        origin: input.origin,
-        // The mode the caller named, never one inferred from who is typing.
-        delivery: input.delivery === 'steer' ? 'steer' : 'when-ready',
-        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-        // NEVER A LOCAL DEFAULT. When a caller did not name itself the
-        // composition root's own system principal is used — declared there,
-        // where a reader can see what "system" means and W4 can watch it stop
-        // being reached.
-        principal: input.principal ?? this.ports.systemPrincipal(),
-      })
-      if (!queued.ok) {
-        return {
-          outcome: 'refused',
-          refusal: {
-            reason: queued.reason,
-            ...(queued.detail === undefined ? {} : { detail: queued.detail }),
-          },
-        }
-      }
-      return {
-        outcome: 'queued',
-        position: queued.position,
-        // THE DOWNGRADE, REPORTED. A caller that asked to steer learns it did not
-        // steer — which is the difference between a degraded delivery and a lie.
-        deliveredAs: 'queue',
-        at: new Date(this.ports.now()).toISOString(),
-      }
-    }
-    const machineId = this.ports.machineOf(input.sessionId)
-    if (!machineId) {
-      return { outcome: 'refused', refusal: { reason: 'not_running', detail: 'no machine' } }
-    }
-    return await this.ports.rpc.runtimeSend(input, machineId)
-  }
 
   // -- the inbound stream ---------------------------------------------------
 

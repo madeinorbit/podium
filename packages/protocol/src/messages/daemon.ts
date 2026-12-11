@@ -21,10 +21,7 @@ import {
   RuntimeEventMessage,
   RuntimeFineEventMessage,
   RuntimeInteractionAskedMessage,
-  RuntimeLifecycleResultMessage,
   RuntimeQueueDrainAbandonedMessage,
-  RuntimeSendResultMessage,
-  RuntimeStageAttachmentResultMessage,
 } from './runtime'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
 import { SessionStartMaterialRequestMessage } from './session-run'
@@ -84,14 +81,9 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SessionOpenUrlResultMessage,
   ServerTransferResultMessage,
   ServerEndpointResultMessage,
-  // The Agent Runtime contract's six request flows and read/receipt path
-  // (POD-1761 W3). Correlated `*Result` frames settle through the one RPC
-  // correlator by `requestId`; interrupt completes through the event stream.
-  // Coarse runtime events are acknowledged entity deliveries; fine deltas are live.
-  RuntimeStageAttachmentResultMessage,
-  RuntimeSendResultMessage,
+  // The Agent Runtime contract's receipt path (POD-1761 W3). Coarse runtime events
+  // are acknowledged entity deliveries; fine deltas are live.
   RuntimeQueueDrainAbandonedMessage,
-  RuntimeLifecycleResultMessage,
   // The driver's protocol asks reach the interactions aggregate here.
   RuntimeInteractionAskedMessage,
   RuntimeEventMessage,

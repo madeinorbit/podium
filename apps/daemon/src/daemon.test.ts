@@ -108,7 +108,7 @@ import {
   fakeReportServerState,
   type ReceivedFrame,
 } from './fixtures/report-server'
-import { handleFor, runtimeHandlers } from './runtime/handlers'
+import { handleFor, sendRuntimeTurn } from './runtime/handlers'
 import { createDaemonMachineRuntime } from './runtime/machine-runtime'
 import {
   codexAppServerVersionProbe,
@@ -1369,11 +1369,6 @@ describe('default server-driver spawn integration', () => {
     const sent: DaemonMessage[] = []
     const runtime = defaultCodexRuntime(sent)
     const ctx = defaultServerSpawnContext(sent, { codexRuntime: runtime })
-    const sendResults = () =>
-      sent.filter(
-        (msg): msg is Extract<DaemonMessage, { type: 'runtimeSendResult' }> =>
-          msg.type === 'runtimeSendResult',
-      )
     sessionHandlers.spawn(
       ctx,
       withTestBindingInstruction({
@@ -1391,39 +1386,27 @@ describe('default server-driver spawn integration', () => {
       // Inside the readiness window: the spawn is dispatched but the launch has
       // not registered a handle yet. The answer is a refusal the server can act
       // on — never silence, never a fake acceptance.
-      runtimeHandlers.runtimeSendRequest(ctx, {
-        type: 'runtimeSendRequest',
-        requestId: 'req-early',
+      const early = await sendRuntimeTurn(ctx, {
         turnId: 'turn-early',
-        sessionId: 'readiness-codex',
+        sessionId: asSessionId('readiness-codex'),
         text: 'sent before the thread exists',
         origin: 'controller',
         delivery: 'when-ready',
-      } as never)
-      await vi.waitFor(() =>
-        expect(sendResults().some((msg) => msg.requestId === 'req-early')).toBe(true),
-      )
-      expect(sendResults().find((msg) => msg.requestId === 'req-early')?.receipt).toMatchObject({
+      })
+      expect(early).toMatchObject({
         outcome: 'refused',
         refusal: { reason: 'not_running' },
       })
 
       await waitForDefaultServerBind(sent, 'readiness-codex')
-      runtimeHandlers.runtimeSendRequest(ctx, {
-        type: 'runtimeSendRequest',
-        requestId: 'req-after-bind',
+      const afterBind = await sendRuntimeTurn(ctx, {
         turnId: 'turn-after-bind',
-        sessionId: 'readiness-codex',
+        sessionId: asSessionId('readiness-codex'),
         text: 'sent after the thread exists',
         origin: 'controller',
         delivery: 'when-ready',
-      } as never)
-      await vi.waitFor(() =>
-        expect(sendResults().some((msg) => msg.requestId === 'req-after-bind')).toBe(true),
-      )
-      expect(
-        sendResults().find((msg) => msg.requestId === 'req-after-bind')?.receipt,
-      ).toMatchObject({
+      })
+      expect(afterBind).toMatchObject({
         outcome: 'accepted',
         provenBy: 'protocol-ack',
       })
@@ -1487,52 +1470,6 @@ describe('default server-driver spawn integration', () => {
       expect(sessions.has(sessionId)).toBe(false)
       expect(handleFor(ctx, sessionId)).toBeUndefined()
       expect(runtime.bindings()).toEqual([])
-    } finally {
-      runtime.dispose()
-    }
-  })
-
-  it('stages attachment bytes through the correlated runtime handler', async () => {
-    const sent: DaemonMessage[] = []
-    const runtime = defaultCodexRuntime(sent)
-    const ctx = defaultServerSpawnContext(sent, { codexRuntime: runtime })
-    sessionHandlers.spawn(
-      ctx,
-      withTestBindingInstruction({
-        type: 'spawn',
-        sessionId: 'staging-codex',
-        agentKind: 'codex',
-        cwd: '/tmp',
-        geometry: G,
-        // Explicit: attachment staging is exercised against the server handle.
-        requestedDriverId: 'codex-app-server',
-      }) as never,
-    )
-    try {
-      await waitForDefaultServerBind(sent, 'staging-codex')
-      runtimeHandlers.runtimeStageAttachmentRequest(ctx, {
-        type: 'runtimeStageAttachmentRequest',
-        requestId: 'stage-1',
-        sessionId: 'staging-codex',
-        source: {
-          dataBase64: Buffer.from('image-bytes').toString('base64'),
-          filename: 'diagram.png',
-          mediaType: 'image/png',
-        },
-      } as never)
-      await vi.waitFor(() =>
-        expect(
-          sent.some(
-            (msg) => msg.type === 'runtimeStageAttachmentResult' && msg.requestId === 'stage-1',
-          ),
-        ).toBe(true),
-      )
-      const result = sent.find(
-        (msg) => msg.type === 'runtimeStageAttachmentResult' && msg.requestId === 'stage-1',
-      )
-      expect(result).toMatchObject({
-        result: { filename: 'diagram.png', mediaType: 'image/png', kind: 'image' },
-      })
     } finally {
       runtime.dispose()
     }

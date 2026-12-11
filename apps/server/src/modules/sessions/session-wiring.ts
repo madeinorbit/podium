@@ -1068,15 +1068,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     now: () => bag.now(),
   })
   bag.runtimeEventGate = runtimeEventGate
-  bag.runtimeGateway = new SessionRuntimeGateway({
-    rpc: bag.rpc,
-    queue: durableQueue,
-    machineOf: (sessionId: SessionId) => bag.sessions.get(sessionId)?.machineId,
-    // The one place "an unattributed turn acts as the system" is written down.
-    systemPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
-    now: () => bag.now(),
-    events: runtimeEventGate,
-  })
+  bag.runtimeGateway = new SessionRuntimeGateway({ events: runtimeEventGate })
   // Complete runtime items are the shared terminal-to-transcript bridge. Capture
   // them at the accepted-event seam so live chat and restart hydration agree.
   // A parallel legacy transcriptDelta remains safe: SessionTerminal upserts it.

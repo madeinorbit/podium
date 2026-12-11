@@ -204,12 +204,6 @@ export const CONTROL_PLANE_CLASS = {
   serverEndpointCommitRequest: 'control.command',
   serverEndpointResumeRequest: 'control.command',
   serverTransferAcknowledgeRequest: 'control.command',
-  // AGENT RUNTIME CONTRACT (POD-1761 W3). Correlated request/reply over a live
-  // path, exactly like `spawn` and every other session verb — see the argument
-  // in `./runtime.ts`'s header.
-  runtimeStageAttachmentRequest: 'control.command',
-  runtimeSendRequest: 'control.command',
-  runtimeLifecycleRequest: 'control.command',
   /** Sticky model/effort on a running session (POD-3081). A correlated
    *  request/reply like every other session verb: a lost one is a failed RPC the
    *  caller already handles, and it is safe to repeat — configuring a session to
@@ -309,14 +303,11 @@ export const DAEMON_PLANE_CLASS = {
   sessionOpenUrlResult: 'stream.live',
   serverTransferResult: 'control.command',
   serverEndpointResult: 'control.command',
-  // Agent Runtime receipts are correlated replies. Coarse events are retained
-  // until their durable server commit; fine token deltas have a separate live frame.
-  runtimeStageAttachmentResult: 'control.command',
-  runtimeSendResult: 'control.command',
+  // Agent Runtime coarse events are retained until their durable server commit;
+  // fine token deltas have a separate live frame.
   // A dropped report would leave durable sender state claiming only `queued`,
   // so this correction is entity truth rather than a lossy live-stream hint.
   runtimeQueueDrainAbandoned: 'control.entity',
-  runtimeLifecycleResult: 'control.command',
   /**
    * DURABLE-SYNCED, and W1's argument for it is now backed by a durable row
    * (POD-2023). "A blocking ask nobody recovers is exactly the stuck session §4

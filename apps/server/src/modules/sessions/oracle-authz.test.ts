@@ -506,7 +506,7 @@ describe('oracle: continue and stop ARE reachable by an agent, under different g
     expect(
       o.daemon.some(
         (m) =>
-          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') &&
+          m.type === 'kill' &&
           m.sessionId === agentSessionId,
       ),
     ).toBe(false)

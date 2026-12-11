@@ -33,7 +33,7 @@ import type { ClientPrincipal } from '../../gateway/client-principal'
 import { userClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
 import { SessionRegistry } from '../../relay'
-import { assignHostMachine, confirmingRetirement } from '../../test-support/host-daemon'
+import { assignHostMachine } from '../../test-support/host-daemon'
 import { SessionClientControl } from './client-control'
 import { SessionInbox } from './inbox'
 import { Session } from './session'
@@ -312,7 +312,7 @@ describe('rule 2 on bind, and rule 3 (report and bind broadcast only on change)'
     await assignHostMachine(reg.sessionStore)
     await reg.gateway.attachDaemon(
       machineId,
-      confirmingRetirement(reg, machineId, (m: ControlMessage) => sink.push(m)),
+      (m: ControlMessage) => sink.push(m),
       [CAP_DAEMON_GEOMETRY_APPLIED],
     )
   }

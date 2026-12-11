@@ -21,7 +21,6 @@ import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { settledEffects } from '../../test-support/effects'
-import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
@@ -476,9 +475,9 @@ describe('the lifecycle routes act only through the path', () => {
 
     await o.reg.gateway.attachDaemon(
       machineId,
-      confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
+      (msg: ControlMessage) => {
         o.daemon.push(msg)
-      }),
+      },
     )
     await vi.waitFor(() => expect(stopSession).toHaveBeenCalledTimes(1))
     await vi.waitFor(async () => {

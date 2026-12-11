@@ -1308,9 +1308,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       // The stop is a saved park command with a stop part (POD-7756, POD-7880): no stop request
       // follows on the socket. It holds the input until the daemon ends the process.
       await vi.waitFor(async () => expect(await stopsOf(store, keyed)).toHaveLength(1))
-      expect(
-        after.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === keyed),
-      ).toEqual([])
+      expect(after.filter((m) => m.type === 'kill' && m.sessionId === keyed)).toEqual([])
       await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(keyed, id)).toBe(true))
       // Flagged with the reason as the machine takes it, the worktree untouched.
       await vi.waitFor(async () =>
@@ -1809,10 +1807,7 @@ describe('after the daemon reconnects (Task 5)', () => {
           text: 'unsent work',
         }),
       ).toMatchObject({ ok: true, queued: true })
-      const handedOn = () => [
-        ...deliverCommandsSent(daemon, busy),
-        ...daemon.filter((m) => m.type === 'runtimeSendRequest' && m.sessionId === busy),
-      ]
+      const handedOn = () => deliverCommandsSent(daemon, busy)
       const queued = async () => (await store.sync.listQueuedMessages(busy)).length
       await vi.waitFor(async () => expect(await queued()).toBe(1))
       expect(handedOn()).toHaveLength(0)

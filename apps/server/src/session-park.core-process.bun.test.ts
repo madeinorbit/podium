@@ -147,7 +147,7 @@ test.each([
     expect(
       link.frames.filter(
         (frame) =>
-          (frame.type === 'kill' || frame.type === 'runtimeLifecycleRequest') &&
+          frame.type === 'kill' &&
           frame.sessionId === sessionId,
       ),
     ).toEqual([])

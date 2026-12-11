@@ -93,12 +93,6 @@ export const DAEMON_FRAME_PORTS = {
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   dirListResult: ['rpc'],
-  // AGENT RUNTIME CONTRACT (POD-1761 W3). Six runtime request flows; their
-  // correlated receipts settle by `requestId` through the one correlator. The
-  // interrupt flow completes through the event stream rather than a receipt.
-  runtimeStageAttachmentResult: ['rpc'],
-  runtimeSendResult: ['rpc'],
-  runtimeLifecycleResult: ['rpc'],
 
   // ---- THE AGENT COMMAND RELAY, and nothing else (ADR 7 D2 / ADR 5 D7) ----
   agentRelayRequest: ['agentRelay'],

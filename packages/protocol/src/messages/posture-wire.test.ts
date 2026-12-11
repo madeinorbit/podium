@@ -1,20 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { RuntimeSendRequestMessage } from './runtime'
+import { RuntimeTurnRequest } from './runtime'
 import { DriverSelectedMessage, SpawnMessage } from './terminal'
 
 /**
  * POSTURE ON THE WIRE (POD-6858 Task 9, harness-session-posture.md §4.2–4.3).
  *
  * The server states a session's launch terms in Podium's own words, inside the
- * frames it sends anyway: the runtime turn frame and
+ * shapes it sends anyway: the turn a `session.deliver` command carries and
  * the spawn frame. An older peer sends no
- * `posture`, so each frame must still parse without one; a mode that is
+ * `posture`, so each must still parse without one; a mode that is
  * neither of the two levels nor a native pick is refused, never passed on.
  */
 
 const turnFrame = {
-  type: 'runtimeSendRequest',
-  requestId: 'r1',
   turnId: 't1',
   sessionId: 's-posture',
   text: 'hello',
@@ -30,7 +28,7 @@ const spawnFrame = {
 }
 
 const frames = [
-  ['runtimeSendRequest', RuntimeSendRequestMessage, turnFrame],
+  ['the delivered turn', RuntimeTurnRequest, turnFrame],
   ['spawn', SpawnMessage, spawnFrame],
 ] as const
 

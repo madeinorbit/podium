@@ -125,7 +125,7 @@ export interface BindFailureInput {
    *
    * ABSENT IS THE COMMON CASE, and absent is correct, not a gap. Custody of a
    * turn lives exactly one place at a time: an unbound send is REFUSED, never
-   * queued (`runtimeHandlers.runtimeSendRequest` answers `not_running` with no
+   * queued (`sendRuntimeTurn` answers `not_running` with no
    * handle), so a session no driver ever held has nothing to invalidate — and
    * reporting abandonment there would manufacture dead-letter rows for turns
    * the server still legitimately owns and may still deliver. Where a prior
