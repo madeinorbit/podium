@@ -104,7 +104,8 @@ const submitAs = async (o: Oracle, user: UserId, env: ReturnType<typeof envelope
 
 /** Make the handler's last read throw once its write has run: the unit rolls back. */
 function failAfter(o: Oracle, method: 'renameMachine' | 'revokeMachine' | 'setUpdateChannel') {
-  const machines = o.reg.modules.machines
+  // The writes run in the api services' machines (POD-8188).
+  const machines = o.reg.services.machines
   let wrote = false
   const original = machines[method].bind(machines) as (...args: unknown[]) => Promise<void>
   vi.spyOn(machines, method).mockImplementation((async (...args: unknown[]) => {
@@ -140,7 +141,7 @@ describe('the fleet writes are on the sync write entry point', () => {
 
   it('a machine rename (records.machine.edit) arrives through sync.submit with provenance and a receipt; a replay runs nothing', async () => {
     const o = await oracle()
-    const rename = vi.spyOn(o.reg.modules.machines, 'renameMachine')
+    const rename = vi.spyOn(o.reg.services.machines, 'renameMachine')
     const { result } = await expectAppliedOnPath(
       o,
       envelope(
@@ -335,7 +336,7 @@ describe('the target check is the fleet gate, before the handler', () => {
   it('a member who cannot see the machine is refused as if it were absent, and nothing runs', async () => {
     const o = await oracle()
     const user = await member(o)
-    const rename = vi.spyOn(o.reg.modules.machines, 'renameMachine')
+    const rename = vi.spyOn(o.reg.services.machines, 'renameMachine')
     const { reply } = await submitAs(
       o,
       user,
@@ -370,7 +371,7 @@ describe('the target check is the fleet gate, before the handler', () => {
     const o = await oracle()
     const user = await member(o)
     await grantManage(o, OFFLINE, user)
-    const rename = vi.spyOn(o.reg.modules.machines, 'renameMachine')
+    const rename = vi.spyOn(o.reg.services.machines, 'renameMachine')
     const env = envelope(
       'records.machine.edit',
       { id: OFFLINE, patch: { name: 'by-member' } },
