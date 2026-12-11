@@ -6,7 +6,12 @@ import { chromium } from '@playwright/test'
 const out = process.argv[2]
 if (!out) throw new Error('Pass the screenshot output directory')
 await mkdir(out, { recursive: true })
-const browser = await chromium.launch({ args: ['--no-sandbox'] })
+const browser = await chromium.launch({
+  args: ['--no-sandbox'],
+  ...(process.env.PODIUM_BROWSER_LIBRARY_PATH === undefined
+    ? {}
+    : { env: { ...process.env, LD_LIBRARY_PATH: process.env.PODIUM_BROWSER_LIBRARY_PATH } }),
+})
 try {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
