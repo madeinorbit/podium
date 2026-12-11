@@ -8,7 +8,8 @@ which is deleted along with everything it fenced.
   `SessionRuntimeGateway` into the daemon's driver (`when-ready` /
   `interrupt` / `answer`). The server never types at, polls, or retries a
   harness. Readiness and retry live in the daemon's per-driver delivery queue.
-- Plain-terminal shells keep the raw transport only (byte relay + resize).
+- Plain-terminal shells take durable rows too: the daemon types each one into the
+  shell's terminal (bracketed paste and Enter), and refuses while a menu holds it.
 - The delivery key is gone from the config schema. Unknown keys
   in an existing `~/.podium/config.json` are ignored, so no migration is
   needed — a stale key in the file is inert, not an error.

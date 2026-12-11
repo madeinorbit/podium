@@ -894,9 +894,21 @@ export async function startApiAlone(
         },
       })
     }
-    // The message targets (POD-8383): a running agent, and a parked one with a conversation.
+    // The message targets (POD-8383): a running agent, a parked one with a conversation, and a
+    // running and a parked plain-terminal shell.
     const mailAgentId = `sess-api-alone-${mintDeviceId('ma_').slice(3, 15)}`
     const parkedAgentId = `sess-api-alone-${mintDeviceId('pa_').slice(3, 15)}`
+    const mailShellId = `sess-api-alone-${mintDeviceId('ms_').slice(3, 15)}`
+    const parkedMailShellId = `sess-api-alone-${mintDeviceId('ps_').slice(3, 15)}`
+    for (const [sessionId, status] of [
+      [mailShellId, 'live'],
+      [parkedMailShellId, 'hibernated'],
+    ] as const) {
+      await world.sessionRow(M, {
+        op: 'seed',
+        row: { sessionId, machineId: daemon.machineId, status, agentKind: 'shell' },
+      })
+    }
     await world.sessionRow(M, {
       op: 'seed',
       row: { sessionId: mailAgentId, machineId: daemon.machineId, status: 'live' },
@@ -1066,6 +1078,8 @@ export async function startApiAlone(
       erroredAgentId,
       mailAgentId,
       parkedAgentId,
+      mailShellId,
+      parkedMailShellId,
       columnSessionId,
       movableSessionId,
       issues,

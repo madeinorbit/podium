@@ -1643,6 +1643,7 @@ export async function createDaemonHostRuntime(args: {
               ctx.activity?.input(sessionId, origin, bytes)
               terminal.write(bytes)
             },
+            waitingForAnswer: () => agentStateOwner?.current(sessionId)?.phase === 'needs_user',
           }
         },
         ...(agentStateOwner

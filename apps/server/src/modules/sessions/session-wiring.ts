@@ -46,7 +46,7 @@ import {
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
-import { credentialNamedBy, SessionLaunchConfig } from './launch-config'
+import { SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
 import { inboxRowOf, type QueuedMessageRow } from './queued-row'
 import type { Session, SessionDurableState } from './session'
@@ -401,11 +401,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       }
       return false
     },
-    holdsWork: (sessionId) =>
-      bag.repository.replayingTranscript(sessionId) ||
-      // A run in flight keeps nothing in memory (POD-7680): its command row is the state, and
-      // the hand-over and the settle load the session again.
-      bag.inbox?.holdsWork(sessionId) === true,
+    // A run in flight keeps nothing in memory (POD-7680), nor a delivery (POD-8062, POD-8383):
+    // the command row is the state, and the hand-over and the settle load the session again.
+    holdsWork: (sessionId) => bag.repository.replayingTranscript(sessionId),
     evict: (session) => bag.repository.evictResident(session),
     evictParked: deps.residency?.evictParked !== false,
     ...(deps.residency?.sweepIntervalMs !== undefined
@@ -498,9 +496,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   }
   const inbox = new SessionInbox({
     getSession: (sessionId) => bag.sessions.get(sessionId),
-    // Rows to a session whose credential was withdrawn stay queued (POD-7591).
-    inputHeld: (session) =>
-      deps.credentialInputHeld?.(session.sessionId, credentialNamedBy(session)) ?? false,
     queue: {
       enqueue,
       count: async (sessionId) =>
@@ -531,13 +526,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
           { id: session.sessionId, machineId: session.machineId },
           row,
         ),
-    },
-    daemon: {
-      canSendInput: (sessionId) => {
-        const session: Session | undefined = bag.sessions.get(sessionId)
-        return session?.terminal.hasBoundPty === true && machines.linkedHere(session.machineId)
-      },
-      sendInput: (machineId, input) => bag.toPtyInput(machineId, input),
     },
     authorization: {
       authorizeAtDrain: (input) => life.authorizeQueuedInputAtApply(input),
@@ -749,8 +737,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       await deps.onWakeUnavailable?.(sessionId, reason),
     // Take-control / hold-control re-auth at every apply (POD-1081).
     authorizeDrive: (principal, sessionId) => ownership.authorizeClientDrive(principal, sessionId),
-    // There is one route (POD-4427): agents go through the runtime gateway and
-    // only plain-terminal shells keep the server's raw transport. The
+    // There is one route (POD-4427): agents go through the runtime gateway, and a
+    // plain-terminal shell's rows are typed by its machine (POD-8383). The
     // routing predicate this replaced is deleted with the routing gate.
     contractAnswer: (input) =>
       bag.interactionAnswer?.(input) ??
@@ -760,6 +748,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   // socket where it hands commands over.
   registerSessionDeliverHandlers(store, {
     admit: (sessionId, row) => inbox.admitForDelivery(sessionId, row),
+    typed: (sessionId, row) => inbox.shellRowTyped(sessionId, row),
+    held: (sessionId, row) => inbox.shellRowHeld(sessionId, row),
     reject: (sessionId, row, reason) => inbox.rejectForDelivery(sessionId, row, reason),
     holding: (sessionId, credential) =>
       deps.credentialInputHeld?.(sessionId, credential as never) ?? false,
@@ -1163,7 +1153,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     legacy: inbox,
     queue: durableQueue,
     // Every agent send is one durable row (POD-4795). Agents are always on
-    // the contract (POD-4427); only shells keep the raw transport.
+    // the contract (POD-4427); a shell's send goes through the inbox verbs, a
+    // durable row its machine types (POD-8383).
     onContract: (sessionId: SessionId) => {
       const session = bag.sessions.get(sessionId)
       return session !== undefined && session.agentKind !== 'shell'

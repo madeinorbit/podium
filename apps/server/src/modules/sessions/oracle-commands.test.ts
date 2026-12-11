@@ -39,8 +39,6 @@ import {
   disposeOracles,
   MUST_NOT_CHANGE,
   makeOracle,
-  PASTE_END,
-  PASTE_START,
   ptyFrames,
   waitFor,
   willChange,
@@ -904,7 +902,7 @@ describe('oracle: sendText / resumeAndSend', () => {
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: sendText to a live shell reaches the PTY stamped 'controller' — one bracketed paste, then the submitting CR`, async () => {
+  it(`${MUST_NOT_CHANGE}: sendText to a live shell is handed to its machine stamped 'controller'; the server types no PTY bytes`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -915,15 +913,81 @@ describe('oracle: sendText / resumeAndSend', () => {
 
     expect(result.ok).toBe(true)
     expect(typeof result.disposition).toBe('string')
-    // EXACT frame sequence, not a substring (POD-743). Typed once the send's
-    // write has committed (POD-6349/POD-6350), so a moment after the reply.
-    await vi.waitFor(() =>
-      expect(ptyFrames(o.daemon)).toEqual([
-        { inputOrigin: 'controller', data: `${PASTE_START}hello there${PASTE_END}` },
-        { inputOrigin: 'controller', data: '\r' },
-      ]),
+    // Its machine types the one bracketed paste and the submitting CR (POD-8383, the daemon's
+    // `session.deliver`); handed over once the send's write has committed (POD-6349/POD-6350).
+    const [send] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    expect(send).toMatchObject({ text: 'hello there', origin: 'controller' })
+    expect(ptyFrames(o.daemon)).toEqual([])
+  })
+
+  it(`${MUST_NOT_CHANGE}: a shell row its machine typed is applied and leaves the queue (POD-8383)`, async () => {
+    const o = await makeOracle()
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
+    await goLiveShell(o, sessionId)
+    o.daemon.length = 0
+
+    expect((await o.call.sessions.sendText({ sessionId, text: 'ls -la' })).ok).toBe(true)
+    const [send] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    if (!send) throw new Error('the shell row was not handed over')
+    // A shell has no driver delivery event: the machine's raw write is the row's end.
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: send.command.epoch,
+      id: send.command.id,
+      state: 'succeeded',
+      result: { shellInput: 'typed' },
+    })
+    await waitFor(
+      async () => (await o.store.sync.listQueuedMessages(sessionId)).length === 0,
+      'the typed row to leave the queue',
     )
-    expect(durableSends(o.daemon, sessionId)).toEqual([])
+  })
+
+  it(`${MUST_NOT_CHANGE}: a shell row its machine holds for a menu is reported once and goes again when the menu clears (POD-8383, #473)`, async () => {
+    const o = await makeOracle()
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
+    await goLiveShell(o, sessionId)
+    const machineId = o.reg.sessionStore.hostMachine!.id
+    const phase = async (next: 'needs_user' | 'idle') =>
+      await reportToServer(o.reg, machineId, 'sessionAgentState', {
+        sessionId,
+        state: { phase: next, since: new Date().toISOString(), nativeSubagentCount: 0 },
+      })
+    await phase('needs_user')
+    o.daemon.length = 0
+
+    // The server queues it whatever its copy of the state says: the machine decides.
+    expect((await o.call.sessions.sendText({ sessionId, text: 'not into the menu' })).ok).toBe(true)
+    const [held] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    if (!held) throw new Error('the shell row was not handed over')
+    await reportToServer(o.reg, machineId, 'machineCommandResult', {
+      epoch: held.command.epoch,
+      id: held.command.id,
+      state: 'failed',
+      reason: 'needs_user',
+    })
+    // Nothing was typed: the row is released, reported once, and kept from the retry job.
+    await waitFor(
+      async () => (await o.store.sync.listQueuedMessages(sessionId))[0]?.failureReportedAt != null,
+      'the held row to be reported',
+    )
+    expect((await o.store.sync.listQueuedMessages(sessionId))[0]).toMatchObject({
+      deliveryOwner: null,
+      attempts: 0,
+    })
+    expect(await o.store.queuedInput.sessionsAwaitingDelivery('', 10)).not.toContain(sessionId)
+
+    // The menu clears: the same row goes again at once, with no retry wait.
+    await phase('idle')
+    const sends = await durableSendsOnceHandedOn(o, sessionId, 2)
+    expect(sends.map((send) => send.command.id)).toEqual([
+      held.command.id,
+      held.command.id.replace(/:1$/, ':2'),
+    ])
+    // A fresh try, not a recovery: the machine types it.
+    expect(sends[1]).toMatchObject({ text: 'not into the menu', deliveryRecovery: false })
+    expect(ptyFrames(o.daemon)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: sendText bypasses controller gating — a chat send is an explicit user act, not a competing keyboard`, async () => {
@@ -959,16 +1023,12 @@ describe('oracle: sendText / resumeAndSend', () => {
     ).toBe(true)
     const [send] = await durableSendsOnceHandedOn(o, agent.sessionId, 1)
     expect(send).toMatchObject({ text: 'still lands', origin: 'controller' })
-    // The shell: typed, not refused.
+    // The shell: handed to its machine to type, not refused.
     expect(
       (await o.call.sessions.sendText({ sessionId: shell.sessionId, text: 'still lands' })).ok,
     ).toBe(true)
-    await vi.waitFor(() =>
-      expect(ptyFrames(o.daemon)).toEqual([
-        { inputOrigin: 'controller', data: `${PASTE_START}still lands${PASTE_END}` },
-        { inputOrigin: 'controller', data: '\r' },
-      ]),
-    )
+    const [typed] = await durableSendsOnceHandedOn(o, shell.sessionId, 1)
+    expect(typed).toMatchObject({ text: 'still lands', origin: 'controller' })
   })
 
   it(`${MUST_NOT_CHANGE}: resumeAndSend wakes a PARKED session (the send is not dropped)`, async () => {

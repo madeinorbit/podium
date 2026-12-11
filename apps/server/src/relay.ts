@@ -3134,12 +3134,6 @@ export class SessionRegistry {
     // When the feed lost track (`all`), every target with a waiting message gets its delivery
     // job, due now, and the queued input retry is due now (POD-7916): they re-check waiting
     // messages and re-arm already queued inputs.
-    //
-    // A PASS THAT ENDED EARLY ON A RUNNING SESSION schedules the queued input retry a minute
-    // ahead (POD-7916, design POD-7834 D10): nothing about an idle session may change to start
-    // the pass again. One upsert, and only for a running session whose queue still holds a row;
-    // an empty queue costs nothing beyond the pass's own read.
-    const retryQueuedInputLater = async () => await scheduleQueuedInputRetry(this.store)
     this.offEligibilityRefresh = localRefreshOf(this.store).on(
       ['session', 'issueProjection', 'subscription'],
       async (change) => {
@@ -3174,13 +3168,11 @@ export class SessionRegistry {
           }),
         )
         // The process that holds the machine asks for each changed session's next delivery
-        // (POD-8062; rows only) or drains a shell's rows onto its terminal.
+        // (POD-8062, a shell's too since POD-8383; rows only).
         for (const id of ids) {
           const session = found.get(id)
           if (!session?.machineId || !machines.linkedHere(session.machineId)) continue
-          if (session.agentKind === 'shell')
-            await sessionsSvc.inbox.drain(id, { onEarlyEnd: retryQueuedInputLater })
-          else await ensureDeliverCommands(this.store, id)
+          await ensureDeliverCommands(this.store, id)
         }
       },
     )

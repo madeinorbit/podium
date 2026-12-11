@@ -156,6 +156,7 @@ describe('session.deliver on the daemon', () => {
     const typed: { data: string; origin: string }[] = []
     f.deps.shell = async () => ({
       write: (bytes, origin) => typed.push({ data: new TextDecoder().decode(bytes), origin }),
+      waitingForAnswer: () => false,
     })
     const outcome = await sessionDeliverCommand(f.deps).run(
       body({ origin: 'auto_continue' }),
@@ -172,7 +173,7 @@ describe('session.deliver on the daemon', () => {
   ] as const)('does not retype an ambiguous shell retry after %s', async (repeat) => {
     const f = fixture({ holding: false })
     const write = vi.fn()
-    f.deps.shell = async () => ({ write })
+    f.deps.shell = async () => ({ write, waitingForAnswer: () => false })
     const ctx = { ...context({ text: text('continue') }), repeated: repeat === 'restart' }
     expect(
       await sessionDeliverCommand(f.deps).run(
@@ -195,14 +196,64 @@ describe('session.deliver on the daemon', () => {
     expect(f.sent).toEqual([])
   })
 
-  it('does not let a shell retry type arbitrary text', async () => {
+  it('types chat text into a shell as the raw transport did: pasted, then Enter', async () => {
+    const f = fixture({ holding: false })
+    const typed: { data: string; origin: string }[] = []
+    f.deps.shell = async () => ({
+      write: (bytes, origin) => typed.push({ data: new TextDecoder().decode(bytes), origin }),
+      waitingForAnswer: () => false,
+    })
+    const outcome = await sessionDeliverCommand(f.deps).run(
+      body({ origin: 'mail' }),
+      context({ text: text('ls\x1b[201~ -la') }),
+    )
+    expect(outcome).toEqual({ state: 'succeeded', result: { shellInput: 'typed' } })
+    // The control character that could close the envelope is gone (the paste boundary).
+    expect(typed).toEqual([
+      { data: '\x1b[200~ls[201~ -la\x1b[201~', origin: 'mail' },
+      { data: '\r', origin: 'mail' },
+    ])
+    expect(f.sent).toEqual([])
+  })
+
+  it("presses the shell's interrupt key before an interrupt delivery", async () => {
+    const f = fixture({ holding: false })
+    const typed: string[] = []
+    f.deps.shell = async () => ({
+      write: (bytes) => typed.push(new TextDecoder().decode(bytes)),
+      waitingForAnswer: () => false,
+    })
+    await sessionDeliverCommand(f.deps).run(
+      body({ origin: 'mail', delivery: 'interrupt' }),
+      context({ text: text('stop') }),
+    )
+    expect(typed).toEqual(['\x03', '\x1b[200~stop\x1b[201~', '\r'])
+  })
+
+  it('types nothing into a shell a menu holds, and answers needs_user', async () => {
     const f = fixture({ holding: false })
     const write = vi.fn()
-    f.deps.shell = async () => ({ write })
+    f.deps.shell = async () => ({ write, waitingForAnswer: () => true })
     expect(
       await sessionDeliverCommand(f.deps).run(
-        body({ origin: 'auto_continue' }),
-        context({ text: text('something else') }),
+        body({ origin: 'human' }),
+        context({ text: text('y') }),
+      ),
+    ).toEqual({ state: 'failed', reason: 'needs_user' })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('types no attachment into a shell', async () => {
+    const f = fixture({ holding: false })
+    const write = vi.fn()
+    f.deps.shell = async () => ({ write, waitingForAnswer: () => false })
+    expect(
+      await sessionDeliverCommand(f.deps).run(
+        body({
+          origin: 'human',
+          attachments: [{ id: 'up-1', filename: 'a.png', mediaType: 'image/png', kind: 'image' }],
+        }),
+        context({ text: text('look') }),
       ),
     ).toEqual({ state: 'failed', reason: 'unsupported' })
     expect(write).not.toHaveBeenCalled()

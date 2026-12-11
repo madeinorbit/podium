@@ -4,7 +4,7 @@
  * The check a queued input passes at every apply: when a parked session is woken for it, and when
  * it is handed to the machine. It reads rows and the workspace's people and grants only, so the
  * machine process (`SessionAuthz`) and an api process (a message that wakes a parked agent,
- * `agent-turn-rows.ts`) run the same check.
+ * `turn-rows.ts`) run the same check.
  */
 import { describeError } from '@podium/logger'
 import type { SessionId, WorkspaceId } from '@podium/model'

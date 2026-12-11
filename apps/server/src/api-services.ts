@@ -167,11 +167,6 @@ import {
   SessionRecordLiveSlot,
 } from './modules/records/session-lifecycle-record'
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
-import {
-  type AgentTurnRowParts,
-  recordInboxSendOnRows,
-  sendAgentTurnOnRows,
-} from './modules/sessions/agent-turn-rows'
 import { SessionContextReads } from './modules/sessions/context-reads'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { createSpawnLaunchInUnit, spawnThroughLaunchRecord } from './modules/sessions/launch-submit'
@@ -199,6 +194,11 @@ import {
 import { registerSessionTitle } from './modules/sessions/title-sync-write'
 import { SessionTranscripts } from './modules/sessions/transcript-read'
 import { SessionTranscriptReads } from './modules/sessions/transcript-reads'
+import {
+  recordInboxSendOnRows,
+  sendTurnOnRows,
+  type TurnRowParts,
+} from './modules/sessions/turn-rows'
 import { type ShellImageUploads, shellImageUploads } from './modules/sessions/upload-submit'
 import { SettingsService } from './modules/settings/service'
 import { DockShellService } from './modules/shells/service'
@@ -1106,9 +1106,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
 
   // ---- messages ----
-  // A turn for a running agent, on rows (POD-8372). Late-bound: the hand-off is the messages
+  // A session's turn, on rows (POD-8372, POD-8383). Late-bound: the hand-off is the messages
   // service's own, composed next.
-  const agentTurns: AgentTurnRowParts = {
+  const turns: TurnRowParts = {
     store,
     columns: sessionColumns,
     handingOn: async (writer, messageId, sessionId) =>
@@ -1152,19 +1152,21 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         await sessionRecords.factsByIssue(worktreePath, issueId),
       readSessionFactsByWorktree: async (worktreePath) =>
         await sessionRecords.factsByWorktree(worktreePath),
-      // Handing a message to a session, and its queue: the resident inbox (POD-8062).
+      // A queued message taken back: the resident inbox (POD-8062).
       ...ports.sessionInbox.call,
       // The queue's rows, read in any process (POD-8372).
       queuedMessagePosition: async (sessionId, sourceMessageId) =>
         await queuedMessagePosition(store.sync, sessionId, sourceMessageId),
       hasQueuedMessage: async (sessionId, sourceMessageId) =>
         (await queuedMessagePosition(store.sync, sessionId, sourceMessageId)) !== undefined,
-      // An agent's turn is a queued row and its `session.deliver`, from the row (POD-8372), a
-      // parked agent's with the `session.run` that wakes it (POD-8383); a shell's terminal stays
-      // the machine's.
+      // Every turn is a queued row and its `session.deliver`, from the row (POD-8372), a parked
+      // session's with the `session.run` that wakes it, a shell's typed into its terminal by the
+      // machine (POD-8383). The plain verbs are the same send with no receipt to reconcile.
       receiptSend: async (via, input, onReceipt) =>
-        (await sendAgentTurnOnRows(agentTurns, via, input, onReceipt)) ??
-        (await ports.sessionInbox.call.receiptSend(via, input, onReceipt)),
+        await sendTurnOnRows(turns, via, input, onReceipt),
+      sendText: async (input) => await sendTurnOnRows(turns, 'now', input),
+      queueText: async (input) => await sendTurnOnRows(turns, 'queue', input),
+      interruptText: async (input) => await sendTurnOnRows(turns, 'interrupt', input),
     },
     mirrorIssueMail: async (row) =>
       await funnel.run({ write: async () => await store.issues.addIssueMessage(row) }),
@@ -1897,7 +1899,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         const sessionId = input.row.sessionId
         await orderAnswerCommand(store, { ...input, now: now() })
         // What a send into the session writes: a PERSON answering moves past its offer.
-        await recordInboxSendOnRows(agentTurns, writes.system('interactions.answer'), sessionId, {
+        await recordInboxSendOnRows(turns, writes.system('interactions.answer'), sessionId, {
           attribution: input.principal.attribution,
           kind: 'answer',
           clearOffer: input.principal.kind === 'user',

@@ -359,7 +359,6 @@ export class SessionDaemonLifecycle {
     if (this.sessions.has(msg.sessionId)) this.state.restatePriority(msg.sessionId)
     this.sessions.get(msg.sessionId)?.terminal.setPictures(msg.pictures === true)
     this.unfencedExitsAwaitingBind.delete(msg.sessionId)
-    this.inbox.markSessionBound(msg.sessionId)
     // THE DAEMON'S OBSERVER GENERATION (POD-7684): a daemon that picked the session up by itself
     // took a generation the server's lease copy has not seen; the copy follows.
     if (msg.observerGeneration !== undefined) {

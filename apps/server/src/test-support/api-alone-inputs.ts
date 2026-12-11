@@ -37,6 +37,10 @@ export interface ApiAloneFixtures {
    *  one with a conversation to resume. */
   readonly mailAgentId: string
   readonly parkedAgentId: string
+  /** Message targets (POD-8383): a running plain-terminal shell of that machine, and a hibernated
+   *  one. */
+  readonly mailShellId: string
+  readonly parkedMailShellId: string
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
@@ -1392,6 +1396,23 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       input: ({ parkedAgentId }) => ({
         to: parkedAgentId,
         body: 'api-alone to a parked agent',
+        lifecycle: 'wake',
+      }),
+      expect: ({ answer, added }) => sentTo(answer, added, 'session.run'),
+    },
+    {
+      // Typed into its terminal by the machine's `session.deliver`; whether a menu holds it is
+      // the machine's to answer then.
+      name: 'to a running shell',
+      input: ({ mailShellId }) => ({ to: mailShellId, body: 'echo api-alone' }),
+      expect: ({ answer, added }) => sentTo(answer, added, 'session.deliver'),
+    },
+    {
+      name: 'to a parked shell, which it wakes',
+      starts: 1,
+      input: ({ parkedMailShellId }) => ({
+        to: parkedMailShellId,
+        body: 'echo api-alone parked',
         lifecycle: 'wake',
       }),
       expect: ({ answer, added }) => sentTo(answer, added, 'session.run'),

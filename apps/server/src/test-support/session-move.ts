@@ -220,6 +220,8 @@ export async function composeMoveStore(store: SessionStore, files: FileStorage):
   registerSessionDeliverHandlers(store, {
     admit: async () => ({ ok: true }),
     reject: async () => {},
+    typed: async () => {},
+    held: async () => {},
   })
   // The serving process's hand-over of a run: the body as stored (no launch setup to add here).
   registerSessionRunHandlers(store, { handOver: async (command) => command.body })

@@ -7,12 +7,13 @@
  * (`contractAnswer`). A stop is a `session.interrupt` record (POD-8016,
  * `session-interrupt.test.ts`).
  * The legacy delivery machine — typing bytes into the PTY, polling readiness,
- * polling the transcript, retrying with backoff — is deleted. These tests pin
- * the surviving boundary:
+ * polling the transcript, retrying with backoff — is deleted, and the inbox holds no PTY input
+ * port at all. A plain-terminal shell's row goes the same way (POD-8383): its machine types it,
+ * and says whether a menu holds the shell. These tests pin the surviving boundary:
  *
- *   - the guard: for a harness session, sendText/answer never
- *     call `daemon.sendInput`, and each reaches the machine's path once;
- *   - shells keep the raw transport.
+ *   - for a harness session, sendText/answer each reach the machine's path once;
+ *   - a shell's send is a queued row and its delivery, settled when its machine typed it, and
+ *     reported once when its machine said a menu holds it.
  */
 
 import { actorAgent, asAgentIdentityId, asSessionId, asUserId, type SessionId } from '@podium/model'
@@ -44,7 +45,6 @@ function harness(
 ) {
   const rows: Array<QueuedInboxMessage & { sessionId: SessionId; queuedAt: number }> = []
   const failureReported = new Set<string>()
-  const sent: unknown[] = []
   const ensured: SessionId[] = []
   const contractAnswers: unknown[] = []
   const promptFailed: unknown[] = []
@@ -105,10 +105,6 @@ function harness(
         return true
       },
     },
-    daemon: {
-      canSendInput: () => true,
-      sendInput: (_machineId: unknown, message: unknown) => sent.push(message),
-    },
     authorization: {
       authorizeAtDrain: async () => ({ ok: true }) as const,
       applied: async (input: unknown) => {
@@ -160,7 +156,6 @@ function harness(
     inbox,
     session,
     rows,
-    sent,
     ensured,
     contractAnswers,
     promptFailed,
@@ -189,9 +184,7 @@ describe('the server never types at a harness (POD-4427)', () => {
     ).toEqual({ ok: true, queued: true })
 
     await flush()
-    // The daemon gateway saw ZERO raw input frames...
-    expect(h.sent).toEqual([])
-    // ...and the row's delivery was asked for.
+    // The row's delivery was asked for.
     expect(h.ensured).toContain(SID)
     expect(h.rows).toEqual([expect.objectContaining({ text: 'hello agent' })])
   })
@@ -209,7 +202,6 @@ describe('the server never types at a harness (POD-4427)', () => {
       }),
     ).toEqual({ ok: true })
 
-    expect(h.sent).toEqual([])
     expect(h.contractAnswers).toHaveLength(1)
     expect(h.contractAnswers[0]).toMatchObject({ sessionId: SID, interactionId: 'ixn_menu' })
   })
@@ -229,7 +221,7 @@ describe('the server never types at a harness (POD-4427)', () => {
   })
 })
 
-describe('answers go to the gateway; shells keep the raw transport', () => {
+describe('answers go to the gateway', () => {
   it('(b) a pending native-menu answer goes via gateway.answer, never keystrokes', async () => {
     const h = harness()
 
@@ -246,78 +238,77 @@ describe('answers go to the gateway; shells keep the raw transport', () => {
       }),
     ).toEqual({ ok: true })
 
-    expect(h.sent).toEqual([])
     expect(h.contractAnswers).toHaveLength(1)
     expect(h.contractAnswers[0]).toMatchObject({
       sessionId: SID,
       interactionId: 'ixn_native_menu',
     })
   })
+})
 
-  it('shell rows settle onto the raw transport in FIFO order', async () => {
+describe("a shell's send is a queued row its machine types (POD-8383)", () => {
+  it('queues each send in order and asks for its delivery, as an agent send does', async () => {
     const shell = harness({ agentKind: 'shell' })
-
-    expect(
-      await shell.inbox.sendText({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        text: 'first',
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({ ok: true })
-    expect(
-      await shell.inbox.sendText({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        text: 'second',
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({ ok: true })
-
-    const texts = shell.sent.map((entry) =>
-      Buffer.from((entry as { bytes: Uint8Array }).bytes).toString(),
-    )
-    expect(texts.filter((text) => text !== '\r')).toHaveLength(2)
-    expect(shell.ensured).toEqual([])
-    expect(shell.rows).toEqual([])
+    for (const text of ['first', 'second']) {
+      expect(
+        await shell.inbox.sendText({
+          writer: messageTestWriter(),
+          sessionId: SID,
+          text,
+          principal: agentPrincipal(),
+        }),
+      ).toEqual({ ok: true, queued: true })
+    }
+    await flush()
+    expect(shell.rows.map((row) => row.text)).toEqual(['first', 'second'])
+    expect(shell.ensured).toContain(SID)
   })
 
-  it('a shell send is raw transport even while the shell is busy — never queued behind readiness', async () => {
-    // The deleted loop queued a computing shell's send and typed it later
-    // behind readiness waits. A shell has no harness to be ready: bytes go
-    // out, both frames, synchronously — the same as a controller keystroke.
-    const shell = harness({ agentKind: 'shell', phase: 'working' })
-
+  it("queues a send to a shell a menu holds: whether to type it is its machine's answer", async () => {
+    const shell = harness({ agentKind: 'shell', phase: 'needs_user' })
     expect(
       await shell.inbox.sendText({
         writer: messageTestWriter(),
         sessionId: SID,
-        text: 'busy shell',
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({ ok: true })
-
-    expect(shell.sent).toHaveLength(2)
-    expect(shell.rows).toEqual([])
-  })
-
-  it('a queued shell row settles on send with no transcript wait', async () => {
-    // The deleted loop held every shell row for a transcript turn that shells
-    // never reliably produce. Bytes onto the watched PTY are the delivery.
-    const shell = harness({ agentKind: 'shell' })
-
-    expect(
-      await shell.inbox.queueText({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        text: 'shell row',
-        sourceMessageId: 'msg_shell_settle',
+        text: 'held by a menu',
         principal: agentPrincipal(),
       }),
     ).toEqual({ ok: true, queued: true })
+    await flush()
+    expect(shell.rows).toEqual([expect.objectContaining({ text: 'held by a menu' })])
+    expect(shell.promptFailed).toEqual([])
+  })
 
-    expect(shell.sent).toHaveLength(2)
-    expect(shell.rows).toEqual([])
+  it('applies a row its machine typed', async () => {
+    const shell = harness({ agentKind: 'shell' })
+    await shell.inbox.queueText({
+      writer: messageTestWriter(),
+      sessionId: SID,
+      text: 'shell row',
+      sourceMessageId: 'msg_shell_settle',
+      principal: agentPrincipal(),
+    })
+    const [row] = shell.rows
+    if (!row) throw new Error('the send queued no row')
+    await shell.inbox.shellRowTyped(SID, row)
     expect(shell.applied).toEqual([{ sourceMessageId: 'msg_shell_settle', sessionId: SID }])
+  })
+
+  it('reports a row its machine said a menu holds once, and keeps it queued', async () => {
+    const shell = harness({ agentKind: 'shell' })
+    await shell.inbox.queueText({
+      writer: messageTestWriter(),
+      sessionId: SID,
+      text: 'answer first',
+      sourceMessageId: 'msg_shell_held',
+      principal: agentPrincipal(),
+    })
+    const [row] = shell.rows
+    if (!row) throw new Error('the send queued no row')
+    await shell.inbox.shellRowHeld(SID, row)
+    await shell.inbox.shellRowHeld(SID, row)
+    expect(shell.promptFailed).toHaveLength(1)
+    expect(shell.rows).toHaveLength(1)
+    expect(shell.applied).toEqual([])
   })
 })

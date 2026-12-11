@@ -21,9 +21,15 @@
  *
  * `session.retract` pulls a row back from the delivery queue before it is typed.
  */
-import type { AgentSessionHandle, AttachmentRef } from '@podium/harness/driver/host'
+import { harnessInterrupt } from '@podium/harness'
+import {
+  type AgentSessionHandle,
+  type AttachmentRef,
+  injectionPayload,
+} from '@podium/harness/driver/host'
 import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { ObservationInputOrigin } from '@podium/protocol'
 import {
   SESSION_DELIVER_TEXT_FILE,
   SessionDeliverCommandBody,
@@ -53,9 +59,7 @@ export interface SessionDeliverCommandDeps {
   /** The driver handle holding the session; `undefined` while there is none. */
   handle(sessionId: SessionId): Pick<AgentSessionHandle, 'cancelDelivery'> | undefined
   /** A driverless shell's terminal, null if absent, undefined for an agent session. */
-  shell?(
-    sessionId: SessionId,
-  ): Promise<{ write(bytes: Uint8Array, origin: 'auto_continue'): void } | null | undefined>
+  shell?(sessionId: SessionId): Promise<ShellTerminal | null | undefined>
   /** Hear every change of a stored agent state, to look again at once. Returns the unsubscribe. */
   onStateChange?(listener: (sessionId: SessionId) => void): () => void
   /** Land one file in the session's upload folder under `source.id`. */
@@ -67,6 +71,16 @@ export interface SessionDeliverCommandDeps {
   send(turn: RuntimeTurnRequest): Promise<TurnReceipt>
   waitMs?: number
   checkMs?: number
+}
+
+/** A driverless shell's live terminal, as a delivery types into it. */
+export interface ShellTerminal {
+  write(bytes: Uint8Array, origin: ObservationInputOrigin): void
+  /**
+   * A menu holds the shell (its stored agent state is `needs_user`): bytes typed now would answer
+   * the wrong question (#473). Only this daemon knows; the server never holds on its copy.
+   */
+  waitingForAnswer(): boolean
 }
 
 const failed = (reason: string, result?: unknown): CommandRunOutcome =>
@@ -111,6 +125,29 @@ async function waitForHandle(
   })
 }
 
+/**
+ * TYPE ONE ROW INTO A DRIVERLESS SHELL (POD-8371, POD-8383), as the server's raw transport typed
+ * it: the text inside the bracketed-paste envelope (`injectionPayload`, the one boundary for
+ * typed text) and Enter, after the shell's interrupt key for an `interrupt` delivery (a shell's
+ * key never exits an idle shell). The errored-turn retry types exactly `continue` and Enter.
+ */
+function typeIntoShell(
+  shell: Pick<ShellTerminal, 'write'>,
+  body: SessionDeliverCommandBody,
+  text: string,
+): void {
+  const encoder = new TextEncoder()
+  if (body.origin === 'auto_continue') {
+    shell.write(encoder.encode('continue\r'), body.origin)
+    return
+  }
+  if (body.delivery === 'interrupt') {
+    shell.write(encoder.encode(harnessInterrupt('shell').bytes), body.origin)
+  }
+  shell.write(encoder.encode(injectionPayload(text, { rawFirstTurn: false }).bytes), body.origin)
+  shell.write(encoder.encode('\r'), body.origin)
+}
+
 export function sessionDeliverCommand(
   deps: SessionDeliverCommandDeps,
 ): CommandKindDefinition<SessionDeliverCommandBody> {
@@ -120,7 +157,7 @@ export function sessionDeliverCommand(
   ): Promise<CommandRunOutcome> => {
     const sessionId = asSessionId(body.sessionId)
     if (context.signal.aborted) return { state: 'cancelled' }
-    const shell = body.origin === 'auto_continue' ? await deps.shell?.(sessionId) : undefined
+    const shell = await deps.shell?.(sessionId)
     if (shell === null) return failed('not_running')
     if (shell === undefined) {
       const ready = await waitForHandle(deps, sessionId, context.signal)
@@ -150,8 +187,11 @@ export function sessionDeliverCommand(
       // A raw write has no journal to prove a crash did not already type it. Never replay an
       // ambiguous retry; the command runner replays a completed result from its own journal.
       if (context.repeated || body.recovery) return failed('unverified')
-      if (decoded !== 'continue' || body.attachments?.length) return failed('unsupported')
-      shell.write(new TextEncoder().encode('continue\r'), 'auto_continue')
+      // A shell has no driver to stage a file for.
+      if (body.attachments?.length) return failed('unsupported')
+      // Nothing typed, the row keeps its place: the server asks again (`needs_user` waits).
+      if (shell.waitingForAnswer()) return failed('needs_user')
+      typeIntoShell(shell, body, decoded)
       return { state: 'succeeded', result: { shellInput: 'typed' } }
     }
     const attachments: StagedAttachmentRef[] = []

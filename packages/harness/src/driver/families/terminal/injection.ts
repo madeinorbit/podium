@@ -14,10 +14,10 @@
  * the machine cannot wrap code that runs on the server, so the mechanics were
  * PORTED here, over ports, with every constant carried across verbatim.
  * POD-4414 Phase 0 (POD-4427) then deleted the server delivery copy outright:
- * this file is now the ONLY copy of the harness-delivery mechanics. The envelope
- * constructor the server keeps (`sessions/paste.ts`) serves shell raw transport
- * (`sendShellText`), not harness delivery — there is no second delivery path left
- * to keep in sync.
+ * this file is now the ONLY copy of the harness-delivery mechanics. The server
+ * keeps no envelope constructor: a shell's row is typed by its machine with
+ * `injectionPayload` (POD-8383) — there is no second delivery path left to keep
+ * in sync.
  *
  * THE CONSTANTS ARE NOT RE-TUNED. Each one below is a measured fact about a
  * shipped CLI's key parser or its startup settle, and re-deriving them from

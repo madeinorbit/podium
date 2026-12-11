@@ -363,7 +363,7 @@ describe('driver columns participate in draft commits', () => {
       broadcastSessions: vi.fn(),
       emitSessionExited: vi.fn(),
       autoContinue: { onSessionLive: vi.fn() },
-      inbox: { markSessionBound: vi.fn(), drain: vi.fn() },
+      inbox: { drain: vi.fn() },
       // A bind first tells the daemon again whether a device watches the
       // session (POD-7760) through the state port. Production wiring provides
       // the real SessionStateService; this fixture only needs the port the

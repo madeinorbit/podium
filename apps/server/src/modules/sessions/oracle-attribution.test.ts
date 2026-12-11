@@ -17,12 +17,11 @@ import { firstAdminMemberId, type SessionId } from '@podium/model'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachTestClient } from '../../test-support/client-transport'
+import { deliverCommandsSent, deliveredSends } from '../../test-support/session-deliver'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
   makeOracle,
-  PASTE_END,
-  PASTE_START,
   ptyFrames,
   willChange,
 } from './oracle-support'
@@ -226,17 +225,14 @@ describe('oracle: who ended this session', () => {
 })
 
 describe('oracle: who typed into this session', () => {
-  it(`${NO_PERSON}: PTY frames carry inputOrigin — 'human' for direct terminal input, 'controller' for a chat send`, async () => {
+  it(`${NO_PERSON}: input carries its origin — 'human' for direct terminal input, 'controller' for a chat send`, async () => {
     const o = await makeOracle()
     await provisionHost(o)
-    // Shells keep the raw PTY transport (POD-4427): harness sends ride the
-    // runtime gateway and never produce input frames, so the wire attribution
-    // is pinned here, where the bytes still exist. The property is unchanged:
-    // direct keystrokes stamp human, chat sends stamp controller.
+    // On a shell, direct keystrokes are PTY frames, and a chat send is a delivery its machine
+    // types (POD-8383), as an agent's is. The property is unchanged: direct keystrokes stamp
+    // human, chat sends stamp controller.
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-    // A chat send waits for the shell's real PTY bind; creating its row alone
-    // cannot make raw bytes deliverable. Establish that transport fact before
-    // comparing direct and controller input attribution.
+    // The shell's PTY bind: what makes it live, so it takes keystrokes and its deliveries.
     await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -265,16 +261,12 @@ describe('oracle: who typed into this session', () => {
 
     // Both are the SAME operator; the field distinguishes direct terminal input
     // from controller-mediated user input. Agent/system delivery remains 'mail'.
-    // EXACT sequence, not a substring: one human keystroke, one bracketed-paste
-    // controller frame carrying the text and nothing else, plus its submit CR.
-    // The send is typed once its write commits (POD-6349/POD-6350).
-    await vi.waitFor(() =>
-      expect(ptyFrames(o.daemon)).toEqual([
-        { inputOrigin: 'human', data: 'x' },
-        { inputOrigin: 'controller', data: `${PASTE_START}via the substrate${PASTE_END}` },
-        { inputOrigin: 'controller', data: '\r' },
-      ]),
-    )
+    // EXACT: one human keystroke on the PTY, and the chat send handed to the machine stamped
+    // controller once its write commits (POD-6349/POD-6350).
+    await vi.waitFor(() => expect(deliverCommandsSent(o.daemon, sessionId)).toHaveLength(1))
+    expect(ptyFrames(o.daemon)).toEqual([{ inputOrigin: 'human', data: 'x' }])
+    const [send] = await deliveredSends(o.reg, o.store.hostMachine!.id, o.daemon, sessionId)
+    expect(send).toMatchObject({ text: 'via the substrate', origin: 'controller' })
   })
 })
 

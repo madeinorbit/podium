@@ -281,7 +281,7 @@ export interface SessionCommandDeps {
     inputs: readonly { uploadId: string; ownerUserId: UserId }[],
   ): Promise<boolean>
   /** True for agent sessions (agentKind !== 'shell'), which take the driver
-   *  path; shells keep the raw transport. Taxonomy, not a flag — renamed
+   *  path; a shell's rows are typed by its machine. Taxonomy, not a flag — renamed
    *  POD-4440 from `runtimeContractActive`, which read as the deleted switch. */
   isAgentDriven(sessionId: SessionId): Promise<boolean>
   /** A shell upload asks for a saved command, then waits on its database record. */

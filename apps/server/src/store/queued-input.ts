@@ -16,7 +16,7 @@
  */
 
 import type { SessionId } from '@podium/model'
-import { type AnyColumn, and, asc, eq, gt, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
+import { type AnyColumn, and, asc, eq, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 import { dialectOf } from './executor/dialect-prepared'
 import type { StoreDrizzle, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, sameWorkspace } from './executor/sync-drizzle'
@@ -51,10 +51,6 @@ const sessionsAwaitingDelivery = prepared((db, t) =>
         isNull(t.sessions.deletedAt),
         isNull(t.sessions.handoffTargetMachineId),
         isNull(t.sessions.stoppingJson),
-        or(
-          sql`${t.sessions.agentKind} <> 'shell'`,
-          eq(t.queuedMessages.inputOrigin, 'auto_continue'),
-        ),
         gt(t.sessions.id, param(t.sessions.id, 'after')),
         sql`NOT EXISTS (SELECT 1 FROM ${t.machineCommands} WHERE ${and(
           sameWorkspace(t.machineCommands, t.sessions),

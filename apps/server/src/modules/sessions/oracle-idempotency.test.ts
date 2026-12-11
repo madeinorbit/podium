@@ -26,15 +26,7 @@ import { sessionColumns } from '../../test-support/session-columns'
 import { deliverCommandsSent, deliveredSends, endDeliver } from '../../test-support/session-deliver'
 import { runStarted } from '../../test-support/session-run'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
-import {
-  disposeOracles,
-  MUST_NOT_CHANGE,
-  makeOracle,
-  PASTE_END,
-  PASTE_START,
-  ptyFrames,
-  waitFor,
-} from './oracle-support'
+import { disposeOracles, MUST_NOT_CHANGE, makeOracle, ptyFrames, waitFor } from './oracle-support'
 
 afterEach(() => disposeOracles())
 
@@ -48,10 +40,10 @@ afterEach(() => disposeOracles())
  * holds a send on its view of the agent: an agent's send is ONE durable row,
  * handed on as ONE `session.deliver` command keyed by that row (99ef2c33b,
  * POD-8062). So the readiness aging is gone, and the dedup is asserted on
- * what an agent send now IS — the durable send and the queued row. A plain
- * shell (POD-4278) still gets raw PTY bytes, so the "does not double-type into
- * the PTY" claim is kept, byte-for-byte, on a shell. The invariant is
- * unchanged: a REPLAY delivers nothing a second time.
+ * what a send now IS — the durable send and the queued row. A plain shell (POD-4278) is no
+ * exception since POD-8383: its machine types the row, so the "does not double-type" claim is
+ * kept on a shell as one handed-over delivery and no PTY bytes from the server. The invariant
+ * is unchanged: a REPLAY delivers nothing a second time.
  */
 type Oracle = Awaited<ReturnType<typeof makeOracle>>
 const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
@@ -499,7 +491,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     expect(replayed).not.toEqual(await o.call.snoozes.list())
   })
 
-  it(`${MUST_NOT_CHANGE}: a replayed send does not double-type into the PTY (a plain shell, the one session the server still types for)`, async () => {
+  it(`${MUST_NOT_CHANGE}: a replayed send to a plain shell is handed to its machine once, and the server types nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -524,14 +516,13 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
       mutationId: 'msg_00000000-0000-4000-8000-00000000a001',
     })
 
-    // EXACT frame sequence: one paste and its submitting CR, once. Counting
-    // substring occurrences in a joined blob would miss a re-wrapped or
-    // re-split second delivery.
-    expect(ptyFrames(o.daemon)).toEqual([
-      { inputOrigin: 'controller', data: `${PASTE_START}only once${PASTE_END}` },
-      { inputOrigin: 'controller', data: '\r' },
-    ])
-    expect(durableSends(o.daemon, sessionId)).toEqual([])
+    // One delivery, once: the machine types its paste and submitting CR (POD-8383), and the
+    // server puts no bytes of its own on the PTY.
+    await waitFor(() => durableSends(o.daemon, sessionId).length > 0, 'the delivery command')
+    expect(
+      (await sendsWithText(o, sessionId)).map(({ text, origin }) => ({ text, origin })),
+    ).toEqual([{ text: 'only once', origin: 'controller' }])
+    expect(ptyFrames(o.daemon)).toEqual([])
     expect(
       await o.store.sync.getAppliedMutation(
         scopedMutationId(o.principal, asMutationId('msg_00000000-0000-4000-8000-00000000a001')),

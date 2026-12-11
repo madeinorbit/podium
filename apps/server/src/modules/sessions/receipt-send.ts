@@ -54,8 +54,8 @@ type SessionWriter = Pick<LedgerWriter, 'commit'>
  * durable row's delivery mode HERE, once: `interrupt` cuts the running turn;
  * anything else names no mode, and the queue's admission picks it by who is
  * typing (`queuedDeliveryFor`: a person's chat steers, every other sender waits
- * for the boundary — POD-4795, POD-5855). The four verbs still differ for a
- * shell, whose raw transport has no queue of its own to order.
+ * for the boundary — POD-4795, POD-5855). A shell's send goes through the
+ * inbox verbs, which queue a row its machine types (POD-8383).
  */
 export type ReceiptSendVia = 'now' | 'queue' | 'interrupt' | 'wake'
 

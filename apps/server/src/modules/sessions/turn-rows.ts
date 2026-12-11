@@ -1,5 +1,5 @@
 /**
- * A TURN FOR A RUNNING AGENT, QUEUED FROM ITS ROW (POD-8372).
+ * A TURN FOR A SESSION, QUEUED FROM ITS ROW (POD-8372, POD-8383).
  *
  * Every turn to an agent is one durable row of `queued_messages` under the message's id, handed
  * to its machine by a `session.deliver` command (POD-4795, POD-8062). For a running agent, what
@@ -17,8 +17,13 @@
  * is refused or cannot be asked for keeps the row queued and tells the message's senders
  * (`MessageDeliveryService.onWakeUnavailable`), as the machine process does.
  *
- * A shell's turn is not this module's: it is typed into its terminal by the machine process
- * (`sessionInbox.receiptSend`).
+ * A SHELL'S TURN IS A ROW TOO (POD-8383). A plain-terminal shell (POD-4278) has no driver: its
+ * row's `session.deliver` types the text into its terminal on the machine, and that write is the
+ * row's end (`deliver-command.ts`). A parked shell is woken like an agent, with no conversation to
+ * resume. Whether a menu holds the shell is the machine's to answer when it types: the server
+ * never holds a row on its copy of the session's state.
+ *
+ * The machine process holds no part of a send: every session's turn is answered here.
  */
 import { randomUUID } from 'node:crypto'
 import { createLogger } from '@podium/logger'
@@ -46,10 +51,10 @@ import { createRunCommand } from './run-request'
 import type { ColumnWriter, SessionColumnWrites } from './session-column-writes'
 import { liveSessionRow } from './session-gate-rows'
 
-const log = createLogger('server:agent-turn-rows')
+const log = createLogger('server:turn-rows')
 
-/** What an agent's turn is queued with: the workspace's rows and the services that write them. */
-export interface AgentTurnRowParts {
+/** What a session's turn is queued with: the workspace's rows and the services that write them. */
+export interface TurnRowParts {
   readonly store: SessionStore
   readonly columns: Pick<SessionColumnWrites, 'clearOffer'>
   /**
@@ -75,7 +80,7 @@ export interface AgentTurnRowParts {
  * offer, and the inbox event names who sent.
  */
 export async function recordInboxSendOnRows(
-  parts: Pick<AgentTurnRowParts, 'store' | 'columns' | 'now'>,
+  parts: Pick<TurnRowParts, 'store' | 'columns' | 'now'>,
   writer: ColumnWriter,
   sessionId: SessionId,
   input: { attribution: Attribution; kind: 'text' | 'answer'; clearOffer: boolean },
@@ -99,22 +104,17 @@ export async function recordInboxSendOnRows(
 const isParked = (status: string): boolean => status === 'hibernated' || status === 'exited'
 
 /**
- * Queue one turn for `input.sessionId` when its row is an agent's, running or parked (a parked
- * one is woken for it), and answer as the machine's `ReceiptSender` answers (`onReceipt` with the
- * queue's answer, once); undefined when the session is a shell or neither running nor parked.
+ * Queue one turn for `input.sessionId`, running or parked (a parked one is woken for it), and
+ * answer with the queue's receipt (`onReceipt` with the queue's answer, once).
  */
-export async function sendAgentTurnOnRows(
-  parts: AgentTurnRowParts,
+export async function sendTurnOnRows(
+  parts: TurnRowParts,
   via: 'now' | 'queue' | 'interrupt',
   input: ReceiptSendInput,
   onReceipt?: (receipt: TurnReceipt) => void | Promise<void>,
-): Promise<ReceiptSendResult | undefined> {
+): Promise<ReceiptSendResult> {
   const { store } = parts
   const sessionId = input.sessionId
-  const row = await liveSessionRow(store, sessionId)
-  if (row === undefined || row.agentKind === 'shell') return undefined
-  const parked = isParked(row.status)
-  if (!parked && row.status !== 'live' && row.status !== 'starting') return undefined
   const receipt = async (answer: TurnReceipt): Promise<void> => {
     if (onReceipt === undefined) return
     try {
@@ -139,6 +139,15 @@ export async function sendAgentTurnOnRows(
     return { ok: false, reason: detail }
   }
 
+  const row = await liveSessionRow(store, sessionId)
+  const shell = row === undefined || row.agentKind === 'shell'
+  // A session with no driver behind it takes no file (a shell; one with no row at all).
+  const noFiles = async (): Promise<ReceiptSendResult> =>
+    await refused('unsupported', 'this agent cannot accept file attachments')
+  if (row === undefined) {
+    return input.attachments?.length ? await noFiles() : { ok: false, reason: 'unknown session' }
+  }
+  const parked = isParked(row.status)
   const archived = archivedSessionSendReason(row)
   if (archived) return { ok: false, reason: archived }
   const issueId = row.issueId ?? undefined
@@ -151,9 +160,10 @@ export async function sendAgentTurnOnRows(
       'file attachment reference was not staged for this session',
     )
   }
+  if (shell && input.attachments?.length) return await noFiles()
   // A parked agent's conversation is lost without its resume reference: the caller spawns in its
-  // place (`MessageDeliveryService`, spawn-on-wake), as it does for the machine's refusal.
-  if (parked && (!row.resumeKind || !row.resumeValue)) {
+  // place (`MessageDeliveryService`, spawn-on-wake). A shell has none to lose.
+  if (parked && !shell && (!row.resumeKind || !row.resumeValue)) {
     return await refused('no_resume_ref', 'no resume ref')
   }
 
@@ -235,7 +245,7 @@ type QueuedRowInput = Parameters<SessionStore['sync']['enqueueMessage']>[0]
  * and the messages waiting for the session learn why.
  */
 async function wakeForQueuedRow(
-  parts: AgentTurnRowParts,
+  parts: TurnRowParts,
   row: SessionRow,
   principal: InboxPrincipalReference,
   queuedRow: QueuedRowInput | undefined,
@@ -309,6 +319,8 @@ async function runCredentialRefusal(
     sessionId: row.id,
   })
   if (!stored.ok) return stored.message
+  // A shell runs on no harness credential: only the stored one is judged.
+  if (harness === 'shell') return undefined
   const selected = row.selectedDriverId ?? undefined
   const driverId =
     row.requestedDriverId ??

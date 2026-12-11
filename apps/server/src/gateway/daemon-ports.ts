@@ -20,7 +20,7 @@
  * from a machine other than the one the request was sent to (POD-1175).
  */
 
-import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
+import type { MachineId, WorkspaceId } from '@podium/model'
 import type { DaemonPtyInputBatch, DaemonPtyOutputBatch, MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { RpcDaemonFrame, SessionsDaemonFrame } from './daemon-frame-routing'
@@ -37,21 +37,6 @@ export interface DaemonControlTransport {
   sendInput(input: DaemonPtyInputBatch): void
 }
 export type DaemonControlPeer = ControlSend | DaemonControlTransport
-
-/**
- * Outbound session-inbox leg of the daemon gateway.
- *
- * This is transport only: the caller has already authorized the command at the
- * command boundary, and a durable queued input is authorized again immediately
- * before this port is called. The port deliberately carries neither a
- * capability nor an authorization result, so it cannot cache either one (ADR 3
- * D8/D16; POD-394).
- */
-export interface SessionInputGatewayPort {
-  /** The daemon connection and this session's PTY bind both exist now. */
-  canSendInput(sessionId: SessionId): boolean
-  sendInput(machineId: MachineId, input: DaemonPtyInputBatch): void
-}
 
 /**
  * SESSIONS. Lifecycle, inbox and presence stay here; the socket does not. The

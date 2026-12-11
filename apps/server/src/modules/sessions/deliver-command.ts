@@ -133,6 +133,17 @@ export interface SessionDeliverHandlers {
   reject(sessionId: SessionId, row: QueuedInboxMessage, reason: string): Promise<void>
   /** An access stop for the session is being judged in this process's memory (POD-7591). */
   holding?(sessionId: SessionId, credential: string | null): boolean
+  /**
+   * A shell's row was typed (POD-8383): its command's raw terminal write is its end, as a driver's
+   * delivery event is an agent's. The message is applied and a draft holding the same text
+   * clears; the end deletes the row.
+   */
+  typed(sessionId: SessionId, row: QueuedInboxMessage): Promise<void>
+  /**
+   * A menu holds a shell, by its machine's answer (POD-8383): the row stays queued, reported held
+   * once to its sender. The server never holds a row on its own copy of the session's state.
+   */
+  held(sessionId: SessionId, row: QueuedInboxMessage): Promise<void>
 }
 
 const handlers = new WeakMap<SessionStore, SessionDeliverHandlers>()
@@ -440,16 +451,17 @@ export async function ensureDeliverCommands(
     const now = opts.now ?? Date.now()
     let journal: string | null | undefined
     for (const raw of await store.sync.listQueuedMessages(sessionId)) {
-      // Shell chat still drains through its terminal transport. Only the errored-turn retry
-      // is a machine command, so an api process can order it without a daemon link.
-      if (session.agentKind === 'shell' && raw.inputOrigin !== 'auto_continue') return undefined
-      if (raw.failureReportedAt !== null) continue
+      // A shell's row reported held by a menu (released: nothing typed) goes when asked again: the
+      // report keeps it from the retry job only, and the menu's clearing asks (POD-8383).
+      const heldShellRow = session.agentKind === 'shell' && raw.deliveryOwner !== 'daemon'
+      if (raw.failureReportedAt !== null && !heldShellRow) continue
       const { next, tries } = await triesOf(store, sessionId, 'deliver', raw.id)
       const newest = tries[0]
       if (
         !opts.retry &&
         newest &&
         WAITS_FOR_RETRY(newest) &&
+        !(heldShellRow && newest.reason === 'needs_user') &&
         now < (newest.endedAt ?? 0) + RETRY_AFTER_MS
       ) {
         // The row keeps its place: nothing behind it goes first.
@@ -678,15 +690,13 @@ onCommandEnded(SESSION_DELIVER_KIND, async (command, ctx) => {
     switch (action) {
       case 'next': {
         const result = SessionDeliverCommandResult.safeParse(command.result)
-        if (
-          command.state === 'succeeded' &&
-          result.success &&
-          'shellInput' in result.data &&
-          body.origin === 'auto_continue' &&
-          (await store.sessions.getSession(sessionId))?.agentKind === 'shell'
-        ) {
-          // A shell has no driver delivery event: the command's raw PTY write is its end.
-          await store.sync.deleteQueuedMessage(body.rowId)
+        if (command.state === 'succeeded' && result.success && 'shellInput' in result.data) {
+          // A shell has no driver delivery event: the command's raw terminal write is its end.
+          const row = await queuedRow(store, sessionId, body.rowId)
+          if (row) {
+            await handlers.get(store)?.typed(sessionId, row)
+            await store.sync.deleteQueuedMessage(body.rowId)
+          }
         }
         break
       }
@@ -695,13 +705,24 @@ onCommandEnded(SESSION_DELIVER_KIND, async (command, ctx) => {
         if (!body.recovery) await store.sync.releaseQueuedDelivery(body.rowId, body.attempts ?? 0)
         await scheduleQueuedInputRetry(store)
         return
-      case 'wait':
+      case 'wait': {
         // A row withdrawn while its command waited is gone: the next row goes.
-        if (await queuedRow(store, sessionId, body.rowId)) {
-          await scheduleQueuedInputRetry(store)
+        const row = await queuedRow(store, sessionId, body.rowId)
+        if (!row) break
+        if (
+          command.reason === 'needs_user' &&
+          (await store.sessions.getSession(sessionId))?.agentKind === 'shell'
+        ) {
+          // A MENU HOLDS THE SHELL (POD-8383): its machine typed nothing and said so, so the row
+          // loses this try's custody and is reported held once. No retry is due: the menu's
+          // clearing asks again (`SessionInbox.stateChanged`).
+          if (!body.recovery) await store.sync.releaseQueuedDelivery(body.rowId, body.attempts ?? 0)
+          await handlers.get(store)?.held(sessionId, row)
           return
         }
-        break
+        await scheduleQueuedInputRetry(store)
+        return
+      }
       case 'unconfirmed': {
         const row = await queuedRow(store, sessionId, body.rowId)
         if (row && !body.recovery) {

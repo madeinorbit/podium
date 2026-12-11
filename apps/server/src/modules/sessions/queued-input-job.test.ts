@@ -82,7 +82,7 @@ afterEach(async () => {
 })
 
 describe('sessions.queued-input', () => {
-  it('retries a shell continue while leaving ordinary shell chat to its terminal drain', async () => {
+  it("retries a shell's rows as an agent's: its continue and its chat (POD-8383)", async () => {
     for (const [id, origin] of [
       ['shell-continue', 'auto_continue'],
       ['shell-chat', 'controller'],
@@ -106,10 +106,14 @@ describe('sessions.queued-input', () => {
         inputOrigin: origin,
       })
     }
-    expect(await store.queuedInput.sessionsAwaitingDelivery('', 10)).toEqual(['shell-continue'])
+    expect(await store.queuedInput.sessionsAwaitingDelivery('', 10)).toEqual([
+      'shell-chat',
+      'shell-continue',
+    ])
     expect((await runJobNow(store.database, kinds, target()))?.outcome).toBe('again')
     expect(await delivering(['shell-continue', 'shell-chat'])).toEqual({
       'shell-continue': 'deliver:row-shell-continue:1',
+      'shell-chat': 'deliver:row-shell-chat:1',
     })
   })
 

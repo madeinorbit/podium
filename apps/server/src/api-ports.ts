@@ -122,13 +122,12 @@ export interface SessionRunPorts {
 
 type InboxDelivery = MessageDeliveryDeps['sessions']
 
-/** A message handed to a session's inbox. What its queue holds is read from rows (POD-8372). */
+/**
+ * A queued message taken back from a session's inbox. What its queue holds is read from rows
+ * (POD-8372), and every send is a queued row and its `session.deliver` (POD-8383).
+ */
 export interface SessionInboxPorts {
-  readonly sendText: InboxDelivery['sendText']
-  readonly queueText: InboxDelivery['queueText']
-  readonly interruptText: InboxDelivery['interruptText']
   readonly retractQueuedMessage: NonNullable<InboxDelivery['retractQueuedMessage']>
-  readonly receiptSend: NonNullable<InboxDelivery['receiptSend']>
 }
 
 /** The daemon request plane (`rpc`): a request answered over this process's link. */
@@ -185,11 +184,7 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
       findRepoOnMachine: true,
     }),
     sessionInbox: openPorts<SessionInboxPorts>('sessionInbox', workspaceId, {
-      sendText: true,
-      queueText: true,
-      interruptText: true,
       retractQueuedMessage: true,
-      receiptSend: true,
     }),
     daemonRpc: openPorts<DaemonRpcPorts>('daemonRpc', workspaceId, {
       listDir: true,
@@ -244,37 +239,9 @@ export const API_PORTS: readonly ApiPortRow[] = [
   ),
   row(
     'sessionInbox',
-    'sendText',
-    'POD-8062',
-    'the resident session inbox: a message handed on, its queue in memory (messages)',
-    'a session.deliver record created with the queue row',
-  ),
-  row(
-    'sessionInbox',
-    'queueText',
-    'POD-8062',
-    'the resident session inbox: a message handed on, its queue in memory (messages)',
-    'a session.deliver record created with the queue row',
-  ),
-  row(
-    'sessionInbox',
-    'interruptText',
-    'POD-8062',
-    'the resident session inbox: a message handed on, its queue in memory (messages)',
-    'a session.deliver record created with the queue row',
-  ),
-  row(
-    'sessionInbox',
     'retractQueuedMessage',
     'POD-8062',
     'the resident session inbox: a message handed on, its queue in memory (messages)',
-    'a session.deliver record created with the queue row',
-  ),
-  row(
-    'sessionInbox',
-    'receiptSend',
-    'POD-8062',
-    "the resident session inbox: a turn for a parked agent, which wakes it, and a shell's raw terminal (messages). A running agent's turn is a queued row and its session.deliver, from the row, since POD-8372",
     'a session.deliver record created with the queue row',
   ),
   row(
