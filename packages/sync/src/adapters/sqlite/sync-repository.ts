@@ -1029,9 +1029,12 @@ function mapChangeLogReadRow(r: {
 
 export class SyncRepository {
   /**
-   * Queue membership changes the dependent session record: a queue write runs
-   * as a change-log commit, which drains the database's change capture in the
-   * source transaction (POD-6920). Installed by composition.
+   * Queue membership changes the dependent session record, and a row's delivery
+   * (`delivery_owner`, `delivery_waiting_reason`, `retract_state`) the record of
+   * the message it carries (POD-8292): every capture-form queue write runs as a
+   * change-log commit, which drains the database's change capture in the source
+   * transaction (POD-6920). A capture write outside it is refused at commit,
+   * whichever transaction it ran in (POD-8332). Installed by composition.
    */
   sessionRecordWrite?: <T>(write: () => Promise<T>) => Promise<T>
   /** A queue may have no surviving session record; its own insert still owes retention. */
@@ -1562,12 +1565,16 @@ export class SyncRepository {
 
   /** Why the row waits: its delivery's creation was refused (POD-8062); `null` clears it. */
   async markQueuedWaiting(id: string, reason: string | null): Promise<void> {
-    await this.serverTables.markQueuedWaiting(this.db).run({ id, reason })
+    await this.writeQueue(async () => {
+      await this.serverTables.markQueuedWaiting(this.db).run({ id, reason })
+    })
   }
 
   /** Where a withdraw of the row stands (POD-8292); `null` clears it. */
   async markQueuedRetract(id: string, state: QueuedRetractState | null): Promise<void> {
-    await this.serverTables.markQueuedRetract(this.db).run({ id, state })
+    await this.writeQueue(async () => {
+      await this.serverTables.markQueuedRetract(this.db).run({ id, state })
+    })
   }
 
   /**
@@ -1601,26 +1608,34 @@ export class SyncRepository {
    * daemon's database is `journal`, the one the row was first handed to, and it
    * has no record of the row (POD-7957). */
   async reserveQueuedDelivery(id: string, journal: string | null = null): Promise<void> {
-    await this.serverTables.reserveQueuedDelivery(this.db).run({ id, journal })
+    await this.writeQueue(async () => {
+      await this.serverTables.reserveQueuedDelivery(this.db).run({ id, journal })
+    })
   }
 
   /** Undo {@link reserveQueuedDelivery} after a refusal that proves nothing
    * was written (POD-4622). It writes only a row that is still reserved, so it
    * cannot mark a row the inbox never reserved as fresh. */
   async releaseQueuedDelivery(id: string, attempts: number): Promise<void> {
-    await this.serverTables.releaseQueuedDelivery(this.db).run({ id, attempts })
+    await this.writeQueue(async () => {
+      await this.serverTables.releaseQueuedDelivery(this.db).run({ id, attempts })
+    })
   }
 
   /** The daemon queue that held the row is gone (a fresh bind, POD-8062): custody lapses; the
    * attempts and the journal stay, so the next delivery is a recovery. */
   async lapseQueuedCustody(id: string): Promise<void> {
-    await this.serverTables.lapseQueuedCustody(this.db).run({ id })
+    await this.writeQueue(async () => {
+      await this.serverTables.lapseQueuedCustody(this.db).run({ id })
+    })
   }
 
   /** A row handed on before (attempts above zero) is handed to a machine again: it is held
    * there; its attempts and the journal it was first handed to stay (POD-7957, POD-8062). */
   async holdQueuedDelivery(id: string): Promise<void> {
-    await this.serverTables.holdQueuedDelivery(this.db).run({ id })
+    await this.writeQueue(async () => {
+      await this.serverTables.holdQueuedDelivery(this.db).run({ id })
+    })
   }
 
   async bumpQueuedAttempts(id: string): Promise<void> {

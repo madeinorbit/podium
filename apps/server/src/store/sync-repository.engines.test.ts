@@ -356,3 +356,49 @@ describe('two concurrent writers in one workspace', () => {
     }
   })
 })
+
+/**
+ * EVERY CAPTURE-FORM QUEUE WRITE IS A CHANGE-LOG COMMIT (POD-8332). A row's delivery columns
+ * (`delivery_owner`, `delivery_waiting_reason`, `retract_state`) move the record of the message
+ * it carries (POD-8292). Written outside the hook, from a transaction that is no change-log
+ * commit (the machine-command hand-over pass, a report batch), the capture is left undrained and
+ * the store refuses the commit: the message was never handed to its machine.
+ */
+describe('the delivery writes of a queued row go through the change-log hook', () => {
+  const writes: ReadonlyArray<
+    readonly [string, (repo: SyncRepository, id: string) => Promise<unknown>]
+  > = [
+    ['reserveQueuedDelivery', (repo, id) => repo.reserveQueuedDelivery(id, 'journal-1')],
+    ['releaseQueuedDelivery', (repo, id) => repo.releaseQueuedDelivery(id, 0)],
+    ['holdQueuedDelivery', (repo, id) => repo.holdQueuedDelivery(id)],
+    ['lapseQueuedCustody', (repo, id) => repo.lapseQueuedCustody(id)],
+    ['markQueuedWaiting', (repo, id) => repo.markQueuedWaiting(id, 'partition-backlog-full')],
+    ['markQueuedRetract', (repo, id) => repo.markQueuedRetract(id, 'sent')],
+  ]
+
+  it.each(writes)('%s', async (_name, write) => {
+    const fixture = await openStoreSyncFixture()
+    try {
+      const repository = await fixture.repository()
+      const id = randomUUID()
+      await repository.enqueueMessage({
+        id,
+        sessionId: 's1' as never,
+        text: 'hello',
+        queuedAt: 1,
+        sourceMessageId: id,
+      })
+      const hooked = repository.sessionRecordWrite
+      if (!hooked) throw new Error('the fixture installs the hook')
+      let through = 0
+      repository.sessionRecordWrite = async (fn) => {
+        through += 1
+        return await hooked(fn)
+      }
+      await write(repository, id)
+      expect(through).toBe(1)
+    } finally {
+      await fixture.close()
+    }
+  })
+})

@@ -16,12 +16,14 @@ import {
   asMachineId,
   asMutationId,
   asSessionId,
+  asThreadId,
   firstAdminMemberId,
   type SessionId,
 } from '@podium/model'
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { composedLedgerOf } from '../../composed-ledger'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
@@ -29,6 +31,7 @@ import { attachHostDaemon } from '../../test-support/host-daemon'
 import { addMachine } from '../../test-support/live-grant-fixture'
 import { TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedMessage } from '../../test-support/seed-message'
 import {
   deliverBody,
   deliverCommandsSent,
@@ -50,6 +53,7 @@ import {
   SESSION_RETRACT_KIND,
   withdrawQueuedRow,
 } from './deliver-command'
+import { SYSTEM_INBOX_PRINCIPAL } from './inbox'
 import { inboxRowOf } from './queued-row'
 
 const realSetTimeout = globalThis.setTimeout
@@ -506,6 +510,98 @@ describe('a delivery through the machine', () => {
     ])
     // Too late: the row stays, and it could not be withdrawn.
     expect(await states()).toEqual([['row-2', 'failed']])
+  })
+
+  /**
+   * A ROW THAT CARRIES A MESSAGE (POD-8332). Its `delivery_owner`, `delivery_waiting_reason` and
+   * `retract_state` writes move the message's record, so the change capture sees each of them;
+   * a write outside a change-log commit is refused when its transaction commits. The rows above
+   * carry no message, which no capture trigger sees: they cannot catch that.
+   */
+  it('A ROW THAT CARRIES A MESSAGE: hand-over, release, withdraw and its end each commit', async () => {
+    const f = await live()
+    const composition = composedLedgerOf(f.store)
+    if (!composition) throw new Error('the registry has no ledger')
+    const messageId = 'msg-1'
+    await composition.writes.system('boot.reconcile').commit({
+      write: async () =>
+        await seedMessage(f.store.messages, {
+          id: messageId,
+          threadId: asThreadId(messageId),
+          inReplyTo: null,
+          fromKind: 'system',
+          fromName: 'deliver-command-test',
+          fromSession: null,
+          fromIssue: null,
+          toKind: 'session',
+          toId: f.sessionId,
+          kind: 'message',
+          urgency: 'next-turn',
+          lifecycle: 'wait',
+          body: 'carried by its queued row',
+          expiresAt: null,
+          createdAt: '2026-12-11T00:00:00.000Z',
+          deliveryStatus: 'dispatched',
+          deliveredAt: null,
+          deliveredTo: f.sessionId,
+          ackedBy: null,
+          hop: 0,
+          clampedFrom: null,
+          remindedAt: null,
+        }),
+    })
+    expect(
+      await f.reg.modules.sessions.queueText({
+        writer: composition.writes.system('messages.delivery'),
+        sessionId: f.sessionId,
+        text: 'carried by its queued row',
+        sourceMessageId: messageId,
+        principal: SYSTEM_INBOX_PRINCIPAL,
+      }),
+    ).toMatchObject({ ok: true, queued: true })
+    const row = async () => (await f.store.sync.queuedDeliveryOf([messageId])).get(messageId)
+    expect((await row())?.sourceMessageId).toBe(messageId)
+
+    // The hand-over's reservation (the `prepare` in the hand-over pass).
+    const first = await nextDeliverCommand(f.frames, f.sessionId)
+    expect(deliverBody(first)).toMatchObject({ rowId: messageId, recovery: false })
+    expect(await row()).toMatchObject({ deliveryOwner: 'daemon' })
+
+    // Refused with nothing typed: the release (an end handler in the report's transaction).
+    await endDeliver(f.reg, f.machineId, first, { state: 'failed', reason: 'staging_failed' })
+    await deliveriesSettled(f.reg, f.sessionId)
+    expect(await row()).toMatchObject({ deliveryOwner: null })
+
+    // Its next try is reserved again, and the machine takes it.
+    await ensureDeliverCommands(f.store, f.sessionId, { retry: true })
+    const again = await nextDeliverCommand(f.frames, f.sessionId, { after: 1 })
+    expect(again.id).toBe(`deliver:${messageId}:2`)
+    expect(await row()).toMatchObject({ deliveryOwner: 'daemon' })
+    await endDeliver(f.reg, f.machineId, again)
+    await deliveriesSettled(f.reg, f.sessionId)
+
+    // The withdraw: waiting for the machine, then handed over (the retract's `prepare`).
+    const [queued] = await f.store.sync.listQueuedMessages(f.sessionId)
+    if (!queued) throw new Error('the row is no longer queued')
+    expect(
+      await withdrawQueuedRow(
+        f.store,
+        { id: f.sessionId, machineId: f.machineId },
+        inboxRowOf(queued),
+      ),
+    ).toBe('waiting')
+    let retract: MachineCommandMessage | undefined
+    for (let i = 0; i < 500 && !retract; i++) {
+      retract = retractCommandsSent(f.frames, f.sessionId)[0]
+      if (!retract) await pause(2)
+    }
+    if (!retract) throw new Error('no retract handed over')
+    expect(await row()).toMatchObject({ retractState: 'sent' })
+
+    // It ends without an answer: could not be withdrawn (an end handler again).
+    await endRetract(f.reg, f.machineId, retract, { failed: 'unverified' })
+    for (let i = 0; i < 500 && (await row())?.retractState !== 'failed'; i++) await pause(2)
+    expect(await row()).toMatchObject({ deliveryOwner: 'daemon', retractState: 'failed' })
   })
 })
 
