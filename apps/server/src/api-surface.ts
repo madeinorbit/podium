@@ -105,6 +105,8 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:settings.viewer',
   'trpc:credentials.rename',
   'trpc:credentials.share',
+  // A sign-in taken back, with the stops of the sessions that ran on it (POD-8188).
+  'trpc:credentials.unshare',
   'trpc:settings.secretPresence',
   'trpc:search.query',
   'trpc:conversations.search',
@@ -308,7 +310,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['artifactRead'], spec('d', 'POD-8024', 'POD-8162')],
     // What they do to the issue's sessions is rows, in every process (POD-8156).
     [['applySuggestion', 'supersede', 'duplicate', 'restore'], A],
-    [['update', 'promote'], spec('b', 'POD-8188')],
+    // A parent-branch change's git refresh is one machine query after the commit, no timer and
+    // no in-flight map (POD-8188).
+    [['update', 'promote'], A],
     [['attachSession', 'join', 'claim', 'archive', 'close', 'delete'], A],
     // An effect record: its create needs the kind's input and deadline, which the machine
     // process's live composition registers until POD-8161 makes the kinds data. Its run stops
@@ -331,7 +335,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['bindings', 'get', 'list', 'prime', 'runs', 'status'], A],
     // An agent caller's session from its row (POD-8187).
     [['create', 'fork', 'publish', 'revise'], A],
-    [['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'], spec('b', 'POD-8188')],
+    // The coordinator notice is saved in the advance's transaction (POD-8188); the message
+    // service reads the coordinator's session through the session facts (POD-8162).
+    [['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'], spec('b', 'POD-8162')],
   ]),
   ...procedures('automations', [
     [['list', 'runs'], A],
@@ -356,9 +362,12 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('machineQueries', [[['ask'], spec('d', 'POD-8030')]]),
   ...procedures('machines', [
     [['list', 'descriptors'], spec('b', 'POD-8162')],
+    // The writes are rows (POD-8188, `modules/machines/writes.ts`); each answers with the
+    // caller's machines (`listMachines`, `ownershipRows`: POD-8162), and the synced ones run in
+    // the fleet sync path, whose registry reads POD-8196 removes.
     [
       ['adopt', 'share', 'unshare', 'supersede', 'transferOwnership', 'revoke', 'pairingCode'],
-      spec('b', 'POD-8188'),
+      spec('b', 'POD-8162', 'POD-8196'),
     ],
     [['applyUpdate', 'moveServer', 'uninstall'], spec('c', 'POD-8127')],
   ]),
@@ -391,7 +400,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['rename', 'share'], A],
     // A pasted key is verified by the registry's credential health service (POD-8187 harness).
     [['add'], spec('b', 'POD-8190')],
-    [['unshare'], spec('b', 'POD-8188')],
+    // Its stops are judged from rows and saved in its transaction (POD-8188).
+    [['unshare'], A],
     [['remove'], spec('c', 'POD-8060')],
     // A removal retried: a run and its machine command (POD-8075), through the registry's
     // credential health module today.
@@ -476,7 +486,8 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['effects.create', spec('c', 'POD-8161')],
   ['effects.cancel', spec('c', 'POD-8015')],
   ['effects.dismiss', A],
-  ['machines.setAssignment', spec('b', 'POD-8188')],
+  // A row and a machine nudge (POD-8188); the answer and the fleet sync path as machines.*.
+  ['machines.setAssignment', spec('b', 'POD-8162', 'POD-8196')],
   ['mail.send', spec('c', 'POD-8062')],
   ['mail.reply', spec('c', 'POD-8062')],
   ['mail.ask', spec('c', 'POD-8062')],
@@ -505,7 +516,9 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   // Its archive and close reach the sessions by row (POD-8156).
   ['records.issueProjection.edit', A],
   ['records.issueUserState.edit', A],
-  ['records.machine.edit', spec('b', 'POD-8188')],
+  // Rows (POD-8188); its gate reads the ownership rows (POD-8162), and a channel pin asks the
+  // update target after the commit (a port until POD-8131).
+  ['records.machine.edit', spec('b', 'POD-8162', 'POD-8131')],
   ['records.pin.create', A],
   ['records.pin.remove', A],
   // A lifecycle wish and the name label by row (POD-8158); archiving and a work state answer

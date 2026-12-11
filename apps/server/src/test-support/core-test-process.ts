@@ -809,6 +809,9 @@ process.on('message', (command: CoreTestCommand) => {
       workState: null,
       machineId: asMachineId(machineId),
       ...(command.row.issueId ? { issueId: asIssueId(command.row.issueId) } : {}),
+      ...(command.row.credentialId
+        ? { credentialId: asCredentialId(command.row.credentialId) }
+        : {}),
     })
     return null
   }
@@ -867,6 +870,24 @@ process.on('message', (command: CoreTestCommand) => {
     if (!admin) throw new Error('Core fixture has no administrator')
     const actor = { memberId: admin.id }
     const { memberships } = server.identity
+    if (command.op === 'shareCredential') {
+      const id = asCredentialId(command.credentialId)
+      const record = await store.credentials.get(id)
+      if (!record) throw new Error('Core fixture credential is not there')
+      await store.grants.upsert({
+        resourceKind: 'credential',
+        resourceId: id,
+        grantee: command.memberId,
+        verb: command.verb,
+        owner: record.ownerUserId,
+        visibility: 'secret',
+        createdAt: new Date().toISOString(),
+        actorKind: 'user',
+        actorId: record.ownerUserId,
+        onBehalfOf: record.ownerUserId,
+      })
+      return null
+    }
     if (command.op === 'useMachine') {
       const owner = await store.machines.custodian(command.machineId)
       if (!owner) throw new Error('Core fixture machine has no custodian')

@@ -34,6 +34,12 @@ export interface ApiAloneFixtures {
   readonly issues: Readonly<Record<ApiAloneIssue, string>>
   /** The person the harness signs in: the session's owner. */
   readonly userId: string
+  /** A second member (POD-8188). */
+  readonly granteeId: string
+  /** A sign-in of the signed-in person, shared with {@link granteeId} for `use`. */
+  readonly sharedCredentialId: string
+  /** The grantee's session on the machine, `live`, running on {@link sharedCredentialId}. */
+  readonly granteeSessionId: string
 }
 
 /**
@@ -690,6 +696,41 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
         grantee: { userId: 'mem_api_alone_absent' },
         verb: 'manage',
         acknowledgeDisclosure: false,
+      }),
+    },
+  ],
+  // A sign-in taken back (POD-8188), in order: a verb the member does not hold (nothing stops),
+  // their `use` while their session runs on it (it stops, the stop saved with the unshare),
+  // the same again (nothing left to take), and a credential that is not there.
+  'trpc:credentials.unshare': [
+    {
+      name: 'a verb the member does not hold',
+      input: ({ sharedCredentialId, granteeId }) => ({
+        credentialId: sharedCredentialId,
+        grantee: { userId: granteeId },
+        verb: 'manage',
+      }),
+    },
+    {
+      name: 'use, from a member whose session runs on it',
+      input: ({ sharedCredentialId, granteeId }) => ({
+        credentialId: sharedCredentialId,
+        grantee: { userId: granteeId },
+        verb: 'use',
+      }),
+    },
+    {
+      name: 'nothing left to take back',
+      input: ({ sharedCredentialId, granteeId }) => ({
+        credentialId: sharedCredentialId,
+        grantee: { userId: granteeId },
+      }),
+    },
+    {
+      name: 'a credential that is not there',
+      input: ({ granteeId }) => ({
+        credentialId: ABSENT_CREDENTIAL,
+        grantee: { userId: granteeId },
       }),
     },
   ],

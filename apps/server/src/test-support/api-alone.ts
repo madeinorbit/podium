@@ -624,6 +624,23 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     } | null
     if (!seeded?.ownerUserId) throw new Error('the seeded session has no owner')
     const userId = seeded.ownerUserId
+    // A sign-in of that person, shared with a second member whose session runs on it on that
+    // machine: an unshare stops it (POD-8188).
+    const { memberId: granteeId } = await world.addMember(M, { role: 'member', name: 'grantee' })
+    const { credentialId: sharedCredentialId } = await world.memberCredential(M, userId)
+    await world.shareCredential(M, sharedCredentialId, granteeId, 'use')
+    await world.giveMachineUse(M, granteeId, daemon.machineId)
+    const granteeSessionId = `sess-api-alone-${mintDeviceId('ac_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: {
+        sessionId: granteeSessionId,
+        machineId: daemon.machineId,
+        status: 'live',
+        ownerUserId: granteeId,
+        credentialId: sharedCredentialId,
+      },
+    })
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
@@ -652,6 +669,9 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       columnSessionId,
       issues,
       userId,
+      granteeId,
+      sharedCredentialId,
+      granteeSessionId,
     }
     const ref = reference
     const a: ApiAloneProcess = {

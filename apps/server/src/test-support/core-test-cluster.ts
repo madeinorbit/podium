@@ -153,6 +153,8 @@ export type CoreMemberOp =
   | { op: 'credential'; memberId: string }
   | { op: 'credentialState'; credentialId: string }
   | { op: 'useMachine'; memberId: string; machineId: string }
+  /** Give a member a verb on a credential, as its owner (POD-8188). */
+  | { op: 'shareCredential'; credentialId: string; memberId: string; verb: 'use' | 'manage' }
   | { op: 'connections'; memberId: string }
   | { op: 'rechecks' }
   /** POD-7766: how many visibility re-checks the member follower ran (signal or poll heal). */
@@ -179,6 +181,8 @@ export type CoreSessionRowOp =
         resume?: { kind: string; value: string }
         /** The issue the session works on (POD-8004). */
         issueId?: string
+        /** The sign-in it runs on (POD-8188). */
+        credentialId?: string
       }
     }
   | { op: 'read'; sessionId: string }
@@ -1418,6 +1422,15 @@ export async function startCoreTestCluster(
       return (await coreAt(index).member({ op: 'credential', memberId })) as {
         credentialId: string
       }
+    },
+    /** Give this member a verb on a credential, as its owner, inside process `index`. */
+    async shareCredential(
+      index: number,
+      credentialId: string,
+      memberId: string,
+      verb: 'use' | 'manage',
+    ): Promise<void> {
+      await coreAt(index).member({ op: 'shareCredential', credentialId, memberId, verb })
     },
     /** Give this member execution consent on the enrolled machine, without changing custody. */
     async giveMachineUse(index: number, memberId: string, machineId: string): Promise<void> {
