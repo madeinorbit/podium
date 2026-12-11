@@ -11,6 +11,7 @@
  */
 
 export type { DiskIndexReader, InstanceState, RecordEntry } from './disk-index'
+export { rowKeyOf } from './disk-index'
 export * from './loader'
 export {
   browserMemorySignals,

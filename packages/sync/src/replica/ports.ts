@@ -208,6 +208,33 @@ export interface SnapshotVersions {
 }
 
 /**
+ * POD-8047 — one cached SAVED reading: the last value of one live topic of one
+ * record that this client received, with the server's observation time. A cache
+ * beside the replica's rows (design "Records and realtime", POD-7368): shown only
+ * as last known, replaced by the first live value, droppable at any time.
+ *
+ * It belongs to a record: it is written only while the record's row is on disk,
+ * deleted in the same transaction as that row's `remove` or `evict`, and cleared
+ * with every whole-cache replacement (`installSnapshot`, `discardCache`, the
+ * instance operation `dropAll`, a sign-out erase).
+ */
+export interface CachedReading extends CachedReadingKey {
+  /** The topic's declared payload, as received. Validated by the reader, never here. */
+  readonly value: unknown
+  /** The server's observation time of `value` (epoch ms). */
+  readonly observedAt: number
+  /** When this client wrote the row (epoch ms). */
+  readonly writtenAt: number
+}
+
+/** Which cached reading: a record (`entity`, `entityId`) and one of its live topics. */
+export interface CachedReadingKey {
+  readonly entity: string
+  readonly entityId: string
+  readonly topic: string
+}
+
+/**
  * The replica CACHE: entities + cursor + collection markers.
  * Everything on this port has a home at the authority and is re-derivable at will.
  *
@@ -331,8 +358,24 @@ export interface ReplicaCacheStore {
     span?: SyncSpan,
     versions?: SnapshotVersions,
   ): void
-  /** Discard entities, cursor, markers and policy. Cannot reach the outbox. */
+  /** Discard entities, cursor, markers, policy and cached readings. Cannot reach the outbox. */
   discardCache(): void
+  /**
+   * POD-8047 — every cached reading of this principal, read from disk after
+   * every write published so far.
+   */
+  readReadingCache(): Promise<readonly CachedReading[]>
+  /**
+   * POD-8047 — write cached readings and delete `removed`, in one transaction.
+   * A row is written only if the record's row is on disk at that moment and its
+   * `observedAt` is newer than the stored one; both are checked inside the write
+   * transaction, so several tabs over one store need no leader. Losing a write is
+   * harmless: this is a cache.
+   */
+  writeReadingCache(
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): Promise<void>
   /** ADR 6 D4 — surfaced, never silent. */
   durability(): 'durable' | 'degraded-memory' | 'unavailable'
 }

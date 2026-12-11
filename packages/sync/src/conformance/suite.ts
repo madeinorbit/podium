@@ -59,6 +59,7 @@ import {
   sliceOf,
 } from './harness'
 import type { ConformanceStorage, SyncInstantiation } from './instantiation'
+import { describeReadingCacheConformance } from './reading-cache'
 
 const ADA: ConformancePrincipal = conformanceUser('ada')
 const GRACE: ConformancePrincipal = conformanceUser('grace')
@@ -79,6 +80,8 @@ const ADAS_SCOPE = { kind: 'entities' as const, keys: new Set([keyOf('issueProje
 
 export function describeSyncConformance(instantiation: SyncInstantiation): void {
   const ledger = new GateLedger(instantiation.name)
+  // POD-8047: the cached saved readings, beside the rows they belong to.
+  describeReadingCacheConformance(instantiation)
 
   describe(`sync kernel conformance [${instantiation.name}]`, () => {
     let authority: ConformanceAuthority

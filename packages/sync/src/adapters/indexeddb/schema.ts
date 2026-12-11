@@ -11,6 +11,7 @@
  *   `meta`        keyPath [principal, key]               cursor, markers, policy, load state
  *   `outbox`      keyPath [principal, mutationId]        the user's unsent writes
  *   `disk-index`  keyPath [principal, key]               the disk index (version 2, POD-7159)
+ *   `reading-cache` keyPath [principal, entity, entityId] cached saved readings (version 4, POD-8047)
  *
  * The disk index is one row per record (its feed number, level, size, holders
  * and, for a record with a stub, its stub) and one per instance (when it was
@@ -49,16 +50,28 @@ export const REPLICA_DB_NAME = 'podium-replica'
  * There is no down migration: D5.1 is forward-only, and a client that has to go
  * backwards cold-starts (D4.5) rather than reading a layout it cannot understand.
  */
-export const REPLICA_SCHEMA_VERSION = 3
+export const REPLICA_SCHEMA_VERSION = 4
 
 export const ENTITY_STORE = 'entities'
 export const META_STORE = 'meta'
 export const OUTBOX_STORE = 'outbox'
 /** POD-7159 (version 2): the disk index. */
 export const INDEX_STORE = 'disk-index'
+/**
+ * POD-8047 (version 4): the cached saved readings, one row per record holding
+ * each topic's last value. Keyed like the record's entity row, so the delete
+ * of that row deletes its readings by the same key in the same transaction.
+ */
+export const READING_STORE = 'reading-cache'
 
 /** Every store one transaction must be able to span. Order is irrelevant; completeness is not. */
-export const ALL_STORES: readonly string[] = [ENTITY_STORE, META_STORE, OUTBOX_STORE, INDEX_STORE]
+export const ALL_STORES: readonly string[] = [
+  ENTITY_STORE,
+  META_STORE,
+  OUTBOX_STORE,
+  INDEX_STORE,
+  READING_STORE,
+]
 
 /**
  * Metadata keys are namespaced per principal by the compound key. The cursor,
@@ -87,6 +100,19 @@ export interface StoredIndexRow {
   readonly principal: string
   readonly key: string
   readonly v: unknown
+}
+
+/** A `reading-cache` row: one record's cached readings, by topic (POD-8047). */
+export interface StoredReadingRow {
+  readonly principal: string
+  readonly entity: string
+  readonly entityId: string
+  readonly readings: Readonly<
+    Record<
+      string,
+      { readonly value: unknown; readonly observedAt: number; readonly writtenAt: number }
+    >
+  >
 }
 
 /** A `meta` row. `value` is the cursor for {@link CURSOR_KEY}. */
@@ -144,6 +170,10 @@ export function upgradeSchema(
   // transactions, so a crash there repeats it and drops nothing.
   if (!db.objectStoreNames.contains(INDEX_STORE)) {
     db.createObjectStore(INDEX_STORE, { keyPath: ['principal', 'key'] })
+  }
+  // Version 4 (POD-8047): an empty cache; nothing to carry over.
+  if (!db.objectStoreNames.contains(READING_STORE)) {
+    db.createObjectStore(READING_STORE, { keyPath: ['principal', 'entity', 'entityId'] })
   }
   if (upgrade === undefined || upgrade.oldVersion === 0 || upgrade.oldVersion >= 3) return
   // LEGACY(remove-after: 2027-05): schemas 1 and 2 accepted a pre-collection snapshot cursor; invalidating it here drops only cached data, retaining the outbox.

@@ -14,6 +14,8 @@
  *   `meta`            PK (principal, key)                 cursor, markers, policy, load state
  *   `outbox`          PK (principal, mutation_id)         the user's unsent writes
  *   `schema_version`  singleton row                       D5.1's adapter-local version
+ *   `disk_index`      PK (principal, key)                 the disk index (version 3, POD-7159)
+ *   `reading_cache`   PK (principal, entity, entity_id, topic)  cached saved readings (version 4, POD-8047)
  *
  * FOUR TABLES IN ONE DATABASE FILE, which is the D4.1 requirement rather than a
  * preference: a SQLite transaction spans the tables of one connection, so entities +
@@ -48,7 +50,7 @@ import type { SqlDatabaseLike } from './sql'
 export const REPLICA_DB_NAME = 'podium-replica.db'
 
 /** Bump this and add a forward migration when the physical layout changes (D5.1). */
-export const REPLICA_SCHEMA_VERSION = 3
+export const REPLICA_SCHEMA_VERSION = 4
 
 export const ENTITY_TABLE = 'entities'
 export const META_TABLE = 'meta'
@@ -56,6 +58,8 @@ export const OUTBOX_TABLE = 'outbox'
 export const SCHEMA_VERSION_TABLE = 'schema_version'
 /** Version 3 (POD-7159): the disk index, one row per record and per instance. */
 export const INDEX_TABLE = 'disk_index'
+/** Version 4 (POD-8047): the cached saved readings, one row per record and topic. */
+export const READING_TABLE = 'reading_cache'
 
 /** Every table one transaction must be able to span. Order is irrelevant; completeness is not. */
 export const ALL_TABLES: readonly string[] = [
@@ -64,6 +68,7 @@ export const ALL_TABLES: readonly string[] = [
   OUTBOX_TABLE,
   SCHEMA_VERSION_TABLE,
   INDEX_TABLE,
+  READING_TABLE,
 ]
 
 /**
@@ -154,7 +159,28 @@ export function applySchema(db: SqlDatabaseLike): void {
     );
   `)
   applyIndexTable(db)
+  applyReadingTable(db)
   stampSchemaVersion(db)
+}
+
+/**
+ * Version 4 (POD-8047): the cached saved readings. A value is the topic's payload
+ * as JSON; `observed_at` is the server's observation time, `written_at` this
+ * client's (both epoch ms). An upgrade starts it empty.
+ */
+function applyReadingTable(db: SqlDatabaseLike): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ${READING_TABLE} (
+      principal TEXT NOT NULL,
+      entity TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      value TEXT NOT NULL,
+      observed_at INTEGER NOT NULL,
+      written_at INTEGER NOT NULL,
+      PRIMARY KEY (principal, entity, entity_id, topic)
+    );
+  `)
 }
 
 /**
@@ -187,6 +213,7 @@ export function migrateSchema(db: SqlDatabaseLike, from: number): void {
     if (!columns.has('as_of')) db.exec(`ALTER TABLE ${ENTITY_TABLE} ADD COLUMN as_of INTEGER`)
   }
   if (from < 3) applyIndexTable(db)
+  if (from < 4) applyReadingTable(db)
   stampSchemaVersion(db)
 }
 

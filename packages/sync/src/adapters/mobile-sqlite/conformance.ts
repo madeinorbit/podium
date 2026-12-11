@@ -43,7 +43,13 @@ import type {
 import type { OutboxApplyResult, OutboxStoreMutation, OutboxStorePort } from '../../outbox/ports'
 import type { OutboxRecord } from '../../outbox/records'
 import type { DiskIndexReader } from '../../replica/disk-index'
-import type { CacheMutation, ReplicaCacheStore, SnapshotVersions } from '../../replica/ports'
+import type {
+  CachedReading,
+  CachedReadingKey,
+  CacheMutation,
+  ReplicaCacheStore,
+  SnapshotVersions,
+} from '../../replica/ports'
 import type { StubTableReader } from '../../replica/stub-table'
 import type {
   CachePolicy,
@@ -157,6 +163,17 @@ class GatedCache implements ReplicaCacheStore {
     // A discard FREES space; refusing it would wedge a full device below D7's rung 5
     // with no way down the ladder.
     this.inner.discardCache()
+  }
+  readReadingCache(): Promise<readonly CachedReading[]> {
+    return this.inner.readReadingCache()
+  }
+  async writeReadingCache(
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): Promise<void> {
+    // A cache write is denied like any other write; a cache needs no retry.
+    if (this.gate.denied !== undefined) throw this.gate.denied
+    await this.inner.writeReadingCache(batch, removed)
   }
   durability(): 'durable' | 'degraded-memory' | 'unavailable' {
     return this.inner.durability()
