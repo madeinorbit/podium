@@ -1,270 +1,49 @@
 /**
- * MOVING A SESSION IS A SAVED RECORD AND MACHINE COMMANDS (POD-8072), against one real store.
- *
- * The roles are played apart, as in the workspace peek's test:
- * - THE API ROLE: `openMove`, rows only, with the data composition's ledger.
- * - THE MACHINE ROLE: a machine command service linked to both machines, which hands the legs
- *   over (their `prepare` and `recheck` run there) and applies each report in a report batch's
- *   transaction. A new service between two legs is another process: a server restart.
+ * MOVING A SESSION IS A SAVED RECORD AND MACHINE COMMANDS (POD-8072), against one real store on
+ * the leg's engine. The roles and the harness: `test-support/session-move.ts`. A new service
+ * between two legs is another process: a server restart. The end-to-end cases of the acceptance
+ * list are `move.end-to-end.test.ts`.
  */
-import { createHash } from 'node:crypto'
-import { MemoryBlobStorage, MemoryBucket } from '@podium/blob-store/memory'
-import {
-  asMachineId,
-  asSessionId,
-  firstAdminMemberId,
-  type MachineId,
-  type SessionId,
-  type UserId,
-} from '@podium/model'
-import {
-  type ControlMessage,
-  HANDOFF_PACKAGE_FILE,
-  type MachineCommandMessage,
-  type SessionRunCommandBody,
-} from '@podium/protocol/daemon'
-import { fixtureWriteScope } from '@podium/sync/testing'
-import { sql } from 'drizzle-orm'
+import type { SessionRunCommandBody } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { composeWorkspaceLedger } from '../../../ledger-composition'
 import { asSystemWrite } from '../../../plain-command-scope'
-import type { SessionStore } from '../../../store'
-import { openTestStore } from '../../../test-support/open-test-store'
-import { bindFileJobStorage } from '../../files/job-storage'
 import {
-  answerCommandFileWrite,
-  commandEndedContext,
-  getMachineCommand,
-  MachineCommandService,
-} from '../../machine-commands'
-import { MachineNudges } from '../../machine-nudges'
+  EFFECT,
+  MoveHarness,
+  PACKAGE,
+  SESSION,
+  SHA,
+  SOURCE_CWD,
+  SRC,
+  TARGET_CWD,
+  TARGET_REPO,
+  TGT,
+} from '../../../test-support/session-move'
+import { commandEndedContext } from '../../machine-commands'
 import { runCommandId } from '../run-command'
 import { createRunCommand } from '../run-request'
 import { cancelMove, moveLegId } from './move'
 import { openMove } from './move-open'
 
-const SRC = asMachineId('m-8072-source')
-const TGT = asMachineId('m-8072-target')
-const SESSION = asSessionId('ses-8072')
-const ORIGIN = 'https://example.com/acme/project.git'
-const SOURCE_REPO = '/src/project'
-const SOURCE_CWD = '/src/project/.worktrees/issue-42'
-const TARGET_REPO = '/tgt/project'
-const TARGET_CWD = '/tgt/project/.worktrees/issue-42'
-const EFFECT = 'eff_move-8072'
-const SHA = (n: number) => createHash('sha1').update(String(n)).digest('hex')
-const PACKAGE = new Uint8Array([31, 139, 8, 0, 1, 2, 3, 4])
-
-interface Harness {
-  store: SessionStore
-  admin: UserId
-  storage: MemoryBlobStorage
-  links: Set<MachineId>
-  frames: Map<MachineId, ControlMessage[]>
-  service: MachineCommandService
-  nudges: MachineNudges
-}
-
-let h: Harness
-
-const newService = (): MachineCommandService => {
-  h.nudges = new MachineNudges({ store: h.store, connectedHere: () => [...h.links], pollMs: 0 })
-  h.nudges.start()
-  const service = new MachineCommandService({
-    store: h.store,
-    nudges: h.nudges,
-    send: (machineId, message) => {
-      if (!h.links.has(machineId)) return false
-      const list = h.frames.get(machineId) ?? []
-      list.push(message)
-      h.frames.set(machineId, list)
-      return true
-    },
-    linkSupports: (machineId) => h.links.has(machineId),
-    mayUseMachine: async () => true,
-    mayManageMachine: async () => true,
-    now: () => Date.now(),
-  })
-  service.start()
-  return service
-}
-
-/** Another process applies what comes next: the old one's service and nudges are gone. */
-async function restart(): Promise<void> {
-  await h.service.close()
-  await h.nudges.close()
-  h.service = newService()
-  for (const machineId of [...h.links]) await connect(machineId)
-}
+let h: MoveHarness
 
 beforeEach(async () => {
-  const store = await openTestStore(':memory:')
-  const admin = firstAdminMemberId()
-  for (const [id, name] of [
-    [SRC, 'src-box'],
-    [TGT, 'tgt-box'],
-  ] as const) {
-    await store.machines.upsertMachine({
-      id,
-      name,
-      hostname: name,
-      tokenHash: `token-${name}`,
-      ownerUserId: admin,
-      assignment: { server: false, agentExecution: true },
-    })
-  }
-  await store.repos.addRepo(SOURCE_REPO, SRC, ORIGIN)
-  await store.repos.addRepo(TARGET_REPO, TGT, ORIGIN)
-  const storage = new MemoryBlobStorage(new MemoryBucket({ now: () => Date.now() }))
-  bindFileJobStorage(store.database, storage, { runWriter: async (run) => await run() })
-  await store.attachChangeLog()
-  composeWorkspaceLedger(store, { now: Date.now })
-  h = {
-    store,
-    admin,
-    storage,
-    links: new Set(),
-    frames: new Map(),
-    service: undefined as unknown as MachineCommandService,
-    nudges: undefined as unknown as MachineNudges,
-  }
-  await h.store.sessions.insertSession(fixtureWriteScope(), {
-    id: SESSION,
-    ownerUserId: admin,
-    agentKind: 'claude-code',
-    cwd: SOURCE_CWD,
-    title: 'Work',
-    name: null,
-    originKind: 'spawn',
-    conversationId: null,
-    resumeKind: 'claude-session',
-    resumeValue: 'native-8072',
-    status: 'live',
-    exitCode: null,
-    durableLabel: `${SESSION}-label`,
-    createdAt: '2026-12-10T00:00:00.000Z',
-    lastActiveAt: '2026-12-10T00:00:00.000Z',
-    lastResumedAt: null,
-    machineId: SRC,
-    archived: false,
-    workState: null,
-  } as never)
-  // The `session.handoff` record the move answers to, claimed as the effect runner claims it.
-  await h.store.effects.insert(
-    fixtureWriteScope(),
-    {
-      id: EFFECT,
-      kind: 'session.handoff',
-      target: { kind: 'session', id: SESSION },
-      input: { machineId: TGT },
-      deadlineAt: undefined,
-      createdBy: admin,
-      actor: `user:${admin}`,
-    },
-    Date.now(),
-  )
-  await h.store.effects.claim(fixtureWriteScope(), EFFECT, Date.now())
-  h.service = newService()
+  h = await MoveHarness.open()
 })
 
 afterEach(async () => {
-  await h.service.close()
-  await h.nudges.close()
-  await h.store.close()
+  await h.close()
 })
 
-const flush = async (): Promise<void> => {
-  for (let round = 0; round < 4; round++) {
-    await h.store.database.wakeUps.settled()
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    await h.nudges.settled()
-    await h.service.settled()
-  }
-}
-
-const handed = (machineId: MachineId) => [
-  ...new Set(
-    (h.frames.get(machineId) ?? [])
-      .filter((m): m is MachineCommandMessage => m.type === 'machineCommand')
-      .map((m) => m.id),
-  ),
-]
-
-async function connect(machineId: MachineId): Promise<void> {
-  h.links.add(machineId)
-  await h.service.onCommandsReceived(machineId, {
-    type: 'machineCommandsReceived',
-    databaseId: `db-${machineId}`,
-    epoch: 0,
-    mark: handed(machineId).length,
-  })
-  await flush()
-}
-
-async function report(
-  machineId: MachineId,
-  id: string,
-  end: { state: 'succeeded' | 'failed' | 'unknown'; reason?: string; result?: unknown },
-): Promise<void> {
-  // The machine (re)connects: what waits for it is handed over, as at a daemon's connect.
-  await connect(machineId)
-  await h.store.transact(async () => {
-    await h.service.reportStarted(machineId, { epoch: 0, id })
-    await h.service.reportResult(machineId, {
-      epoch: 0,
-      id,
-      state: end.state,
-      ...(end.reason === undefined ? {} : { reason: end.reason }),
-      ...(end.result === undefined ? {} : { result: end.result }),
-    })
-  })
-  await flush()
-}
-
-/** The source writes the package as the export's command file, as its daemon does. */
-async function writePackage(exportId: string): Promise<void> {
-  await connect(SRC)
-  await h.store.transact(async () => {
-    await h.service.reportStarted(SRC, { epoch: 0, id: exportId })
-  })
-  const written = await answerCommandFileWrite(
-    { store: h.store, files: h.storage.forWorkspace(h.store.workspaceId) },
-    SRC,
-    {
-      type: 'machineCommandFileWrite',
-      requestId: `w-${exportId}`,
-      commandId: exportId,
-      name: HANDOFF_PACKAGE_FILE,
-      generation: 1,
-      restart: true,
-      part: 0,
-      dataBase64: Buffer.from(PACKAGE).toString('base64'),
-      partSha256: createHash('sha256').update(PACKAGE).digest('hex'),
-      last: true,
-      fileSize: PACKAGE.length,
-    },
-  )
-  expect(written).toMatchObject({ ok: true })
-}
-
-const open = async (accountableMember: UserId | null = h.admin) =>
-  await openMove(h.store, {
-    sessionId: SESSION,
-    targetMachineId: TGT,
-    effectId: EFFECT,
-    asker: { requestedBy: `user:${h.admin}`, accountableMember },
-  })
-
-const moveOf = async () => (await h.store.machineMoves.openOf(SESSION)) ?? null
-const row = async () => (await h.store.sessions.getSession(SESSION))!
-const command = async (id: string) => await getMachineCommand(h.store, id)
-const fileRows = async (): Promise<number> => {
-  const db = h.store.database.queries.rootDb as unknown as { all(q: unknown): Promise<unknown[]> }
-  const [first] = (await db.all(sql.raw('SELECT count(*) AS n FROM machine_command_files'))) as {
-    n: number | string
-  }[]
-  return Number(first?.n ?? 0)
-}
+const open = async (accountableMember?: Parameters<MoveHarness['open']>[0]) =>
+  await h.open(accountableMember)
+const connect = async (machineId: Parameters<MoveHarness['connect']>[0]) =>
+  await h.connect(machineId)
+const report = async (...args: Parameters<MoveHarness['report']>) => await h.report(...args)
+const restart = async () => await h.restart()
+const moveOf = async () => await h.moveOf()
+const row = async () => await h.row()
+const command = async (id: string) => await h.command(id)
 
 const binding = (moveId: string) => ({
   transferId: moveId,
@@ -299,7 +78,7 @@ async function throughImport(): Promise<string> {
     machineId: SRC,
     body: { basis: [SHA(1)], cwd: SOURCE_CWD },
   })
-  await writePackage(exportId)
+  await h.writePackage(exportId)
   await report(SRC, exportId, {
     state: 'succeeded',
     result: { worktreeName: 'issue-42', sizeBytes: PACKAGE.length, binding: binding(id) },
@@ -342,7 +121,7 @@ describe('a move between two machines', () => {
       status: 'succeeded',
       result: { ok: true, newCwd: TARGET_CWD },
     })
-    expect(await fileRows()).toBe(0)
+    expect(await h.fileRows(id)).toBe(0)
   })
 
   it('refuses every start of the session while the move is open', async () => {
@@ -457,35 +236,18 @@ describe('a move between two machines', () => {
       transferId: id,
       role: 'target',
     })
-    expect(await fileRows()).toBe(0)
+    expect(await h.fileRows(id)).toBe(0)
   })
 
   it('the session deleted in committing-source: removed from both machines', async () => {
     const id = await throughImport()
     expect(await moveOf()).toMatchObject({ step: 'committing-source' })
-    const { removeSessionRows, cancelWaitingSessionCommands } = await import(
-      '../session-remove-command'
-    )
-    const ctx = commandEndedContext(h.store)
-    await asSystemWrite(
-      async () =>
-        await ctx.ledger.writes.system('sessions.lifecycle').commit({
-          write: async (scope) => {
-            await cancelWaitingSessionCommands(h.store, SESSION)
-            await removeSessionRows(h.store, scope, {
-              sessionIds: [SESSION],
-              deletedAt: new Date().toISOString(),
-              source: 'standalone',
-              retire: true,
-            })
-          },
-        }),
-    )
+    await h.deleteSession('session')
     expect(await h.store.machineMoves.get(id)).toMatchObject({ outcome: 'session-deleted' })
     for (const machineId of [SRC, TGT]) {
       const removals = await h.store.machineCommands.openOfKind(machineId, 'session.remove')
       expect(removals.length).toBeGreaterThan(0)
     }
-    expect(await fileRows()).toBe(0)
+    expect(await h.fileRows(id)).toBe(0)
   })
 })

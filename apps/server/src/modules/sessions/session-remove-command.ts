@@ -59,6 +59,9 @@ import { sessionPartition } from './park-command'
 
 const log = createLogger('server:session-remove')
 
+/** The kinds of a session move's legs (`handoff/move.ts`, which imports this module). */
+const MOVE_KIND_PREFIX = 'handoff.'
+
 /** The kind's name, in one place for the reads below. */
 export const SESSION_REMOVE_KIND = 'session.remove' as const
 
@@ -142,6 +145,10 @@ export async function orderSessionRemoval(
  * Cancel every command of the session's partition that waits on the server and was never handed
  * over, oldest first, in the caller's transaction (step 1). Each cancel runs its kind's end
  * handler in that transaction. A waiting removal is not one of them: only a restore cancels it.
+ * Nor is a leg of the session's move (`handoff.*`, POD-8072): cancelled here, its end would end
+ * the move as a failed leg (or keep the session on the target) before the delete reaches it; the
+ * delete ends the move `session-deleted` itself (`onSessionDeleting`, step 2), which cancels the
+ * legs that wait and leaves the commits and aborts to undo or finish their side (POD-8326).
  *
  * The end handlers write on the server's own account (a cancelled first start writes its exit
  * with `sessions.lifecycle`), also when a person's delete (a sync command) is the transaction:
@@ -155,7 +162,7 @@ export async function cancelWaitingSessionCommands(
     for (const { id, kind } of await store.machineCommands.unsentInPartition(
       sessionPartition(sessionId),
     )) {
-      if (kind === SESSION_REMOVE_KIND) continue
+      if (kind === SESSION_REMOVE_KIND || kind.startsWith(MOVE_KIND_PREFIX)) continue
       await cancelMachineCommand(store, id)
     }
   })
