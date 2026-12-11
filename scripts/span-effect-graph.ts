@@ -667,6 +667,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The synchronous collision predicate supplied to derivePrefix: the repository passes Set.has over already-read prefixes, and the supplied callback body is walked at its call site, so prefix selection adds no external effect.',
   },
+  'apps/server/src/modules/machine-queries/stored-access.ts#<module>.check': {
+    kind: 'opaque',
+    why: "memberMay's synchronous access predicate: its callers pass checkMachineUse or checkMachineVerb over the principal and the ownership index already read from stored rows, and the supplied callback body is walked at its call site, so the check adds no external effect (the session handoff move's opening asks it inside its transaction).",
+  },
   'apps/server/src/store/pending-uploads.ts#PendingUploadsRepository.write': {
     kind: 'contained',
     why: 'Only the five guarded pending-upload UPDATE statements are supplied to this private callback, all on the enclosing workspace transaction; rollback undoes them and no storage or wake-up runs before commit.',
