@@ -42,12 +42,12 @@ const CYCLES = 300
 
 /**
  * THE PINNED BOUNDS (POD-8103 acceptance 6), statements, a little above what the agent VM
- * measured (report.md): empty data load 16, empty live load 35, idle minute 50. Design 3.4's
- * budgets are a load under 100 statements and an idle live workspace under 30 a minute. The idle
- * minute is over its budget: the feed-head poll and the machine-nudge poll, 20 each, dominate
- * (the batched nudge poll is proposed to POD-6951, not done here). A rise fails here.
+ * measured (report.md): empty data load 16, empty live load 35. Design 3.4's budgets are a load
+ * under 100 statements and an idle live workspace under 30 a minute. The idle minute measured 50
+ * when the feed-head poll and the machine-nudge poll took 20 each; since POD-8303 one statement
+ * every 5 s reads both (12 a minute), so its bound is the design budget. A rise fails here.
  */
-const BOUNDS = { emptyData: 20, emptyLive: 42, idleMinute: 55 }
+const BOUNDS = { emptyData: 20, emptyLive: 42, idleMinute: 30 }
 
 /** The statement of the idle delivery-job drop the migration replaced. */
 const JOB_DELETE = /^\s*delete\s+from\s+"?jobs"?/i

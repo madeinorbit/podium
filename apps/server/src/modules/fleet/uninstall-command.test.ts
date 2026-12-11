@@ -442,7 +442,7 @@ describe('in a registry (a person’s ask, a hand revoke)', () => {
 describe('the hand-over (the machine process’s command service; the daemon played by the test)', () => {
   async function service(store: SessionStore, manage: boolean) {
     const frames: ControlMessage[] = []
-    const nudges = new MachineNudges({ store, connectedHere: () => [BOX], pollMs: 0 })
+    const nudges = new MachineNudges({ store, connectedHere: () => [BOX], poll: false })
     nudges.start()
     const svc = new MachineCommandService({
       store,

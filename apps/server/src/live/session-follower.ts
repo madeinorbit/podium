@@ -9,7 +9,7 @@
  * - THE SIGNAL is the workspace's local refresh (`modules/local-refresh`): after any process
  *   commits a change-log row it publishes the workspace wake-up, and the feed reads the NAMES of
  *   the rows after its position, one statement per pass, shared with every other listener of
- *   the process. A lost wake-up is healed by the hub's poll (3 s). The follower adds no timer.
+ *   the process. A lost wake-up is healed by the hub's poll (5 s). The follower adds no timer.
  * - WHAT IS SKIPPED: a change of a session that is not resident here (a parked session is its
  *   row), and a change this process's own session write committed (`SessionRepository
  *   .takeOwnChange`): its values are what the object installed. The change log does not keep

@@ -1036,6 +1036,16 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
     { off: KEY_LOOKUPS, reads: 'jobs_pk', reason: JSON_BATCH },
   ],
   [
+    // The wake-up safety poll (POD-8303): one statement per process every 5 s.
+    'apps/server/src/store/wake-up-reads.ts:readWakeUpPoll',
+    {
+      off: KEY_LOOKUPS,
+      reads: 'machine_nudges_pk',
+      reason:
+        "The wake-up poll's nudge counters of the machines whose socket a process holds, with its workspaces' feed heads (POD-8303). The machines are a JSON list of (workspace, machine) pairs that Postgres estimates at 100 rows, so against the audit's 10,000-row machine_nudges it hashes the whole table. Joined pair by pair (the proof), it reads machine_nudges_pk by its leading workspace_id and machine_id; a process holds a few sockets, so at a real table's size that is also the cheaper plan. The head arm reads sync_feed, one row per workspace.",
+    },
+  ],
+  [
     'apps/server/src/store/events.ts:runtimeEventsAfter',
     {
       off: NESTED_LOOP_ONLY,

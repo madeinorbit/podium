@@ -61,21 +61,24 @@ export const PROVISION_WORKSPACE_FEED: CrossWorkspaceAllowlistEntry = Object.fre
 
 /**
  * The wake-up poll (POD-7292, POD-6954 design 4.2): the feed heads of the workspaces this
- * process has subscribers for, in one statement per poll tick. A process serves many
- * workspaces; one read per workspace per tick would make the safety net's cost grow with
- * them. It reads ids and heads only, and whatever a woken subscriber then reads, it reads
- * from its own workspace.
+ * process has subscribers for, and the nudge counters of the machines it holds the socket of
+ * (POD-8303), in one statement per poll tick. A process serves many workspaces; one read per
+ * workspace per tick would make the safety net's cost grow with them. It reads ids, heads and
+ * counters only, and whatever a woken subscriber or a nudge handler then reads, it reads from
+ * its own workspace.
  */
-export const WAKE_UP_FEED_HEADS: CrossWorkspaceAllowlistEntry = Object.freeze({
+export const WAKE_UP_POLL: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'read',
   file: 'apps/server/src/store/wake-up-reads.ts',
-  name: 'readFeedHeads',
+  name: 'readWakeUpPoll',
   reason:
     'The workspace wake-up poll reads the feed heads of the workspaces a process has ' +
-    'subscribers for, in ONE batched statement per tick instead of one per workspace, so a ' +
-    'lost wake-up signal is healed without the poll growing with the workspaces served. Ids ' +
-    'and heads only; nothing is written through this read.',
-  index: 'sync_feed primary key (workspace_id)',
+    'subscribers for, and the nudge counters of the machines whose daemon socket it holds ' +
+    '(POD-8303), in ONE batched statement per tick instead of one per workspace, so a lost ' +
+    'wake-up or nudge signal is healed without the poll growing with the workspaces served. ' +
+    'Ids, heads and counters only; nothing is written through this read.',
+  index:
+    'sync_feed primary key (workspace_id); machine_nudges primary key (workspace_id, machine_id, topic)',
   issue: 'POD-7292',
 })
 
@@ -160,7 +163,7 @@ export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.free
 /** Every entry, in the order they were added. */
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
-  WAKE_UP_FEED_HEADS,
+  WAKE_UP_POLL,
   JOB_DUE_SCAN,
   WORKSPACE_FEED_IDENTITY,
   JOB_DUE_SCAN_OF_SET,

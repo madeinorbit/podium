@@ -45,8 +45,8 @@ import { MachineNudges } from '../modules/machine-nudges'
 import { revokeMachineRows } from '../modules/machines/revoke'
 import { registerSessionDeliverHandlers } from '../modules/sessions/deliver-command'
 import { moveLegId } from '../modules/sessions/handoff/move'
-import { registerSessionRunHandlers } from '../modules/sessions/run-command'
 import { openMove } from '../modules/sessions/handoff/move-open'
+import { registerSessionRunHandlers } from '../modules/sessions/run-command'
 import {
   cancelWaitingSessionCommands,
   removeSessionRows,
@@ -269,7 +269,7 @@ export class MoveHarness {
     this.nudges = new MachineNudges({
       store: this.store,
       connectedHere: () => [...this.links],
-      pollMs: 0,
+      poll: false,
     })
     this.nudges.start()
     const service = new MachineCommandService({

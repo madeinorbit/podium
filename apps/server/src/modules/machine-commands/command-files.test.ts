@@ -110,7 +110,7 @@ const objectKeys = () =>
     .filter((key) => key.startsWith(`${COMMAND_FILES_ROOT}/`))
 
 const newService = (): MachineCommandService => {
-  h.nudges = new MachineNudges({ store: h.store, connectedHere: () => [...h.links], pollMs: 0 })
+  h.nudges = new MachineNudges({ store: h.store, connectedHere: () => [...h.links], poll: false })
   h.nudges.start()
   const service = new MachineCommandService({
     store: h.store,

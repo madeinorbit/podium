@@ -5,7 +5,7 @@
  *
  * - A person's rename through A writes the row and one change-log row, a client app reads the
  *   new name from A's `/sync/delta`, and M's resident copy has it: quickly when the wake-up is
- *   delivered, within 3 s when it is dropped (M's poll). A builds nothing live.
+ *   delivered, within the 5 s poll when it is dropped (M's poll). A builds nothing live.
  * - The agent's `sessions.title` through the relay arm on M: refused over a person's name, saved
  *   before one.
  * - A and B rename the same session at the same moment: both answer, the later commit wins, one
@@ -21,6 +21,7 @@ import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import type WebSocket from 'ws'
 import type { LiveCensus } from './live/live-census'
+import { DEFAULT_WAKE_UP_POLL_MS } from './store/workspace-wake-up'
 import { liveProblems } from './test-support/api-alone'
 import type { CoreChangeRow } from './test-support/core-test-api-alone'
 import {
@@ -198,10 +199,12 @@ for (const engine of ENGINES) {
       const deltaBody = await delta.text()
       expect(delta.status).toBe(200)
       expect(deltaBody).toContain('Named through A')
-      // The wake-up dropped: M's poll still brings the name within 3 s.
+      // The wake-up dropped: M's poll (DEFAULT_WAKE_UP_POLL_MS, 5 s) still brings the name.
       await world.setWakeUpsDropped(M, true)
       await submit(world.route(A), 'sessions.rename', { sessionId: first, name: 'Polled' })
-      timings.push(`polled ${Math.round(await residentName(world, first, 'Polled', 3000))} ms`)
+      timings.push(
+        `polled ${Math.round(await residentName(world, first, 'Polled', DEFAULT_WAKE_UP_POLL_MS + 1000))} ms`,
+      )
       await world.setWakeUpsDropped(M, false)
       expect(liveProblems(await census(world.route(A)))).toEqual([])
 

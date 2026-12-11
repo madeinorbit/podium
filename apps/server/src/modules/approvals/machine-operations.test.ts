@@ -66,7 +66,7 @@ const newService = (): MachineCommandService => {
   h.nudges = new MachineNudges({
     store: h.store,
     connectedHere: () => (h.linked ? [M] : []),
-    pollMs: 0,
+    poll: false,
   })
   h.nudges.start()
   const service = new MachineCommandService({
@@ -476,7 +476,7 @@ describe('time limits on both sides of the hand-over (C)', () => {
     await target.attachChangeLog()
     composeWorkspaceLedger(target, { now: Date.now })
     const frames: ControlMessage[] = []
-    const nudges = new MachineNudges({ store: target, connectedHere: () => [M], pollMs: 0 })
+    const nudges = new MachineNudges({ store: target, connectedHere: () => [M], poll: false })
     nudges.start()
     const service = new MachineCommandService({
       store: target,

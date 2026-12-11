@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  asMachineId,
   asUserId,
   asWorkspaceId,
   type CredentialId,
@@ -27,12 +28,13 @@ import {
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { MachineNudges } from '../modules/machine-nudges'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
 import { connectPgTest, testStoreEngine } from '../test-support/pg-test-database'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { fleetDb } from './executor/sync-drizzle'
-import { feedHeadsOf } from './wake-up-reads'
+import { wakeUpPollOf } from './wake-up-reads'
 import { WakeUpHub, type WakeUpTransport } from './workspace-wake-up'
 import { localWakeUpSocketPath, localWakeUpTransport } from './workspace-wake-up-local'
 import { pgWakeUpTransport, WAKE_UP_LISTENER_APPLICATION } from './workspace-wake-up-pg'
@@ -108,7 +110,8 @@ async function storeWith(pollIntervalMs: number): Promise<SessionStore> {
 function furtherWriter(store: SessionStore, reconnectMs = 100): WakeUpHub {
   const hub = new WakeUpHub({
     transport: ADAPTER.furtherWriter(store, reconnectMs),
-    readHeads: async (ids) => await feedHeadsOf(fleetDb(store.database.queries), ids),
+    read: async (ids, machines) =>
+      await wakeUpPollOf(fleetDb(store.database.queries), ids, machines),
     pollIntervalMs: 0,
   })
   opened.push(hub)
@@ -147,7 +150,7 @@ it('cancels the pending flush on close without publishing or leaving an armed ha
   const close = vi.fn(async () => {})
   const hub = new WakeUpHub({
     transport: { kind: ADAPTER.kind, listen() {}, send, close },
-    readHeads: async () => new Map<WorkspaceId, number>(),
+    read: async () => ({ heads: new Map<WorkspaceId, number>(), nudges: [] }),
     pollIntervalMs: 0,
   })
   try {
@@ -182,7 +185,7 @@ it('drains an in-flight send on close and drops the queued successor', async () 
   const close = vi.fn(async () => {})
   const hub = new WakeUpHub({
     transport: { kind: ADAPTER.kind, listen() {}, send, close },
-    readHeads: async () => new Map<WorkspaceId, number>(),
+    read: async () => ({ heads: new Map<WorkspaceId, number>(), nudges: [] }),
     pollIntervalMs: 0,
   })
   try {
@@ -401,7 +404,7 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
     await appendOne(b, 'p1')
     await appendOne(b, 'p2')
     const missing = asWorkspaceId('ws-missing')
-    const heads = await feedHeadsOf(fleetDb(a.database.queries), [
+    const { heads } = await wakeUpPollOf(fleetDb(a.database.queries), [
       a.workspaceId,
       b.workspaceId,
       c.workspaceId,
@@ -420,9 +423,9 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
     const asked: WorkspaceId[][] = []
     const hub = new WakeUpHub({
       transport: { kind: ADAPTER.kind, listen() {}, async send() {}, async close() {} },
-      readHeads: async (ids) => {
+      read: async (ids, machines) => {
         asked.push([...ids])
-        return await feedHeadsOf(fleetDb(a.database.queries), ids)
+        return await wakeUpPollOf(fleetDb(a.database.queries), ids, machines)
       },
       pollIntervalMs: 0,
     })
@@ -430,6 +433,114 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
     for (const store of [a, b, c]) hub.subscribe(store.workspaceId, () => {})
     await hub.poll()
     expect(asked).toEqual([[a.workspaceId, b.workspaceId, c.workspaceId]])
+  })
+
+  it("reads every polled machine's nudge counters with the heads, and hands each workspace its own (POD-8303)", async () => {
+    const [a, b] = await openWorkspaceStores(['ws-nudge-a', 'ws-nudge-b'], {
+      path: join(directory, `store-${++files}.db`),
+    })
+    opened.push(a)
+    const [m1, m2] = [asMachineId('m-1'), asMachineId('m-2')]
+    await a.transact(async () => await a.machineNudges.raise(m1, 'settings', 1))
+    await b.transact(async () => {
+      await b.machineNudges.raise(m1, 'settings', 1)
+      await b.machineNudges.raise(m2, 'commands', 1)
+      await b.machineNudges.raise(m2, 'commands', 2)
+    })
+    const own = async (store: SessionStore, machineId: typeof m1) =>
+      (await store.machineNudges.ofMachines([machineId])).map((row) => ({
+        workspaceId: store.workspaceId,
+        ...row,
+      }))
+    const rowA = await own(a, m1)
+    const rowB = await own(b, m2)
+    expect(rowA).toHaveLength(1)
+    expect(rowB).toEqual([expect.objectContaining({ topic: 'commands' })])
+
+    // One statement: a's head, and the counters of a's m1 and b's m2 only (not b's m1).
+    const fleet = fleetDb(a.database.queries)
+    const read = await wakeUpPollOf(
+      fleet,
+      [a.workspaceId],
+      [
+        [a.workspaceId, m1],
+        [b.workspaceId, m2],
+      ],
+    )
+    expect([...read.heads.keys()]).toEqual([a.workspaceId])
+    expect([...read.nudges].sort((x, y) => x.workspaceId.localeCompare(y.workspaceId))).toEqual([
+      ...rowA,
+      ...rowB,
+    ])
+
+    // The hub asks once for every nudge hub's machines, and hands each its own workspace's.
+    const asked: unknown[] = []
+    const hub = new WakeUpHub({
+      transport: { kind: ADAPTER.kind, listen() {}, async send() {}, async close() {} },
+      read: async (ids, machines) => {
+        asked.push({ ids: [...ids], machines: [...machines] })
+        return await wakeUpPollOf(fleet, ids, machines)
+      },
+      pollIntervalMs: 0,
+    })
+    opened.push(hub)
+    const got = { a: [] as unknown[], b: [] as unknown[] }
+    hub.subscribeMachineNudges(a.workspaceId, () => {}, {
+      machines: () => [m1],
+      counters: (rows) => got.a.push(rows),
+    })
+    hub.subscribeMachineNudges(b.workspaceId, () => {}, {
+      machines: () => [m2],
+      counters: (rows) => got.b.push(rows),
+    })
+    // A signal-only listener names no machine.
+    hub.subscribeMachineNudges(b.workspaceId, () => {})
+    await hub.poll()
+    expect(asked).toEqual([
+      {
+        ids: [],
+        machines: [
+          [a.workspaceId, m1],
+          [b.workspaceId, m2],
+        ],
+      },
+    ])
+    expect(got).toEqual({ a: [rowA], b: [rowB] })
+  })
+
+  it("heals a nudge whose signal was lost on the hub's poll, with no timer of its own (POD-8303)", async () => {
+    const store = await storeWith(20)
+    const otherId = asWorkspaceId('ws-nudge-other')
+    await store.database.provisionWorkspace(otherId)
+    const other = await store.database.workspace(otherId)
+    const machine = asMachineId('m-healed')
+    const handled = { own: counter(), other: counter() }
+    const nudgesOf = (target: SessionStore, count: ReturnType<typeof counter>) => {
+      const nudges = new MachineNudges({ store: target, connectedHere: () => [machine] })
+      nudges.on('settings', count.listener)
+      nudges.start()
+      opened.push(nudges)
+      return nudges
+    }
+    const own = nudgesOf(store, handled.own)
+    nudgesOf(other, handled.other)
+    // Raised with no signal: only the poll can deliver them.
+    const raise = async (target: SessionStore) =>
+      await target.transact(
+        async () => await target.machineNudges.raise(machine, 'settings', Date.now()),
+      )
+    await raise(store)
+    await raise(other)
+    await handled.own.reach(1)
+    await handled.other.reach(1)
+
+    // A hub left out of the poll hears nothing more from it; the other one still does.
+    own.stopPolling()
+    await raise(store)
+    await raise(other)
+    await handled.other.reach(2)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(handled.own.count()).toBe(1)
   })
 
   it("wakes a further writer's subscriber by a notice, and the store's by that writer's", async () => {

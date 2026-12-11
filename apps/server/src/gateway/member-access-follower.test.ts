@@ -39,7 +39,7 @@ afterEach(async () => {
 function fixture(options: { pollMs?: number } = {}): Fixture {
   const hub = new WakeUpHub({
     transport: inProcessWakeUpTransport(),
-    readHeads: async () => new Map(),
+    read: async () => ({ heads: new Map(), nudges: [] }),
     pollIntervalMs: 0,
   })
   const conns: ClientConn[] = []
@@ -276,7 +276,7 @@ describe('the visibility re-check across processes (POD-7766, design 10)', () =>
   function visibilityFixture(pollMs: number) {
     const hub = new WakeUpHub({
       transport: inProcessWakeUpTransport(),
-      readHeads: async () => new Map(),
+      read: async () => ({ heads: new Map(), nudges: [] }),
       pollIntervalMs: 0,
     })
     const held: { principal: { user: UserId } }[] = [{ principal: { user: BOB } }]

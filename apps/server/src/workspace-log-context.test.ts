@@ -75,9 +75,9 @@ describe('the wake-up hub', () => {
           await transport.send(keys, signal)
         },
       },
-      readHeads: async () => {
+      read: async () => {
         if (failReads) throw new Error('the database is away')
-        return new Map()
+        return { heads: new Map(), nudges: [] }
       },
       pollIntervalMs: 10,
     })

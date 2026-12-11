@@ -144,7 +144,7 @@ import { TranscriptCostsRepository } from './store/transcript-costs'
 import { UserDockShellRepository, UserLayoutRepository } from './store/user-layout'
 
 import { UsersRepository } from './store/users'
-import { feedHeadsOf } from './store/wake-up-reads'
+import { wakeUpPollOf } from './store/wake-up-reads'
 import { WorkflowsRepository } from './store/workflows'
 import {
   inProcessWakeUpTransport,
@@ -606,7 +606,7 @@ export class StoreDatabase {
     this.memberWindowPresence = new MemberWindowPresenceRepository(this.queries)
     this.wakeUps = new WakeUpHub({
       transport: notified,
-      readHeads: async (ids) => await feedHeadsOf(fleet, ids),
+      read: async (ids, machines) => await wakeUpPollOf(fleet, ids, machines),
       ...(wakeUp.pollIntervalMs === undefined ? {} : { pollIntervalMs: wakeUp.pollIntervalMs }),
     })
   }

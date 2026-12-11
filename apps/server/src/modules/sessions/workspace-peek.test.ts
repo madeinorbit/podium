@@ -96,7 +96,7 @@ const newService = (): MachineCommandService => {
   h.nudges = new MachineNudges({
     store: h.store,
     connectedHere: () => [...h.links],
-    pollMs: 0,
+    poll: false,
   })
   h.nudges.start()
   const service = new MachineCommandService({

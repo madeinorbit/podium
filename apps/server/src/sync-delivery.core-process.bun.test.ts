@@ -150,7 +150,7 @@ const profileIds = (count: number, tag: string) =>
   })
 
 test('a write through process A reaches a socket on process B, in order, once; subscriptions follow the socket', async () => {
-  // The default poll (3 s): delivery inside a second can only be the NOTIFY.
+  // The default poll (5 s): delivery inside a second can only be the NOTIFY.
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
     roles: { 0: 'api,machine', 1: 'sync' },

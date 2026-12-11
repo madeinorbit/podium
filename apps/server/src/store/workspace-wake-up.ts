@@ -32,8 +32,10 @@
  * log row, and its reader (the nudge hub) must not read on every ordinary write. So it rides
  * the same transport as a signal of its own kind ({@link WakeUpSignal}): published only after
  * a commit that raised a nudge, delivered only to {@link WorkspaceWakeUps.subscribeMachineNudges}
- * listeners. The feed-head poll does not cover it (a nudge moves no head); the nudge hub polls
- * its counters itself, and this hub wakes its listeners whenever the transport (re)connects.
+ * listeners. A nudge moves no head, so the poll reads the counters themselves (POD-8303): a
+ * nudge hub that subscribes with a {@link MachineNudgePoll} names the machines whose socket it
+ * holds, the poll's one statement reads their counters with the heads, and the hub hands them
+ * over. This hub also wakes its nudge listeners whenever the transport (re)connects.
  *
  * A THIRD SIGNAL, FOR MEMBER ACCESS (POD-7288). A change of a member's access (disabled,
  * removed, a new role) does not always write a log row, and the sockets of that member may be
@@ -58,8 +60,9 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { UserId, WorkspaceId } from '@podium/model'
+import type { MachineId, UserId, WorkspaceId } from '@podium/model'
 import { bindLogContext, runOutsideLogContext } from '../workspace-log-context'
+import type { PolledMachine, PolledMachineNudge, WakeUpPoll } from './wake-up-reads'
 
 const log = createLogger('server:wake-up')
 
@@ -72,11 +75,13 @@ const log = createLogger('server:wake-up')
  * The poll's default period. Seconds, not milliseconds, on purpose: the poll only bounds
  * how late a LOST signal is healed, and signals are rarely lost (a dropped listener
  * connection, a notifier error). Its cost is one indexed read per process per period,
- * whatever the number of workspaces it serves: at 3 s that is a third of a statement per
- * second per process. Shorter buys faster healing of a rare loss for constant load on the
- * database; longer makes a lost signal visible to a person as a stale screen.
+ * whatever the number of workspaces it serves: at 5 s that is a fifth of a statement per
+ * second per process, 12 a minute (POD-8303; it was 3 s, 20 a minute). A lost signal is healed
+ * within one period and the read: about 5 s. Shorter buys faster healing of a rare loss for
+ * constant load on the database; longer makes a lost signal visible to a person as a stale
+ * screen.
  */
-export const DEFAULT_WAKE_UP_POLL_MS = 3_000
+export const DEFAULT_WAKE_UP_POLL_MS = 5_000
 
 /** The poll period, by environment (operators and tests). */
 export const WAKE_UP_POLL_MS_ENV = 'PODIUM_WAKE_UP_POLL_MS'
@@ -205,9 +210,15 @@ export interface WorkspaceWakeUps {
   publish(workspaceId: WorkspaceId): void
   /**
    * Call `listener` whenever a machine nudge of `workspaceId` may have been raised, and when
-   * the transport (re)connects. Never on an ordinary write. Returns the unsubscribe.
+   * the transport (re)connects. Never on an ordinary write. With `poll`, each poll also reads
+   * the counters of the machines it names and hands them to it (POD-8303). Returns the
+   * unsubscribe.
    */
-  subscribeMachineNudges(workspaceId: WorkspaceId, listener: WakeUpListener): () => void
+  subscribeMachineNudges(
+    workspaceId: WorkspaceId,
+    listener: WakeUpListener,
+    poll?: MachineNudgePoll,
+  ): () => void
   /** Tell every process a nudge of `workspaceId` was raised. Only after its commit. */
   publishMachineNudge(workspaceId: WorkspaceId): void
   /**
@@ -275,14 +286,31 @@ export interface WakeUpTransport {
   close(): Promise<void>
 }
 
-/** The feed heads of the listed workspaces, in one read; an absent id has no feed. */
-export type FeedHeadReader = (
+/**
+ * One poll's read, in one statement: the feed heads of the listed workspaces (an absent id has
+ * no feed) and every nudge counter of the listed machines (POD-8303).
+ */
+export type WakeUpPollReader = (
   workspaceIds: readonly WorkspaceId[],
-) => Promise<ReadonlyMap<WorkspaceId, number>>
+  machines: readonly PolledMachine[],
+) => Promise<WakeUpPoll>
+
+/** A nudge hub's part in the poll (POD-8303): the machines it reads, and where their counters go. */
+export interface MachineNudgePoll {
+  /** The workspace's machines whose daemon socket is in this process now. */
+  machines(): readonly MachineId[]
+  /** Each poll's counters of those machines (none when they have no counter). */
+  counters(rows: readonly PolledMachineNudge[]): void
+}
+
+interface NudgeSubscriber {
+  readonly wake: WakeUpListener
+  readonly poll: MachineNudgePoll | undefined
+}
 
 export interface WakeUpHubOptions {
   readonly transport: WakeUpTransport
-  readonly readHeads: FeedHeadReader
+  readonly read: WakeUpPollReader
   /** The poll period; `0` turns the periodic poll off (the reconnect poll still runs). */
   readonly pollIntervalMs?: number
   /**
@@ -320,8 +348,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private listening = false
   private closed = false
 
-  /** The machine-nudge listeners per workspace. No head, no poll: see the file header. */
-  private readonly nudgeListeners = new Map<WorkspaceId, Set<WakeUpListener>>()
+  /** The machine-nudge listeners per workspace, with their part in the poll: see the file header. */
+  private readonly nudgeListeners = new Map<WorkspaceId, Set<NudgeSubscriber>>()
   /** The member-access listeners per workspace. No head, no poll, like the nudges'. */
   private readonly memberAccessListeners = new Map<WorkspaceId, Set<MemberAccessWakeUpListener>>()
   /** POD-7766 — the visibility signal's listeners, by workspace. */
@@ -410,7 +438,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       if (current === undefined || !current.listeners.delete(listener)) return
       current.unpolled.delete(listener)
       if (current.listeners.size === 0) this.subscriptions.delete(workspaceId)
-      if (this.subscriptions.size === 0) this.stopPolling()
+      if (!this.pollsAnything()) this.stopPolling()
     }
   }
 
@@ -424,21 +452,42 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeMachineNudges(workspaceId: WorkspaceId, given: WakeUpListener): () => void {
+  subscribeMachineNudges(
+    workspaceId: WorkspaceId,
+    given: WakeUpListener,
+    poll?: MachineNudgePoll,
+  ): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
-    const listener = bindLogContext(given)
-    let listeners = this.nudgeListeners.get(workspaceId)
-    if (listeners === undefined) {
-      listeners = new Set()
-      this.nudgeListeners.set(workspaceId, listeners)
+    // Called back later from the hub's poll or transport: in the subscriber's log context.
+    const subscriber: NudgeSubscriber = {
+      wake: bindLogContext(given),
+      poll:
+        poll === undefined
+          ? undefined
+          : { machines: () => poll.machines(), counters: bindLogContext(poll.counters.bind(poll)) },
     }
-    listeners.add(listener)
+    let subscribers = this.nudgeListeners.get(workspaceId)
+    if (subscribers === undefined) {
+      subscribers = new Set()
+      this.nudgeListeners.set(workspaceId, subscribers)
+    }
+    subscribers.add(subscriber)
     this.startListening()
+    if (poll !== undefined) this.startPolling()
     return () => {
       const current = this.nudgeListeners.get(workspaceId)
-      if (current === undefined || !current.delete(listener)) return
+      if (current === undefined || !current.delete(subscriber)) return
       if (current.size === 0) this.nudgeListeners.delete(workspaceId)
+      if (!this.pollsAnything()) this.stopPolling()
     }
+  }
+
+  /** Whether a poll has anything to read: a subscribed feed, or a nudge hub's machines. */
+  private pollsAnything(): boolean {
+    if (this.subscriptions.size > 0) return true
+    for (const subscribers of this.nudgeListeners.values())
+      for (const subscriber of subscribers) if (subscriber.poll !== undefined) return true
+    return false
   }
 
   publishMachineNudge(workspaceId: WorkspaceId): void {
@@ -776,10 +825,13 @@ export class WakeUpHub implements WorkspaceWakeUps {
     }
   }
 
-  private wakeNudges(listeners: Set<WakeUpListener> | undefined, workspaceId: WorkspaceId): void {
-    for (const listener of [...(listeners ?? [])]) {
+  private wakeNudges(
+    subscribers: Set<NudgeSubscriber> | undefined,
+    workspaceId: WorkspaceId,
+  ): void {
+    for (const subscriber of [...(subscribers ?? [])]) {
       try {
-        listener()
+        subscriber.wake()
       } catch (err) {
         log.warn('machine nudge wake-up listener threw', { workspaceId, err })
       }
@@ -853,14 +905,28 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private async pollOnce(): Promise<void> {
     if (this.closed) return
     const ids = [...this.subscriptions.keys()]
-    if (ids.length === 0 || this.closed) return
-    let heads: ReadonlyMap<WorkspaceId, number>
+    // The machines whose counters this poll reads, each nudge hub's own (POD-8303).
+    const machines: PolledMachine[] = []
+    const polled: Array<{ readonly workspaceId: WorkspaceId; readonly poll: MachineNudgePoll }> = []
+    for (const [workspaceId, subscribers] of this.nudgeListeners) {
+      const named = new Set<MachineId>()
+      for (const subscriber of subscribers) {
+        if (subscriber.poll === undefined) continue
+        polled.push({ workspaceId, poll: subscriber.poll })
+        for (const machineId of subscriber.poll.machines()) named.add(machineId)
+      }
+      for (const machineId of named) machines.push([workspaceId, machineId])
+    }
+    if ((ids.length === 0 && machines.length === 0) || this.closed) return
+    let read: WakeUpPoll
     try {
-      heads = await this.options.readHeads(ids)
+      read = await this.options.read(ids, machines)
     } catch (err) {
       if (!this.closed) log.warn('workspace wake-up poll failed', { err })
       return
     }
+    const { heads } = read
+    if (machines.length > 0) this.handOverNudges(polled, read.nudges)
     for (const id of ids) {
       const subscription = this.subscriptions.get(id)
       const head = heads.get(id)
@@ -875,6 +941,26 @@ export class WakeUpHub implements WorkspaceWakeUps {
       }
       subscription.head = head
       this.wake(id, subscription)
+    }
+  }
+
+  /** Each nudge hub's counters, those of its own workspace. */
+  private handOverNudges(
+    polled: ReadonlyArray<{ readonly workspaceId: WorkspaceId; readonly poll: MachineNudgePoll }>,
+    nudges: readonly PolledMachineNudge[],
+  ): void {
+    const byWorkspace = new Map<WorkspaceId, PolledMachineNudge[]>()
+    for (const row of nudges) {
+      const rows = byWorkspace.get(row.workspaceId) ?? []
+      rows.push(row)
+      byWorkspace.set(row.workspaceId, rows)
+    }
+    for (const { workspaceId, poll } of polled) {
+      try {
+        poll.counters(byWorkspace.get(workspaceId) ?? [])
+      } catch (err) {
+        log.warn('machine nudge poll listener threw', { workspaceId, err })
+      }
     }
   }
 

@@ -47,7 +47,7 @@ const files = new LocalBlobStorage({ stateDir: plan.stateDir })
 await composeMoveStore(store, files)
 
 const links = new Set<MachineId>()
-const nudges = new MachineNudges({ store, connectedHere: () => [...links], pollMs: 0 })
+const nudges = new MachineNudges({ store, connectedHere: () => [...links], poll: false })
 nudges.start()
 const service = new MachineCommandService({
   store,
