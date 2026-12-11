@@ -367,7 +367,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // session: +1. 139 -> 140.
   // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
   // a read held between operations answered: +2. 140 -> 142.
-  const trpcSessionStatements = 142
+  // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 102; with POD-8378 104. 142 -> 104.
+  const trpcSessionStatements = 104
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -447,7 +448,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // VM baseline 2a64444d3c makes 165 (the 163 pin had drifted): 185 -> 187.
       // POD-8372: the session row read the queued turn makes: 187 -> 188.
       // POD-8378: the repo registry read (+2): 188 -> 190.
-      190,
+      // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 138; with POD-8378 140. 190 -> 140.
+      140,
     )
   })
 
@@ -593,7 +595,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-8372: as over tRPC, the session row read the queued turn makes: 127 -> 128.
   // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
   // a read held between operations answered: +2. 128 -> 130.
-  const relaySessionStatements = 130
+  // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 97; with POD-8378 99. 130 -> 99.
+  const relaySessionStatements = 99
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -630,7 +633,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // VM baseline 2a64444d3c makes 139 (the 137 pin had drifted): 167 -> 169.
     // POD-8372: the session row read the queued turn makes: 169 -> 170.
     // POD-8378: the repo registry read (+2): 170 -> 172.
-    await expectConstantRoundTrips(relayToSession, 172)
+    // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 127; with POD-8378 129. 172 -> 129.
+    await expectConstantRoundTrips(relayToSession, 129)
   })
 
   it('through the agent relay, to its own issue', async () => {
