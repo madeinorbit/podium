@@ -129,9 +129,12 @@ it.each([5, 200])('measures a connected-machine recheck with %i live issues', as
     `git watch recheck: issues=${size} unchanged=${unchanged.statements} cold=${cold.statements} changed=${changed.statements}`,
   )
   // Both sizes share one repository: the existing per-repository reads do not grow with issues.
-  expect(unchanged.statements).toBe(6)
-  expect(cold.statements).toBe(8)
-  expect(changed.statements).toBe(14)
+  // The recompute runs in a transaction, and a transaction reads the repository registry from
+  // its rows, never the cache (uncommitted values are not cached): every registry read in it
+  // reads `repos` and `repo_prefixes`, warm or cold, so the two counts are equal.
+  expect(unchanged.statements).toBe(12)
+  expect(cold.statements).toBe(12)
+  expect(changed.statements).toBe(24)
 })
 
 /**

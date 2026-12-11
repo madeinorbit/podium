@@ -9,8 +9,10 @@
  * receipt at the head; a replay answers the recorded result and runs nothing;
  * tasks remain shared with members independently of issue grant edges. The
  * old route is an adapter onto `effects.create`, and none is left in the
- * direct-write census. With no daemon to run it, the old command is refused at
- * once and creates nothing: it never does the work itself.
+ * direct-write census. With no daemon to run it, the old command still takes
+ * the record path: no process can tell from its own links whether a machine is
+ * connected, so the work's own checks decide (a cleanup with nothing to do
+ * answers before the record).
  */
 
 import { asMachineId, asUserId, firstAdminMemberId, mintDeviceId } from '@podium/model'
@@ -285,13 +287,30 @@ describe('issues.cleanup as a machine command', () => {
   })
 })
 
-describe('with no daemon to run it, the old command creates nothing and never does the work', () => {
+describe('with no daemon to run it, the old command takes the record path and the work decides', () => {
   const pinnedAway = async (o: Oracle, title: string, started: boolean) => {
     const issue = started
       ? await newIssue(o, title)
       : await o.reg.issues.crud.create(w(o), { repoPath: '/r', title, startNow: false })
     await o.reg.issues.crud.update(w(o), issue.id, { machineId: OFFLINE })
     return issue
+  }
+
+  /** The record path taken, its record settled: none is left active on the issue. */
+  const recordPath = (o: Oracle) => {
+    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    return async (name: keyof typeof CASES, issueId: string, records = 1) => {
+      expect(entry.mock.calls.map(([input]) => input.command)).toEqual(
+        Array(records).fill('effects.create'),
+      )
+      expect(
+        await o.store.effects.newestOnTarget(
+          CASES[name]?.kind as string,
+          { kind: 'issue', id: issueId },
+          'active',
+        ),
+      ).toBeUndefined()
+    }
   }
 
   /** The record path and the work, watched: neither may run. */
@@ -323,18 +342,26 @@ describe('with no daemon to run it, the old command creates nothing and never do
   it.each([
     'start',
     'addSession',
-    'addShell',
-  ] as const)('%s with work for the machine: refused, naming the machine', async (name) => {
+  ] as const)('%s of an agent on a machine that never advertised a driver: refused on the record path, naming the machine', async (name) => {
     const o = await makeOracle()
     const issue = await pinnedAway(o, `${name} away`, true)
-    const nothingRan = watch(o)
+    const recorded = recordPath(o)
 
     const error = await o.call.issues[name]({ id: issue.id }).catch((e: unknown) => e)
 
     expect(error).toBeInstanceOf(TRPCError)
     expect((error as TRPCError).code).toBe('PRECONDITION_FAILED')
-    expect((error as TRPCError).message).toContain("machine 'Away' is offline")
-    await nothingRan(name, issue.id)
+    expect((error as TRPCError).message).toContain(`machine ${OFFLINE} has no advertised`)
+    await recorded(name, issue.id)
+  })
+
+  it('addShell needs no driver: accepted on the record path', async () => {
+    const o = await makeOracle()
+    const issue = await pinnedAway(o, 'addShell away', true)
+    const recorded = recordPath(o)
+
+    expect(await o.call.issues.addShell({ id: issue.id })).toMatchObject({ id: issue.id })
+    await recorded('addShell', issue.id)
   })
 
   it('a start of an already-started issue stays a no-op: its projection', async () => {
@@ -342,12 +369,12 @@ describe('with no daemon to run it, the old command creates nothing and never do
     const issue = await pinnedAway(o, 'started away', true)
     const wt = (await o.reg.issues.reports.get(issue.id))?.worktreePath as string
     await o.reg.modules.sessions.createSession({ cwd: wt, agentKind: 'shell', issueId: issue.id })
-    const nothingRan = watch(o)
+    const recorded = recordPath(o)
 
     const answer = await o.call.issues.start({ id: issue.id })
 
     expect(answer).toMatchObject({ id: issue.id, worktreePath: wt })
-    await nothingRan('start', issue.id)
+    await recorded('start', issue.id)
     // An explicit model asks for what the no-op will not do: refused, as always.
     await expect(o.call.issues.start({ id: issue.id, defaultModel: 'opus' })).rejects.toThrow(
       'is already started',
@@ -377,10 +404,10 @@ describe('with no daemon to run it, the old command creates nothing and never do
   it("a session on an issue never started answers the command's own refusal first", async () => {
     const o = await makeOracle()
     const issue = await pinnedAway(o, 'not started away', false)
-    const nothingRan = watch(o)
+    const recorded = recordPath(o)
     await expect(o.call.issues.addSession({ id: issue.id })).rejects.toThrow('issue not started')
     await expect(o.call.issues.addShell({ id: issue.id })).rejects.toThrow('issue not started')
-    await nothingRan('addSession', issue.id)
+    await recorded('addSession', issue.id, 2)
   })
 
   it('a stop needs no daemon: it takes the record path', async () => {
