@@ -126,6 +126,9 @@ export interface MessageGateDeps {
     credentialId?: CredentialId | null
     /** The task prompt as the spawner's message, when it was queued as one. */
     promptMessageId?: string
+    /** The start's `session.launch` record, when the spawn is one (POD-8365): it waits for
+     *  its machine, and the spawn answers before it runs. */
+    effectId?: string
   }>
   /** The credential a spawn names (`--credential`), for the person it runs
    *  for: `SessionLifecycle.launchCredential`. Throws the refusal's sentence. */
@@ -207,7 +210,8 @@ export interface MessageGateDeps {
   directWriter?: MailHandlerContext['writer']
   /**
    * AN AGENT'S SPAWN AS A `session.launch` RECORD (POD-6525). The spawn's write
-   * creates the record in its own unit of work; the adapter waits for it.
+   * creates the record in its own unit of work and answers with it at once
+   * (POD-8365): the record waits for its machine, the spawn never does.
    * Absent (bare fixtures) = the spawn runs `spawnSession` directly.
    */
   spawnRecord?: SpawnRecordPort
@@ -221,21 +225,6 @@ export interface SpawnRecordPort {
     principal: CommandPrincipal,
     launch: { sessionId: SessionId; input: Record<string, unknown> },
   ): Promise<{ effectId: string }>
-  /** Wait for the record to settle: what the start answered, or the start's
-   *  own refusal thrown. */
-  settled(effectId: string): Promise<SpawnSettled>
-}
-
-/** What a settled spawn record answers: the start's result. */
-export interface SpawnSettled {
-  sessionId: string
-  agentId?: string
-  harness?: string
-  model?: string | null
-  effort?: string | null
-  machine?: string
-  machineId?: MachineId
-  promptMessageId?: string
 }
 
 /** The wire shape `podium mail` renders. */

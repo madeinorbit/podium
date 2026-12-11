@@ -9,6 +9,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
 import { OPERATOR } from './test-support/capabilities'
+import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { runStarted } from './test-support/session-run'
@@ -24,7 +25,7 @@ async function caller() {
 
   return {
     registry,
-    call: appRouter.createCaller({
+    call: followingCaller({
       registry,
       repos,
       capability: OPERATOR,
@@ -45,7 +46,7 @@ describe('appRouter', () => {
     })
     const repos = registry.services.repos
 
-    const call = appRouter.createCaller({
+    const call = followingCaller({
       registry,
       repos,
       capability: OPERATOR,
@@ -70,7 +71,7 @@ describe('appRouter', () => {
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = registry.services.repos
 
-    const call = appRouter.createCaller({
+    const call = followingCaller({
       registry,
       repos,
       capability: OPERATOR,
@@ -209,7 +210,7 @@ describe('appRouter', () => {
     const read = vi.spyOn(registry.services.transcripts, 'read')
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = registry.services.repos
-    const call = appRouter.createCaller({
+    const call = followingCaller({
       registry,
       repos,
 
@@ -267,7 +268,7 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
     registry,
     repos,
     daemon,
-    call: appRouter.createCaller({
+    call: followingCaller({
       registry,
       repos,
 

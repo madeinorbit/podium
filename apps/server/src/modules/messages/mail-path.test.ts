@@ -28,6 +28,7 @@ import { failureNoticeId } from '../../message-ids'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { sessionColumns } from '../../test-support/session-columns'
+import { followStart } from '../../test-support/session-run'
 import {
   disposeOracles,
   makeOracle as makeBareOracle,
@@ -421,7 +422,7 @@ describe("an agent's spawn is a session.launch record", () => {
       .filter((id, i, all) => all.indexOf(id) === i)
       .map(async (id) => await o.store.effects.get(id))
 
-  it('the route answers the old shape once the record settled; a replay starts nothing twice', async () => {
+  it('the route answers at once with its record (POD-8365); a replay starts nothing twice', async () => {
     const f = await makeFixture()
     const calls = entryCalls(f.o)
     const requestId = randomUUID()
@@ -441,7 +442,7 @@ describe("an agent's spawn is a session.launch record", () => {
       sessionId: expect.any(String),
       agentId: expect.any(String),
     })
-    expect(first).not.toHaveProperty('effectId')
+    expect(first).toMatchObject({ effectId: expect.any(String) })
     expect(again.sessionId).toBe(first.sessionId)
     const records = (await Promise.all(await launchesOn(f.o, String(first.sessionId)))).filter(
       (record) => record?.kind === SESSION_LAUNCH_KIND,
@@ -535,7 +536,11 @@ describe("an await's claim retirement is its own write", () => {
       prompt: 'child work',
     })
     expect(spawned.ok, JSON.stringify(spawned.error)).toBe(true)
-    const child = (spawned.result as { sessionId: string }).sessionId
+    // The spawn answers before its start runs (POD-8365): the child exists once it has.
+    const { sessionId: child } = await followStart(
+      f.o.reg,
+      spawned.result as { sessionId: string; effectId: string },
+    )
     const calls = entryCalls(f.o)
     const awaited = await relay(f, 'messages', 'awaitAgent', {
       sessionId: child,

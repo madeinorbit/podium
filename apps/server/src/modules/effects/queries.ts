@@ -77,13 +77,22 @@ export interface CommandRecordReadDeps {
 }
 
 async function replyOf(deps: CommandRecordReadDeps, row: EffectRow): Promise<CommandRecordReply> {
+  const machineId = row.machineId ?? machineNamedBy(deps.effectKinds, row)
   const machine =
-    row.machineId === undefined ? undefined : await deps.store.machines.getMachine(row.machineId)
+    machineId === undefined ? undefined : await deps.store.machines.getMachine(machineId)
   return {
     record: effectRecordOf(row, deps.published),
     machineOnline: machine?.availability?.daemon,
     machineName: machine?.name,
   }
+}
+
+/** The machine a server-run record's input names, by its kind (POD-8365: a start's). */
+function machineNamedBy(kinds: EffectKinds, row: EffectRow): MachineId | undefined {
+  const kind = kinds.get(row.kind)
+  if (kind?.machine === undefined) return undefined
+  const input = kind.input.safeParse(row.input)
+  return input.success ? kind.machine(input.data) : undefined
 }
 
 const notFound = (): TRPCError =>

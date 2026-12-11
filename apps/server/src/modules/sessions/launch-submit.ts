@@ -1,8 +1,11 @@
 /**
- * Launch submission, rows only (POD-8161): `sessions.create` and `sessions.resume` create a
- * `session.launch` record and read its end from the row. Who may use the machine is the kind's
- * own check at create (`session-launch-kind.ts`); whether the machine is online is not the
- * request's to ask (a start for an offline machine waits for it).
+ * Launch submission, rows only (POD-8161): `sessions.create`, `sessions.resume` and an agent's
+ * spawn create a `session.launch` record and answer AT ONCE with it (POD-8365): the record waits
+ * for its machine however long, and the request never waits on it. Who may use the machine is
+ * the kind's own check at create (`session-launch-kind.ts`); whether the machine is online is
+ * not the request's to ask. Every client app shows the pending start from the record and the
+ * machine's online value ("Waiting for <machine>", docs/agents/command-status.md); the command
+ * line app follows it with `podium command show <effectId> --wait`.
  */
 import { randomUUID } from 'node:crypto'
 import type { DraftIssueArtifactInput } from '@podium/commands'
@@ -20,13 +23,18 @@ import type { RecordServices } from '../effects/record-services'
 import type { PendingUploadStore } from '../issues/pending-uploads'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import type { CreateInput, ResumeInput } from './command-plane'
-import { launchErrorOfRecord } from './launch-error'
 import type { SessionWriter } from './lifecycle'
 import { SESSION_LAUNCH_KIND, type SessionLaunchInput } from './session-launch-kind'
-import type { SessionSpawnResult } from './session-start'
 
-/** How long the old route waits for its launch to settle. */
-export const SESSION_LAUNCH_WAIT_MS = 5 * 60 * 1000
+/**
+ * What a start answers at once (POD-8365): the session id its `session.launch` record targets,
+ * and the record. A start that fails later ends the record with its reason; it is not thrown.
+ */
+export interface LaunchAccepted {
+  readonly sessionId: SessionId
+  /** The `session.launch` record: `effects.wait` reads it, `podium command show` follows it. */
+  readonly effectId: string
+}
 
 /**
  * What a launch is asked for through (POD-8161): the api services, in any process. The record
@@ -68,16 +76,15 @@ async function holdDraftArtifacts(
 }
 
 /**
- * `sessions.create` through the effect path, as its caller: create the record,
- * wait for it to settle, answer the old shape (or throw the launch's own
- * refusal, read from the record). It never starts a session itself (POD-6416); a shape or a
- * machine the kind refuses is refused with its reason, and no record is written.
+ * `sessions.create` through the effect path, as its caller: create the record and answer with
+ * it at once (POD-8365). It never starts a session itself (POD-6416); a shape or a machine the
+ * kind refuses is refused with its reason, and no record is written.
  */
 export async function createThroughLaunchEffect(
   services: LaunchServices,
   principal: CommandPrincipal,
   input: CreateInput,
-): Promise<SessionSpawnResult> {
+): Promise<LaunchAccepted> {
   if (principal.kind === 'system') throw new Error('a system principal has no session create')
   const { mutationId: _mutationId, sessionId: given, draftArtifacts, ...fields } = input
   // LEGACY(remove-after: 2027-01): see `draftArtifactUploads`.
@@ -108,35 +115,22 @@ export async function createThroughLaunchEffect(
     // or one this caller may command), or a caller refused on that target.
     throw refusalAsTrpcError('sessions.create', reply.refusal)
   }
-  const settled = await services.effects.awaitSettled(id, SESSION_LAUNCH_WAIT_MS)
-  if (settled?.status === 'succeeded') {
-    const result = settled.result as SessionSpawnResult | { sessionId: string } | undefined
-    if (result && 'agentId' in result) return result
-    // Started by an earlier run (the row already existed): the old route never
-    // answered this; answer with the id, as a create of that id did.
-    return { sessionId } as unknown as SessionSpawnResult
-  }
-  if (settled?.status === 'failed') {
-    throw launchErrorOfRecord(settled, 'the session could not start')
-  }
-  throw new TRPCError({
-    code: 'TIMEOUT',
-    message: `session ${sessionId} is ${settled?.status ?? 'unknown'}; it shows on the session list`,
-  })
+  return { sessionId, effectId: id }
 }
 
 /**
  * `sessions.resume` through the effect path, as its caller (POD-6416): a
  * `session.launch` record carrying the resume ref, under a fresh session id.
  * Its run reattaches the row that already holds the conversation (resurrecting
- * a parked one) or spawns a new session under that id; the route answers with
- * the id the run settled on. It never spawns itself.
+ * a parked one) or spawns a new session under that id. The route answers at once
+ * (POD-8365) with the record and its target; the record's result names the row
+ * the run settled on. It never spawns itself.
  */
 export async function resumeThroughLaunchEffect(
   services: LaunchServices,
   principal: CommandPrincipal,
   input: ResumeInput,
-): Promise<{ sessionId: SessionId }> {
+): Promise<LaunchAccepted> {
   if (principal.kind === 'system') throw new Error('a system principal has no session resume')
   const sessionId = randomUUID() as SessionId
   const id = mintDeviceId('eff_')
@@ -166,22 +160,7 @@ export async function resumeThroughLaunchEffect(
     if (cause !== undefined) throw cause
     throw refusalAsTrpcError('sessions.resume', reply.refusal)
   }
-  const settled = await services.effects.awaitSettled(id, SESSION_LAUNCH_WAIT_MS)
-  if (settled?.status === 'succeeded') {
-    const result = settled.result as { sessionId?: unknown } | null | undefined
-    return {
-      sessionId: (typeof result?.sessionId === 'string'
-        ? result.sessionId
-        : sessionId) as SessionId,
-    }
-  }
-  if (settled?.status === 'failed') {
-    throw launchErrorOfRecord(settled, 'the session could not resume')
-  }
-  throw new TRPCError({
-    code: 'TIMEOUT',
-    message: `the resume is ${settled?.status ?? 'unknown'}; its session shows on the session list`,
-  })
+  return { sessionId, effectId: id }
 }
 
 /**
@@ -210,29 +189,6 @@ export async function createSpawnLaunchInUnit(
   return { effectId }
 }
 
-/**
- * Wait for an agent's spawn record to settle (POD-6525), for the adapter that
- * answers `podium agent spawn` as before: the start's result, or the start's
- * own refusal thrown, read from the record in any process (POD-8161). A record
- * that started its child on an earlier run answers with the child's id.
- */
-export async function settledSpawnLaunch(
-  effects: Pick<ApiServices['effects'], 'awaitSettled'>,
-  effectId: string,
-): Promise<SessionSpawnResult | { sessionId: string }> {
-  const settled = await effects.awaitSettled(effectId, SESSION_LAUNCH_WAIT_MS)
-  if (settled?.status === 'succeeded') {
-    const result = settled.result as SessionSpawnResult | { sessionId: string } | undefined
-    if (result !== undefined && typeof result.sessionId === 'string') return result
-    return { sessionId: settled.target.id }
-  }
-  if (settled?.status === 'failed') throw launchErrorOfRecord(settled, 'the agent could not start')
-  throw new TRPCError({
-    code: 'TIMEOUT',
-    message: `the agent's start is ${settled?.status ?? 'unknown'}; its session shows on the session list`,
-  })
-}
-
 /** What a direct spawn names (`MessageGateDeps.spawnSession`): the child as the spawner set it. */
 export interface DirectSpawn {
   readonly ownerUserId: UserId
@@ -256,14 +212,14 @@ export interface DirectSpawn {
 /**
  * A SPAWN OUTSIDE THE ENTRY POINT (POD-8161): `mail.spawnAgent` dispatched directly (inside an
  * open span) is the same `session.launch` record, written in its own unit by the mail's own
- * writer and attributed to the spawner, then waited for. The machine process runs it; no process
- * starts a session in the request.
+ * writer and attributed to the spawner, answered at once (POD-8365). The machine process runs
+ * it; no process starts a session in the request.
  */
 export async function spawnThroughLaunchRecord(
-  effects: Pick<ApiServices['effects'], 'createInUnit' | 'awaitSettled'>,
+  effects: Pick<ApiServices['effects'], 'createInUnit'>,
   writer: SessionWriter,
   spawn: DirectSpawn,
-): Promise<SessionSpawnResult | { sessionId: string }> {
+): Promise<LaunchAccepted> {
   const sessionId = randomUUID() as SessionId
   const effectId = mintDeviceId('eff_')
   await effects.createInUnit(writer, {
@@ -294,5 +250,5 @@ export async function spawnThroughLaunchRecord(
     // The spawner (`session:<id>`) acts; a spawn with no spawning session acts as its human.
     actor: spawn.spawnedBy?.startsWith('session:') ? spawn.spawnedBy : spawn.ownerUserId,
   })
-  return await settledSpawnLaunch(effects, effectId)
+  return { sessionId, effectId }
 }

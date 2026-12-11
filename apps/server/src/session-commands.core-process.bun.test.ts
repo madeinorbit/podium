@@ -11,6 +11,8 @@
  * - 5: a record left `running` when M stopped is recovered once by M after its restart.
  * - 3: when the machine is back on M, the waiting start runs once, on M.
  * - 2: A stopped right after the commit of a create: M starts it all the same.
+ * - POD-8365: `sessions.create` through A with M stopped answers at once with the pending
+ *   record; `effects.wait` names the machine it waits for. The record runs once M is back.
  */
 import { expect, test } from 'bun:test'
 import { mintDeviceId } from '@podium/model'
@@ -62,6 +64,10 @@ async function until<T>(read: () => Promise<T | undefined>, what: string, within
   }
 }
 
+/** A tRPC answer's data, as a client app reads it without a transformer. */
+const dataOf = (answer: { readonly body: unknown }) =>
+  (answer.body as { result?: { data?: unknown } } | null)?.result?.data
+
 const ended = (row: EffectRow | null) =>
   row !== null && row.status !== 'pending' && row.status !== 'running' ? row : undefined
 
@@ -95,8 +101,32 @@ for (const engine of ENGINES) {
         createStart(h.a, h, 'mut_8161_two'),
       ])
       expect([one.answer.status, two.answer.status]).toEqual([200, 200])
+      // POD-8365: the old route answers at once too, with its pending record; it never waits.
+      const createdAt = Date.now()
+      const created = await sendProcedure(h.a, 'sessions.create', 'mutation', {
+        agentKind: 'shell',
+        cwd: '/srv/repo',
+        machineId: h.fixtures.machineId,
+      })
+      expect(created.status).toBe(200)
+      expect(Date.now() - createdAt).toBeLessThan(10_000)
+      const route = dataOf(created) as { sessionId: string; effectId: string }
+      expect(route).toEqual({ sessionId: expect.any(String), effectId: expect.any(String) })
+      const read = await sendProcedure(h.a, 'effects.wait', 'query', {
+        id: route.effectId,
+        waitMs: 0,
+      })
+      expect(read.status).toBe(200)
+      expect(dataOf(read)).toMatchObject({
+        record: {
+          kind: SESSION_LAUNCH_KIND,
+          target: { kind: 'session', id: route.sessionId },
+          effect: { status: 'pending' },
+        },
+        machineName: expect.any(String),
+      })
       await new Promise((resolve) => setTimeout(resolve, 1_000))
-      for (const id of [waiting.effectId, one.effectId, two.effectId]) {
+      for (const id of [waiting.effectId, one.effectId, two.effectId, route.effectId]) {
         expect(await effectOn(h.a, id)).toMatchObject({ status: 'pending', attempts: 0 })
       }
       expect(h.liveProblems(await h.census())).toEqual([])
@@ -110,7 +140,7 @@ for (const engine of ENGINES) {
 
       // 3: the machine is back on M. Each waiting start runs once, there.
       await h.startMachine()
-      for (const id of [waiting.effectId, one.effectId, two.effectId]) {
+      for (const id of [waiting.effectId, one.effectId, two.effectId, route.effectId]) {
         const row = await until(async () => ended(await effectOn(machine, id)), `${id} to run`)
         expect(row).toMatchObject({ status: 'succeeded', attempts: 1 })
       }

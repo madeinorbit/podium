@@ -618,7 +618,8 @@ describe('configure and resume act through effect records', () => {
       conversationId: `native-${sessionId}`,
     }
 
-    expect(await o.call.sessions.resume(input)).toEqual({ sessionId })
+    // The route answers at once with the record (POD-8365); followed, it lands on the running row.
+    expect(await o.call.sessions.resume(input)).toEqual({ sessionId, effectId: expect.any(String) })
 
     const [created] = effectCreates(submitted)
     expect(created?.input).toMatchObject({

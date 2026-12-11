@@ -123,6 +123,8 @@ export const sessionLaunchKind = defineEffectKind<SessionLaunchInput>({
   // brands while parsing.
   input: SessionLaunchInput as unknown as z.ZodType<SessionLaunchInput>,
   deadlineMs: null,
+  // A start waits for the machine it names; one that names none, for any (POD-8365).
+  machine: (input) => input.machineId,
   target: async (target, principal, ctx) => {
     if (principal.kind === 'system' || target.kind !== 'session') return undefined
     if (!NewSessionId.safeParse(target.id).success) return undefined

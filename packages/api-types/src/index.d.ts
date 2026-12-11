@@ -1309,6 +1309,16 @@ interface ForWorktreeOutput {
     readonly created: boolean;
 }
 
+/**
+ * What a start answers at once (POD-8365): the session id its `session.launch` record targets,
+ * and the record. A start that fails later ends the record with its reason; it is not thrown.
+ */
+interface LaunchAccepted {
+    readonly sessionId: SessionId;
+    /** The `session.launch` record: `effects.wait` reads it, `podium command show` follows it. */
+    readonly effectId: string;
+}
+
 /** What `mail.send` answers with, narrowed to the keys the chat paths return.
  *  Exported because it is the INFERRED return type of two tRPC procedures — an
  *  unnameable local type here becomes `unknown` on the client. */
@@ -5941,6 +5951,7 @@ type Output_sessions_contextRead = ({
         status: "cancelled" | "refused";
     };
 });
+type Output_sessions_create = (LaunchAccepted) | (SessionSpawnResult);
 type Output_sessions_interrupt = ({
     ok: boolean;
     reason: string;
@@ -8289,7 +8300,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "create": TRPC.TRPCMutationProcedure<{
             input: Input_sessions_create;
-            output: SessionSpawnResult;
+            output: Output_sessions_create;
             meta: unknown;
         }>;
         "dismissOffer": TRPC.TRPCMutationProcedure<{
@@ -8396,9 +8407,9 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "resume": TRPC.TRPCMutationProcedure<{
             input: Input_sessions_resume;
-            output: {
+            output: (LaunchAccepted) | ({
                 sessionId: _podium_model.SessionId;
-            };
+            });
             meta: unknown;
         }>;
         "resumeAndSend": TRPC.TRPCMutationProcedure<{

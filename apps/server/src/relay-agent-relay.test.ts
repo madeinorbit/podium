@@ -11,6 +11,7 @@ import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { nameSessionRow } from './test-support/session-name'
+import { followStart } from './test-support/session-run'
 
 /**
  * The nudge's own opening sentence, taken from the source of truth rather than
@@ -333,7 +334,10 @@ describe('server agent relay handler (P1b)', () => {
     const spawned = await spawnReply
     expect(spawned.ok).toBe(true)
     expect(spawned.result).toMatchObject({ ok: true, issueId: A.id })
-    const childId = (spawned.result as { sessionId: SessionId }).sessionId
+    // The spawn answers before its start runs (POD-8365): follow it to the child.
+    const childId = (
+      await followStart(registry, spawned.result as { sessionId: SessionId; effectId: string })
+    ).sessionId as SessionId
     expect(await registry.modules.sessions.listSessions(undefined, 'rpc')).toContainEqual(
       expect.objectContaining({
         sessionId: childId,

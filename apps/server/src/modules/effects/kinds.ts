@@ -17,7 +17,7 @@
  * same in every process.
  */
 
-import type { EffectDecision, EffectTarget } from '@podium/model'
+import type { EffectDecision, EffectTarget, MachineId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import type { z } from 'zod'
 import type { ApiServices } from '../../api-services'
@@ -98,6 +98,12 @@ export interface EffectKind<In = unknown> {
     principal: CommandPrincipal,
     ctx: EffectKindContext,
   ): Promise<SyncSubmitRefusal | undefined>
+  /**
+   * THE MACHINE A SERVER-RUN RECORD WAITS FOR (POD-8365), named by its input: what a reader of
+   * the record shows it waiting for ("Waiting for <machine>"), with that machine's saved online
+   * value. A machine command's record names its machine itself. Absent or `undefined`: none.
+   */
+  machine?(input: In): MachineId | undefined
   /**
    * What the feed shows of the input, for a kind declared outside the static table (a test's,
    * `declareEffectKind`, `declared-kinds.ts`). A served kind publishes by its rule (`published-input.ts`).

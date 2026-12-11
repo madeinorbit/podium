@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/relay.ts`
 
-Runtime modules: 802. Runtime edges: 2401. Cycles: 0.
+Runtime modules: 802. Runtime edges: 2399. Cycles: 0.
 
 ## Verified topological order
 
@@ -578,89 +578,89 @@ Runtime modules: 802. Runtime edges: 2401. Cycles: 0.
 567. `apps/server/src/modules/records/session-lifecycle-record.ts`
 568. `apps/server/src/modules/records/session-user-state-record.ts`
 569. `apps/server/src/modules/sessions/context-reads.ts`
-570. `apps/server/src/modules/sessions/launch-error.ts`
-571. `apps/server/src/modules/sessions/launch-submit.ts`
-572. `apps/server/src/modules/sessions/offer-sync-write.ts`
-573. `apps/server/src/modules/sessions/session-column-writes.ts`
-574. `apps/server/src/log-rate.ts`
-575. `apps/server/src/modules/sessions/session-principals.ts`
-576. `apps/server/src/modules/sessions/session-user-state-sync-write.ts`
-577. `apps/server/src/modules/sessions/session-user-state.ts`
-578. `apps/server/src/modules/sessions/interrupt-request.ts`
-579. `apps/server/src/modules/sessions/interrupt-command.ts`
-580. `apps/server/src/modules/sessions/switch-credential.ts`
-581. `apps/server/src/modules/sessions/title-sync-write.ts`
-582. `apps/server/src/modules/sessions/transcript-read.ts`
-583. `apps/server/src/modules/sessions/transcript-recap.ts`
-584. `apps/server/src/modules/sessions/transcript-reads.ts`
-585. `apps/server/src/modules/sessions/upload-submit.ts`
-586. `apps/server/src/modules/shells/service.ts`
-587. `apps/server/src/modules/approvals/request-sync-write.ts`
-588. `apps/server/src/modules/automations/registry.ts`
-589. `apps/server/src/modules/automations/sync-write.ts`
-590. `apps/server/src/modules/concertmaster/sync-write.ts`
-591. `apps/server/src/modules/conversations/registry.ts`
-592. `apps/server/src/modules/conversations/sync-write.ts`
-593. `apps/server/src/modules/fleet/uninstall-route.ts`
-594. `apps/server/src/modules/repos/clone-route.ts`
-595. `apps/server/src/modules/sessions/configure-submit.ts`
-596. `apps/server/src/modules/sessions/interrupt-submit.ts`
-597. `apps/server/src/modules/sessions/lifecycle-edits.ts`
-598. `apps/server/src/modules/sessions/session-principal.ts`
-599. `apps/server/src/modules/sessions/command-ctx.ts`
-600. `apps/server/src/modules/fleet/handlers.ts`
-601. `apps/server/src/modules/fleet/registry.ts`
-602. `apps/server/src/modules/fleet/sync-write.ts`
-603. `apps/server/src/modules/notices/sync-write.ts`
-604. `apps/server/src/modules/person-memory/sync-write.ts`
-605. `apps/server/src/modules/sessions/session-run.ts`
-606. `apps/server/src/modules/sessions/session-revival.ts`
-607. `apps/server/src/modules/sessions/command-ctx-rows.ts`
-608. `apps/server/src/modules/sessions/sync-write.ts`
-609. `apps/server/src/modules/shells/sync-write.ts`
-610. `apps/server/src/modules/sync-write/family-commands.ts`
-611. `apps/server/src/modules/layout/authz.ts`
-612. `apps/server/src/modules/layout/sync-write.ts`
-613. `apps/server/src/modules/sync-write/outbox-commands.ts`
-614. `apps/server/src/modules/workflows/service.ts`
-615. `apps/server/src/api-services.ts`
-616. `apps/server/src/http-cors.ts`
-617. `apps/server/src/readiness-boundary.ts`
-618. `apps/server/src/request-scheme.ts`
-619. `apps/server/src/identity/member-of-request.ts`
-620. `apps/server/src/sign-in-device.ts`
-621. `apps/server/src/auth-route.ts`
-622. `apps/server/src/auto-continue.ts`
-623. `apps/server/src/client-relocation.ts`
-624. `apps/server/src/cloud-runtime.ts`
-625. `apps/server/src/composition/lifecycle-port.ts`
-626. `apps/server/src/composition/reactions.ts`
-627. `apps/server/src/data-events.ts`
-628. `apps/server/src/gateway/activity-feed-sources.ts`
-629. `apps/server/src/gateway/rate-gate.ts`
-630. `apps/server/src/gateway/topic-routing.ts`
-631. `apps/server/src/gateway/activity-feed.ts`
-632. `apps/server/src/modules/machines/refused-send.ts`
-633. `apps/server/src/gateway/browser-open.ts`
-634. `apps/server/src/gateway/client-frame-routing.ts`
-635. `apps/server/src/gateway/client-registry.ts`
-636. `apps/server/src/gateway/daemon-frame-routing.ts`
-637. `apps/server/src/gateway/daemon-link-kind.ts`
-638. `apps/server/src/gateway/feed-position.ts`
-639. `apps/server/src/publication-scope.ts`
-640. `apps/server/src/gateway/member-access-follower.ts`
-641. `apps/server/src/gateway/mobile-client-versions.ts`
-642. `apps/server/src/gateway/presence-routing.ts`
-643. `apps/server/src/gateway/topic-ingress.ts`
-644. `apps/server/src/identity/ensure-local-identity.ts`
-645. `apps/server/src/identity/member-credentials.ts`
-646. `apps/server/src/identity/server-identity.ts`
-647. `apps/server/src/modules/server-transfer/lifecycle.ts`
-648. `apps/server/src/modules/server-transfer/rpc-adapter.ts`
-649. `apps/server/src/modules/server-transfer/source-fence.ts`
-650. `apps/server/src/modules/server-transfer/target-status.ts`
-651. `apps/server/src/modules/updates/reconciler.ts`
-652. `apps/server/src/installation-services.ts`
+570. `apps/server/src/modules/sessions/launch-submit.ts`
+571. `apps/server/src/modules/sessions/offer-sync-write.ts`
+572. `apps/server/src/modules/sessions/session-column-writes.ts`
+573. `apps/server/src/log-rate.ts`
+574. `apps/server/src/modules/sessions/session-principals.ts`
+575. `apps/server/src/modules/sessions/session-user-state-sync-write.ts`
+576. `apps/server/src/modules/sessions/session-user-state.ts`
+577. `apps/server/src/modules/sessions/interrupt-request.ts`
+578. `apps/server/src/modules/sessions/interrupt-command.ts`
+579. `apps/server/src/modules/sessions/switch-credential.ts`
+580. `apps/server/src/modules/sessions/title-sync-write.ts`
+581. `apps/server/src/modules/sessions/transcript-read.ts`
+582. `apps/server/src/modules/sessions/transcript-recap.ts`
+583. `apps/server/src/modules/sessions/transcript-reads.ts`
+584. `apps/server/src/modules/sessions/upload-submit.ts`
+585. `apps/server/src/modules/shells/service.ts`
+586. `apps/server/src/modules/approvals/request-sync-write.ts`
+587. `apps/server/src/modules/automations/registry.ts`
+588. `apps/server/src/modules/automations/sync-write.ts`
+589. `apps/server/src/modules/concertmaster/sync-write.ts`
+590. `apps/server/src/modules/conversations/registry.ts`
+591. `apps/server/src/modules/conversations/sync-write.ts`
+592. `apps/server/src/modules/fleet/uninstall-route.ts`
+593. `apps/server/src/modules/repos/clone-route.ts`
+594. `apps/server/src/modules/sessions/configure-submit.ts`
+595. `apps/server/src/modules/sessions/interrupt-submit.ts`
+596. `apps/server/src/modules/sessions/lifecycle-edits.ts`
+597. `apps/server/src/modules/sessions/session-principal.ts`
+598. `apps/server/src/modules/sessions/command-ctx.ts`
+599. `apps/server/src/modules/fleet/handlers.ts`
+600. `apps/server/src/modules/fleet/registry.ts`
+601. `apps/server/src/modules/fleet/sync-write.ts`
+602. `apps/server/src/modules/notices/sync-write.ts`
+603. `apps/server/src/modules/person-memory/sync-write.ts`
+604. `apps/server/src/modules/sessions/session-run.ts`
+605. `apps/server/src/modules/sessions/session-revival.ts`
+606. `apps/server/src/modules/sessions/command-ctx-rows.ts`
+607. `apps/server/src/modules/sessions/sync-write.ts`
+608. `apps/server/src/modules/shells/sync-write.ts`
+609. `apps/server/src/modules/sync-write/family-commands.ts`
+610. `apps/server/src/modules/layout/authz.ts`
+611. `apps/server/src/modules/layout/sync-write.ts`
+612. `apps/server/src/modules/sync-write/outbox-commands.ts`
+613. `apps/server/src/modules/workflows/service.ts`
+614. `apps/server/src/api-services.ts`
+615. `apps/server/src/http-cors.ts`
+616. `apps/server/src/readiness-boundary.ts`
+617. `apps/server/src/request-scheme.ts`
+618. `apps/server/src/identity/member-of-request.ts`
+619. `apps/server/src/sign-in-device.ts`
+620. `apps/server/src/auth-route.ts`
+621. `apps/server/src/auto-continue.ts`
+622. `apps/server/src/client-relocation.ts`
+623. `apps/server/src/cloud-runtime.ts`
+624. `apps/server/src/composition/lifecycle-port.ts`
+625. `apps/server/src/composition/reactions.ts`
+626. `apps/server/src/data-events.ts`
+627. `apps/server/src/gateway/activity-feed-sources.ts`
+628. `apps/server/src/gateway/rate-gate.ts`
+629. `apps/server/src/gateway/topic-routing.ts`
+630. `apps/server/src/gateway/activity-feed.ts`
+631. `apps/server/src/modules/machines/refused-send.ts`
+632. `apps/server/src/gateway/browser-open.ts`
+633. `apps/server/src/gateway/client-frame-routing.ts`
+634. `apps/server/src/gateway/client-registry.ts`
+635. `apps/server/src/gateway/daemon-frame-routing.ts`
+636. `apps/server/src/gateway/daemon-link-kind.ts`
+637. `apps/server/src/gateway/feed-position.ts`
+638. `apps/server/src/publication-scope.ts`
+639. `apps/server/src/gateway/member-access-follower.ts`
+640. `apps/server/src/gateway/mobile-client-versions.ts`
+641. `apps/server/src/gateway/presence-routing.ts`
+642. `apps/server/src/gateway/topic-ingress.ts`
+643. `apps/server/src/identity/ensure-local-identity.ts`
+644. `apps/server/src/identity/member-credentials.ts`
+645. `apps/server/src/identity/server-identity.ts`
+646. `apps/server/src/modules/server-transfer/lifecycle.ts`
+647. `apps/server/src/modules/server-transfer/rpc-adapter.ts`
+648. `apps/server/src/modules/server-transfer/source-fence.ts`
+649. `apps/server/src/modules/server-transfer/target-status.ts`
+650. `apps/server/src/modules/updates/reconciler.ts`
+651. `apps/server/src/installation-services.ts`
+652. `apps/server/src/modules/sessions/launch-error.ts`
 653. `apps/server/src/modules/sessions/session-launch-effect.ts`
 654. `apps/server/src/live/effect-executors.ts`
 655. `apps/server/src/live/live-census.ts`
@@ -1314,8 +1314,8 @@ Runtime modules: 802. Runtime edges: 2401. Cycles: 0.
 | `apps/server/src/modules/sessions/interrupt-request.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/messages/writer.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/queued-row.ts`<br>`apps/server/src/modules/sessions/session-gate-rows.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
 | `apps/server/src/modules/sessions/interrupt-submit.ts` | — |
 | `apps/server/src/modules/sessions/launch-config.ts` | `apps/server/src/client-refusal.ts`<br>`apps/server/src/harness-manifest.ts`<br>`apps/server/src/modules/credentials/access.ts`<br>`apps/server/src/modules/credentials/attach-access.ts`<br>`apps/server/src/modules/credentials/legacy-ids.ts` |
-| `apps/server/src/modules/sessions/launch-error.ts` | `apps/server/src/modules/credentials/refusal-error.ts` |
-| `apps/server/src/modules/sessions/launch-submit.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/modules/sessions/launch-error.ts`<br>`apps/server/src/modules/sessions/session-launch-kind.ts`<br>`apps/server/src/modules/sync-write/route-adapter.ts` |
+| `apps/server/src/modules/sessions/launch-error.ts` | — |
+| `apps/server/src/modules/sessions/launch-submit.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/modules/sessions/session-launch-kind.ts`<br>`apps/server/src/modules/sync-write/route-adapter.ts` |
 | `apps/server/src/modules/sessions/lifecycle-edits.ts` | `apps/server/src/client-refusal.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/modules/interactions/answer-submit.ts`<br>`apps/server/src/modules/sessions/configure-submit.ts`<br>`apps/server/src/modules/sessions/interrupt-submit.ts`<br>`apps/server/src/modules/sessions/launch-submit.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sessions/session-launch-kind.ts` |
 | `apps/server/src/modules/sessions/lifecycle-wish.ts` | `apps/server/src/modules/local-refresh/index.ts`<br>`apps/server/src/store/types.ts` |
 | `apps/server/src/modules/sessions/lifecycle.ts` | `apps/server/src/modules/credentials/credential-ref.ts`<br>`apps/server/src/modules/sessions/facts.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sessions/session-activity.ts`<br>`apps/server/src/modules/sessions/session-exited.ts`<br>`apps/server/src/modules/sessions/session-shared.ts`<br>`apps/server/src/modules/sessions/session-state/registry.ts`<br>`apps/server/src/modules/sessions/session-wiring.ts`<br>`apps/server/src/modules/shells/service.ts` |

@@ -17,9 +17,13 @@
  */
 
 import {
+  type CommandStatusClient,
+  commandText,
+  isEnded,
   makeRelayIssueClient,
   newRequestId,
   pendingSendNote,
+  readCommand,
   repeatUntilAnswered,
 } from '@podium/issue-client'
 import type { IssueId, SessionId } from '@podium/model'
@@ -39,6 +43,26 @@ export interface AgentClient {
   }
   sessions: {
     status: Query
+  }
+  /** The start's record (`effects.wait`), when the server serves it. */
+  effects?: CommandStatusClient['effects']
+}
+
+/**
+ * Where a spawn's start stands (POD-8365): the spawn answers before its `session.launch` record
+ * runs, so this reads the record once, in the words every client app shows ("Waiting for
+ * <machine> (offline)"), and says how to follow it. The child is already spawned, so a failed
+ * read only drops the words.
+ */
+async function startLine(client: AgentClient, effectId: string): Promise<string> {
+  const follow = `follow: podium command show ${effectId} --wait`
+  if (client.effects === undefined) return follow
+  try {
+    const reply = await readCommand(client, effectId)
+    const line = commandText(reply).line
+    return isEnded(reply.record.effect.status) ? line : `${line} (${follow})`
+  } catch {
+    return follow
   }
 }
 
@@ -71,6 +95,9 @@ function helpText(): string {
     '      Agents get 10 spawns per target issue per UTC day; the output shows',
     '      how many are used. A refusal starts nothing and exits 1 with the reason',
     "      on stderr (--json: ok:false on stdout). Check each spawn's exit status.",
+    '      The spawn answers before the child starts: `start:` says where its start',
+    '      stands (waiting for an offline machine, or how it ended). Follow it with',
+    '      `podium command show <id> --wait`.',
     '  await <sessionId> [--timeout <seconds, default 30, max 300>]',
     '      Bounded wait: returns the child\'s ack or settle state, or "still',
     '      working" plus a status snapshot at the deadline. Never hangs.',
@@ -166,10 +193,14 @@ export async function runAgentCli(argv: string[], client: AgentClient): Promise<
         promptMessageId?: string
         /** Today's budgeted spawns on the target issue; absent for operator spawns. */
         spawnBudget?: { used: number; limit: number }
+        /** The start's `session.launch` record: it may still wait for its machine. */
+        effectId?: string
       }
+      const start = r.effectId === undefined ? undefined : await startLine(client, r.effectId)
       return done(
         `spawned ${r.agentId} on issue #${r.issueSeq} (${r.cwd})\n` +
           `  harness=${r.harness} model=${r.model ?? 'default'} effort=${r.effort ?? 'default'} machine=${r.machine ?? 'unknown'}\n` +
+          (start ? `  start:  ${start}\n` : '') +
           (r.promptMessageId
             ? `  task:   ${r.promptMessageId} — ${pendingSendNote(r.promptMessageId)}\n`
             : '') +

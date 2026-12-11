@@ -33,7 +33,6 @@ import { RefusedSendError } from './modules/machines/refused-send'
 import { ConversationNotFound } from './modules/memory/service'
 import { MailRefusal } from './modules/messages/refusal'
 import { HandoffRefusalError } from './modules/sessions/handoff/refusal'
-import { launchErrorOfRecord } from './modules/sessions/launch-error'
 import { SESSION_NOT_FOUND, SessionGateRefusal } from './modules/sessions/session-access'
 import { errorOfRecord } from './modules/sessions/session-handoff-effect'
 import { SettingsPatchRefused } from './modules/settings/service'
@@ -379,23 +378,6 @@ describe('a failure an effect record carries back to its caller', () => {
     expect(classified).toBeInstanceOf(HandoffRefusalError)
     const fault = errorOfRecord({ error: { code: 'failed', message: 'Failed query: select 1' } })
     expect(fault).not.toBeInstanceOf(TRPCError)
-    expect(failureForClient(fault, false).text).toMatch(GENERIC)
-  })
-
-  it('rebuilds a launch record by its code when the run error is not in this process', () => {
-    expect(
-      launchErrorOfRecord(
-        { error: { code: 'refused', message: 'file attachments need a first prompt' } },
-        'the session could not start',
-      ),
-    ).toMatchObject({
-      code: 'PRECONDITION_FAILED',
-      message: 'file attachments need a first prompt',
-    })
-    const fault = launchErrorOfRecord(
-      { error: { code: 'failed', message: 'Failed query: insert into "sessions"' } },
-      'the session could not start',
-    )
     expect(failureForClient(fault, false).text).toMatch(GENERIC)
   })
 

@@ -26,7 +26,7 @@ import {
   firstAdminMemberId,
 } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { runStarted } from '../../test-support/session-run'
+import { accepted, runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -215,31 +215,38 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     'the machines service words this state differently, and handoff refuses here where spawn waits',
   )
 
-  it(`${MUST_NOT_CHANGE}: create against an OFFLINE machine throws, naming the machine and the reachability fault`, async () => {
+  // RE-PINNED BY POD-8365. A start for an offline machine used to throw "machine '<name>' is
+  // offline" (and, once starts became records, to hang the request on the record). It answers at
+  // once with its pending record, which waits for the machine; a reader says it waits for it.
+  it(`${MUST_NOT_CHANGE}: create against an OFFLINE machine answers at once with its pending start, which waits for that machine and starts nothing`, async () => {
     const o = await makeOracle({ offlineMachines: OFFLINE })
 
-    expect(
-      await messageOf(() =>
-        o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p', machineId: 'gone' }),
-      ),
-    ).toBe("machine 'Gone' is offline")
+    const answer = accepted(
+      await o.callAtOnce.sessions.create({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        machineId: 'gone',
+      }),
+    )
+    expect(await o.store.effects.get(answer.effectId)).toMatchObject({ status: 'pending' })
     expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    const read = await o.callAtOnce.effects.wait({ id: answer.effectId, waitMs: 0 })
+    expect(read).toMatchObject({ record: { effect: { status: 'pending' } }, machineName: 'Gone' })
   })
 
-  it(`${MUST_NOT_CHANGE}: resume against an OFFLINE machine throws the same reachability message as create, and spawns nothing`, async () => {
+  it(`${MUST_NOT_CHANGE}: resume against an OFFLINE machine answers at once the same way, and spawns nothing`, async () => {
     const o = await makeOracle({ offlineMachines: OFFLINE })
 
-    expect(
-      await messageOf(() =>
-        o.call.sessions.resume({
-          agentKind: 'claude-code',
-          cwd: '/p',
-          resume: { kind: 'claude-session', value: 'n1' },
-          conversationId: 'n1',
-          machineId: 'gone',
-        }),
-      ),
-    ).toBe("machine 'Gone' is offline")
+    const answer = accepted(
+      await o.callAtOnce.sessions.resume({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        resume: { kind: 'claude-session', value: 'n1' },
+        conversationId: 'n1',
+        machineId: 'gone',
+      }),
+    )
+    expect(await o.store.effects.get(answer.effectId)).toMatchObject({ status: 'pending' })
     expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
     expect(o.daemon.filter((m) => m.type === 'spawn')).toEqual([])
   })

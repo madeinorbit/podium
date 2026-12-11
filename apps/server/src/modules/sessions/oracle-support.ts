@@ -62,7 +62,7 @@ import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
-import { runningSessionRuns } from '../../test-support/session-run'
+import { followingStarts, followStart, runningSessionRuns } from '../../test-support/session-run'
 import type { PortableStateFence } from '../server-transfer/portable-fence'
 
 // ---------------------------------------------------------------------------
@@ -145,8 +145,13 @@ export interface Oracle {
   daemon: ControlMessage[]
   /** The authenticated principal captured by the tRPC caller. */
   principal: CommandPrincipal
-  /** tRPC caller with the OPERATOR capability — the human seam. */
+  /**
+   * tRPC caller with the OPERATOR capability — the human seam. Its `sessions.create` and
+   * `sessions.resume` follow their start to its end (`followingStarts`, POD-8365).
+   */
   call: ReturnType<typeof appRouter.createCaller>
+  /** The same caller as a client app sends: a start answers at once with its pending record. */
+  callAtOnce: ReturnType<typeof appRouter.createCaller>
   /** Session facts joined with the actual feed homes, as the client sees them. */
   meta(sessionId: SessionId): Promise<Awaited<ReturnType<typeof clientSessionViews>>[number]>
   /**
@@ -335,12 +340,13 @@ export async function makeOracle(
   // The oracle's own teardown is `reg.dispose()`; adoption is what makes that
   // stop the turn reaper too (POD-2772).
   const principal = await reg.modules.sessions.principalFor(OPERATOR)
-  const call = appRouter.createCaller({
+  const callAtOnce = appRouter.createCaller({
     registry: reg,
     repos,
     capability: OPERATOR,
     principal,
   })
+  const call = followingStarts(callAtOnce, reg)
   return {
     reg,
     store,
@@ -349,6 +355,7 @@ export async function makeOracle(
     daemon,
     principal,
     call,
+    callAtOnce,
     meta: async (sessionId) => {
       // A request's write is a row statement (POD-8186): the resident copy a view reads has it
       // once the follower read the change, as a client app has it from the feed.
@@ -357,8 +364,8 @@ export async function makeOracle(
       if (!found) throw new Error(`no session meta for ${sessionId}`)
       return found
     },
-    relay: (req) =>
-      new Promise<RelayReply>((resolve) => {
+    relay: async (req) => {
+      const reply = await new Promise<RelayReply>((resolve) => {
         relayWaiters.push((msg) => {
           if (msg.type === 'agentRelayResult' && msg.requestId === req.requestId) resolve(msg)
         })
@@ -371,7 +378,13 @@ export async function makeOracle(
           input: req.input,
           ...(req.outsideScope ? { outsideScope: true } : {}),
         })
-      }),
+      })
+      // An agent's spawn answers before its start runs (POD-8365): follow it, as `call` does.
+      if (req.router === 'messages' && req.proc === 'spawnAgent' && reply.ok) {
+        await followStart(reg, reply.result as { sessionId: string; effectId?: string })
+      }
+      return reply
+    },
     dispose: () => reg.dispose(),
   }
 }

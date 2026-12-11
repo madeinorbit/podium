@@ -28,8 +28,8 @@
  *  - PUBLISH: the feed carries where it starts (agent, folder, machine, issue,
  *    model, its draft task's place), never the first prompt or the attachments.
  *  - THE OLD ROUTE: `sessions.create` creates the record through `sync.submit`
- *    as its caller and waits for it to settle, answering its old shape from the
- *    record alone (`launch-submit.ts`): any process may serve it.
+ *    as its caller and answers at once with it (`launch-submit.ts`, POD-8365):
+ *    any process may serve it, and none waits on the machine.
  *
  * The request half (input, target, admit) is `session-launch-kind.ts`; this
  * executor is registered only by the machine process (`live/effect-executors.ts`).
@@ -43,7 +43,6 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import { TRPCError } from '@trpc/server'
 import { isClientRefusal } from '../../client-error-diagnostics'
 import { userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
@@ -54,7 +53,7 @@ import { credentialRefusalIn } from '../credentials/refusal-error'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import { sessionCommandCtx } from './command-ctx'
 import { type CreateInput, createSessionNow, resumeSessionNow } from './command-plane'
-import { LAUNCH_FAULT, LAUNCH_REFUSED, type LaunchRefusalResult } from './launch-error'
+import { LAUNCH_FAULT, LAUNCH_REFUSED } from './launch-error'
 import type { HeldDraftArtifact } from './launch-submit'
 import { NO_LONGER_ALLOWED } from './lifecycle-wish'
 import { resumeInputOf, SESSION_LAUNCH_KIND, type SessionLaunchInput } from './session-launch-kind'
@@ -251,10 +250,9 @@ async function spawnAgentNow(
   })
 }
 
-const refused = (message: string, refusedAs?: TRPCError['code']): EffectOutcome => ({
+const refused = (message: string): EffectOutcome => ({
   status: 'failed',
   error: { code: LAUNCH_REFUSED, message },
-  ...(refusedAs === undefined ? {} : { result: { refusedAs } satisfies LaunchRefusalResult }),
 })
 
 /**
@@ -266,11 +264,10 @@ function launchFailed(error: unknown): EffectOutcome {
   const message = error instanceof Error ? error.message : String(error)
   const refusal = credentialRefusalIn(error)?.refusal
   if (refusal) return { status: 'failed', error: { code: credentialRefusalCode(refusal), message } }
-  // Any other refusal is `refused`, with the code it was thrown with, so the caller that waits
-  // for the record answers as the start did; a fault is `failed`, so a caller that has only the
-  // record does not hand its text on as a refusal (POD-7617).
+  // Any other refusal is `refused`, in its own words; a fault is `failed`, so a reader that has
+  // only the record does not hand its text on as a refusal (POD-7617).
   return isClientRefusal(error)
-    ? refused(message, error instanceof TRPCError ? error.code : undefined)
+    ? refused(message)
     : { status: 'failed', error: { code: LAUNCH_FAULT, message } }
 }
 

@@ -18,6 +18,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
+import { followStart } from './test-support/session-run'
 
 const { startServer } = await import('./server')
 const { DATABASE_URL_ENV } = await import('./store')
@@ -67,7 +68,11 @@ describe('a server started on a Postgres URL', () => {
 
   it('creates a session and serves it in a bootstrap from the sync worker', async () => {
     const cwd = mkdtempSync(join(stateDir, 'cwd-'))
-    const { sessionId } = await trpc.sessions.create.mutate({ agentKind: 'shell', cwd })
+    // The create answers before its start runs (POD-8365): follow it to the started row.
+    const { sessionId } = await followStart(
+      server.registry,
+      await trpc.sessions.create.mutate({ agentKind: 'shell', cwd }),
+    )
     expect((await trpc.sessions.list.query()).map((session) => session.sessionId)).toContain(
       sessionId,
     )

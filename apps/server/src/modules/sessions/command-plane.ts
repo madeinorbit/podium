@@ -82,6 +82,7 @@ import type { SendDisposition } from '../messages/service'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { type AnswerChoice, inboxPrincipalFromCommand } from './inbox'
 import type { InterruptOutcome } from './interrupt-submit'
+import type { LaunchAccepted } from './launch-submit'
 import type { SessionLifecycle } from './lifecycle'
 import type { LifecycleOutcome } from './lifecycle-wish'
 import type { ConfigureOutcome } from './runtime-gateway'
@@ -95,7 +96,6 @@ import {
   type SessionTargetRow,
 } from './session-access'
 import type { ExplicitWake, ExplicitWakeAnswer } from './session-revival'
-import type { SessionSpawnResult } from './session-start'
 import type { CredentialSwitcher } from './switch-credential'
 import type { ShellImageUploadPort } from './upload-submit'
 // ---------------------------------------------------------------------------
@@ -187,12 +187,12 @@ export interface LifecycleEditsPort {
   /** Kill through `records.session.remove`; a session already gone is a no-op. */
   kill(sessionId: SessionId): Promise<void>
   /**
-   * `sessions.create` as a `session.launch` effect record (POD-6398): the
-   * launch this caller's create started, in the route's shape; it throws the
-   * launch's refusal as the route always did, and refuses at once when no
-   * daemon can take it. The route never starts a session itself (POD-6416).
+   * `sessions.create` as a `session.launch` effect record (POD-6398), answered
+   * at once with the record (POD-8365): it waits for its machine, however long,
+   * and the route never waits on it. A create the kind refuses is refused with
+   * no record. The route never starts a session itself (POD-6416).
    */
-  create(input: CreateInput): Promise<SessionSpawnResult>
+  create(input: CreateInput): Promise<LaunchAccepted>
   /**
    * `sessions.interrupt` as a `session.interrupt` effect record (POD-6397), in
    * the route's shape. The route never interrupts directly (POD-6416).
@@ -209,9 +209,10 @@ export interface LifecycleEditsPort {
   }): Promise<ConfigureOutcome>
   /**
    * `sessions.resume` as a `session.launch` record carrying the resume ref
-   * (POD-6416), in the route's shape. The route never spawns itself.
+   * (POD-6416), answered at once with the record (POD-8365). The route never
+   * spawns itself.
    */
-  resume(input: ResumeInput): Promise<{ sessionId: SessionId }>
+  resume(input: ResumeInput): Promise<LaunchAccepted>
   /**
    * `sessions.answerAskUserQuestion` as a `session.answer` effect record
    * (POD-6415), in the route's shape. The route never types at the menu itself.

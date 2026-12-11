@@ -4,11 +4,11 @@ import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import { PairingManager } from './hub/pairing'
 import { SessionRegistry } from './relay'
-import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
+import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { renameMachine } from './test-support/machine-records'
 import { openTestStore } from './test-support/open-test-store'
@@ -40,7 +40,7 @@ async function machineCaller() {
 
   return {
     registry,
-    call: appRouter.createCaller({
+    call: followingCaller({
       registry,
       repos,
       capability: OPERATOR,
@@ -149,7 +149,7 @@ describe('machines.pairingCode as a member', () => {
     })
     const repos = registry.services.repos
 
-    return appRouter.createCaller({
+    return followingCaller({
       registry,
       repos,
       capability: MEMBER_CAPABILITY,
@@ -210,7 +210,7 @@ describe('sessions.create with machineId', () => {
     await attachDaemonWithInventory(registry, 'm2', () => {}, inventory)
     const repos = registry.services.repos
 
-    const call = appRouter.createCaller({
+    const call = followingCaller({
       registry,
       repos,
       capability: OPERATOR,
@@ -243,7 +243,7 @@ describe('sessions.create with machineId', () => {
     })
     const repos = registry.services.repos
 
-    const call = appRouter.createCaller({
+    const call = followingCaller({
       registry,
       repos,
       capability: OPERATOR,

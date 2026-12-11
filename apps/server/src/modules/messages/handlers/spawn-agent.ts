@@ -168,6 +168,8 @@ async function spawnOnce(
     effort: actualEffort ?? null,
     machine: spawned.machine ?? actualMachineId ?? null,
     ...(spawned.promptMessageId ? { promptMessageId: spawned.promptMessageId } : {}),
+    // The start's record, when the spawn is one: it may still wait for its machine (POD-8365).
+    ...(spawned.effectId ? { effectId: spawned.effectId } : {}),
     // Shown on success so a fan-out can plan before the brake refuses (POD-2062).
     ...(plan.budget
       ? { spawnBudget: { used: plan.budget.count, limit: SPAWN_BUDGET_PER_DAY } }
@@ -181,8 +183,8 @@ async function spawnOnce(
  * (its `agent.spawned` event is the durable count), the placement. The start
  * itself is a `session.launch` record under a session id minted here, created
  * in the same unit: its run starts the child once per id, after checking the
- * writer again. The write answers with what it decided and the record's id;
- * the gate's adapter waits for the record and answers the old shape.
+ * writer again. The write answers with what it decided and the record's id,
+ * at once (POD-8365): the record waits for its machine, however long.
  *
  * The task rides the record as its first prompt; the start stores it as the
  * spawner's message, as it always did, because an agent that takes its first

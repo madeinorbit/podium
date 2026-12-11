@@ -383,7 +383,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     120_000,
   )
 
-  const trpcStatements = 154
+  const trpcStatements = 165
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
@@ -404,6 +404,10 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // insert (-4, one delete +1), no automation lookups (-6), no issue stage reads (-3); the ref
     // column writes (+2), a repo registry read (+2), and more session, issue, command, offers
     // and observation-checkpoint reads (+13): 149 -> 154.
+    // POD-8365: the route answers at once and no longer waits on its record: the waiter's four
+    // record reads go (-4), and the launch's run is no longer driven inside the request's read
+    // scope, so its owner, issue, preference and workspace-setting reads are its own (+15):
+    // 154 -> 165, constant at both sizes.
     await expectConstantStatements(trpc, trpcStatements)
   })
 
@@ -429,7 +433,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-7964 (83d9189aaa): the removed event publication also drops two transaction steps: 209 -> 200.
       // POD-8045 (a97808d0d8, 440b557c89): the net draft-time read adds one round trip: 200 -> 201.
       // POD-8238: the five statements, less the parking-facts transaction: 201 -> 204.
-      await expectConstantRoundTrips(trpc, 204)
+      // POD-8365: the same eleven statements as above, one round trip each: 204 -> 215.
+      await expectConstantRoundTrips(trpc, 215)
     },
     60_000,
   )

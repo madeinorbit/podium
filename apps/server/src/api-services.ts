@@ -142,7 +142,7 @@ import type { TranscriptLakeStorage } from './modules/memory/lake'
 import { MemoryService, transcriptLakeReadsOf } from './modules/memory/service'
 import { readMessageRecords } from './modules/message-feed/records'
 import { MessageContextRegistry } from './modules/messages/context-providers'
-import { MessageGate, type MessageGateDeps } from './modules/messages/gate'
+import { MessageGate } from './modules/messages/gate'
 import {
   type PrincipalMailPolicyPorts,
   principalMailPolicy,
@@ -164,11 +164,7 @@ import {
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
 import { SessionContextReads } from './modules/sessions/context-reads'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
-import {
-  createSpawnLaunchInUnit,
-  settledSpawnLaunch,
-  spawnThroughLaunchRecord,
-} from './modules/sessions/launch-submit'
+import { createSpawnLaunchInUnit, spawnThroughLaunchRecord } from './modules/sessions/launch-submit'
 import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
 import { registerOfferCommands } from './modules/sessions/offer-sync-write'
 import { SessionRecords } from './modules/sessions/records'
@@ -1416,9 +1412,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         await credentialIdForRef(store, { ref, actingUserId: owner }),
       // A spawn outside the entry point is the same record (POD-8161): the machine process runs it.
       spawnSession: async (o) =>
-        (await spawnThroughLaunchRecord(effects, writes.system('messages.server'), o)) as Awaited<
-          ReturnType<NonNullable<MessageGateDeps['spawnSession']>>
-        >,
+        await spawnThroughLaunchRecord(effects, writes.system('messages.server'), o),
       // A Concertmaster's lasting teammate (POD-7720), checked and briefed from rows (POD-8161),
       // refused in the mail command's own words.
       concertmasterTeammate: async (creatorSessionId, input) => {
@@ -1468,7 +1462,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       spawnRecord: {
         create: async (writer, principal, launch) =>
           await createSpawnLaunchInUnit(effects, writer, principal, launch),
-        settled: async (effectId) => await settledSpawnLaunch(effects, effectId),
       },
     },
     mailPolicy.gateOptions,

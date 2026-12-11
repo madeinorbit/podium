@@ -54,7 +54,7 @@ import {
   type SyncWriteTarget,
 } from '../sync-write/registry'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
-import type { MessageGateDeps, SpawnRecordPort } from './gate'
+import type { MessageGateDeps } from './gate'
 import { type AskSent, askAnswer, askSend } from './handlers/ask'
 import type { MailHandlerContext } from './handlers/context'
 import { inboxConsumeHandler } from './handlers/inbox-consume'
@@ -250,10 +250,12 @@ export async function submitMailWrite(
  *    letter); a replay, or a dead letter answered in the write, as recorded;
  *  - an ask: the bounded wait for the answer, and the target's status;
  *  - a retract: the row once the machine answered;
- *  - anything else: the recorded result.
+ *  - anything else, a spawn included: the recorded result. A spawn's names its
+ *    start's `session.launch` record (`effectId`), which waits for its machine
+ *    and is never waited on here (POD-8365).
  */
 export async function answerAsBefore(
-  deps: Pick<MessageGateDeps, 'messages' | 'spawnRecord'>,
+  deps: Pick<MessageGateDeps, 'messages'>,
   contextOf: () => Promise<MailHandlerContext>,
   proc: MailWriteProc,
   input: unknown,
@@ -273,32 +275,8 @@ export async function answerAsBefore(
       const ctx = await contextOf()
       return await withReadScope(async () => await ctx.access.wire(row))
     }
-    case 'spawnAgent':
-      return await withSpawn(deps.spawnRecord, result)
     default:
       return result
-  }
-}
-
-/**
- * A spawn's answer once its record settled: the child as the start answered
- * it (its agent, model, effort, machine, its task's message), or the start's
- * refusal thrown. A replay waits on the same record: one child per request id.
- */
-async function withSpawn(record: SpawnRecordPort | undefined, result: unknown): Promise<unknown> {
-  const recorded = result as Record<string, unknown> | null
-  const effectId = recorded?.effectId
-  if (record === undefined || recorded === null || typeof effectId !== 'string') return result
-  const spawned = await record.settled(effectId)
-  const { effectId: _effectId, ...rest } = recorded
-  return {
-    ...rest,
-    agentId: spawned.agentId ?? rest.sessionId,
-    harness: spawned.harness ?? rest.harness,
-    model: spawned.model === undefined ? rest.model : (spawned.model ?? null),
-    effort: spawned.effort === undefined ? rest.effort : (spawned.effort ?? null),
-    machine: spawned.machine ?? spawned.machineId ?? rest.machine,
-    ...(spawned.promptMessageId ? { promptMessageId: spawned.promptMessageId } : {}),
   }
 }
 
