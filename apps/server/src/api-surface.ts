@@ -150,6 +150,15 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:repos.setDefaultParentBranch',
   'trpc:repos.remove',
   'trpc:discovery.refreshRepos',
+  // An added root's origin and a folder scan, asked of the machine through the relay (POD-8196):
+  // the writes through `sync.submit` too, and the scans as effect records M runs.
+  'sync:repos.add',
+  'sync:repos.addMany',
+  'sync:repos.setPrefix',
+  'sync:repos.setDefaultParentBranch',
+  'sync:repos.remove',
+  'trpc:discovery.scanFolder',
+  'trpc:discovery.scanMachine',
   'trpc:issues.blocked',
   'trpc:issues.children',
   'trpc:issues.comments',
@@ -467,9 +476,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // A person's rescan asks each machine `machine.refresh` (POD-8196); the machines it may use
     // are the machine list, from rows (POD-8162).
     [['refreshRepos'], spec('d', 'POD-8196')],
-    // Effect records whose executors ask `checkout.scan` (POD-8191); creating one in an api
-    // process needs the effect kinds as data (POD-8161).
-    [['scanFolder', 'scanMachine'], spec('c', 'POD-8161')],
+    // Effect records whose executors ask `checkout.scan` (POD-8191) in the machine process; an
+    // api process creates one from the effect kinds as data (POD-8161) and waits on its row.
+    [['scanFolder', 'scanMachine'], spec('c', 'POD-8161', 'POD-8196')],
   ]),
   ...procedures('hosts', [[['reclaimInventory'], spec('d', 'POD-8026')]]),
   ...procedures('credentials', [

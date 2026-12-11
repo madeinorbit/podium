@@ -758,9 +758,58 @@ function machineAnswer(kind: string, request: unknown): unknown {
     }
     case 'usage.read':
       return { hostname: 'api-alone-machine', buckets: [] }
+    case 'checkout.scan':
+      return checkoutScanAnswer(request as { roots: string[]; maxDepth?: number })
     default:
       return undefined
   }
+}
+
+/** The folder the fake machine scans (POD-8196): a scan of any other root is refused. */
+export const API_ALONE_SCANNED = '/srv/found'
+
+/**
+ * A `checkout.scan` of roots under {@link API_ALONE_SCANNED}: each root is a repository with an
+ * origin; a walk below it (`maxDepth` above 0) also finds a repository without an origin, a
+ * worktree's parent, and a folder it could not read. Any other root is `unknown-kind`, as a
+ * machine that cannot scan answers, so the scans the connect-scan job and the discovery tiers
+ * ask of the fixture's own paths stay refused as before.
+ */
+function checkoutScanAnswer(request: { roots: string[]; maxDepth?: number }): unknown {
+  const under = (root: string) =>
+    root === API_ALONE_SCANNED || root.startsWith(`${API_ALONE_SCANNED}/`)
+  if (request.roots.length === 0 || !request.roots.every(under)) return undefined
+  const repositories: unknown[] = []
+  const diagnostics: unknown[] = []
+  for (const root of request.roots) {
+    repositories.push({
+      path: root,
+      kind: 'repository',
+      branch: 'main',
+      originUrl: `https://git.example.com/api-alone${root}.git`,
+    })
+    if ((request.maxDepth ?? 0) > 0) {
+      repositories.push({
+        path: `${root}/nested`,
+        kind: 'repository',
+        branch: 'develop',
+        worktrees: [
+          {
+            path: `${root}/nested/.worktrees/one`,
+            branch: 'issue/1',
+            locked: false,
+            prunable: false,
+          },
+        ],
+      })
+      diagnostics.push({
+        severity: 'warning',
+        path: `${root}/locked`,
+        message: 'permission denied',
+      })
+    }
+  }
+  return { repositories, diagnostics }
 }
 
 /**

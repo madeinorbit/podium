@@ -917,8 +917,9 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   ],
   // The repository writes and a person's rescan (POD-8162): their fleet gate and default
   // machine read rows. The fixture's root takes a prefix and a base branch; a root not there is
-  // removed; new roots are added on the fixture machine, whose `checkout.scan` the harness does
-  // not answer (both processes refuse alike).
+  // removed. A new root under `/srv/found` is scanned on the fixture machine through the relay
+  // (POD-8196: its origin names the repository); any other root the machine refuses to scan,
+  // as an offline machine does, and the path names it (both processes alike).
   'trpc:repos.remove': [
     {
       name: 'a root that is not there',
@@ -947,14 +948,94 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   ],
   'trpc:repos.add': [
     { name: 'a new root', input: ({ machineId }) => ({ path: '/srv/added', machineId }) },
+    {
+      name: 'a root the machine scans',
+      input: ({ machineId }) => ({ path: '/srv/found/added', machineId }),
+    },
+    { name: 'no machine named', input: () => ({ path: '/srv/found/default' }) },
+    {
+      name: 'a root already there',
+      input: ({ machineId }) => ({ path: '/srv/found/added', machineId }),
+    },
+    { name: 'a relative path', input: ({ machineId }) => ({ path: 'srv/relative', machineId }) },
   ],
   'trpc:repos.addMany': [
     {
       name: 'two new roots',
       input: ({ machineId }) => ({ paths: ['/srv/many-a', '/srv/many-b'], machineId }),
     },
+    {
+      name: 'a scanned root, a refused one and a relative one',
+      input: ({ machineId }) => ({
+        paths: ['/srv/found/many', '/srv/many-c', 'srv/relative'],
+        machineId,
+      }),
+    },
   ],
   'trpc:discovery.refreshRepos': [{ name: 'every machine', input: () => undefined }],
+  // A folder or machine scan created through A as an effect record; M runs it and asks the
+  // machine `checkout.scan` through its own link (POD-8196 acceptance 2).
+  'trpc:discovery.scanFolder': [
+    {
+      name: 'a folder the machine scans',
+      input: ({ machineId }) => ({ path: '/srv/found/tree', maxDepth: 2, machineId }),
+    },
+    { name: 'no machine named', input: () => ({ path: '/srv/found/other' }) },
+    {
+      name: 'a folder the machine refuses',
+      input: ({ machineId }) => ({ path: '/srv/elsewhere', machineId }),
+    },
+  ],
+  'trpc:discovery.scanMachine': [
+    {
+      name: 'a shallow scan the machine refuses',
+      input: ({ machineId }) => ({ machineId, deep: false, atPath: '/srv/found/tree' }),
+    },
+  ],
+  // The same writes through `sync.submit` (POD-8196): the origin lookups run before the unit of
+  // work, the row, the checkout roots and the machine's nudge commit in it.
+  'sync:repos.add': [
+    {
+      name: 'a root the machine scans',
+      input: ({ machineId }) => ({ path: '/srv/found/synced', machineId, prefix: 'sync' }),
+    },
+    {
+      name: 'a root the machine refuses to scan',
+      input: ({ machineId }) => ({ path: '/srv/synced', machineId }),
+    },
+  ],
+  'sync:repos.addMany': [
+    {
+      name: 'a scanned root and a refused one',
+      input: ({ machineId }) => ({
+        paths: ['/srv/found/synced-many', '/srv/synced-many'],
+        machineId,
+      }),
+    },
+  ],
+  'sync:repos.setPrefix': [
+    {
+      name: 'a root added through sync',
+      input: ({ machineId }) => ({ path: '/srv/found/synced', prefix: 'SYNB', machineId }),
+    },
+  ],
+  'sync:repos.setDefaultParentBranch': [
+    {
+      name: 'back to the instance default',
+      input: ({ machineId }) => ({ path: '/srv/found/synced', branch: null, machineId }),
+    },
+    {
+      name: 'a branch the machine cannot confirm',
+      input: ({ machineId }) => ({ path: '/srv/found/synced', branch: 'develop', machineId }),
+    },
+  ],
+  'sync:repos.remove': [
+    {
+      name: 'a root added through sync',
+      input: ({ machineId }) => ({ path: '/srv/found/synced', machineId }),
+    },
+    { name: 'a root that is not there', input: () => ({ path: '/srv/absent-sync' }) },
+  ],
   // A session's status and what a link names, from rows (POD-8162): the fixture session, its
   // short prefix, and one that is not there.
   'trpc:sessions.status': [
