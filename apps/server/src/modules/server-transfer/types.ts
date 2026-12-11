@@ -293,6 +293,8 @@ export interface ServerTransferRpc {
 export type ServerEndpointLegResult =
   | { ok: true }
   | { ok: false; answer: 'refused' | 'not-sent' | 'unknown'; error: string }
+  /** A resume the daemon refused because it already committed to `publicUrl`: it left. */
+  | { ok: false; answer: 'committed'; publicUrl: string; error: string }
 
 /** The three legs to every other machine, on the server move's transport (legs.ts). */
 export interface ServerEndpointLegs {

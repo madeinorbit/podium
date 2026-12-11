@@ -103,6 +103,8 @@ function logsHolding(key: Buffer): number {
 interface EndpointDaemon {
   serverUrl: string
   quiescedTransferId: string | undefined
+  /** The URL it committed to and has not yet connected to. */
+  committedTo: string | undefined
   /** The server its link is on: the source until it activates the committed URL. */
   connectedTo: string
   commits: number
@@ -115,7 +117,13 @@ interface EndpointDaemon {
  */
 function inProcessLinks(
   handlers: typeof import('../../apps/daemon/src/server-transfer').serverTransferHandlers,
+  options: {
+    /** This machine's first commit answer is lost, and it stays on the link until released. */
+    loseCommitAnswerOf?: string
+  } = {},
 ) {
+  let lostCommitAnswer = false
+  let heldActivation: (() => void) | undefined
   const linked = new Set([TARGET, ...OTHERS])
   const daemons = new Map<string, EndpointDaemon>(
     OTHERS.map((id) => [
@@ -123,6 +131,7 @@ function inProcessLinks(
       {
         serverUrl: 'wss://source.example.com',
         quiescedTransferId: undefined,
+        committedTo: undefined,
         connectedTo: 'source',
         commits: 0,
       },
@@ -131,6 +140,15 @@ function inProcessLinks(
   const answer = (machineId: typeof TARGET, reply: DaemonMessage) => {
     const parsed = DaemonMessage.parse(reply)
     if (parsed.type !== 'serverTransferResult' && parsed.type !== 'serverEndpointResult') return
+    if (
+      machineId === options.loseCommitAnswerOf &&
+      parsed.type === 'serverEndpointResult' &&
+      parsed.operation === 'commit' &&
+      !lostCommitAnswer
+    ) {
+      lostCommitAnswer = true
+      return
+    }
     queueMicrotask(() => legs.onResult(machineId, parsed))
   }
   const endpointContext = (machineId: typeof TARGET, daemon: EndpointDaemon) =>
@@ -141,22 +159,31 @@ function inProcessLinks(
       quiesceServerEndpoint: (transferId: string) => {
         daemon.quiescedTransferId = transferId
       },
+      // As the daemon's connection does: never once committed.
       resumeServerEndpoint: () => {
+        if (daemon.committedTo) return
         daemon.quiescedTransferId = undefined
       },
+      committedServerEndpoint: () => daemon.committedTo,
       prepareServerEndpointCommit: async (transferId: string, publicUrl: string) => {
         daemon.commits += 1
         if (daemon.quiescedTransferId !== transferId)
           throw new Error('endpoint commit does not own this daemon quiesce')
         daemon.serverUrl = publicUrl
+        daemon.committedTo = publicUrl
         return publicUrl
       },
       // The daemon closes its link to the source and connects to the committed URL.
       activateServerEndpoint: (transferId: string) => {
-        if (daemon.quiescedTransferId !== transferId) return
-        linked.delete(machineId)
-        legs.linkClosed(machineId)
-        daemon.connectedTo = daemon.serverUrl
+        const activate = () => {
+          if (daemon.quiescedTransferId !== transferId) return
+          linked.delete(machineId)
+          legs.linkClosed(machineId)
+          daemon.connectedTo = daemon.serverUrl
+          daemon.committedTo = undefined
+        }
+        if (machineId === options.loseCommitAnswerOf && !heldActivation) heldActivation = activate
+        else activate()
       },
     }) as unknown as DaemonContext
   const targetContext = {
@@ -184,8 +211,12 @@ function inProcessLinks(
     },
     linked: (machineId) => linked.has(machineId),
     sourceMachineId: () => SOURCE,
+    // A lost answer is learned at the commit's limit; the test need not wait 20 s for it.
+    ...(options.loseCommitAnswerOf ? { timeoutMs: { commit: 500 } } : {}),
   })
-  return { legs, linked, daemons }
+  /** The held daemon closes its link to the source at last and connects to the new server. */
+  const releaseActivation = () => heldActivation?.()
+  return { legs, linked, daemons, releaseActivation }
 }
 
 /** Fresh source and target state directories and key files for one move. */
@@ -240,7 +271,7 @@ async function openSource(): Promise<{ source: SessionStore; owner: UserId }> {
 }
 
 /** Move the server from `source` to the target daemon through the real service. */
-async function moveServer(source: SessionStore) {
+async function moveServer(source: SessionStore, options: { loseCommitAnswerOf?: string } = {}) {
   const { serverTransferHandlers } = await import('../../apps/daemon/src/server-transfer')
   // A bare store is provisioned with this workspace's own feed identity.
   // Use its scoped repository, just as the running server does.
@@ -256,7 +287,7 @@ async function moveServer(source: SessionStore) {
     linkedHere: true,
     vaultKeyHandover: true,
   })
-  const links = inProcessLinks(serverTransferHandlers)
+  const links = inProcessLinks(serverTransferHandlers, options)
   const service = new ServerTransferService({
     stateRoot: sourceRoot,
     sourceInstanceId: 'source-instance',
@@ -296,7 +327,11 @@ async function moveServer(source: SessionStore) {
     },
     { reauthorize: () => {} },
   )
-  return Object.assign(outcome, { daemons: links.daemons })
+  return Object.assign(outcome, {
+    daemons: links.daemons,
+    service,
+    releaseActivation: links.releaseActivation,
+  })
 }
 
 /** Each other machine was committed once and now connects to the new server. */
@@ -429,5 +464,35 @@ describe('server transfer moves the vault key', () => {
     } finally {
       await target.close()
     }
+  }, 120_000)
+
+  it('a daemon that committed, lost its answer and is still on the link is not resumed: it left', async () => {
+    useFreshMachines()
+    const { source } = await openSource()
+    const [lost, other] = OTHERS
+
+    const outcome = await moveServer(source, { loseCommitAnswerOf: lost })
+    expect(outcome).toMatchObject({ ok: false, state: 'commit-uncertain' })
+    // The daemon wrote the new URL; its link to the source has not closed yet.
+    expect(outcome.daemons.get(lost)).toMatchObject({
+      serverUrl: PUBLIC_URL,
+      committedTo: PUBLIC_URL,
+      connectedTo: 'source',
+      commits: 1,
+    })
+
+    // The recovery asks it to resume. It answers "already committed" and stays committed.
+    await expect(outcome.service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+    expect(outcome.service.status()?.record).toMatchObject({
+      endpointCommitSentMachineIds: [],
+      endpointCommittedMachineIds: [other],
+      endpointLeftMachineIds: [lost],
+    })
+    expect(outcome.daemons.get(lost)?.quiescedTransferId).toBeDefined()
+
+    outcome.releaseActivation()
+    // One commit each, never a second; both now on the new server.
+    expectOthersOnTheNewServer(outcome.daemons)
+    await source.close()
   }, 120_000)
 })

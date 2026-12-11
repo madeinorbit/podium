@@ -358,6 +358,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       },
       quiesceServerEndpoint: (transferId) => connection?.quiesceEndpoint(transferId),
       resumeServerEndpoint: (transferId) => connection?.resumeEndpoint(transferId),
+      committedServerEndpoint: () => connection?.committedEndpoint(),
       prepareServerEndpointCommit: (transferId, publicUrl) => {
         if (!connection) throw new Error('daemon connection is unavailable')
         return connection.prepareEndpointCommit(transferId, publicUrl)

@@ -283,6 +283,31 @@ describe('the endpoint legs to every machine', () => {
     expect(offline.sent).toEqual([])
   })
 
+  it('a resume refused with the URL the daemon committed to is told apart: it left', async () => {
+    const refusal = (operation: 'resume' | 'commit') => (frame: ControlMessage) =>
+      ({
+        type: 'serverEndpointResult',
+        requestId: (frame as { requestId: string }).requestId,
+        transferId: TRANSFER,
+        operation,
+        ok: false,
+        publicUrl: commit.publicUrl,
+        error: `already committed to ${commit.publicUrl}; not resumed`,
+      }) as DaemonMessage
+    await expect(
+      harness({ answer: refusal('resume') }).legs.endpoints.resumeMachine(TRANSFER, OTHER),
+    ).resolves.toEqual({
+      ok: false,
+      answer: 'committed',
+      publicUrl: commit.publicUrl,
+      error: `already committed to ${commit.publicUrl}; not resumed`,
+    })
+    // Only a resume means that: a refused commit naming a URL is a refusal.
+    await expect(
+      harness({ answer: refusal('commit') }).legs.endpoints.commitMachine(commit, OTHER),
+    ).resolves.toMatchObject({ ok: false, answer: 'refused' })
+  })
+
   it("a closed link answers the machine's waiting commit `unknown` at once", async () => {
     const h = harness()
     const waiting = h.legs.endpoints.commitMachine(commit, OTHER)

@@ -254,6 +254,8 @@ export interface DaemonConnection {
   send(msg: DaemonMessage): void
   quiesceEndpoint(transferId: string): void
   resumeEndpoint(transferId: string): void
+  /** The URL committed to and not yet connected to; a resume then must not undo it. */
+  committedEndpoint(): string | undefined
   prepareEndpointCommit(transferId: string, publicUrl: string): Promise<string>
   activateEndpoint(transferId: string): void
   acknowledgeQueueDrainReport(reportId: string): void
@@ -398,6 +400,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   let quiescedTransferId: string | undefined
   let endpointActivationPending = false
   let endpointTargetUrl: string | undefined
+  /** The public URL the server asked this daemon to commit to, as the server spelled it. */
+  let endpointCommittedPublicUrl: string | undefined
   const quiescedFrames: DaemonMessage[] = []
   let acceptedCaps = new Set<string>()
   const invalidSockets = new WeakSet<SocketLike>()
@@ -985,6 +989,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     if (quiescedTransferId && endpointTargetUrl === activeServerUrl) {
       quiescedTransferId = undefined
       endpointTargetUrl = undefined
+      endpointCommittedPublicUrl = undefined
       for (const frame of quiescedFrames.splice(0)) sendConnected(frame)
     }
     replayQueueDrainReports()
@@ -1662,17 +1667,26 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       // A failed final restage can leave this daemon holding the preceding stage id.
       // The command arrives on the authenticated old-authority socket, so resuming
       // that authority must release whichever stage of this move currently owns it.
-      if (!quiescedTransferId) return
+      // Never once committed (POD-8122): the new URL is written; the link to the old
+      // server is about to close, and releasing the hold would send to a retired server.
+      if (!quiescedTransferId || endpointTargetUrl) return
       quiescedTransferId = undefined
       if (state === 'connected') for (const frame of quiescedFrames.splice(0)) sendConnected(frame)
+    },
+    committedEndpoint() {
+      return endpointTargetUrl ? endpointCommittedPublicUrl : undefined
     },
     async prepareEndpointCommit(transferId, publicUrl) {
       if (quiescedTransferId !== transferId)
         throw new Error('endpoint commit does not own this daemon quiesce')
       await probeAuthenticatedEndpoint(publicUrl)
+      // A resume that came while the new server was probed wins: nothing is written.
+      if (quiescedTransferId !== transferId)
+        throw new Error('endpoint commit was resumed before it was written')
       const applied = applyServerUrl(publicUrl)
       activeServerUrl = applied.serverUrl
       endpointTargetUrl = applied.serverUrl
+      endpointCommittedPublicUrl = publicUrl
       return applied.serverUrl
     },
     activateEndpoint(transferId) {

@@ -125,7 +125,16 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
     if (answer.kind !== 'answered')
       return { ok: false, answer: answer.kind, error: `endpoint ${leg}: ${answer.detail}` }
     const { reply } = answer
-    if (reply.ok && reply.operation === leg && reply.transferId === transferId) return { ok: true }
+    const ours = reply.operation === leg && reply.transferId === transferId
+    if (reply.ok && ours) return { ok: true }
+    // Only a resume names a URL when refused: the daemon already committed to it.
+    if (!reply.ok && ours && leg === 'resume' && reply.publicUrl)
+      return {
+        ok: false,
+        answer: 'committed',
+        publicUrl: reply.publicUrl,
+        error: reply.error ?? `already committed to ${reply.publicUrl}`,
+      }
     return { ok: false, answer: 'refused', error: reply.error ?? `endpoint ${leg} was refused` }
   }
   const pathsByTransfer = new Map<string, string[]>()

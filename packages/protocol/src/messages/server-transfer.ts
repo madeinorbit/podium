@@ -246,6 +246,7 @@ export const ServerEndpointResultMessage = z.object({
   transferId,
   operation: ServerEndpointOperation,
   ok: z.boolean(),
+  /** On a refused resume: the URL the daemon already committed to; it did not resume. */
   publicUrl: z.string().min(1).max(2048).optional(),
   error: z.string().max(2_000).optional(),
 })

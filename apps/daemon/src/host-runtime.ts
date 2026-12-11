@@ -432,6 +432,7 @@ export async function createDaemonHostRuntime(args: {
     | 'probeServerTransferCandidate'
     | 'quiesceServerEndpoint'
     | 'resumeServerEndpoint'
+    | 'committedServerEndpoint'
     | 'prepareServerEndpointCommit'
     | 'activateServerEndpoint'
   >

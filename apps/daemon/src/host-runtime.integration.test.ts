@@ -118,6 +118,7 @@ async function createCloseHost(
         probeServerTransferCandidate: async () => {},
         quiesceServerEndpoint: () => {},
         resumeServerEndpoint: () => {},
+        committedServerEndpoint: () => undefined,
         prepareServerEndpointCommit: async (_transferId, publicUrl) => publicUrl,
         activateServerEndpoint: () => {},
       },

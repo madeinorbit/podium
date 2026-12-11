@@ -996,6 +996,56 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
     expect(fleet.linked.size).toBe(0)
   })
 
+  it('a machine that committed and is still on the link answers its resume "already committed": it left', async () => {
+    const fleet = twoMachines(M1, 'stays')
+    vi.mocked(fleet.handoff.resumeMachine).mockImplementationOnce(
+      async (_transferId, machineId) => {
+        fleet.calls.push(`resume:${machineId}`)
+        return {
+          ok: false,
+          answer: 'committed',
+          publicUrl: input.publicUrl,
+          error: `already committed to ${input.publicUrl}; not resumed`,
+        }
+      },
+    )
+    const service = makeService(fakeRpc().rpc, { endpointHandoff: fleet.handoff })
+    await service.transfer(input, allow)
+    const before = fleet.calls.length
+
+    await expect(service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+
+    // No probe and no second commit to M1: its resume said it already switched.
+    expect(fleet.calls.slice(before)).toEqual([`resume:${M1}`, `commit:${M2}`])
+    expect(service.status()?.record).toMatchObject({
+      endpointCommitSentMachineIds: [],
+      endpointCommittedMachineIds: [M2],
+      endpointLeftMachineIds: [M1],
+    })
+  })
+
+  it('a resume answered "already committed" to another URL leaves the move uncertain', async () => {
+    const fleet = twoMachines(M1, 'stays')
+    vi.mocked(fleet.handoff.resumeMachine).mockImplementationOnce(
+      async (_transferId, machineId) => {
+        fleet.calls.push(`resume:${machineId}`)
+        return {
+          ok: false,
+          answer: 'committed',
+          publicUrl: 'https://elsewhere.example.test',
+          error: 'already committed to https://elsewhere.example.test; not resumed',
+        }
+      },
+    )
+    const service = makeService(fakeRpc().rpc, { endpointHandoff: fleet.handoff })
+    await service.transfer(input, allow)
+    const before = fleet.calls.length
+
+    await expect(service.recover()).resolves.toEqual({ outcome: 'still-uncertain' })
+    expect(fleet.calls.slice(before)).toEqual([`resume:${M1}`])
+    expect(service.status()?.record.endpointCommitSentMachineIds).toEqual([M1])
+  })
+
   it('a commit the daemon refused may be asked again; it was never sent blind', async () => {
     const fleet = twoMachines(undefined, 'stays')
     vi.mocked(fleet.handoff.commitMachine).mockImplementationOnce(async (_request, machineId) => {

@@ -274,6 +274,12 @@ export interface DaemonContext {
   }): Promise<void>
   quiesceServerEndpoint(transferId: string): void
   resumeServerEndpoint(transferId: string): void
+  /**
+   * The server URL this daemon committed to and has not yet connected to (POD-8122), or
+   * undefined. A resume in that window must not undo the commit: it is answered "already
+   * committed", and the old server reads that as "this machine left".
+   */
+  committedServerEndpoint(): string | undefined
   prepareServerEndpointCommit(transferId: string, publicUrl: string): Promise<string>
   activateServerEndpoint(transferId: string): void
 

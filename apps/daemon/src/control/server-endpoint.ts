@@ -63,10 +63,28 @@ async function commit(
   }
 }
 
+/**
+ * Release the hold and go on with the old server. Never after a commit (POD-8122): a daemon
+ * that wrote the new server's URL and has not yet left this link answers "already committed",
+ * naming the URL, and stays committed. The old server reads that answer as "this machine left".
+ */
 function resume(
   ctx: DaemonContext,
   msg: Parameters<ControlHandlers['serverEndpointResumeRequest']>[1],
 ): void {
+  const committed = ctx.committedServerEndpoint()
+  if (committed) {
+    ctx.send({
+      type: 'serverEndpointResult',
+      requestId: msg.requestId,
+      transferId: msg.transferId,
+      operation: 'resume',
+      ok: false,
+      publicUrl: committed,
+      error: `already committed to ${committed}; not resumed`,
+    })
+    return
+  }
   ctx.send({
     type: 'serverEndpointResult',
     requestId: msg.requestId,

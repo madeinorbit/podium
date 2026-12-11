@@ -1078,8 +1078,10 @@ export class ServerTransferService {
    * `commit-sent`, and a later pass (the operator's recovery, or a restart) learns what the
    * daemon did before it sends anything: the daemon offers no endpoint inspect, but a daemon
    * that commits answers and then closes its link to this server at once. So no link here means
-   * it left (recorded, nothing sent); a link still here means it did not switch, and the pass
-   * puts it back in a known state (resume, then probe) before a fresh commit.
+   * it left (recorded, nothing sent). A link still here is asked to resume: a daemon that did
+   * commit and has not yet closed the link answers "already committed" to this move's URL and
+   * stays committed, so it left too; one that did not switch resumes, and is probed before a
+   * fresh commit.
    */
   private async commitEndpointHandoff(record: TransferRecord): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
@@ -1111,6 +1113,16 @@ export class ServerTransferService {
           continue
         }
         const resumed = await endpoint.resumeMachine(record.transferId, machineId)
+        if (
+          !resumed.ok &&
+          resumed.answer === 'committed' &&
+          resumed.publicUrl === record.publicUrl
+        ) {
+          sent.delete(machineId)
+          left.add(machineId)
+          save()
+          continue
+        }
         if (!resumed.ok) throw uncertain(machineId, 'resume', resumed.error)
         const manifest = record.manifest
         const reachabilityToken = record.reachabilityToken
