@@ -159,7 +159,7 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:machines.supersede',
   'trpc:machines.transferOwnership',
   'trpc:machines.revoke',
-  'trpc:machines.pairingCode',
+  // Not `machines.pairingCode`: its code is a fresh secret, so its row differs in every world.
   'sync:machines.adopt',
   'sync:machines.share',
   'sync:machines.unshare',

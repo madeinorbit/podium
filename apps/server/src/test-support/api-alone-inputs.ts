@@ -1054,16 +1054,6 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'trpc:machines.transferOwnership': MACHINE_TRANSFERS,
   'trpc:machines.supersede': MACHINE_SUPERSEDES,
   'trpc:machines.revoke': MACHINE_REVOKES,
-  'trpc:machines.pairingCode': [
-    {
-      name: 'a code for a new machine',
-      input: () => ({ podiumManaged: false }),
-      perProcess: {
-        keys: ['code', 'joinCommand'],
-        why: 'a pairing code is a fresh secret each process mints; its hash row is compared',
-      },
-    },
-  ],
   'sync:machines.share': MACHINE_SHARES,
   'sync:machines.unshare': MACHINE_UNSHARES,
   'sync:machines.adopt': MACHINE_ADOPTS,

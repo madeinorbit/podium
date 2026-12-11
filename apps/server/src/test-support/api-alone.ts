@@ -528,7 +528,8 @@ function normalizedChanges(
 }
 
 const show = (value: unknown): string => {
-  const text = JSON.stringify(value)
+  // `undefined` (a side with no value at the first difference) has no JSON.
+  const text = JSON.stringify(value) ?? String(value)
   return text.length > 1500 ? `${text.slice(0, 1500)}…` : text
 }
 
