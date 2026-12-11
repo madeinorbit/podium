@@ -595,6 +595,16 @@ A process with only the `api` role never holds a workspace's session objects: no
 
 **What makes it true at run time** is the live census (`live/live-census.ts`): every named live constructor counts itself, a file under `live/` arms a timer only through `liveTimeout`/`liveInterval`, and every `MachineRoleRequired` thrown is counted. `/version` reports it as `process.liveCensus`, beside `registriesConstructed`. The api-alone harness (docs/agents/testing.md, "The api-alone harness") reads it before and after every request it drives.
 
+## How the server talks to a machine
+
+There is no request a server process sends a machine and waits for in memory: the request broker and its `*Request`/`*Result` frame pairs are gone (POD-8079, the last task of the machine design POD-8058). A server process reaches a machine in one of three ways:
+
+- **A machine command** (`modules/machine-commands`, [command-status.md](command-status.md)) when the machine must change something: a row in `machine_commands`, written in the same transaction as the reason for it, delivered by whichever process holds the machine's link, delivered again after a reconnect or a restart, and ended by the machine's report. Nothing waits on it in memory; the caller reads the row.
+- **A machine query** (`modules/machine-queries`, POD-8022) when the server only needs to read something on the machine: asked once by any server process, passed over the pipe between server processes to the link holder, refused at once (`machine-offline`) without a link, never saved and never asked again.
+- **A machine report** (`modules/machine-reports`) when the machine says something by itself: saved in order and applied by the machine process.
+
+A few frames on the link carry a `requestId` for another reason: the daemon asks the server (the agent command relay, a command's start material and its files), a client app answers a daemon (the browser-open flow), the server move's own transport (POD-8122), and the update path. `apps/server/src/request-broker-absence.test.ts` lists each with its reason, fails on a new request/result pair or a new map of pending answers in server code, and fails on a stale entry. Do not add an entry to make a new frame pass: make the work a machine command or a machine query.
+
 ## How queries execute
 
 1. **Async everywhere.** Every data call is awaited through the store interface (POD-3221). The executor (`store/executor/executor.ts`) owns transactions, savepoints and post-commit work on both engines; the driver (`store/executor/driver.ts`) is the seam where an engine plugs in.

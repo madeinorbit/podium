@@ -1192,6 +1192,7 @@ process.on('message', (command: CoreTestCommand) => {
   machineQueries ??= coreTestMachineQueries({
     store,
     registry: live?.registry,
+    services: server.permanent?.data.services,
     queries:
       live?.registry.modules.machineQueries ??
       machineQueriesWithoutLinks(store, server.machineQueryPipe),

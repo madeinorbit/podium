@@ -6,6 +6,7 @@
  * marker. Defined in every Core and in every background worker child before they start.
  */
 import {
+  asIssueId,
   asMachineId,
   asUserId,
   type CredentialId,
@@ -16,6 +17,7 @@ import type { DesktopFramePicture } from '@podium/protocol'
 import { MACHINE_QUERY_KINDS, machineQueryKind, TEST_ECHO_QUERY } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import type { ApiServices } from '../api-services'
 import { DESKTOP_FRAME_READ } from '../modules/desktop/live-control'
 import type { DesktopTopic } from '../modules/desktop/topic'
 import { memoryBreakdownRoots } from '../modules/hosts/memory-roots'
@@ -102,6 +104,11 @@ export type CoreMachineQueriesOp =
    * answer's text or the error's sentence, and how long it took.
    */
   | { op: 'codexComplete'; credentialId: string; actingUserId: string; text: string }
+  /**
+   * An issue artifact snapshot of a machine folder by this process's api services (POD-8079):
+   * the folder walk asks `file.list` and the pull `file.asset`. The stored files, or the error.
+   */
+  | { op: 'snapshotArtifact'; machineId: string; root: string; sourcePath: string }
 
 /**
  * What one process's `MachinesService` holds in memory of a machine's credential (POD-8107):
@@ -137,10 +144,12 @@ export interface CoreMachineQueriesTarget {
   readonly store: SessionStore
   readonly queries: MachineQueryService
   readonly registry: SessionRegistry | undefined
+  /** The workspace's api services, where this process composes them. */
+  readonly services?: Pick<ApiServices, 'issueArtifacts'> | undefined
 }
 
 export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
-  const { store, queries, registry } = target
+  const { store, queries, registry, services } = target
   const live = (): SessionRegistry => {
     if (!registry) throw new Error('this core holds no live composition')
     return registry
@@ -316,6 +325,20 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
         },
         op,
       )
+    }
+    if (op.op === 'snapshotArtifact') {
+      if (!services) throw new Error('this core composes no api services')
+      try {
+        const snap = await services.issueArtifacts.snapshot({
+          issueId: asIssueId('snapshot-walk'),
+          machineId: asMachineId(op.machineId),
+          root: op.root,
+          sourcePath: op.sourcePath,
+        })
+        return { files: snap.files.map((file) => file.path).sort(), entry: snap.entry }
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
     }
     return await search(store, op.marker)
   }
