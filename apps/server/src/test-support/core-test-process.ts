@@ -219,7 +219,7 @@ const backgroundWorker =
         ? ('off' as const)
         : undefined
 
-// The Sync child (POD-7767): the production command, with this test's entry (hosted mode).
+// The Sync child (POD-7767): the production command, with this test's entry.
 const syncChild =
   process.env.PODIUM_CORE_TEST_SYNC_CHILD === '1'
     ? {
@@ -266,14 +266,16 @@ if (process.env[CORE_TEST_LOG_RECORDS_ENV] === '1') keepCoreLogRecords()
 const hydrateFails = process.env[ON_DEMAND_HYDRATE_FAILS_ENV]?.split(':')
 if (hydrateFails?.[0]) failHydrate(hydrateFails[0], Number(hydrateFails[1] ?? 1))
 
-// Exercise hosted authentication on loopback using the normal trusted proxy path. A hosted
+// Exercise authentication on loopback using the normal trusted proxy path. A hosted
 // server names no workspace (POD-8102): the fixture holds the one its tests use for the whole
-// run (`holdForTests`, refused outside NODE_ENV=test); any other loads on demand.
+// run (`holdForTests`, refused outside NODE_ENV=test); any other loads on demand. Sync-child
+// tests use the self-hosted installation, the supported shape with unnamed full roles.
+const selfHosted = process.env.PODIUM_CORE_TEST_SELF_HOSTED === '1'
 const startingServer = startServer({
   port: 0,
-  mode: 'hosted',
+  mode: selfHosted ? 'self-hosted' : 'hosted',
   trustedProxyHops: 1,
-  ...(onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
+  ...(!selfHosted && onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
   ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
   ...(Number.isFinite(failedLoadBackoffMs) && failedLoadBackoffMs >= 0
     ? { failedLoadBackoffMs }

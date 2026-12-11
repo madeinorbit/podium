@@ -1069,6 +1069,7 @@ export async function startCoreTestCluster(
     env = {},
     sharedStateDirectory = false,
     copyOf,
+    selfHosted = false,
   }: {
     /**
      * Start on a COPY of another cluster's state (POD-8185, the api-alone harness's reference
@@ -1078,6 +1079,8 @@ export async function startCoreTestCluster(
      */
     copyOf?: { readonly root: string; readonly databaseUrl?: string; readonly cookie: string }
     postgresProcesses?: number
+    /** Use the self-hosted installation and its Sync child; hosted is the default. */
+    selfHosted?: boolean
     /** Share local user files on Postgres too, for one deployment with separate server roles. */
     sharedStateDirectory?: boolean
     /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
@@ -1189,7 +1192,10 @@ export async function startCoreTestCluster(
           : effectExecutors.includes(index)
             ? 'execute'
             : 'observe',
-        env[index],
+        {
+          ...(selfHosted ? { PODIUM_CORE_TEST_SELF_HOSTED: '1' } : {}),
+          ...env[index],
+        },
         sharedStateDirectory,
       )
     cores.set(index, core)

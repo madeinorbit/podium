@@ -9,6 +9,7 @@
  */
 
 import { startCoreTestCluster } from './core-test-cluster'
+import { enrollCoreTestMachine } from './core-test-machine'
 import type { TestStoreEngine } from './pg-test-database'
 
 /** What the check saw, for a test's own assertions. */
@@ -27,7 +28,7 @@ export interface EffectOnceProcessOptions {
   readonly sharedStateDirectory?: boolean
   /**
    * The server roles of each process, by index (`PODIUM_SERVER_ROLES`). Default: two
-   * processes with every role. A request from a client app goes to two `api` processes
+   * machine-only processes. A request from a client app goes to two `api` processes
    * beside one `machine,worker` process (POD-8100): `{ 0: 'api', 1: 'api', 2: 'machine,worker' }`.
    */
   readonly roles?: Readonly<Record<number, string>>
@@ -56,7 +57,7 @@ export async function expectEffectOnceAcrossProcesses(
   options: EffectOnceProcessOptions = {},
 ): Promise<EffectOnceAcrossProcesses> {
   // Two writing processes, neither holding a machine link the test would have to serve.
-  const roles = options.roles ?? { 0: 'api,machine,worker', 1: 'api,machine,worker' }
+  const roles = options.roles ?? { 0: 'machine', 1: 'machine' }
   const size = Math.max(...Object.keys(roles).map(Number)) + 1
   const triggerAt = options.triggerAt ?? [0, 1]
   const cluster = await startCoreTestCluster(engine, {
@@ -70,11 +71,8 @@ export async function expectEffectOnceAcrossProcesses(
   })
   try {
     const [first, second] = triggerAt
-    // The pairing code minted by the `machine` process that takes the daemon's link: an api
-    // process answers `machines.pairingCode` with 503 until POD-8105 (POD-8102).
     const machineAt = options.machineAt ?? 0
-    const { code } = (await cluster.session(machineAt, { op: 'pairingCode' })) as { code: string }
-    const daemon = await cluster.pairDaemon(machineAt, code)
+    const daemon = await enrollCoreTestMachine(cluster, machineAt)
     await cluster.effectOnce(first, { op: 'seed', scenario, machineId: daemon.machineId })
     const before = Number(await cluster.effectOnce(second, { op: 'count', scenario }))
     if (before !== 0) throw new Error(`${scenario}: ${before} effects before the trigger`)

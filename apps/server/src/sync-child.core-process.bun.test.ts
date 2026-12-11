@@ -2,7 +2,8 @@
  * The self-hosted server's Sync child across real processes (POD-7767). Process 0 runs every role
  * and starts its Sync child, relaying `/feed` on its own port to the child's private socket; on
  * SQLite the child opens the file read only, on Postgres the same database. Where a test compares,
- * process 1 is a `sync` process reached directly (the hosted shape).
+ * process 1 is a `sync` process reached directly. The fixture uses self-hosted mode: hosted
+ * deployments name separate API, machine and Sync roles and start no Sync child.
  */
 import { expect, test } from 'bun:test'
 import { existsSync, statSync } from 'node:fs'
@@ -16,6 +17,7 @@ import {
   openFeedClient,
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { reportInventoryOverSocket } from './test-support/machine-reports'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
@@ -49,6 +51,7 @@ async function clusterWithChild(
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 1,
     sqliteProcesses: 1,
+    selfHosted: true,
     ...more,
     syncChild: { 0: true },
   })
@@ -178,7 +181,7 @@ test.each(
     }
 
     // ACCEPTANCE 7 and 16: welcome with kind tokens, then a change the main process wrote.
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 0)
     const feed = await openFeed(cluster)
     await feed.frame('feedResume')
     const welcome = await feed.frame('welcome')
@@ -227,11 +230,10 @@ test.each(
         { ...clientHeaders, host: 'podium.example.test', origin: 'https://evil.test' },
       ],
       [
-        'a workspace not served (404)',
+        'no sign-in from a remote client (401)',
         (url) => url,
-        { ...clientHeaders, [WORKSPACE_ID_HEADER]: 'ws-not-here' },
+        { ...signedOut, 'x-forwarded-for': '203.0.113.9' },
       ],
-      ['no sign-in (401)', (url) => url, signedOut],
     ]
     const piped = cluster.route(0).feedSocketUrl
     const direct = cluster.route(1).feedSocketUrl
@@ -241,6 +243,11 @@ test.each(
       expect(viaSync, what).not.toBe('open')
       expect(viaPipe, what).toEqual(viaSync)
     }
+
+    // Self-hosted serves its one workspace; a selector supplied by an outer router is ignored.
+    const otherWorkspace = { ...clientHeaders, [WORKSPACE_ID_HEADER]: 'ws-not-here' }
+    expect(await upgradeAnswer(piped, otherWorkspace)).toBe('open')
+    expect(await upgradeAnswer(direct, otherWorkspace)).toBe('open')
 
     // ACCEPTANCE 10: the connection-fact headers a client app sends itself are not believed. A
     // bearer needs HTTPS: over plain HTTP (no trusted proxy said https) it is refused, whatever
@@ -262,9 +269,8 @@ test.each(
     // ACCEPTANCE 11: the sign-in rules that read the connection facts answer `/feed` through the
     // pipe as they answer `/client` on the same port. A remote client app over plain HTTP (the
     // trusted proxy names a public address and `http`), and a request with the same-machine shape
-    // (loopback, no forwarding headers, no sign-in). This cluster runs hosted, with no host
-    // machine, so the same-machine rule is off and both paths refuse it alike; the fact itself
-    // reaching the child is `sync-pipe.test.ts`'s.
+    // (loopback, no forwarding headers, no sign-in). This self-hosted cluster has a host machine,
+    // so both paths must apply the same same-machine rule.
     const statusOf = (answer: Awaited<ReturnType<typeof upgradeAnswer>>) =>
       answer === 'open' ? 'open' : answer.status
     const remotePlain = {
@@ -294,7 +300,7 @@ test.each(
     jobPollMs: 200,
   })
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 0)
     const feed = await openFeed(cluster)
     await feed.frame('feedResume')
 
@@ -334,7 +340,7 @@ test.each(
 )('a killed Sync child is restarted; /feed is 503 meanwhile; sockets come back with every change once, in order (%s)', async (engine) => {
   const cluster = await clusterWithChild(engine)
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 0)
     const clients = [await openFeed(cluster), await openFeed(cluster)]
     const resumes = await Promise.all(clients.map(async (c) => await c.frame('feedResume')))
     const written: string[] = [await writeSession(cluster, 0, daemon.machineId)]
@@ -465,6 +471,7 @@ test.each(
 test('a server with an explicit role list starts no Sync child, even asked; /feed is 404 there', async () => {
   const cluster = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 1,
+    selfHosted: true,
     roles: { 0: 'api,machine,worker' },
     syncChild: { 0: true },
   })

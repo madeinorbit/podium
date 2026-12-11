@@ -414,8 +414,8 @@ test('pg: a workspace drained while its job runs: the drain waits for the run; a
 
 test('sqlite: a permanently held workspace runs an auto-archive job and the steward poll with no daemon connected (acceptance 9)', async () => {
   const c = await startCoreTestCluster('sqlite', {
-    sqliteProcesses: 1,
-    roles: { 0: 'api,machine' },
+    sqliteProcesses: 2,
+    roles: { [P]: 'api', [M]: 'machine' },
     jobPollMs: 200,
   })
   try {
@@ -423,15 +423,17 @@ test('sqlite: a permanently held workspace runs an auto-archive job and the stew
       housekeepingJob('session-auto-archive').kind,
       housekeepingJob('steward-poll').kind,
     ]
-    const before = await machineLinkRunner(c, 0)
-    for (const kind of kinds) await c.scheduleTestJob(0, { kind, key: 'no-daemon' })
+    const before = await until('the machine-link job runner is ready', () =>
+      machineLinkRunner(c, M),
+    )
+    for (const kind of kinds) await c.scheduleTestJob(M, { kind, key: 'no-daemon' })
     await until('both ran', async () => {
-      const runner = await machineLinkRunner(c, 0)
+      const runner = await machineLinkRunner(c, M)
       return kinds.every(
         (kind) => (runner?.kinds[kind]?.runs ?? 0) > (before?.kinds[kind]?.runs ?? 0),
       )
     })
-    const runner = await machineLinkRunner(c, 0)
+    const runner = await machineLinkRunner(c, M)
     for (const kind of kinds) expect(runner?.kinds[kind]?.failed ?? 0, kind).toBe(0)
   } finally {
     await c.close()
