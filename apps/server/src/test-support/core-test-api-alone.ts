@@ -6,7 +6,9 @@
  *   harness reads the live census. In a process with a live part (M, C), also until its effects
  *   runner has run every record it can run now (POD-8364): a sweep dispatches each pending
  *   record, whichever process wrote it, and `idle` waits for the runs. A start that answers
- *   before its record ran is then compared after the run, in both worlds.
+ *   before its record ran is then compared after the run, in both worlds. With `receiptsFor`,
+ *   also wait for that machine's offered commands to be received (POD-8382), waking on the
+ *   receipt handler's completion rather than a timer.
  * - `snapshot`: every table of the database, each row as sorted JSON, and the change log's head.
  * - `changes`: the change-log rows after a position, in order.
  * - `resident`: the name this process's resident copy of a session holds (a machine process),
@@ -43,7 +45,7 @@ import { recordWorkspaceBinding } from '../workspace-edge'
 import { storeSql } from './store-sql'
 
 export type CoreApiAloneOp =
-  | { op: 'settle' }
+  | { op: 'settle'; receiptsFor?: string }
   | { op: 'snapshot' }
   | { op: 'changes'; after: number }
   | {
@@ -120,6 +122,45 @@ export function coreTestApiAlone(deps: {
   readonly executors: EffectExecutorRegistry | undefined
 }) {
   const { store, live, services, executors } = deps
+  const commands = live?.registry.machineCommands
+  const nextReceipt = () => {
+    let resolve!: () => void
+    const promise = new Promise<void>((yes) => {
+      resolve = yes
+    })
+    return { promise, resolve }
+  }
+  let receipt = nextReceipt()
+  if (commands !== undefined) {
+    const receive = commands.onCommandsReceived.bind(commands)
+    commands.onCommandsReceived = (machineId, message) => {
+      const saved = receive(machineId, message)
+      const notify = () => {
+        const previous = receipt
+        receipt = nextReceipt()
+        previous.resolve()
+      }
+      void saved.then(notify, notify)
+      return saved
+    }
+  }
+
+  /**
+   * Observe the receipt before reading its heads, so a commit during the read cannot be lost.
+   * `settled` alone cannot cover a receipt still travelling from the fake daemon's socket.
+   * The caller's existing IPC deadline bounds a missing receipt; no polling or extra timer.
+   */
+  async function receiptsSettled(id: string): Promise<void> {
+    if (commands === undefined) throw new Error('this core holds no machine command service')
+    const machineId = asMachineId(id)
+    for (;;) {
+      const changed = receipt.promise
+      await commands.settled()
+      const heads = await store.machineCommands.heads(machineId, Date.now())
+      if (heads.received === heads.offered) return
+      await changed
+    }
+  }
 
   /** A pending record claimed and ended `succeeded`, in two commits as a run's end is. */
   async function endEffect(effectId: string) {
@@ -256,6 +297,7 @@ export function coreTestApiAlone(deps: {
           await runner.idle()
           await store.effectsSettled()
         }
+        if (op.receiptsFor !== undefined) await receiptsSettled(op.receiptsFor)
         return null
       }
       case 'snapshot':

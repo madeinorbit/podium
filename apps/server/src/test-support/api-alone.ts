@@ -15,7 +15,8 @@
  * 2. snapshots both databases (every table, and the change log's head);
  * 3. sends the same request with the same input to A and to C;
  * 4. waits until both have run their after-commit work and the records they wrote (`settle`:
- *    A, then M, which runs A's records; C runs its own);
+ *    A, then M, which runs A's records; C runs its own), including each fake daemon's saved
+ *    receipts of the commands offered to it;
  * 5. reads A's census again: still nothing live, and NO `MachineRoleRequired` thrown during
  *    the call or its after-commit work (a throw a fire-and-forget callback swallowed counts);
  * 6. checks that A did not answer `machine_role_required`;
@@ -1087,12 +1088,15 @@ export async function startApiAlone(
     }
 
     const machine = { op: (op: CoreApiAloneOp) => world.apiAlone(M, op) }
-    const settle = async (to: Pick<ApiAloneProcess, 'op'>) => {
-      // Twice, with a turn between: work an after-commit step started without awaiting it
-      // (a fire-and-forget refresh) gets one more chance to run and throw.
-      await to.op({ op: 'settle' })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      await to.op({ op: 'settle' })
+    const settle = async (to: Pick<ApiAloneProcess, 'op'>, receipts = false) => {
+      const op = {
+        op: 'settle',
+        ...(receipts && receiveCommands ? { receiptsFor: daemon.machineId } : {}),
+      } as const
+      // Separate IPC turns also drain work started by an after-commit step without awaiting it.
+      // On M/C, wait for the receipt commit as well as the effects that offered the commands.
+      await to.op(op)
+      await to.op(op)
     }
 
     // The ids each world minted, by creation order, over every case driven (POD-8364).
@@ -1156,9 +1160,9 @@ export async function startApiAlone(
       await Promise.all([
         (async () => {
           await settle(a)
-          await settle(machine)
+          await settle(machine, true)
         })(),
-        settle(c),
+        settle(c, true),
       ])
       const [launchedA, launchedC] = (await Promise.all([
         a.op({ op: 'snapshot' }),
@@ -1183,7 +1187,7 @@ export async function startApiAlone(
         }),
       )
       // The command result's reactions and the bind have completed before the final snapshot.
-      if (hasRuns) await Promise.all([settle(machine), settle(c)])
+      if (hasRuns) await Promise.all([settle(machine, true), settle(c, true)])
       const census1 = await censusOf(a.route)
       problems.push(...liveProblems(census1).map((problem) => `after: ${problem}`))
       const thrown = census1.machineRoleRequired - census0.machineRoleRequired
