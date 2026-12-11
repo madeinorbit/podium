@@ -823,11 +823,6 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Opens and migrates the container of the already classified database tables; physical database lifecycle owns no second classification of their rows.',
     },
     {
-      file: 'apps/server/src/modules/files/write-effect.ts',
-      reason:
-        'Delegates a file write to the authorized machine through RPC; the bytes belong to the classified machine filesystem and the effect stores no additional copy.',
-    },
-    {
       file: 'apps/server/src/modules/server-transfer/operation.ts',
       reason:
         'Writes optional crash-boundary evidence markers for the isolated transfer probe; the underlying transfer journal and database retain their own existing classifications.',
