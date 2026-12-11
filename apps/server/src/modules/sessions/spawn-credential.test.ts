@@ -1419,7 +1419,10 @@ describe('after the daemon reconnects (Task 5)', () => {
         expect(await endStopsAsDaemon(reg, daemon, sessionId)).toBe(1)
         await vi.waitFor(async () => expect(await statusOf(store, sessionId)).not.toBe('live'))
         expect(await stopsOf(store, sessionId)).toHaveLength(0)
-        expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false)
+        // The holds are a cache the local refresh updates after the stop's end commits.
+        await vi.waitFor(() =>
+          expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false),
+        )
       }
       expect(await stopsOf(store, alices)).toHaveLength(0)
       expect(await statusOf(store, alices)).toBe('live')
