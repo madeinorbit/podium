@@ -287,18 +287,25 @@ export class SessionRun {
   }
 
   private async requestFor(session: Session, input: RunRequest): Promise<RunAnswer> {
-    if (session.archived) return { ok: false, reason: 'session is archived' }
+    // ROW, NOT FOLLOWER (POD-8319, rule 15): a row-only stop, an archive, a move or a credential
+    // switch writes its columns from any process, and the resident copy learns them only at the
+    // follower's next pass. So the run is decided on the row's status, archive mark, machine,
+    // folder and credential, read here; the resident copy answers only what the machine process
+    // writes itself (the resume reference, the binding).
+    const row = await this.ports.store.sessions.getSession(session.sessionId)
+    if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
+    if (row.archived) return { ok: false, reason: 'session is archived' }
+    const status = row.status as Session['status']
     const explicitWake =
       input.model !== undefined || input.effort !== undefined || input.forceUnknownModel === true
     const restart = input.replace === true
     if (restart) {
       // A RESTART is of a running process; a parked session's next start already uses its row.
-      if (session.status !== 'live')
-        return { ok: false, reason: `the session is ${session.status}` }
+      if (status !== 'live') return { ok: false, reason: `the session is ${status}` }
       if (session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
         return { ok: false, reason: 'no resume ref' }
       }
-    } else if (!parked(session.status)) {
+    } else if (!parked(status)) {
       if (explicitWake) return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
       if (input.whenNotParked !== 'run') {
         // A stale banner may ask again for a session that is already starting or live:
@@ -311,8 +318,11 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
-    if (parked(session.status) || restart) {
-      const resolved = await this.credentialFor(session)
+    if (parked(status) || restart) {
+      const resolved = await this.credentialFor(
+        session,
+        (row.credentialId ?? null) as CredentialId | null,
+      )
       if (!resolved.ok) return { ok: false, reason: resolved.reason }
     }
     let selection: ResolvedLaunchSelection | undefined
@@ -342,8 +352,8 @@ export class SessionRun {
     const outcome = await createRunCommand(this.ports.store, {
       id,
       sessionId: session.sessionId,
-      machineId: session.machineId,
-      cwd: session.cwd,
+      machineId: row.machineId,
+      cwd: row.cwd,
       wish,
       ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
     })
@@ -353,7 +363,7 @@ export class SessionRun {
       ok: true,
       requested: true,
       commandId: outcome.command.id,
-      ...(this.ports.machines.hasDaemon(session.machineId) ? {} : { offline: true as const }),
+      ...(this.ports.machines.hasDaemon(row.machineId) ? {} : { offline: true as const }),
       ...(selection ? { wakeSelection: { model: selection.model, effort: selection.effort } } : {}),
     }
   }

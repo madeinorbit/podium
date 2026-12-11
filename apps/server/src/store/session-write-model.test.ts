@@ -17,6 +17,7 @@ import { localRefreshOf } from '../modules/local-refresh'
 import type { SessionWriter } from '../modules/sessions/lifecycle'
 import { SESSION_COLUMN_OWNER, type SessionsColumn } from '../modules/sessions/session-columns'
 import { SessionRows } from '../modules/sessions/session-rows'
+import { stopSessionRows } from '../modules/sessions/stop-rows'
 import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { attachHostDaemon } from '../test-support/host-daemon'
@@ -70,10 +71,10 @@ async function openApi(path: string) {
   const write = async <T>(
     fn: (rows: SessionRows, scope: Parameters<SessionRows['rename']>[0]) => Promise<T>,
   ) => (await writer.commit({ write: async (scope) => await fn(rows, scope) })).result as T
-  return { store, rows, write }
+  return { store, rows, write, writer }
 }
 
-async function twoProcesses() {
+async function twoProcesses(agentKind: 'claude-code' | 'shell' = 'claude-code') {
   const path = join(root, `podium-${++files}.db`)
   // The api processes open before M's registry runs: a second writer of a SQLite file takes the
   // file's lock to open, which M's writes would hold. It opens only over a file whose change
@@ -85,15 +86,15 @@ async function twoProcesses() {
   const b = await openApi(path)
   const m = await openMachine(store)
   const { sessionId } = await m.reg.modules.sessions.createSession({
-    agentKind: 'claude-code',
+    agentKind,
     cwd: '/write-model',
   })
   await m.reg.gateway.routeDaemonFrame(MACHINE, {
     type: 'bind',
     sessionId,
-    cmd: 'claude',
+    cmd: agentKind === 'shell' ? 'bash' : 'claude',
     cwd: '/write-model',
-    agentKind: 'claude-code',
+    agentKind,
     geometry: { cols: 80, rows: 24 },
   })
   const id = sessionId as SessionId
@@ -411,5 +412,26 @@ describe('a restart of the machine process (9)', () => {
       async () => reg.modules.sessions.sessions.get(t.id)?.name,
     )
     expect(name).toBe('renamed while down')
+  })
+})
+
+describe('a resume by the machine process right after an api process stopped the row (POD-8319)', () => {
+  it('decides on the row: the stop is seen before the follower installs it, and a run is ordered', async () => {
+    const t = await twoProcesses('shell')
+    // M's copy stays live: its follower is stopped, as when the change log's wake-up is late.
+    t.m.reg.sessionFollower.close()
+    expect(t.resident()!.status).toBe('live')
+    const stopped = await stopSessionRows(
+      { store: t.a.store, writer: t.a.writer, now: Date.now },
+      { sessionId: t.id },
+    )
+    expect(stopped.ok).toBe(true)
+    expect((await t.a.store.sessions.getSession(t.id))?.status).toBe('hibernated')
+    expect(t.resident()!.status).toBe('live')
+    const answer = await t.m.reg.modules.issueSessionLifecycle.resurrectSession({
+      sessionId: t.id,
+    })
+    expect(answer).toMatchObject({ ok: true, requested: true })
+    expect(await t.m.reg.modules.sessions.sessionRun.openRun(t.id)).toBeDefined()
   })
 })
