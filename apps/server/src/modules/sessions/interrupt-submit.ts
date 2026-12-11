@@ -17,9 +17,11 @@ export const NO_TURN_RUNNING = 'no turn is running'
 /**
  * `sessions.interrupt` through the effect path, as its caller (POD-6397): create a
  * `session.interrupt` record naming whatever turn runs now, and answer the old shape once the
- * record has ended, or after {@link SESSION_INTERRUPT_WAIT_MS} while the machine still waits for
- * the turn to end (the stop was asked for, POD-7675). It never interrupts directly (POD-6416): a
- * refused record is answered in the route's `{ ok: false, reason }` shape.
+ * record has ended, or after {@link SESSION_INTERRUPT_WAIT_MS} while the machine still has the
+ * stop (it was asked for, POD-7675). The wait reads the record, woken by any process's commit
+ * (`awaitEffectSettled`): the machine process ends it, never this one (POD-8016). It never
+ * interrupts directly (POD-6416): a refused create or record is answered in the route's
+ * `{ ok: false, reason }` shape.
  */
 export async function interruptThroughEffect(
   modules: RegistryModules,
@@ -52,6 +54,10 @@ export async function interruptThroughEffect(
     if (reply.refusal.kind === 'unauthorized' || reply.refusal.kind === 'target-not-found') {
       return { ok: false, reason: 'unknown session' }
     }
+    // The request's own words: a shell's stop, a session that is not running.
+    if (reply.refusal.kind === 'conflict' && reply.refusal.message) {
+      return { ok: false, reason: reply.refusal.message }
+    }
     return { ok: false, reason: `the interrupt was refused (${reply.refusal.kind})` }
   }
   const row = await effects.awaitSettled(id, SESSION_INTERRUPT_WAIT_MS)
@@ -59,15 +65,12 @@ export async function interruptThroughEffect(
     const result = row.result as { ended?: string; requested?: string } | null
     if (result?.ended === 'already') return { ok: false, reason: NO_TURN_RUNNING }
     const requested = result?.requested
-    return {
-      ok: true,
-      requested: requested === 'keystroke' || requested === 'retraction' ? requested : 'protocol',
-    }
+    return { ok: true, requested: requested === 'retraction' ? requested : 'protocol' }
   }
   if (row?.status === 'failed') {
     return { ok: false, reason: row.error?.message ?? 'the interrupt failed' }
   }
-  // Still waiting on the machine for the turn to end: the stop was asked for.
-  if (row?.status === 'running') return { ok: true, requested: 'protocol' }
+  // Still with the machine, or waiting for it to take the stop: the stop was asked for.
+  if (row?.status === 'running' || row?.status === 'pending') return { ok: true, requested: 'protocol' }
   return { ok: false, reason: `the interrupt is ${row?.status ?? 'unknown'}` }
 }

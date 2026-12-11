@@ -75,6 +75,11 @@ who sees it. It may return `undefined` when a natural record already carries the
 For a person's direct request, add `status.request`: `input` validates input,
 `allowed` checks live permissions, and `build` returns machine, partition, and body or a refusal.
 Use the supplied context's store and modules. `createMachineCommand` writes the record by default.
+`build` runs inside the create's unit of work, in any process, an api process included: it
+reads and writes rows only, through the context's `writer` and `now`. Other row work belongs
+there too; `session.interrupt` withdraws a queued send in the same transaction. A build can
+answer without a machine (`RequestAnswered`): the record ends at once and no command exists.
+`recordResult` is a result the record carries from creation, for the end to read.
 For a server-only kind, `status.allowed` controls access to its existing records.
 `ended` is optional database work before settlement; here it retires redundant shells.
 
@@ -121,6 +126,17 @@ the same target. It removes them in the new record's transaction and leaves open
 Choose `record: 'on-trouble'` for frequent, server-decided commands that almost always succeed.
 It writes only an already-ended failed or unknown record. With `supersede`, a later success
 also clears earlier trouble. A person's request normally needs the default `record: 'always'`.
+Choose `record: 'on-request'` for a kind that a person asks for through `status.request` and the
+server also creates by its own id. Only the request writes a record; the server's own commands
+get none. `session.interrupt` uses it for access stops.
+
+## Keeping an older record shape
+
+A kind whose record result and error codes are older than its declaration maps the command's
+end itself, with the declaration's `outcome(command, record, machineName)`. It reads the
+command's state, reason and result, and the record's result and cancel request. It returns the
+record's end, or `undefined` for the shared mapping. `sessionInterruptStatus` is the example.
+New kinds do not need it.
 
 ## Tests and command line
 

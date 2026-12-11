@@ -1502,14 +1502,12 @@ export class SessionModel extends EntityModel {
   @lazy get turnStartedAt(): string | undefined {
     return this.agentState?.turnStartedAt
   }
-  /** The Stop asked for most recently on this session, as its effect record (POD-6397). */
+  /**
+   * The Stop asked for most recently on this session: its `session.interrupt` command's record
+   * (POD-6397, POD-8016), whose words are the shared declaration's (`statusText`).
+   */
   @lazy get interrupt(): EffectModel | undefined {
-    let latest: EffectModel | undefined
-    for (const effect of this.effects.ready) {
-      if (effect.kind !== SESSION_INTERRUPT_KIND) continue
-      if (latest === undefined || effect.createdAt > latest.createdAt) latest = effect
-    }
-    return latest
+    return this.commandStatus(SESSION_INTERRUPT_KIND)
   }
   /** The machine commands about this session a person sees, newest first (POD-8015). */
   @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {

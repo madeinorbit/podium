@@ -943,6 +943,8 @@ export interface NewEffect {
   readonly deciders?: readonly UserId[]
   /** The machine whose machine command does the work (POD-8015). */
   readonly machineId?: MachineId
+  /** What a command-backed record holds from its creation (POD-8016: a stop's retraction). */
+  readonly result?: unknown
 }
 
 export interface EffectSettlement {
@@ -1024,6 +1026,7 @@ export class EffectsRepository {
     now: number,
     end?: EndedCommandEffect,
   ): Promise<EffectRow> {
+    const result = end?.settlement.result ?? effect.result
     const row = await this.one(
       async () =>
         await insertEffect(this.db).all({
@@ -1032,8 +1035,7 @@ export class EffectsRepository {
           targetKind: effect.target.kind,
           targetId: effect.target.id,
           inputJson: JSON.stringify(effect.input ?? null),
-          resultJson:
-            end?.settlement.result === undefined ? null : JSON.stringify(end.settlement.result),
+          resultJson: result === undefined ? null : JSON.stringify(result),
           status: end?.status ?? 'pending',
           errorCode: end?.settlement.error?.code ?? null,
           errorMessage: end?.settlement.error?.message ?? null,

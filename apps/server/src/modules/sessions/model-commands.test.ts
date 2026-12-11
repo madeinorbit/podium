@@ -208,9 +208,14 @@ async function ask(
   }
   const parsed = request.input.parse(input)
   return await h.store.transact(async () => {
-    const built = await request.build(parsed, target, principal, { ...context, staged: {} })
-    if (isRefusal(built)) return { id, refused: built }
     const writer = h.ledger.writes.system('effects.system')
+    const built = await request.build(parsed, target, principal, {
+      ...context,
+      staged: {},
+      writer,
+      now: Date.now(),
+    })
+    if (isRefusal(built)) return { id, refused: built }
     if (isAnswered(built)) {
       await insertAnsweredRecord(
         h.store,

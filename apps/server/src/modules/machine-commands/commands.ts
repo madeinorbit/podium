@@ -274,6 +274,8 @@ export async function createMachineCommand(
     readonly record?: {
       readonly writer: Pick<LedgerWriter, 'commit'>
       readonly actor?: string
+      /** What the record holds from its creation (`RequestedCommand.recordResult`). */
+      readonly result?: unknown
     }
   } = {},
 ): Promise<CreatedMachineCommand> {
@@ -281,11 +283,14 @@ export async function createMachineCommand(
   const kind = kinds.get(input.kind)
   const status = kind?.status
   // An always-recorded command names its record. Trouble-only commands keep their own id:
-  // no record exists until a mapped failed or unknown end (POD-8018).
+  // no record exists until a mapped failed or unknown end (POD-8018). A command recorded on
+  // request has a record only when a person's request named one (POD-8016).
   const effectId =
     status === undefined || status.record === 'on-trouble'
       ? undefined
-      : (input.effectId ?? mintCommandEffectId())
+      : status.record === 'on-request'
+        ? input.effectId
+        : (input.effectId ?? mintCommandEffectId())
   const id = effectId === undefined ? input.id : commandIdOfEffect(effectId)
   if (id === undefined) throw new Error(`a '${input.kind}' command needs an id`)
   if (effectId !== undefined && input.id !== undefined && input.id !== id) {
@@ -376,6 +381,7 @@ export async function createMachineCommand(
           onBehalfOf: input.onBehalfOf ?? null,
           startBy: input.startBy,
           ...(opts.record?.actor !== undefined ? { actor: opts.record.actor } : {}),
+          ...(opts.record?.result !== undefined ? { result: opts.record.result } : {}),
         },
         now,
         opts.record?.writer,

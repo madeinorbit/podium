@@ -639,12 +639,6 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     WEAK_STORE,
     "a store's run handlers, reached only with that store",
   ),
-  nothing(
-    `${S}modules/sessions/session-interrupt-settler.ts`,
-    'settlers',
-    WEAK_STORE,
-    "a store's interrupt settler, reached only with that store",
-  ),
   // --- Perf (POD-8181) ---
   scoped(
     `${S}modules/perf/principal.ts`,

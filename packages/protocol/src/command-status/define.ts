@@ -55,6 +55,39 @@ export interface CommandStatusDeclaration<Result = unknown, Reason extends strin
   readonly skipped?: 'cancelled' | 'succeeded'
   /** The kind's own reasons and their texts. Each says what happened and what to do. */
   readonly reasons: Readonly<Record<Reason, string>>
+  /**
+   * THE KIND'S OWN READING OF ITS COMMAND'S END (POD-8016), in place of the default mapping
+   * (the server's `recordEndOf`): what the record ends with, from the ended command and what
+   * the record already holds (a stop that pulled a queued send back says so in its result at
+   * creation). `undefined` keeps the default. Pure: the server calls it in the transaction that
+   * ended the command, in whichever process ended it.
+   */
+  readonly outcome?: (
+    command: CommandEndView,
+    record: CommandRecordView,
+    machineName?: string,
+  ) => CommandRecordEnd | undefined
+}
+
+/** An ended command, as a kind's {@link CommandStatusDeclaration.outcome} reads it. */
+export interface CommandEndView {
+  /** `succeeded`, `failed`, `skipped`, `cancelled`, `expired` or `unknown`. */
+  readonly state: string
+  readonly reason: string | null
+  readonly result: unknown
+}
+
+/** The record a command ends, as a kind's {@link CommandStatusDeclaration.outcome} reads it. */
+export interface CommandRecordView {
+  readonly result: unknown
+  readonly cancelRequested: boolean
+}
+
+/** What a record ends with. A failure's `error.code` is what client apps read. */
+export interface CommandRecordEnd {
+  readonly status: 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'unknown'
+  readonly result?: unknown
+  readonly error?: { readonly code: string; readonly message: string }
 }
 
 /** Any kind's declaration, as a reader that does not know the kind's result type holds it. */

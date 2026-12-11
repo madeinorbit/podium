@@ -22,10 +22,14 @@ import { effectPublication } from './modules/effects/published-input'
 import { createJobKinds, jobKinds, NO_PAYLOAD } from './modules/jobs/kinds'
 import { heldJobStores, JobRunner, type JobRunResult } from './modules/jobs/runner'
 import { scheduleJob } from './modules/jobs/schedule'
-import { createMachineCommand, getMachineCommand } from './modules/machine-commands'
+import {
+  commandIdOfEffect,
+  createMachineCommand,
+  getMachineCommand,
+} from './modules/machine-commands'
 import { MACHINE_COMMAND_EXPIRE_JOB } from './modules/machine-commands/sweep-jobs'
-import { interruptCommandIdFor } from './modules/sessions/interrupt-command'
 import './modules/machine-commands/sweep-job-kinds'
+import { SESSION_INTERRUPT_DEADLINE_MS } from './modules/sessions/interrupt-command'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { testRecordWritingStores } from './test-support/record-writing-stores'
@@ -62,35 +66,21 @@ describe('the ledger composition', () => {
     const composed = await stores.store(store.workspaceId)
     const { writes, ledger } = ledgerFor(composed, options())
 
-    // A Stop's record, running, and its command, never handed over and past its start-by.
+    // A Stop's record and its command, never handed over and past its start-by.
     const effectId = 'eff_stop'
     const now = Date.now()
-    await writes.system('effects.runner').commit({
-      write: async (scope) => {
-        await store.effects.insert(
-          scope,
-          {
-            id: effectId,
-            kind: SESSION_INTERRUPT_KIND,
-            target: { kind: 'session', id: SESSION },
-            input: {},
-            deadlineAt: now + 30_000,
-            createdBy: firstAdminMemberId(),
-            actor: 'test',
-          },
-          now,
-        )
-        await store.effects.claim(scope, effectId, now)
+    await createMachineCommand(
+      store,
+      {
+        effectId,
+        machineId: MACHINE,
+        kind: 'session.interrupt',
+        partition: `session-stop:${SESSION}`,
+        body: { sessionId: SESSION, waitMs: SESSION_INTERRUPT_DEADLINE_MS },
+        startBy: now - 1,
       },
-    })
-    await createMachineCommand(store, {
-      id: interruptCommandIdFor(effectId),
-      machineId: MACHINE,
-      kind: 'session.interrupt',
-      partition: `session:${SESSION}`,
-      body: { sessionId: SESSION, waitMs: 25_000 },
-      startBy: now - 1,
-    })
+      { now, record: { writer: writes.system('effects.system') } },
+    )
     const before = await ledger.cursor()
 
     // The sweep, as the worker runs it: the job runner hands the job this composed store.
@@ -108,7 +98,7 @@ describe('the ledger composition', () => {
       await runner.close(0)
     }
 
-    expect(await getMachineCommand(store, interruptCommandIdFor(effectId))).toMatchObject({
+    expect(await getMachineCommand(store, commandIdOfEffect(effectId))).toMatchObject({
       state: 'expired',
     })
     // The record ended in the sweep's transaction, not at its last bound ...

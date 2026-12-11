@@ -74,6 +74,8 @@ export const EFFECT_PUBLISHED_INPUT = {
   'session.configure': { fields: { model: defined('model'), effort: defined('effort') } },
   'session.compact': { omit: ['sessionId', 'notAfter'] },
   'session.handoff': { fields: { machineId: 'machineId' } },
+  // A stop's record (POD-8016): the turn it names; the session is its target.
+  'session.interrupt': { fields: { turn: defined('turn') } },
   // A workspace fetch (POD-8073) shows whose work folder is looked at; the paths and machines its
   // legs are built from stay on the server.
   'workspace.peek': { fields: { sourceSessionId: 'sourceSessionId' } },
@@ -212,7 +214,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'server.update',
   'session.answer',
   'session.handoff',
-  'session.interrupt',
   'session.launch',
 ]
 

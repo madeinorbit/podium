@@ -10,6 +10,9 @@
 export {
   type AnyCommandStatus,
   type CommandCancelRule,
+  type CommandEndView,
+  type CommandRecordEnd,
+  type CommandRecordView,
   type CommandStatusDeclaration,
   commandStatusKinds,
   commandStatusOf,
@@ -46,6 +49,11 @@ export {
   NOT_CONNECTED,
 } from './removals'
 export { repoCloneStatus, SECRET_IN_URL_TEXT } from './repo-clone'
+export {
+  STOP_RETRACTED,
+  type SessionInterruptResult,
+  sessionInterruptStatus,
+} from './session-interrupt'
 export { sessionCompactStatus, sessionConfigureStatus } from './session-model'
 export { sessionParkStatus } from './session-park'
 export { sessionRunStatus } from './session-run'

@@ -64,6 +64,11 @@ export interface RequestedCommand<Body> {
   readonly body: Body
   readonly startBy?: number
   readonly runIf?: unknown
+  /**
+   * What the record holds from its creation (POD-8016): a stop that pulled a queued send back
+   * in this unit of work says so, for the kind's `outcome` in whichever process ends it.
+   */
+  readonly recordResult?: unknown
 }
 
 /**
@@ -96,6 +101,13 @@ export interface CommandRequestContext {
 export interface CommandBuildContext extends CommandRequestContext {
   /** The files `stage` returned, stored in file storage before the unit of work (POD-8060). */
   readonly staged: Readonly<Record<string, StagedFile>>
+  /**
+   * The create's own writer (POD-8016), for a synced row `build` moves in the create's unit of
+   * work (a stop cancels the queued send it pulled back); the person's attribution.
+   */
+  readonly writer: CommitWriter
+  /** The server's clock. */
+  readonly now: number
 }
 
 /**
@@ -143,8 +155,13 @@ export type RecordEndAmend = Pick<MachineCommandView, 'state' | 'reason' | 'resu
 export interface ServerCommandStatus<Body> {
   /** The shared declaration (`@podium/protocol/command-status`). */
   readonly view: AnyCommandStatus
-  /** Default `always`; `on-trouble` writes only an already-ended failed or unknown record. */
-  readonly record?: 'always' | 'on-trouble'
+  /**
+   * Default `always`; `on-trouble` writes only an already-ended failed or unknown record;
+   * `on-request` (POD-8016) writes one only for a person's request (`effects.create`), and a
+   * command the server creates by its own id has none (a credential's access stop, a model
+   * switch's interrupt).
+   */
+  readonly record?: 'always' | 'on-trouble' | 'on-request'
   /** What the command is about; `undefined` means no record, including no supersede. */
   about(body: Body, machineId: MachineId): EffectTarget | undefined
   /** Access to existing records when no person may request the command. */
@@ -229,6 +246,8 @@ export interface NewCommandRecord {
   readonly startBy: number | undefined
   /** Who acted (`session:<id>` for an agent), with a person's create. */
   readonly actor?: string
+  /** What the record holds from its creation ({@link RequestedCommand.recordResult}). */
+  readonly result?: unknown
 }
 
 /**
@@ -258,6 +277,7 @@ export async function insertCommandRecord(
         createdBy: record.onBehalfOf,
         actor: record.actor ?? record.onBehalfOf,
         machineId: record.machineId,
+        ...(record.result === undefined ? {} : { result: record.result }),
       },
       now,
     )
@@ -526,7 +546,41 @@ export async function commandEnded(
   }
   const effectId = effectIdOfCommand(command.id)
   if (effectId === undefined) return
+  const own = await ownEndOf(store, status.view, command, effectId, machineName)
+  const settled = own ?? end
   await systemWrite(store, effectId, async (scope, now) =>
-    store.effects.settle(scope, effectId, end.status, end.settlement, now),
+    store.effects.settle(scope, effectId, settled.status, settled.settlement, now),
   )
+}
+
+/**
+ * The end a kind reads itself ({@link AnyCommandStatus.outcome}, POD-8016), from the command
+ * and its record as it stands: one read of the record, only for a kind that declares it.
+ * `undefined`: the default mapping.
+ */
+async function ownEndOf(
+  store: SessionStore,
+  view: AnyCommandStatus,
+  command: MachineCommandView,
+  effectId: string,
+  machineName: string | undefined,
+): Promise<RecordEnd | undefined> {
+  if (view.outcome === undefined) return undefined
+  const record = await store.effects.get(effectId)
+  if (record === undefined) return undefined
+  let own: ReturnType<NonNullable<AnyCommandStatus['outcome']>>
+  try {
+    own = view.outcome(command, record, machineName)
+  } catch {
+    // A result of another shape is the kind's to read; the default mapping answers it.
+    own = undefined
+  }
+  if (own === undefined) return undefined
+  return {
+    status: own.status,
+    settlement: {
+      ...(own.error === undefined ? {} : { error: own.error }),
+      ...withResult(own.result),
+    },
+  }
 }

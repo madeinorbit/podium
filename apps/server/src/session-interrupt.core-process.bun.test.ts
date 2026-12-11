@@ -1,9 +1,14 @@
 /**
- * A stop's record ends with its machine command across Core processes (POD-7675): the server
- * keeps nothing about a stop in memory, so when the process that created the stop dies before
- * the daemon's result, the result arrives at another process (on SQLite: the one process, started
- * again) and the record ends there with the daemon's outcome. The daemon is played by the test
- * on a raw socket.
+ * A STOP MADE THROUGH AN API PROCESS ENDS WITH ITS MACHINE COMMAND IN ANOTHER (POD-7675,
+ * POD-8016), on both engines. Process A has only the `api` role and holds no session object and
+ * no daemon link; process M has the `machine` role and the daemon's socket. The daemon is played
+ * by the test on a raw socket.
+ *
+ * A person's `effects.create` of a `session.interrupt` reaches A. Its unit of work, on rows, asks
+ * back the send the machine holds (a `session.retract`) and stores the record and its command;
+ * M hands both to the daemon. A is then killed before the daemon's result, and the result,
+ * reported to M, ends the record there with the daemon's outcome: nothing about a stop lives in
+ * the process that created it.
  */
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
@@ -25,6 +30,9 @@ import { daemonReportHistory, inventoryValueItems } from './test-support/machine
 
 const DATABASE_ID = 'core-test-daemon-db'
 const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
+/** The api process (it signs the fixture's browser in) and the machine process. */
+const A = 0
+const M = 1
 
 /** The test's daemon: what the server sent it, and a way to answer. */
 function daemonOn(socket: WebSocket) {
@@ -59,33 +67,33 @@ const isHeldRequest = (
   frame: ControlMessage,
 ): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
   frame.type === 'machineSessionsHeldRequest'
-const isStop =
-  (sessionId: string) =>
+const isCommand =
+  (kind: string, sessionId: string) =>
   (frame: ControlMessage): frame is MachineCommandMessage =>
     frame.type === 'machineCommand' &&
-    frame.kind === 'session.interrupt' &&
+    frame.kind === kind &&
     (frame.body as { sessionId?: string }).sessionId === sessionId
-const TURN = '2026-12-02T10:00:00.000Z'
 
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: a stop created on a process that dies ends with the result the daemon reports to another', async (engine) => {
-  const cluster = await startCoreTestCluster(engine)
+] as const)('%s: a stop made through the api process asks the held send back, and ends with the result the daemon reports to the machine process after the api process died', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { [A]: 'api', [M]: 'machine' } })
   try {
-    const holder = cluster.size - 1
-    const daemon = await cluster.enrollDaemon(0)
+    // Paired on the machine process: an api process answers `machines.pairingCode` with 503.
+    const { code } = (await cluster.session(M, { op: 'pairingCode' })) as { code: string }
+    const daemon = await cluster.pairDaemon(M, code)
     const reports = daemonReportHistory(DATABASE_ID)
-    let socket = await cluster.connectDaemon(holder, daemon, CAPS)
-    let link = daemonOn(socket)
+    const socket = await cluster.connectDaemon(M, daemon, CAPS)
+    const link = daemonOn(socket)
     await reports.attach(link)
-    // What it can run, reported once: the server keeps it (POD-8005).
     await reports.send(inventoryValueItems(fixtureInventory()))
-    // As a real daemon does after its hello: the last command it received.
-    const hello = (mark: number) => {
+    let mark = 0
+    const received = (command: MachineCommandMessage) => {
+      mark = Math.max(mark, command.seq)
       link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark })
     }
-    hello(0)
+    link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark })
     link.send({
       type: 'machineSessionsHeld',
       requestId: (await link.waitFor(isHeldRequest)).requestId,
@@ -93,12 +101,12 @@ test.each([
       otherDurableLabels: [],
     })
 
-    // A live Codex session on the daemon's machine, created on the process holding its socket.
+    // A live Codex session on the daemon's machine.
     let created: { sessionId: string } | undefined
     const createBy = Date.now() + 15_000
     while (!created) {
       try {
-        created = (await cluster.session(holder, {
+        created = (await cluster.session(M, {
           op: 'create',
           machineId: daemon.machineId,
           agentKind: 'codex',
@@ -115,16 +123,25 @@ test.each([
       agentKind: 'codex',
       geometry: { cols: 80, rows: 24 },
     } as const
-    const { spawn } = await startCoreSession(link, reports, DATABASE_ID, sessionId, bindFacts)
+    const started = await startCoreSession(link, reports, DATABASE_ID, sessionId, bindFacts)
+    mark = Math.max(mark, started.command.seq)
     const until = Date.now() + 10_000
     const status = async () =>
-      ((await cluster.session(holder, { op: 'read', sessionId })) as { status?: string }).status
+      ((await cluster.session(M, { op: 'read', sessionId })) as { status?: string }).status
     while ((await status()) !== 'live' && Date.now() < until) await delay(50)
     expect(await status()).toBe('live')
 
-    // The stop, made through the process that is about to die.
+    // A send queued for it, handed to the machine: the machine holds it.
+    const rowId = `q-${randomUUID()}`
+    await cluster.session(M, {
+      op: 'queuedInput',
+      input: { action: 'queue', sessionId, text: 'pull me back', id: rowId },
+    })
+    received(await link.waitFor(isCommand('session.deliver', sessionId)))
+
+    // The stop, made through the api process: it names no turn, so it pulls the send back.
     const effectId = mintDeviceId('eff_')
-    const reply = await cluster.client(holder).sync.submit.mutate({
+    const reply = await cluster.client(A).sync.submit.mutate({
       mutationId: asMutationId(`mut_stop_${randomUUID()}`),
       command: 'effects.create',
       version: 1,
@@ -132,48 +149,28 @@ test.each([
         id: effectId,
         kind: 'session.interrupt',
         target: { kind: 'session', id: sessionId },
-        input: { turn: TURN },
+        input: {},
       },
     })
     expect(reply.outcome).toBe('applied')
-    const command = await link.waitFor(isStop(sessionId))
-    expect(command).toMatchObject({ id: `effect:${effectId}`, body: { sessionId, turn: TURN } })
-    link.send({
-      type: 'machineCommandsReceived',
-      databaseId: DATABASE_ID,
-      epoch: 0,
-      mark: command.seq,
-    })
+    // The machine process hands over the retract of the held send and the stop.
+    const retract = await link.waitFor(isCommand('session.retract', sessionId))
+    expect(retract.body).toMatchObject({ sessionId, rowId })
+    const command = await link.waitFor(isCommand('session.interrupt', sessionId))
+    expect(command).toMatchObject({ id: `effect:${effectId}`, body: { sessionId } })
+    received(retract)
+    received(command)
     const effect = async (index: number) =>
       (await cluster.session(index, { op: 'effect', effectId })) as {
         status: string
         result: unknown
       } | null
-    expect((await effect(holder))?.status).toBe('running')
+    expect((await effect(M))?.status).toMatch(/^(pending|running)$/)
 
-    // The creating process dies before the result; the daemon reconnects to another one.
-    await cluster.kill(holder)
-    socket.terminate()
-    if (engine === 'sqlite') await cluster.start(holder)
-    const next = engine === 'sqlite' ? holder : 0
-    socket = await cluster.connectDaemon(next, daemon, CAPS)
-    link = daemonOn(socket)
-    await reports.attach(link)
-    hello(command.seq)
-    link.send({
-      type: 'machineSessionsHeld',
-      requestId: (await link.waitFor(isHeldRequest)).requestId,
-      sessions: [
-        {
-          sessionId,
-          durableLabel: spawn.durableLabel ?? `podium-${sessionId}`,
-          state: 'running',
-          bind: bindFacts,
-        },
-      ],
-      otherDurableLabels: [],
-    } as DaemonMessage)
+    // The api process dies before the result; the daemon reports it to the machine process.
+    await cluster.kill(A)
     const saved = await reports.send([
+      { kind: 'machineCommandStarted', body: { epoch: 0, id: command.id } },
       {
         kind: 'machineCommandResult',
         body: { epoch: 0, id: command.id, state: 'succeeded', result: { ended: 'stopped' } },
@@ -183,13 +180,14 @@ test.each([
 
     // The record ends with the daemon's outcome, on the process that heard it.
     const settledBy = Date.now() + 10_000
-    while ((await effect(next))?.status === 'running' && Date.now() < settledBy) await delay(50)
-    expect(await effect(next)).toMatchObject({
+    while (/^(pending|running)$/.test((await effect(M))?.status ?? '') && Date.now() < settledBy)
+      await delay(50)
+    expect(await effect(M)).toMatchObject({
       status: 'succeeded',
       result: { ended: 'stopped', requested: 'protocol' },
     })
-    // Not handed over again: it was received before the kill.
-    expect(link.frames.filter(isStop(sessionId))).toEqual([])
+    // Handed over once.
+    expect(link.frames.filter(isCommand('session.interrupt', sessionId))).toHaveLength(1)
     socket.terminate()
   } finally {
     await cluster.close()

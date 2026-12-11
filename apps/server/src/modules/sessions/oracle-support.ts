@@ -230,8 +230,6 @@ export async function makeOracle(
      * (`test-support/session-run.ts`).
      */
     runSessionRuns?: false
-    /** {@link SessionRegistryOptions.sessionInterruptGraceMs}. */
-    sessionInterruptGraceMs?: number
     /**
      * False: the registry is built without the installation's services (POD-8148), as on a
      * server without its own machine: no server move, no update reconciler, no `update` or
@@ -283,9 +281,6 @@ export async function makeOracle(
     ...(opts.portableStateFence ? { portableStateFence: opts.portableStateFence } : {}),
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.mailAwait ? { mailAwait: opts.mailAwait } : {}),
-    ...(opts.sessionInterruptGraceMs !== undefined
-      ? { sessionInterruptGraceMs: opts.sessionInterruptGraceMs }
-      : {}),
     ...(opts.installation === false ? { installation: null } : {}),
   })
   registries.push(reg)

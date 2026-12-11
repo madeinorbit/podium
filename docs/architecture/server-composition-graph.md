@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/relay.ts`
 
-Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
+Runtime modules: 783. Runtime edges: 2308. Cycles: 0.
 
 ## Verified topological order
 
@@ -57,44 +57,44 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 46. `apps/server/src/modules/sessions/transcript-merge.ts`
 47. `apps/server/src/private-resources.ts`
 48. `apps/server/src/modules/checkouts/query.ts`
-49. `apps/server/src/modules/git/read.ts`
-50. `apps/server/src/migrations/branded-ref.ts`
-51. `packages/sync/src/adapters/sqlite/schema.ts`
-52. `apps/server/src/migrations/schema.ts`
-53. `apps/server/src/store/executor/binding.ts`
-54. `apps/server/src/store/executor/errors.ts`
-55. `apps/server/src/store/executor/context.ts`
-56. `apps/server/src/store/executor/transaction-context.ts`
-57. `apps/server/src/store/executor/sync-drizzle.ts`
-58. `apps/server/src/migrations/pg/schema-classes.ts`
-59. `apps/server/src/migrations/session-asks-user.ts`
-60. `apps/server/src/store/append-only.ts`
-61. `apps/server/src/sync/asking-pg.ts`
-62. `apps/server/src/sync/capture-columns.ts`
-63. `apps/server/src/modules/message-feed/feed.ts`
-64. `apps/server/src/store/runtime-event-kind.ts`
-65. `apps/server/src/modules/concertmaster/records.ts`
-66. `apps/server/src/store/issue-storage.ts`
-67. `apps/server/src/modules/issues/projection.ts`
-68. `apps/server/src/modules/notices/records.ts`
-69. `apps/server/src/modules/person-memory/records.ts`
-70. `apps/server/src/store/checkout-record.ts`
-71. `apps/server/src/sync/workspace-capture.ts`
-72. `apps/server/src/sync/row-records.ts`
-73. `apps/server/src/sync/record-sources.ts`
-74. `apps/server/src/sync/capture-pg.ts`
-75. `apps/server/src/store/checkouts.ts`
-76. `apps/server/src/repo-id.ts`
-77. `apps/server/src/store/executor/dialect-prepared.ts`
-78. `apps/server/src/store/executor/operation-scope.ts`
-79. `apps/server/src/store/executor/post-commit.ts`
-80. `apps/server/src/store/executor/read-batch.ts`
-81. `apps/server/src/store/executor/workspace-write-metrics.ts`
-82. `apps/server/src/store/executor/scheduler.ts`
-83. `apps/server/src/store/executor/executor.ts`
-84. `apps/server/src/store/prefix-range.ts`
-85. `apps/server/src/store/repos.ts`
-86. `apps/server/src/modules/checkouts/service.ts`
+49. `apps/server/src/migrations/branded-ref.ts`
+50. `packages/sync/src/adapters/sqlite/schema.ts`
+51. `apps/server/src/migrations/schema.ts`
+52. `apps/server/src/store/executor/binding.ts`
+53. `apps/server/src/store/executor/errors.ts`
+54. `apps/server/src/store/executor/context.ts`
+55. `apps/server/src/store/executor/transaction-context.ts`
+56. `apps/server/src/store/executor/sync-drizzle.ts`
+57. `apps/server/src/migrations/pg/schema-classes.ts`
+58. `apps/server/src/migrations/session-asks-user.ts`
+59. `apps/server/src/store/append-only.ts`
+60. `apps/server/src/sync/asking-pg.ts`
+61. `apps/server/src/sync/capture-columns.ts`
+62. `apps/server/src/modules/message-feed/feed.ts`
+63. `apps/server/src/store/runtime-event-kind.ts`
+64. `apps/server/src/modules/concertmaster/records.ts`
+65. `apps/server/src/store/issue-storage.ts`
+66. `apps/server/src/modules/issues/projection.ts`
+67. `apps/server/src/modules/notices/records.ts`
+68. `apps/server/src/modules/person-memory/records.ts`
+69. `apps/server/src/store/checkout-record.ts`
+70. `apps/server/src/sync/workspace-capture.ts`
+71. `apps/server/src/sync/row-records.ts`
+72. `apps/server/src/sync/record-sources.ts`
+73. `apps/server/src/sync/capture-pg.ts`
+74. `apps/server/src/store/checkouts.ts`
+75. `apps/server/src/repo-id.ts`
+76. `apps/server/src/store/executor/dialect-prepared.ts`
+77. `apps/server/src/store/executor/operation-scope.ts`
+78. `apps/server/src/store/executor/post-commit.ts`
+79. `apps/server/src/store/executor/read-batch.ts`
+80. `apps/server/src/store/executor/workspace-write-metrics.ts`
+81. `apps/server/src/store/executor/scheduler.ts`
+82. `apps/server/src/store/executor/executor.ts`
+83. `apps/server/src/store/prefix-range.ts`
+84. `apps/server/src/store/repos.ts`
+85. `apps/server/src/modules/checkouts/service.ts`
+86. `apps/server/src/modules/git/read.ts`
 87. `apps/server/src/modules/machine-nudges/index.ts`
 88. `apps/server/src/modules/machine-settings/registry.ts`
 89. `apps/server/src/modules/machine-settings/service.ts`
@@ -330,300 +330,300 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 319. `apps/server/src/modules/sessions/queued-input-retry.ts`
 320. `apps/server/src/modules/sessions/queued-row.ts`
 321. `apps/server/src/modules/sessions/conversation-move.ts`
-322. `apps/server/src/modules/sessions/lifecycle-wish.ts`
-323. `apps/server/src/modules/sessions/run-failure-text.ts`
-324. `apps/server/src/modules/sessions/run-end.ts`
-325. `apps/server/src/modules/sessions/run-command.ts`
-326. `apps/server/src/modules/sessions/deliver-command.ts`
-327. `apps/server/src/modules/sessions/clone-start.ts`
-328. `apps/server/src/modules/issues/branch-transfer.ts`
-329. `apps/server/src/modules/sessions/park-command.ts`
-330. `apps/server/src/modules/sessions/session-remove-command.ts`
-331. `apps/server/src/modules/issues/worktree-command-end.ts`
-332. `apps/server/src/modules/issues/worktree-partition.ts`
-333. `apps/server/src/modules/machine-commands/command-status.ts`
-334. `apps/server/src/modules/issues/worktree-free-command.ts`
-335. `apps/server/src/modules/sessions/binding-mint.ts`
-336. `apps/server/src/modules/files/upload-move-refs.ts`
-337. `apps/server/src/modules/sessions/session-access.ts`
-338. `apps/server/src/modules/sessions/command-plane.ts`
-339. `apps/server/src/modules/sessions/naming.ts`
-340. `apps/server/src/modules/sessions/session-rows.ts`
-341. `apps/server/src/modules/sessions/session-shared.ts`
-342. `apps/server/src/modules/sessions/session-record.ts`
-343. `apps/server/src/gateway/client-principal.ts`
-344. `apps/server/src/gateway/ws-send.ts`
-345. `apps/server/src/gateway/ordered-client-send.ts`
-346. `apps/server/src/modules/perf/principal.ts`
-347. `apps/server/src/modules/sessions/picture-cache.ts`
-348. `apps/server/src/modules/sessions/session-control-policy.ts`
-349. `apps/server/src/modules/sessions/terminal.ts`
-350. `apps/server/src/modules/sessions/turn-preview-flag.ts`
-351. `apps/server/src/modules/sessions/session.ts`
-352. `apps/server/src/sole-member.ts`
-353. `apps/server/src/modules/sessions/session-start.ts`
-354. `apps/server/src/modules/sessions/server-spawn.ts`
-355. `apps/server/src/modules/credentials/sign-in-attempts.ts`
-356. `apps/server/src/modules/desktop/service.ts`
-357. `apps/server/src/modules/desktop/sign-ins.ts`
-358. `apps/server/src/modules/files/git-dir.ts`
-359. `apps/server/src/modules/files/write-command.ts`
-360. `apps/server/src/modules/fleet/folder-effects.ts`
-361. `apps/server/src/modules/fleet/folder-commands.ts`
-362. `apps/server/src/modules/fleet/revoke-after-uninstall-refs.ts`
-363. `apps/server/src/modules/fleet/uninstall-command.ts`
-364. `apps/server/src/modules/interactions/feed.ts`
-365. `apps/server/src/modules/issues/worktree-ensure-command.ts`
-366. `apps/server/src/modules/issues/worktree-remove-command.ts`
-367. `apps/server/src/modules/machines/records.ts`
-368. `apps/server/src/modules/reactions/depth.ts`
-369. `apps/server/src/modules/reactions/schedule.ts`
-370. `apps/server/src/modules/concertmaster/service.ts`
-371. `apps/server/src/modules/concertmaster/delivered.ts`
-372. `apps/server/src/modules/reactions/define.ts`
-373. `apps/server/src/modules/concertmaster/reactions.ts`
-374. `apps/server/src/modules/housekeeping/reactions.ts`
-375. `apps/server/src/modules/interactions/session-ended.ts`
-376. `apps/server/src/modules/interactions/reactions.ts`
-377. `apps/server/src/modules/lock/queue.ts`
-378. `apps/server/src/modules/lock/session-ended.ts`
-379. `apps/server/src/modules/lock/reactions.ts`
-380. `apps/server/src/modules/messages/reactions.ts`
-381. `apps/server/src/modules/notify/delivery.ts`
-382. `apps/server/src/notify.ts`
-383. `apps/server/src/modules/notify/service.ts`
-384. `apps/server/src/modules/notices/push-job.ts`
-385. `apps/server/src/modules/notices/reactions.ts`
-386. `apps/server/src/modules/sessions/activity-history.ts`
-387. `apps/server/src/modules/sessions/reactions.ts`
-388. `apps/server/src/modules/reactions/server-reactions.ts`
-389. `apps/server/src/modules/machine-queries/pipe.ts`
-390. `apps/server/src/modules/machine-queries/service.ts`
-391. `apps/server/src/modules/machine-queries/stored-access.ts`
-392. `apps/server/src/modules/sessions/handoff/move-table.ts`
-393. `apps/server/src/modules/sessions/run-request.ts`
-394. `apps/server/src/modules/sessions/handoff/move.ts`
-395. `apps/server/src/modules/sessions/session-gate-rows.ts`
+322. `apps/server/src/modules/sessions/run-failure-text.ts`
+323. `apps/server/src/modules/sessions/run-end.ts`
+324. `apps/server/src/modules/sessions/run-command.ts`
+325. `apps/server/src/modules/sessions/deliver-command.ts`
+326. `apps/server/src/modules/sessions/clone-start.ts`
+327. `apps/server/src/modules/issues/branch-transfer.ts`
+328. `apps/server/src/modules/sessions/session-access.ts`
+329. `apps/server/src/modules/files/upload-move-refs.ts`
+330. `apps/server/src/modules/sessions/command-plane.ts`
+331. `apps/server/src/modules/sessions/session-gate-rows.ts`
+332. `apps/server/src/modules/sessions/park-command.ts`
+333. `apps/server/src/modules/sessions/session-remove-command.ts`
+334. `apps/server/src/modules/issues/worktree-command-end.ts`
+335. `apps/server/src/modules/issues/worktree-partition.ts`
+336. `apps/server/src/modules/machine-commands/command-status.ts`
+337. `apps/server/src/modules/issues/worktree-free-command.ts`
+338. `apps/server/src/modules/sessions/binding-mint.ts`
+339. `apps/server/src/modules/sessions/lifecycle-wish.ts`
+340. `apps/server/src/modules/sessions/naming.ts`
+341. `apps/server/src/modules/sessions/session-rows.ts`
+342. `apps/server/src/modules/sessions/session-shared.ts`
+343. `apps/server/src/modules/sessions/session-record.ts`
+344. `apps/server/src/gateway/client-principal.ts`
+345. `apps/server/src/gateway/ws-send.ts`
+346. `apps/server/src/gateway/ordered-client-send.ts`
+347. `apps/server/src/modules/perf/principal.ts`
+348. `apps/server/src/modules/sessions/picture-cache.ts`
+349. `apps/server/src/modules/sessions/session-control-policy.ts`
+350. `apps/server/src/modules/sessions/terminal.ts`
+351. `apps/server/src/modules/sessions/turn-preview-flag.ts`
+352. `apps/server/src/modules/sessions/session.ts`
+353. `apps/server/src/sole-member.ts`
+354. `apps/server/src/modules/sessions/session-start.ts`
+355. `apps/server/src/modules/sessions/server-spawn.ts`
+356. `apps/server/src/modules/credentials/sign-in-attempts.ts`
+357. `apps/server/src/modules/desktop/service.ts`
+358. `apps/server/src/modules/desktop/sign-ins.ts`
+359. `apps/server/src/modules/files/git-dir.ts`
+360. `apps/server/src/modules/files/write-command.ts`
+361. `apps/server/src/modules/fleet/folder-effects.ts`
+362. `apps/server/src/modules/fleet/folder-commands.ts`
+363. `apps/server/src/modules/fleet/revoke-after-uninstall-refs.ts`
+364. `apps/server/src/modules/fleet/uninstall-command.ts`
+365. `apps/server/src/modules/interactions/feed.ts`
+366. `apps/server/src/modules/issues/worktree-ensure-command.ts`
+367. `apps/server/src/modules/issues/worktree-remove-command.ts`
+368. `apps/server/src/modules/machines/records.ts`
+369. `apps/server/src/modules/reactions/depth.ts`
+370. `apps/server/src/modules/reactions/schedule.ts`
+371. `apps/server/src/modules/concertmaster/service.ts`
+372. `apps/server/src/modules/concertmaster/delivered.ts`
+373. `apps/server/src/modules/reactions/define.ts`
+374. `apps/server/src/modules/concertmaster/reactions.ts`
+375. `apps/server/src/modules/housekeeping/reactions.ts`
+376. `apps/server/src/modules/interactions/session-ended.ts`
+377. `apps/server/src/modules/interactions/reactions.ts`
+378. `apps/server/src/modules/lock/queue.ts`
+379. `apps/server/src/modules/lock/session-ended.ts`
+380. `apps/server/src/modules/lock/reactions.ts`
+381. `apps/server/src/modules/messages/reactions.ts`
+382. `apps/server/src/modules/notify/delivery.ts`
+383. `apps/server/src/notify.ts`
+384. `apps/server/src/modules/notify/service.ts`
+385. `apps/server/src/modules/notices/push-job.ts`
+386. `apps/server/src/modules/notices/reactions.ts`
+387. `apps/server/src/modules/sessions/activity-history.ts`
+388. `apps/server/src/modules/sessions/reactions.ts`
+389. `apps/server/src/modules/reactions/server-reactions.ts`
+390. `apps/server/src/modules/machine-queries/pipe.ts`
+391. `apps/server/src/modules/machine-queries/service.ts`
+392. `apps/server/src/modules/machine-queries/stored-access.ts`
+393. `apps/server/src/modules/sessions/handoff/move-table.ts`
+394. `apps/server/src/modules/sessions/run-request.ts`
+395. `apps/server/src/modules/sessions/handoff/move.ts`
 396. `apps/server/src/modules/sessions/model-commands.ts`
-397. `apps/server/src/modules/sessions/interrupt-command.ts`
-398. `apps/server/src/modules/sessions/session-interrupt-settler.ts`
-399. `apps/server/src/modules/sessions/upload-command.ts`
-400. `apps/server/src/modules/sessions/workspace-peek.ts`
-401. `apps/server/src/modules/records/generic.ts`
-402. `apps/server/src/modules/settings/audit.ts`
-403. `apps/server/src/model-catalog.ts`
-404. `apps/server/src/modules/settings/secret-fingerprint.ts`
-405. `apps/server/src/modules/settings/service.ts`
-406. `apps/server/src/modules/settings/instance-record.ts`
-407. `apps/server/src/modules/machines/version-state.ts`
-408. `apps/server/src/modules/machines/record-facts.ts`
-409. `apps/server/src/modules/sessions/facts.ts`
-410. `apps/server/src/modules/sessions/records.ts`
-411. `apps/server/src/modules/sessions/view.ts`
-412. `apps/server/src/modules/workflows/records.ts`
-413. `apps/server/src/sync/record-builders.ts`
-414. `apps/server/src/sync/record-source.ts`
-415. `apps/server/src/read-composition.ts`
-416. `apps/server/src/sync/session-source-writes.ts`
-417. `apps/server/src/workspace-host.ts`
-418. `apps/server/src/write-contexts.ts`
-419. `apps/server/src/ledger-composition.ts`
-420. `apps/server/src/modules/files/upload-move.ts`
-421. `apps/server/src/modules/issues/service/parent-branch.ts`
-422. `apps/server/src/modules/issues/service/sort-keys.ts`
-423. `apps/server/src/modules/issues/service/text-revisions.ts`
-424. `apps/server/src/modules/issues/service/creation.ts`
-425. `apps/server/src/modules/issues/service/crud.ts`
-426. `apps/server/src/modules/issues/service/hierarchy.ts`
-427. `apps/server/src/issue-similarity.ts`
-428. `apps/server/src/modules/issues/service/assignee-filter.ts`
-429. `apps/server/src/modules/sessions/refs.ts`
-430. `apps/server/src/modules/issues/service/deck.ts`
-431. `apps/server/src/modules/issues/service/reads.ts`
-432. `apps/server/src/linear.ts`
-433. `apps/server/src/issueAssistant.ts`
-434. `apps/server/src/llm-error.ts`
-435. `apps/server/src/codex-machine.ts`
-436. `apps/server/src/llm.ts`
-437. `apps/server/src/modules/credentials/health.ts`
-438. `apps/server/src/modules/inference/complete.ts`
-439. `apps/server/src/modules/issues/service/assistant.ts`
-440. `apps/server/src/modules/issues/service/worktree-gc.ts`
-441. `apps/server/src/modules/issues/service/workflow.ts`
-442. `apps/server/src/modules/issues/service/index.ts`
-443. `apps/server/src/modules/layout/service.ts`
-444. `apps/server/src/modules/plain-command/entry.ts`
-445. `apps/server/src/server-mode.ts`
-446. `apps/server/src/modules/lock/registry.ts`
-447. `apps/server/src/modules/lock/service.ts`
-448. `apps/server/src/modules/logs/queued-writer.ts`
-449. `apps/server/src/modules/logs/service.ts`
-450. `apps/server/src/modules/machine-queries/link-probe.ts`
-451. `apps/server/src/modules/inference/codex-query.ts`
-452. `apps/server/src/modules/machine-queries/without-links.ts`
-453. `apps/server/src/modules/machines/host-grant.ts`
-454. `apps/server/src/setup-enrollment.ts`
-455. `apps/server/src/modules/machines/host-setup.ts`
-456. `apps/server/src/modules/daemon-request.ts`
-457. `apps/server/src/modules/memory/transcript-indexer.ts`
-458. `apps/server/src/modules/memory/lake.ts`
-459. `apps/server/src/modules/memory/search.ts`
-460. `apps/server/src/modules/memory/visibility.ts`
-461. `apps/server/src/modules/memory/service.ts`
-462. `apps/server/src/modules/message-feed/records.ts`
-463. `apps/server/src/modules/messages/context-providers.ts`
-464. `apps/server/src/modules/messages/handlers/context.ts`
-465. `apps/server/src/modules/messages/handlers/ask.ts`
-466. `apps/server/src/modules/messages/handlers/await-agent.ts`
-467. `apps/server/src/modules/messages/handlers/inbox-consume.ts`
-468. `apps/server/src/modules/messages/handlers/ledger.ts`
-469. `apps/server/src/modules/messages/handlers/pending-reminders.ts`
-470. `apps/server/src/modules/messages/handlers/projections.ts`
-471. `apps/server/src/modules/messages/handlers/reply.ts`
-472. `apps/server/src/modules/messages/handlers/send.ts`
-473. `apps/server/src/modules/messages/handlers/spawn-agent.ts`
-474. `apps/server/src/modules/messages/registry.ts`
-475. `apps/server/src/modules/messages/sync-write.ts`
-476. `apps/server/src/modules/messages/gate.ts`
-477. `apps/server/src/modules/messages/spawn.ts`
-478. `apps/server/src/modules/notices/emit.ts`
-479. `apps/server/src/modules/person-memory/text.ts`
-480. `apps/server/src/modules/person-memory/service.ts`
-481. `apps/server/src/modules/person-memory/prompt.ts`
-482. `apps/server/src/modules/person-memory/settings.ts`
-483. `apps/server/src/modules/agent-profiles/records.ts`
-484. `apps/server/src/modules/issues/subscription-record.ts`
-485. `apps/server/src/modules/records/effect-record.ts`
-486. `apps/server/src/modules/records/issue-record.ts`
-487. `apps/server/src/modules/records/issue-user-state-record.ts`
-488. `apps/server/src/modules/fleet/authz.ts`
-489. `apps/server/src/modules/records/machine-record.ts`
-490. `apps/server/src/modules/records/retired-cursor.ts`
-491. `apps/server/src/modules/user-records/records.ts`
-492. `apps/server/src/modules/workflows/handlers/context.ts`
-493. `apps/server/src/modules/workflows/handlers/advances.ts`
-494. `apps/server/src/modules/workflows/handlers/library.ts`
-495. `apps/server/src/modules/workflows/registry.ts`
-496. `apps/server/src/modules/workflows/sync-write.ts`
-497. `apps/server/src/modules/workflows/binding-record.ts`
-498. `apps/server/src/modules/records/register.ts`
-499. `apps/server/src/modules/sessions/rename-target-path.ts`
-500. `apps/server/src/modules/records/session-lifecycle-record.ts`
-501. `apps/server/src/modules/records/session-user-state-record.ts`
-502. `apps/server/src/modules/interactions/answer-submit.ts`
-503. `apps/server/src/modules/sessions/configure-submit.ts`
-504. `apps/server/src/modules/sessions/interrupt-submit.ts`
-505. `apps/server/src/modules/sessions/launch-error.ts`
-506. `apps/server/src/modules/sessions/session-principal.ts`
-507. `apps/server/src/modules/sessions/launch-submit.ts`
-508. `apps/server/src/modules/sessions/command-ctx.ts`
-509. `apps/server/src/modules/sessions/session-launch-effect.ts`
-510. `apps/server/src/log-rate.ts`
-511. `apps/server/src/modules/sessions/session-principals.ts`
-512. `apps/server/src/modules/sessions/session-user-state-sync-write.ts`
-513. `apps/server/src/modules/sessions/session-user-state.ts`
-514. `apps/server/src/modules/sessions/title-sync-write.ts`
-515. `apps/server/src/modules/shells/service.ts`
-516. `apps/server/src/modules/approvals/request-sync-write.ts`
-517. `apps/server/src/modules/automations/registry.ts`
-518. `apps/server/src/modules/automations/sync-write.ts`
-519. `apps/server/src/modules/concertmaster/sync-write.ts`
-520. `apps/server/src/modules/conversations/registry.ts`
-521. `apps/server/src/modules/conversations/sync-write.ts`
-522. `apps/server/src/modules/fleet/discovery-effects.ts`
-523. `apps/server/src/modules/operations/effects.ts`
-524. `apps/server/src/modules/operations/actor.ts`
-525. `apps/server/src/modules/server-transfer/lock.ts`
-526. `apps/server/src/modules/server-transfer/types.ts`
-527. `apps/server/src/modules/server-transfer/journal.ts`
-528. `apps/server/src/modules/server-transfer/snapshot.ts`
-529. `apps/server/src/modules/server-transfer/service.ts`
-530. `apps/server/src/modules/server-transfer/authorization.ts`
-531. `apps/server/src/modules/operations/kinds.ts`
-532. `apps/server/src/modules/operations/lifecycle.ts`
-533. `apps/server/src/modules/server-transfer/operation.ts`
-534. `apps/server/src/modules/fleet/server-move-effect.ts`
-535. `apps/server/src/modules/fleet/uninstall-route.ts`
-536. `apps/server/src/modules/fleet/update-effect.ts`
-537. `apps/server/src/modules/repos/clone-route.ts`
-538. `apps/server/src/modules/fleet/handlers.ts`
-539. `apps/server/src/modules/fleet/registry.ts`
-540. `apps/server/src/modules/fleet/sync-write.ts`
-541. `apps/server/src/modules/notices/sync-write.ts`
-542. `apps/server/src/modules/person-memory/sync-write.ts`
-543. `apps/server/src/modules/sessions/offer-sync-write.ts`
-544. `apps/server/src/modules/sessions/sync-write.ts`
-545. `apps/server/src/modules/shells/sync-write.ts`
-546. `apps/server/src/modules/sync-write/family-commands.ts`
-547. `apps/server/src/modules/layout/authz.ts`
-548. `apps/server/src/modules/layout/sync-write.ts`
-549. `apps/server/src/modules/sync-write/outbox-commands.ts`
-550. `apps/server/src/modules/workflows/service.ts`
-551. `apps/server/src/api-services.ts`
-552. `apps/server/src/application/issue-attach-orchestrator.ts`
-553. `apps/server/src/http-cors.ts`
-554. `apps/server/src/readiness-boundary.ts`
-555. `apps/server/src/request-scheme.ts`
-556. `apps/server/src/identity/member-of-request.ts`
-557. `apps/server/src/sign-in-device.ts`
-558. `apps/server/src/auth-route.ts`
-559. `apps/server/src/auto-continue.ts`
-560. `apps/server/src/modules/updates/build-attempt.ts`
-561. `apps/server/src/modules/updates/build-process.ts`
-562. `apps/server/src/modules/updates/build-record.ts`
-563. `apps/server/src/modules/updates/build-scope.ts`
-564. `apps/server/src/modules/updates/commit-rev.ts`
-565. `apps/server/src/modules/updates/dev-build-snapshot.ts`
-566. `apps/server/src/modules/updates/dev-publisher-state.ts`
-567. `apps/server/src/modules/updates/release-proposal.ts`
-568. `apps/server/src/modules/updates/feed-errors.ts`
-569. `apps/server/src/modules/updates/release-target.ts`
-570. `apps/server/src/modules/updates/wave.ts`
-571. `apps/server/src/modules/updates/dev-bundle.ts`
-572. `apps/server/src/build-version.ts`
-573. `apps/server/src/client-relocation.ts`
-574. `apps/server/src/cloud-runtime.ts`
-575. `apps/server/src/composition/lifecycle-port.ts`
-576. `apps/server/src/composition/reactions.ts`
-577. `apps/server/src/data-events.ts`
-578. `apps/server/src/gateway/activity-feed-sources.ts`
-579. `apps/server/src/gateway/rate-gate.ts`
-580. `apps/server/src/gateway/topic-routing.ts`
-581. `apps/server/src/gateway/activity-feed.ts`
-582. `apps/server/src/modules/machines/refused-send.ts`
-583. `apps/server/src/gateway/browser-open.ts`
-584. `apps/server/src/gateway/client-frame-routing.ts`
-585. `apps/server/src/gateway/client-registry.ts`
-586. `apps/server/src/gateway/daemon-frame-routing.ts`
-587. `apps/server/src/gateway/daemon-link-kind.ts`
-588. `apps/server/src/gateway/feed-position.ts`
-589. `apps/server/src/publication-scope.ts`
-590. `apps/server/src/gateway/member-access-follower.ts`
-591. `apps/server/src/gateway/mobile-client-versions.ts`
-592. `apps/server/src/gateway/presence-routing.ts`
-593. `apps/server/src/gateway/topic-ingress.ts`
-594. `apps/server/src/identity/ensure-local-identity.ts`
-595. `apps/server/src/identity/member-credentials.ts`
-596. `apps/server/src/identity/server-identity.ts`
-597. `apps/server/src/modules/server-transfer/lifecycle.ts`
-598. `apps/server/src/modules/server-transfer/rpc-adapter.ts`
-599. `apps/server/src/modules/server-transfer/source-fence.ts`
-600. `apps/server/src/modules/server-transfer/target-status.ts`
-601. `apps/server/src/modules/updates/installed-restart.ts`
-602. `apps/server/src/modules/updates/operation.ts`
-603. `apps/server/src/modules/updates/reconciler.ts`
-604. `apps/server/src/installation-services.ts`
-605. `apps/server/src/live/live-census.ts`
-606. `apps/server/src/live/gateway/client-mux.ts`
-607. `apps/server/src/live/gateway/daemon-mux.ts`
-608. `apps/server/src/live/host-metrics.ts`
-609. `apps/server/src/live/lifecycle-controller.ts`
-610. `apps/server/src/live/session-column-reactions.ts`
-611. `apps/server/src/live/session-follower.ts`
-612. `apps/server/src/live/settings-follower.ts`
-613. `apps/server/src/login-catalog.ts`
-614. `apps/server/src/modules/bus.ts`
-615. `apps/server/src/modules/machine-settings/index.ts`
+397. `apps/server/src/modules/sessions/upload-command.ts`
+398. `apps/server/src/modules/sessions/workspace-peek.ts`
+399. `apps/server/src/modules/records/generic.ts`
+400. `apps/server/src/modules/settings/audit.ts`
+401. `apps/server/src/model-catalog.ts`
+402. `apps/server/src/modules/settings/secret-fingerprint.ts`
+403. `apps/server/src/modules/settings/service.ts`
+404. `apps/server/src/modules/settings/instance-record.ts`
+405. `apps/server/src/modules/machines/version-state.ts`
+406. `apps/server/src/modules/machines/record-facts.ts`
+407. `apps/server/src/modules/sessions/facts.ts`
+408. `apps/server/src/modules/sessions/records.ts`
+409. `apps/server/src/modules/sessions/view.ts`
+410. `apps/server/src/modules/workflows/records.ts`
+411. `apps/server/src/sync/record-builders.ts`
+412. `apps/server/src/sync/record-source.ts`
+413. `apps/server/src/read-composition.ts`
+414. `apps/server/src/sync/session-source-writes.ts`
+415. `apps/server/src/workspace-host.ts`
+416. `apps/server/src/write-contexts.ts`
+417. `apps/server/src/ledger-composition.ts`
+418. `apps/server/src/modules/files/upload-move.ts`
+419. `apps/server/src/modules/issues/service/parent-branch.ts`
+420. `apps/server/src/modules/issues/service/sort-keys.ts`
+421. `apps/server/src/modules/issues/service/text-revisions.ts`
+422. `apps/server/src/modules/issues/service/creation.ts`
+423. `apps/server/src/modules/issues/service/crud.ts`
+424. `apps/server/src/modules/issues/service/hierarchy.ts`
+425. `apps/server/src/issue-similarity.ts`
+426. `apps/server/src/modules/issues/service/assignee-filter.ts`
+427. `apps/server/src/modules/sessions/refs.ts`
+428. `apps/server/src/modules/issues/service/deck.ts`
+429. `apps/server/src/modules/issues/service/reads.ts`
+430. `apps/server/src/linear.ts`
+431. `apps/server/src/issueAssistant.ts`
+432. `apps/server/src/llm-error.ts`
+433. `apps/server/src/codex-machine.ts`
+434. `apps/server/src/llm.ts`
+435. `apps/server/src/modules/credentials/health.ts`
+436. `apps/server/src/modules/inference/complete.ts`
+437. `apps/server/src/modules/issues/service/assistant.ts`
+438. `apps/server/src/modules/issues/service/worktree-gc.ts`
+439. `apps/server/src/modules/issues/service/workflow.ts`
+440. `apps/server/src/modules/issues/service/index.ts`
+441. `apps/server/src/modules/layout/service.ts`
+442. `apps/server/src/modules/plain-command/entry.ts`
+443. `apps/server/src/server-mode.ts`
+444. `apps/server/src/modules/lock/registry.ts`
+445. `apps/server/src/modules/lock/service.ts`
+446. `apps/server/src/modules/machine-settings/index.ts`
+447. `apps/server/src/modules/logs/fleet-director.ts`
+448. `apps/server/src/modules/logs/level-director.ts`
+449. `apps/server/src/modules/logs/queued-writer.ts`
+450. `apps/server/src/modules/logs/service.ts`
+451. `apps/server/src/modules/machine-queries/link-probe.ts`
+452. `apps/server/src/modules/inference/codex-query.ts`
+453. `apps/server/src/modules/machine-queries/without-links.ts`
+454. `apps/server/src/modules/machines/host-grant.ts`
+455. `apps/server/src/setup-enrollment.ts`
+456. `apps/server/src/modules/machines/host-setup.ts`
+457. `apps/server/src/modules/daemon-request.ts`
+458. `apps/server/src/modules/memory/transcript-indexer.ts`
+459. `apps/server/src/modules/memory/lake.ts`
+460. `apps/server/src/modules/memory/search.ts`
+461. `apps/server/src/modules/memory/visibility.ts`
+462. `apps/server/src/modules/memory/service.ts`
+463. `apps/server/src/modules/message-feed/records.ts`
+464. `apps/server/src/modules/messages/context-providers.ts`
+465. `apps/server/src/modules/messages/handlers/context.ts`
+466. `apps/server/src/modules/messages/handlers/ask.ts`
+467. `apps/server/src/modules/messages/handlers/await-agent.ts`
+468. `apps/server/src/modules/messages/handlers/inbox-consume.ts`
+469. `apps/server/src/modules/messages/handlers/ledger.ts`
+470. `apps/server/src/modules/messages/handlers/pending-reminders.ts`
+471. `apps/server/src/modules/messages/handlers/projections.ts`
+472. `apps/server/src/modules/messages/handlers/reply.ts`
+473. `apps/server/src/modules/messages/handlers/send.ts`
+474. `apps/server/src/modules/messages/handlers/spawn-agent.ts`
+475. `apps/server/src/modules/messages/registry.ts`
+476. `apps/server/src/modules/messages/sync-write.ts`
+477. `apps/server/src/modules/messages/gate.ts`
+478. `apps/server/src/modules/messages/spawn.ts`
+479. `apps/server/src/modules/notices/emit.ts`
+480. `apps/server/src/modules/person-memory/text.ts`
+481. `apps/server/src/modules/person-memory/service.ts`
+482. `apps/server/src/modules/person-memory/prompt.ts`
+483. `apps/server/src/modules/person-memory/settings.ts`
+484. `apps/server/src/modules/agent-profiles/records.ts`
+485. `apps/server/src/modules/issues/subscription-record.ts`
+486. `apps/server/src/modules/records/effect-record.ts`
+487. `apps/server/src/modules/records/issue-record.ts`
+488. `apps/server/src/modules/records/issue-user-state-record.ts`
+489. `apps/server/src/modules/fleet/authz.ts`
+490. `apps/server/src/modules/records/machine-record.ts`
+491. `apps/server/src/modules/records/retired-cursor.ts`
+492. `apps/server/src/modules/user-records/records.ts`
+493. `apps/server/src/modules/workflows/handlers/context.ts`
+494. `apps/server/src/modules/workflows/handlers/advances.ts`
+495. `apps/server/src/modules/workflows/handlers/library.ts`
+496. `apps/server/src/modules/workflows/registry.ts`
+497. `apps/server/src/modules/workflows/sync-write.ts`
+498. `apps/server/src/modules/workflows/binding-record.ts`
+499. `apps/server/src/modules/records/register.ts`
+500. `apps/server/src/modules/sessions/rename-target-path.ts`
+501. `apps/server/src/modules/records/session-lifecycle-record.ts`
+502. `apps/server/src/modules/records/session-user-state-record.ts`
+503. `apps/server/src/modules/interactions/answer-submit.ts`
+504. `apps/server/src/modules/sessions/configure-submit.ts`
+505. `apps/server/src/modules/sessions/interrupt-submit.ts`
+506. `apps/server/src/modules/sessions/launch-error.ts`
+507. `apps/server/src/modules/sessions/session-principal.ts`
+508. `apps/server/src/modules/sessions/launch-submit.ts`
+509. `apps/server/src/modules/sessions/command-ctx.ts`
+510. `apps/server/src/modules/sessions/session-launch-effect.ts`
+511. `apps/server/src/log-rate.ts`
+512. `apps/server/src/modules/sessions/session-principals.ts`
+513. `apps/server/src/modules/sessions/session-user-state-sync-write.ts`
+514. `apps/server/src/modules/sessions/session-user-state.ts`
+515. `apps/server/src/modules/sessions/title-sync-write.ts`
+516. `apps/server/src/modules/shells/service.ts`
+517. `apps/server/src/modules/approvals/request-sync-write.ts`
+518. `apps/server/src/modules/automations/registry.ts`
+519. `apps/server/src/modules/automations/sync-write.ts`
+520. `apps/server/src/modules/concertmaster/sync-write.ts`
+521. `apps/server/src/modules/conversations/registry.ts`
+522. `apps/server/src/modules/conversations/sync-write.ts`
+523. `apps/server/src/modules/fleet/discovery-effects.ts`
+524. `apps/server/src/modules/operations/effects.ts`
+525. `apps/server/src/modules/operations/actor.ts`
+526. `apps/server/src/modules/server-transfer/lock.ts`
+527. `apps/server/src/modules/server-transfer/types.ts`
+528. `apps/server/src/modules/server-transfer/journal.ts`
+529. `apps/server/src/modules/server-transfer/snapshot.ts`
+530. `apps/server/src/modules/server-transfer/service.ts`
+531. `apps/server/src/modules/server-transfer/authorization.ts`
+532. `apps/server/src/modules/operations/kinds.ts`
+533. `apps/server/src/modules/operations/lifecycle.ts`
+534. `apps/server/src/modules/server-transfer/operation.ts`
+535. `apps/server/src/modules/fleet/server-move-effect.ts`
+536. `apps/server/src/modules/fleet/uninstall-route.ts`
+537. `apps/server/src/modules/fleet/update-effect.ts`
+538. `apps/server/src/modules/repos/clone-route.ts`
+539. `apps/server/src/modules/fleet/handlers.ts`
+540. `apps/server/src/modules/fleet/registry.ts`
+541. `apps/server/src/modules/fleet/sync-write.ts`
+542. `apps/server/src/modules/notices/sync-write.ts`
+543. `apps/server/src/modules/person-memory/sync-write.ts`
+544. `apps/server/src/modules/sessions/offer-sync-write.ts`
+545. `apps/server/src/modules/sessions/sync-write.ts`
+546. `apps/server/src/modules/shells/sync-write.ts`
+547. `apps/server/src/modules/sync-write/family-commands.ts`
+548. `apps/server/src/modules/layout/authz.ts`
+549. `apps/server/src/modules/layout/sync-write.ts`
+550. `apps/server/src/modules/sync-write/outbox-commands.ts`
+551. `apps/server/src/modules/workflows/service.ts`
+552. `apps/server/src/api-services.ts`
+553. `apps/server/src/application/issue-attach-orchestrator.ts`
+554. `apps/server/src/http-cors.ts`
+555. `apps/server/src/readiness-boundary.ts`
+556. `apps/server/src/request-scheme.ts`
+557. `apps/server/src/identity/member-of-request.ts`
+558. `apps/server/src/sign-in-device.ts`
+559. `apps/server/src/auth-route.ts`
+560. `apps/server/src/auto-continue.ts`
+561. `apps/server/src/modules/updates/build-attempt.ts`
+562. `apps/server/src/modules/updates/build-process.ts`
+563. `apps/server/src/modules/updates/build-record.ts`
+564. `apps/server/src/modules/updates/build-scope.ts`
+565. `apps/server/src/modules/updates/commit-rev.ts`
+566. `apps/server/src/modules/updates/dev-build-snapshot.ts`
+567. `apps/server/src/modules/updates/dev-publisher-state.ts`
+568. `apps/server/src/modules/updates/release-proposal.ts`
+569. `apps/server/src/modules/updates/feed-errors.ts`
+570. `apps/server/src/modules/updates/release-target.ts`
+571. `apps/server/src/modules/updates/wave.ts`
+572. `apps/server/src/modules/updates/dev-bundle.ts`
+573. `apps/server/src/build-version.ts`
+574. `apps/server/src/client-relocation.ts`
+575. `apps/server/src/cloud-runtime.ts`
+576. `apps/server/src/composition/lifecycle-port.ts`
+577. `apps/server/src/composition/reactions.ts`
+578. `apps/server/src/data-events.ts`
+579. `apps/server/src/gateway/activity-feed-sources.ts`
+580. `apps/server/src/gateway/rate-gate.ts`
+581. `apps/server/src/gateway/topic-routing.ts`
+582. `apps/server/src/gateway/activity-feed.ts`
+583. `apps/server/src/modules/machines/refused-send.ts`
+584. `apps/server/src/gateway/browser-open.ts`
+585. `apps/server/src/gateway/client-frame-routing.ts`
+586. `apps/server/src/gateway/client-registry.ts`
+587. `apps/server/src/gateway/daemon-frame-routing.ts`
+588. `apps/server/src/gateway/daemon-link-kind.ts`
+589. `apps/server/src/gateway/feed-position.ts`
+590. `apps/server/src/publication-scope.ts`
+591. `apps/server/src/gateway/member-access-follower.ts`
+592. `apps/server/src/gateway/mobile-client-versions.ts`
+593. `apps/server/src/gateway/presence-routing.ts`
+594. `apps/server/src/gateway/topic-ingress.ts`
+595. `apps/server/src/identity/ensure-local-identity.ts`
+596. `apps/server/src/identity/member-credentials.ts`
+597. `apps/server/src/identity/server-identity.ts`
+598. `apps/server/src/modules/server-transfer/lifecycle.ts`
+599. `apps/server/src/modules/server-transfer/rpc-adapter.ts`
+600. `apps/server/src/modules/server-transfer/source-fence.ts`
+601. `apps/server/src/modules/server-transfer/target-status.ts`
+602. `apps/server/src/modules/updates/installed-restart.ts`
+603. `apps/server/src/modules/updates/operation.ts`
+604. `apps/server/src/modules/updates/reconciler.ts`
+605. `apps/server/src/installation-services.ts`
+606. `apps/server/src/live/live-census.ts`
+607. `apps/server/src/live/gateway/client-mux.ts`
+608. `apps/server/src/live/gateway/daemon-mux.ts`
+609. `apps/server/src/live/host-metrics.ts`
+610. `apps/server/src/live/lifecycle-controller.ts`
+611. `apps/server/src/live/session-column-reactions.ts`
+612. `apps/server/src/live/session-follower.ts`
+613. `apps/server/src/live/settings-follower.ts`
+614. `apps/server/src/login-catalog.ts`
+615. `apps/server/src/modules/bus.ts`
 616. `apps/server/src/modules/checkouts/setting.ts`
 617. `apps/server/src/modules/cloud/registry.ts`
 618. `apps/server/src/modules/cloud/service.ts`
@@ -644,69 +644,69 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 633. `apps/server/src/modules/credentials/commands.ts`
 634. `apps/server/src/modules/credentials/session-judgment.ts`
 635. `apps/server/src/modules/credentials/stop-flags.ts`
-636. `apps/server/src/modules/sessions/access-stop-command.ts`
-637. `apps/server/src/modules/credentials/durable-stops.ts`
-638. `apps/server/src/modules/credentials/found-logins.ts`
-639. `apps/server/src/modules/credentials/native-login.ts`
-640. `apps/server/src/modules/credentials/placements.ts`
-641. `apps/server/src/modules/credentials/server-ai-status.ts`
-642. `apps/server/src/modules/credentials/plain-family.ts`
-643. `apps/server/src/modules/desktop/plain-family.ts`
-644. `apps/server/src/modules/desktop/topic.ts`
-645. `apps/server/src/modules/effects/runner.ts`
-646. `apps/server/src/modules/fleet/dir-browse.ts`
-647. `apps/server/src/modules/fleet/plain-family.ts`
-648. `apps/server/src/modules/git/queries.ts`
-649. `apps/server/src/modules/hibernation/parking-facts.ts`
-650. `apps/server/src/modules/hibernation/settings.ts`
-651. `apps/server/src/modules/hosts/memory-roots.ts`
-652. `apps/server/src/modules/hosts/registry.ts`
-653. `apps/server/src/modules/hosts/plain-family.ts`
-654. `apps/server/src/modules/hosts/processes-topic.ts`
-655. `apps/server/src/modules/inference/on-machine.ts`
-656. `apps/server/src/modules/instance/registry.ts`
-657. `apps/server/src/modules/instance/service.ts`
-658. `apps/server/src/modules/instance/plain-family.ts`
-659. `apps/server/src/modules/interactions/answer-effect.ts`
-660. `apps/server/src/modules/interactions/native-menu-delivery.ts`
-661. `apps/server/src/modules/issue-session-lifecycle.ts`
-662. `apps/server/src/modules/issues/git-ref-watch-refresh.ts`
-663. `apps/server/src/modules/issues/git-ref-watch.ts`
-664. `apps/server/src/modules/person-memory/relay-reads.ts`
-665. `apps/server/src/modules/sessions/handoff/ports.ts`
-666. `apps/server/src/modules/sessions/handoff/refusal.ts`
-667. `apps/server/src/modules/sessions/handoff/move-open.ts`
-668. `apps/server/src/modules/sessions/session-handoff-effect.ts`
-669. `apps/server/src/modules/workflows/queries.ts`
-670. `apps/server/src/modules/workflows/rpc.ts`
-671. `apps/server/src/modules/lock/plain-family.ts`
-672. `apps/server/src/modules/logs/registry.ts`
-673. `apps/server/src/modules/logs/plain-family.ts`
-674. `apps/server/src/modules/operations/plain-family.ts`
-675. `apps/server/src/modules/perf/commands.ts`
-676. `apps/server/src/modules/perf/plain-family.ts`
-677. `apps/server/src/modules/sessions/plain-family.ts`
-678. `apps/server/src/modules/settings/registry.ts`
-679. `apps/server/src/modules/settings/authz.ts`
-680. `apps/server/src/modules/settings/command-runner.ts`
-681. `apps/server/src/modules/settings/plain-family.ts`
-682. `apps/server/src/modules/updates/effect-target.ts`
-683. `apps/server/src/modules/updates/release-approval.ts`
-684. `apps/server/src/modules/updates/handlers.ts`
-685. `apps/server/src/modules/updates/grant-cause.ts`
-686. `apps/server/src/modules/updates/service.ts`
-687. `apps/server/src/modules/updates/plain-family.ts`
-688. `apps/server/src/modules/vault/registry.ts`
-689. `apps/server/src/modules/vault/plain-family.ts`
-690. `apps/server/src/modules/plain-command/commands.ts`
-691. `apps/server/src/modules/write-routes/relay.ts`
-692. `apps/server/src/title-filter.ts`
-693. `apps/server/src/modules/issues/relay-dispatch.ts`
-694. `apps/server/src/modules/issues/start-effect.ts`
-695. `apps/server/src/modules/live-readings/index.ts`
-696. `apps/server/src/modules/logs/fleet-director.ts`
-697. `apps/server/src/modules/logs/fleet-store.ts`
-698. `apps/server/src/modules/logs/level-director.ts`
+636. `apps/server/src/modules/sessions/interrupt-request.ts`
+637. `apps/server/src/modules/sessions/interrupt-command.ts`
+638. `apps/server/src/modules/sessions/access-stop-command.ts`
+639. `apps/server/src/modules/credentials/durable-stops.ts`
+640. `apps/server/src/modules/credentials/found-logins.ts`
+641. `apps/server/src/modules/credentials/native-login.ts`
+642. `apps/server/src/modules/credentials/placements.ts`
+643. `apps/server/src/modules/credentials/server-ai-status.ts`
+644. `apps/server/src/modules/credentials/plain-family.ts`
+645. `apps/server/src/modules/desktop/plain-family.ts`
+646. `apps/server/src/modules/desktop/topic.ts`
+647. `apps/server/src/modules/effects/runner.ts`
+648. `apps/server/src/modules/fleet/dir-browse.ts`
+649. `apps/server/src/modules/fleet/plain-family.ts`
+650. `apps/server/src/modules/git/queries.ts`
+651. `apps/server/src/modules/hibernation/parking-facts.ts`
+652. `apps/server/src/modules/hibernation/settings.ts`
+653. `apps/server/src/modules/hosts/memory-roots.ts`
+654. `apps/server/src/modules/hosts/registry.ts`
+655. `apps/server/src/modules/hosts/plain-family.ts`
+656. `apps/server/src/modules/hosts/processes-topic.ts`
+657. `apps/server/src/modules/inference/on-machine.ts`
+658. `apps/server/src/modules/instance/registry.ts`
+659. `apps/server/src/modules/instance/service.ts`
+660. `apps/server/src/modules/instance/plain-family.ts`
+661. `apps/server/src/modules/interactions/answer-effect.ts`
+662. `apps/server/src/modules/interactions/native-menu-delivery.ts`
+663. `apps/server/src/modules/issue-session-lifecycle.ts`
+664. `apps/server/src/modules/issues/git-ref-watch-refresh.ts`
+665. `apps/server/src/modules/issues/git-ref-watch.ts`
+666. `apps/server/src/modules/person-memory/relay-reads.ts`
+667. `apps/server/src/modules/sessions/handoff/ports.ts`
+668. `apps/server/src/modules/sessions/handoff/refusal.ts`
+669. `apps/server/src/modules/sessions/handoff/move-open.ts`
+670. `apps/server/src/modules/sessions/session-handoff-effect.ts`
+671. `apps/server/src/modules/workflows/queries.ts`
+672. `apps/server/src/modules/workflows/rpc.ts`
+673. `apps/server/src/modules/lock/plain-family.ts`
+674. `apps/server/src/modules/logs/registry.ts`
+675. `apps/server/src/modules/logs/plain-family.ts`
+676. `apps/server/src/modules/operations/plain-family.ts`
+677. `apps/server/src/modules/perf/commands.ts`
+678. `apps/server/src/modules/perf/plain-family.ts`
+679. `apps/server/src/modules/sessions/plain-family.ts`
+680. `apps/server/src/modules/settings/registry.ts`
+681. `apps/server/src/modules/settings/authz.ts`
+682. `apps/server/src/modules/settings/command-runner.ts`
+683. `apps/server/src/modules/settings/plain-family.ts`
+684. `apps/server/src/modules/updates/effect-target.ts`
+685. `apps/server/src/modules/updates/release-approval.ts`
+686. `apps/server/src/modules/updates/handlers.ts`
+687. `apps/server/src/modules/updates/grant-cause.ts`
+688. `apps/server/src/modules/updates/service.ts`
+689. `apps/server/src/modules/updates/plain-family.ts`
+690. `apps/server/src/modules/vault/registry.ts`
+691. `apps/server/src/modules/vault/plain-family.ts`
+692. `apps/server/src/modules/plain-command/commands.ts`
+693. `apps/server/src/modules/write-routes/relay.ts`
+694. `apps/server/src/title-filter.ts`
+695. `apps/server/src/modules/issues/relay-dispatch.ts`
+696. `apps/server/src/modules/issues/start-effect.ts`
+697. `apps/server/src/modules/live-readings/index.ts`
+698. `apps/server/src/modules/logs/fleet-store.ts`
 699. `apps/server/src/modules/machine-queries/index.ts`
 700. `apps/server/src/modules/machine-queries/link-rows.ts`
 701. `apps/server/src/modules/machine-reports/index.ts`
@@ -779,27 +779,26 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 768. `apps/server/src/modules/sessions/lifecycle.ts`
 769. `apps/server/src/modules/sessions/transcript-recap.ts`
 770. `apps/server/src/modules/sessions/read-toolkit.ts`
-771. `apps/server/src/modules/sessions/session-interrupt-effect.ts`
-772. `apps/server/src/modules/sessions/session-tool-tokens.ts`
-773. `apps/server/src/modules/sessions/tool-mounts.ts`
-774. `apps/server/src/modules/sessions/upload-submit.ts`
-775. `apps/server/src/modules/updates/operation-observer.ts`
-776. `apps/server/src/modules/updates/update-effect.ts`
-777. `apps/server/src/modules/usage-summary.ts`
-778. `apps/server/src/process-log-writers.ts`
-779. `apps/server/src/repo-discovery.ts`
-780. `apps/server/src/steward.ts`
-781. `apps/server/src/workspace-composition.ts`
-782. `apps/server/src/workspace-activity.ts`
-783. `apps/server/src/workspace-edge.ts`
-784. `apps/server/src/relay.ts`
+771. `apps/server/src/modules/sessions/session-tool-tokens.ts`
+772. `apps/server/src/modules/sessions/tool-mounts.ts`
+773. `apps/server/src/modules/sessions/upload-submit.ts`
+774. `apps/server/src/modules/updates/operation-observer.ts`
+775. `apps/server/src/modules/updates/update-effect.ts`
+776. `apps/server/src/modules/usage-summary.ts`
+777. `apps/server/src/process-log-writers.ts`
+778. `apps/server/src/repo-discovery.ts`
+779. `apps/server/src/steward.ts`
+780. `apps/server/src/workspace-composition.ts`
+781. `apps/server/src/workspace-activity.ts`
+782. `apps/server/src/workspace-edge.ts`
+783. `apps/server/src/relay.ts`
 
 ## Import edges
 
 | Importer | Runtime dependencies |
 |---|---|
 | `apps/server/src/api-ports.ts` | `apps/server/src/machine-role-required.ts` |
-| `apps/server/src/api-services.ts` | `apps/server/src/api-ports.ts`<br>`apps/server/src/capability-principal.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/features.ts`<br>`apps/server/src/issue-authz.ts`<br>`apps/server/src/machine-access.ts`<br>`apps/server/src/machine-role-required.ts`<br>`apps/server/src/model-validation.ts`<br>`apps/server/src/modules/agent-profiles/service.ts`<br>`apps/server/src/modules/approvals/service.ts`<br>`apps/server/src/modules/automations/prompt.ts`<br>`apps/server/src/modules/automations/service.ts`<br>`apps/server/src/modules/cost/service.ts`<br>`apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/effects/queries.ts`<br>`apps/server/src/modules/effects/registry.ts`<br>`apps/server/src/modules/effects/sync-write.ts`<br>`apps/server/src/modules/files/asset-query.ts`<br>`apps/server/src/modules/funnel.ts`<br>`apps/server/src/modules/git/read.ts`<br>`apps/server/src/modules/hosts/service.ts`<br>`apps/server/src/modules/interactions/service.ts`<br>`apps/server/src/modules/issues/access-index.ts`<br>`apps/server/src/modules/issues/artifact-effects.ts`<br>`apps/server/src/modules/issues/artifact-store.ts`<br>`apps/server/src/modules/issues/authority-arbitration.ts`<br>`apps/server/src/modules/issues/dispatcher.ts`<br>`apps/server/src/modules/issues/git-effects.ts`<br>`apps/server/src/modules/issues/issue-reader.ts`<br>`apps/server/src/modules/issues/pending-uploads.ts`<br>`apps/server/src/modules/issues/reassign-notice.ts`<br>`apps/server/src/modules/issues/service/index.ts`<br>`apps/server/src/modules/issues/work-effects.ts`<br>`apps/server/src/modules/layout/service.ts`<br>`apps/server/src/modules/lock/registry.ts`<br>`apps/server/src/modules/lock/service.ts`<br>`apps/server/src/modules/logs/service.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/machine-queries/link-probe.ts`<br>`apps/server/src/modules/machine-queries/without-links.ts`<br>`apps/server/src/modules/machines/host-setup.ts`<br>`apps/server/src/modules/machines/repo-host.ts`<br>`apps/server/src/modules/memory/service.ts`<br>`apps/server/src/modules/message-feed/records.ts`<br>`apps/server/src/modules/messages/context-providers.ts`<br>`apps/server/src/modules/messages/gate.ts`<br>`apps/server/src/modules/messages/handlers/context.ts`<br>`apps/server/src/modules/messages/service.ts`<br>`apps/server/src/modules/messages/spawn.ts`<br>`apps/server/src/modules/notices/emit.ts`<br>`apps/server/src/modules/notices/mentions.ts`<br>`apps/server/src/modules/person-memory/prompt.ts`<br>`apps/server/src/modules/person-memory/service.ts`<br>`apps/server/src/modules/person-memory/settings.ts`<br>`apps/server/src/modules/records/register.ts`<br>`apps/server/src/modules/records/session-lifecycle-record.ts`<br>`apps/server/src/modules/records/session-user-state-record.ts`<br>`apps/server/src/modules/sessions/inbox.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sessions/records.ts`<br>`apps/server/src/modules/sessions/rename-target-path.ts`<br>`apps/server/src/modules/sessions/session-launch-effect.ts`<br>`apps/server/src/modules/sessions/session-principals.ts`<br>`apps/server/src/modules/sessions/session-rows.ts`<br>`apps/server/src/modules/sessions/session-state/registry.ts`<br>`apps/server/src/modules/sessions/session-user-state-sync-write.ts`<br>`apps/server/src/modules/sessions/session-user-state.ts`<br>`apps/server/src/modules/sessions/title-sync-write.ts`<br>`apps/server/src/modules/settings/service.ts`<br>`apps/server/src/modules/shells/service.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/modules/sync-write/family-commands.ts`<br>`apps/server/src/modules/sync-write/legacy-receipt.ts`<br>`apps/server/src/modules/sync-write/outbox-commands.ts`<br>`apps/server/src/modules/sync-write/registry.ts`<br>`apps/server/src/modules/workflows/service.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/repo-registry.ts`<br>`apps/server/src/sole-member.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/system-notices.ts` |
+| `apps/server/src/api-services.ts` | `apps/server/src/api-ports.ts`<br>`apps/server/src/capability-principal.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/features.ts`<br>`apps/server/src/issue-authz.ts`<br>`apps/server/src/machine-access.ts`<br>`apps/server/src/machine-role-required.ts`<br>`apps/server/src/model-validation.ts`<br>`apps/server/src/modules/agent-profiles/service.ts`<br>`apps/server/src/modules/approvals/service.ts`<br>`apps/server/src/modules/automations/prompt.ts`<br>`apps/server/src/modules/automations/service.ts`<br>`apps/server/src/modules/cost/service.ts`<br>`apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/effects/queries.ts`<br>`apps/server/src/modules/effects/registry.ts`<br>`apps/server/src/modules/effects/sync-write.ts`<br>`apps/server/src/modules/files/asset-query.ts`<br>`apps/server/src/modules/funnel.ts`<br>`apps/server/src/modules/git/read.ts`<br>`apps/server/src/modules/hosts/service.ts`<br>`apps/server/src/modules/interactions/service.ts`<br>`apps/server/src/modules/issues/access-index.ts`<br>`apps/server/src/modules/issues/artifact-effects.ts`<br>`apps/server/src/modules/issues/artifact-store.ts`<br>`apps/server/src/modules/issues/authority-arbitration.ts`<br>`apps/server/src/modules/issues/dispatcher.ts`<br>`apps/server/src/modules/issues/git-effects.ts`<br>`apps/server/src/modules/issues/issue-reader.ts`<br>`apps/server/src/modules/issues/pending-uploads.ts`<br>`apps/server/src/modules/issues/reassign-notice.ts`<br>`apps/server/src/modules/issues/service/index.ts`<br>`apps/server/src/modules/issues/work-effects.ts`<br>`apps/server/src/modules/layout/service.ts`<br>`apps/server/src/modules/lock/registry.ts`<br>`apps/server/src/modules/lock/service.ts`<br>`apps/server/src/modules/logs/fleet-director.ts`<br>`apps/server/src/modules/logs/level-director.ts`<br>`apps/server/src/modules/logs/service.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/machine-nudges/index.ts`<br>`apps/server/src/modules/machine-queries/link-probe.ts`<br>`apps/server/src/modules/machine-queries/without-links.ts`<br>`apps/server/src/modules/machine-settings/service.ts`<br>`apps/server/src/modules/machines/host-setup.ts`<br>`apps/server/src/modules/machines/repo-host.ts`<br>`apps/server/src/modules/memory/service.ts`<br>`apps/server/src/modules/message-feed/records.ts`<br>`apps/server/src/modules/messages/context-providers.ts`<br>`apps/server/src/modules/messages/gate.ts`<br>`apps/server/src/modules/messages/handlers/context.ts`<br>`apps/server/src/modules/messages/service.ts`<br>`apps/server/src/modules/messages/spawn.ts`<br>`apps/server/src/modules/notices/emit.ts`<br>`apps/server/src/modules/notices/mentions.ts`<br>`apps/server/src/modules/person-memory/prompt.ts`<br>`apps/server/src/modules/person-memory/service.ts`<br>`apps/server/src/modules/person-memory/settings.ts`<br>`apps/server/src/modules/records/register.ts`<br>`apps/server/src/modules/records/session-lifecycle-record.ts`<br>`apps/server/src/modules/records/session-user-state-record.ts`<br>`apps/server/src/modules/sessions/inbox.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sessions/records.ts`<br>`apps/server/src/modules/sessions/rename-target-path.ts`<br>`apps/server/src/modules/sessions/session-launch-effect.ts`<br>`apps/server/src/modules/sessions/session-principals.ts`<br>`apps/server/src/modules/sessions/session-rows.ts`<br>`apps/server/src/modules/sessions/session-state/registry.ts`<br>`apps/server/src/modules/sessions/session-user-state-sync-write.ts`<br>`apps/server/src/modules/sessions/session-user-state.ts`<br>`apps/server/src/modules/sessions/title-sync-write.ts`<br>`apps/server/src/modules/settings/service.ts`<br>`apps/server/src/modules/shells/service.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/modules/sync-write/family-commands.ts`<br>`apps/server/src/modules/sync-write/legacy-receipt.ts`<br>`apps/server/src/modules/sync-write/outbox-commands.ts`<br>`apps/server/src/modules/sync-write/registry.ts`<br>`apps/server/src/modules/workflows/service.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/repo-registry.ts`<br>`apps/server/src/sole-member.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/system-notices.ts` |
 | `apps/server/src/application/issue-attach-orchestrator.ts` | `apps/server/src/command-principal.ts` |
 | `apps/server/src/auth-route.ts` | `apps/server/src/http-cors.ts`<br>`apps/server/src/identity/member-of-request.ts`<br>`apps/server/src/sign-in-device.ts` |
 | `apps/server/src/auto-continue.ts` | — |
@@ -853,7 +852,7 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/issue-similarity.ts` | — |
 | `apps/server/src/issue-util.ts` | — |
 | `apps/server/src/issueAssistant.ts` | — |
-| `apps/server/src/ledger-composition.ts` | `apps/server/src/composed-ledger.ts`<br>`apps/server/src/feed-visibility.ts`<br>`apps/server/src/modules/approvals/machine-operations.ts`<br>`apps/server/src/modules/concertmaster/records.ts`<br>`apps/server/src/modules/credentials/removal-commands.ts`<br>`apps/server/src/modules/credentials/sign-in-attempts.ts`<br>`apps/server/src/modules/desktop/sign-ins.ts`<br>`apps/server/src/modules/effects/feed.ts`<br>`apps/server/src/modules/effects/published-input.ts`<br>`apps/server/src/modules/effects/registry.ts`<br>`apps/server/src/modules/files/write-command.ts`<br>`apps/server/src/modules/fleet/folder-commands.ts`<br>`apps/server/src/modules/fleet/uninstall-command.ts`<br>`apps/server/src/modules/interactions/feed.ts`<br>`apps/server/src/modules/issues/branch-transfer.ts`<br>`apps/server/src/modules/issues/worktree-ensure-command.ts`<br>`apps/server/src/modules/issues/worktree-remove-command.ts`<br>`apps/server/src/modules/machine-commands/command-status.ts`<br>`apps/server/src/modules/machines/harness-commands.ts`<br>`apps/server/src/modules/machines/records.ts`<br>`apps/server/src/modules/message-feed/feed.ts`<br>`apps/server/src/modules/notices/records.ts`<br>`apps/server/src/modules/person-memory/records.ts`<br>`apps/server/src/modules/reactions/schedule.ts`<br>`apps/server/src/modules/reactions/server-reactions.ts`<br>`apps/server/src/modules/repos/clone-command.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/handoff/move.ts`<br>`apps/server/src/modules/sessions/model-commands.ts`<br>`apps/server/src/modules/sessions/run-command.ts`<br>`apps/server/src/modules/sessions/session-interrupt-settler.ts`<br>`apps/server/src/modules/sessions/session-remove-command.ts`<br>`apps/server/src/modules/sessions/upload-command.ts`<br>`apps/server/src/modules/sessions/workspace-peek.ts`<br>`apps/server/src/modules/settings/instance-record.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/read-composition.ts`<br>`apps/server/src/store/change-log-commit.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/sync/session-source-writes.ts`<br>`apps/server/src/workspace-host.ts`<br>`apps/server/src/write-contexts.ts` |
+| `apps/server/src/ledger-composition.ts` | `apps/server/src/composed-ledger.ts`<br>`apps/server/src/feed-visibility.ts`<br>`apps/server/src/modules/approvals/machine-operations.ts`<br>`apps/server/src/modules/concertmaster/records.ts`<br>`apps/server/src/modules/credentials/removal-commands.ts`<br>`apps/server/src/modules/credentials/sign-in-attempts.ts`<br>`apps/server/src/modules/desktop/sign-ins.ts`<br>`apps/server/src/modules/effects/feed.ts`<br>`apps/server/src/modules/effects/published-input.ts`<br>`apps/server/src/modules/effects/registry.ts`<br>`apps/server/src/modules/files/write-command.ts`<br>`apps/server/src/modules/fleet/folder-commands.ts`<br>`apps/server/src/modules/fleet/uninstall-command.ts`<br>`apps/server/src/modules/interactions/feed.ts`<br>`apps/server/src/modules/issues/branch-transfer.ts`<br>`apps/server/src/modules/issues/worktree-ensure-command.ts`<br>`apps/server/src/modules/issues/worktree-remove-command.ts`<br>`apps/server/src/modules/machine-commands/command-status.ts`<br>`apps/server/src/modules/machines/harness-commands.ts`<br>`apps/server/src/modules/machines/records.ts`<br>`apps/server/src/modules/message-feed/feed.ts`<br>`apps/server/src/modules/notices/records.ts`<br>`apps/server/src/modules/person-memory/records.ts`<br>`apps/server/src/modules/reactions/schedule.ts`<br>`apps/server/src/modules/reactions/server-reactions.ts`<br>`apps/server/src/modules/repos/clone-command.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/handoff/move.ts`<br>`apps/server/src/modules/sessions/model-commands.ts`<br>`apps/server/src/modules/sessions/run-command.ts`<br>`apps/server/src/modules/sessions/session-remove-command.ts`<br>`apps/server/src/modules/sessions/upload-command.ts`<br>`apps/server/src/modules/sessions/workspace-peek.ts`<br>`apps/server/src/modules/settings/instance-record.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/read-composition.ts`<br>`apps/server/src/store/change-log-commit.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/sync/session-source-writes.ts`<br>`apps/server/src/workspace-host.ts`<br>`apps/server/src/write-contexts.ts` |
 | `apps/server/src/linear.ts` | — |
 | `apps/server/src/live/gateway/client-mux.ts` | `apps/server/src/gateway/client-frame-routing.ts`<br>`apps/server/src/gateway/client-principal.ts`<br>`apps/server/src/live/live-census.ts` |
 | `apps/server/src/live/gateway/daemon-mux.ts` | `apps/server/src/gateway/daemon-frame-routing.ts`<br>`apps/server/src/live/live-census.ts`<br>`apps/server/src/store/executor/operation-scope.ts` |
@@ -986,7 +985,7 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/modules/fleet/discovery-effects.ts` | `apps/server/src/machine-access.ts`<br>`apps/server/src/modules/checkouts/query.ts`<br>`apps/server/src/modules/derived-family.ts`<br>`apps/server/src/modules/sync-write/registry.ts`<br>`apps/server/src/modules/sync-write/route-adapter.ts` |
 | `apps/server/src/modules/fleet/folder-commands.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/machine-access.ts`<br>`apps/server/src/modules/fleet/folder-effects.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/machines/repo-host.ts`<br>`apps/server/src/modules/repos/register-cloned.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
 | `apps/server/src/modules/fleet/folder-effects.ts` | `apps/server/src/store/repos.ts` |
-| `apps/server/src/modules/fleet/handlers.ts` | `apps/server/src/client-error-diagnostics.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/fleet/authz.ts`<br>`apps/server/src/modules/fleet/discovery-effects.ts`<br>`apps/server/src/modules/fleet/folder-effects.ts`<br>`apps/server/src/modules/fleet/server-move-effect.ts`<br>`apps/server/src/modules/fleet/uninstall-route.ts`<br>`apps/server/src/modules/fleet/update-effect.ts`<br>`apps/server/src/modules/local-refresh/index.ts`<br>`apps/server/src/modules/operations/effects.ts`<br>`apps/server/src/modules/repos/clone-route.ts`<br>`apps/server/src/modules/server-transfer/service.ts`<br>`apps/server/src/modules/sessions/command-ctx.ts`<br>`apps/server/src/modules/sync-write/route-adapter.ts`<br>`apps/server/src/store.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/settings-audit.ts`<br>`apps/server/src/trpc.ts` |
+| `apps/server/src/modules/fleet/handlers.ts` | `apps/server/src/client-error-diagnostics.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/modules/derived-family.ts`<br>`apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/fleet/authz.ts`<br>`apps/server/src/modules/fleet/discovery-effects.ts`<br>`apps/server/src/modules/fleet/folder-effects.ts`<br>`apps/server/src/modules/fleet/server-move-effect.ts`<br>`apps/server/src/modules/fleet/uninstall-route.ts`<br>`apps/server/src/modules/fleet/update-effect.ts`<br>`apps/server/src/modules/local-refresh/index.ts`<br>`apps/server/src/modules/operations/effects.ts`<br>`apps/server/src/modules/repos/clone-route.ts`<br>`apps/server/src/modules/server-transfer/service.ts`<br>`apps/server/src/modules/sessions/command-ctx.ts`<br>`apps/server/src/modules/sync-write/route-adapter.ts`<br>`apps/server/src/store.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/settings-audit.ts`<br>`apps/server/src/trpc.ts` |
 | `apps/server/src/modules/fleet/plain-family.ts` | `apps/server/src/modules/fleet/authz.ts`<br>`apps/server/src/modules/fleet/registry.ts`<br>`apps/server/src/modules/plain-command/registry.ts` |
 | `apps/server/src/modules/fleet/registry.ts` | `apps/server/src/modules/fleet/handlers.ts` |
 | `apps/server/src/modules/fleet/revoke-after-uninstall-refs.ts` | `apps/server/src/modules/jobs/schedule.ts` |
@@ -1101,7 +1100,7 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/modules/lock/session-ended.ts` | `apps/server/src/composed-ledger.ts`<br>`apps/server/src/modules/lock/queue.ts`<br>`apps/server/src/store/locks.ts`<br>`apps/server/src/system-notices.ts` |
 | `apps/server/src/modules/logs/fleet-director.ts` | `apps/server/src/modules/machine-settings/index.ts` |
 | `apps/server/src/modules/logs/fleet-store.ts` | `apps/server/src/modules/logs/queued-writer.ts` |
-| `apps/server/src/modules/logs/level-director.ts` | — |
+| `apps/server/src/modules/logs/level-director.ts` | `apps/server/src/store/executor/executor.ts` |
 | `apps/server/src/modules/logs/plain-family.ts` | `apps/server/src/modules/logs/registry.ts`<br>`apps/server/src/modules/plain-command/declare.ts` |
 | `apps/server/src/modules/logs/queued-writer.ts` | `apps/server/src/workspace-log-context.ts` |
 | `apps/server/src/modules/logs/registry.ts` | — |
@@ -1202,7 +1201,7 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/modules/operations/store.ts` | `apps/server/src/store/executor/sync-drizzle.ts` |
 | `apps/server/src/modules/operations/transitions.ts` | — |
 | `apps/server/src/modules/perf/commands.ts` | `apps/server/src/modules/perf/principal.ts` |
-| `apps/server/src/modules/perf/plain-family.ts` | `apps/server/src/modules/perf/commands.ts`<br>`apps/server/src/modules/plain-command/declare.ts` |
+| `apps/server/src/modules/perf/plain-family.ts` | `apps/server/src/modules/perf/commands.ts`<br>`apps/server/src/modules/perf/registry.ts`<br>`apps/server/src/modules/plain-command/declare.ts` |
 | `apps/server/src/modules/perf/principal.ts` | — |
 | `apps/server/src/modules/perf/registry.ts` | — |
 | `apps/server/src/modules/person-memory/prompt.ts` | `apps/server/src/modules/person-memory/service.ts` |
@@ -1280,7 +1279,8 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/modules/sessions/handoff/refusal.ts` | `apps/server/src/client-refusal.ts`<br>`apps/server/src/machine-access.ts` |
 | `apps/server/src/modules/sessions/inbox.ts` | `apps/server/src/harness-manifest.ts`<br>`apps/server/src/message-ids.ts`<br>`apps/server/src/modules/sessions/paste.ts` |
 | `apps/server/src/modules/sessions/instructions.ts` | — |
-| `apps/server/src/modules/sessions/interrupt-command.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/run-request.ts` |
+| `apps/server/src/modules/sessions/interrupt-command.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/interrupt-request.ts`<br>`apps/server/src/modules/sessions/run-request.ts` |
+| `apps/server/src/modules/sessions/interrupt-request.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/messages/writer.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/queued-row.ts`<br>`apps/server/src/modules/sessions/session-gate-rows.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
 | `apps/server/src/modules/sessions/interrupt-submit.ts` | — |
 | `apps/server/src/modules/sessions/launch-config.ts` | `apps/server/src/client-refusal.ts`<br>`apps/server/src/harness-manifest.ts`<br>`apps/server/src/modules/credentials/access.ts`<br>`apps/server/src/modules/credentials/attach-access.ts`<br>`apps/server/src/modules/credentials/legacy-ids.ts` |
 | `apps/server/src/modules/sessions/launch-error.ts` | — |
@@ -1293,7 +1293,7 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/modules/sessions/naming.ts` | — |
 | `apps/server/src/modules/sessions/observer-identity.ts` | `apps/server/src/harness-manifest.ts` |
 | `apps/server/src/modules/sessions/offer-sync-write.ts` | `apps/server/src/modules/concertmaster/briefing.ts`<br>`apps/server/src/modules/issues/service/seat.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
-| `apps/server/src/modules/sessions/park-command.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/store/executor/executor.ts` |
+| `apps/server/src/modules/sessions/park-command.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/session-access.ts`<br>`apps/server/src/modules/sessions/session-gate-rows.ts`<br>`apps/server/src/modules/sync-write/registry.ts`<br>`apps/server/src/store/executor/executor.ts` |
 | `apps/server/src/modules/sessions/paste.ts` | — |
 | `apps/server/src/modules/sessions/picture-cache.ts` | — |
 | `apps/server/src/modules/sessions/plain-family.ts` | `apps/server/src/modules/plain-command/registry.ts`<br>`apps/server/src/modules/sessions/command-ctx.ts`<br>`apps/server/src/modules/sessions/command-plane.ts` |
@@ -1311,7 +1311,7 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/modules/sessions/residency.ts` | `apps/server/src/live/live-census.ts`<br>`apps/server/src/log-rate.ts`<br>`apps/server/src/modules/sessions/session-record.ts` |
 | `apps/server/src/modules/sessions/run-command.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/run-end.ts` |
 | `apps/server/src/modules/sessions/run-end.ts` | `apps/server/src/modules/issues/issue-worktree-end.ts`<br>`apps/server/src/modules/sessions/conversation-move.ts`<br>`apps/server/src/modules/sessions/run-failure-text.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/types.ts` |
-| `apps/server/src/modules/sessions/run-failure-text.ts` | `apps/server/src/modules/sessions/lifecycle-wish.ts` |
+| `apps/server/src/modules/sessions/run-failure-text.ts` | — |
 | `apps/server/src/modules/sessions/run-request.ts` | `apps/server/src/modules/issues/worktree-free-command.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/park-command.ts`<br>`apps/server/src/modules/sessions/run-command.ts` |
 | `apps/server/src/modules/sessions/runtime-event-gate.ts` | `apps/server/src/modules/sessions/projection-failure.ts`<br>`apps/server/src/store/events.ts`<br>`apps/server/src/store/executor/operation-scope.ts` |
 | `apps/server/src/modules/sessions/runtime-gateway.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/runtime-event-gate.ts` |
@@ -1327,8 +1327,6 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/modules/sessions/session-exited.ts` | — |
 | `apps/server/src/modules/sessions/session-gate-rows.ts` | `apps/server/src/machine-access.ts`<br>`apps/server/src/modules/issues/access-index.ts`<br>`apps/server/src/modules/sessions/command-plane.ts` |
 | `apps/server/src/modules/sessions/session-handoff-effect.ts` | `apps/server/src/client-error-diagnostics.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/modules/effects/published-input.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/handoff/move-open.ts`<br>`apps/server/src/modules/sessions/handoff/move.ts`<br>`apps/server/src/modules/sessions/handoff/ports.ts`<br>`apps/server/src/modules/sessions/handoff/refusal.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
-| `apps/server/src/modules/sessions/session-interrupt-effect.ts` | `apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/command-ctx.ts`<br>`apps/server/src/modules/sessions/interrupt-command.ts`<br>`apps/server/src/modules/sessions/session-interrupt-settler.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
-| `apps/server/src/modules/sessions/session-interrupt-settler.ts` | `apps/server/src/modules/machine-commands/kinds.ts`<br>`apps/server/src/modules/sessions/interrupt-command.ts`<br>`apps/server/src/write-provenance.ts` |
 | `apps/server/src/modules/sessions/session-kill.ts` | `apps/server/src/modules/sessions/clone-start.ts`<br>`apps/server/src/modules/sessions/session-remove-command.ts` |
 | `apps/server/src/modules/sessions/session-launch-effect.ts` | `apps/server/src/client-error-diagnostics.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/machine-access.ts`<br>`apps/server/src/modules/credentials/refusal-error.ts`<br>`apps/server/src/modules/effects/published-input.ts`<br>`apps/server/src/modules/sessions/command-ctx.ts`<br>`apps/server/src/modules/sessions/command-plane.ts`<br>`apps/server/src/modules/sessions/launch-error.ts`<br>`apps/server/src/modules/sessions/launch-submit.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
 | `apps/server/src/modules/sessions/session-meta-ops.ts` | `apps/server/src/issue-util.ts`<br>`apps/server/src/modules/sessions/clone-start.ts`<br>`apps/server/src/modules/sessions/session-remove-command.ts`<br>`apps/server/src/modules/sessions/session-teardown.ts`<br>`apps/server/src/store/executor/executor.ts` |
@@ -1432,10 +1430,10 @@ Runtime modules: 784. Runtime edges: 2303. Cycles: 0.
 | `apps/server/src/publication-scope.ts` | — |
 | `apps/server/src/read-composition.ts` | `apps/server/src/feed-visibility.ts`<br>`apps/server/src/sync/record-source.ts` |
 | `apps/server/src/readiness-boundary.ts` | — |
-| `apps/server/src/relay.ts` | `apps/server/src/api-ports.ts`<br>`apps/server/src/api-services.ts`<br>`apps/server/src/application/issue-attach-orchestrator.ts`<br>`apps/server/src/boot-timing.ts`<br>`apps/server/src/build-version.ts`<br>`apps/server/src/capability-principal.ts`<br>`apps/server/src/codex-machine.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/composition/lifecycle-port.ts`<br>`apps/server/src/composition/reactions.ts`<br>`apps/server/src/data-events.ts`<br>`apps/server/src/features.ts`<br>`apps/server/src/gateway/activity-feed-sources.ts`<br>`apps/server/src/gateway/activity-feed.ts`<br>`apps/server/src/gateway/client-registry.ts`<br>`apps/server/src/gateway/daemon-link-kind.ts`<br>`apps/server/src/gateway/member-access-follower.ts`<br>`apps/server/src/gateway/presence-routing.ts`<br>`apps/server/src/gateway/topic-ingress.ts`<br>`apps/server/src/gateway/topic-routing.ts`<br>`apps/server/src/installation-services.ts`<br>`apps/server/src/ledger-composition.ts`<br>`apps/server/src/live/gateway/client-mux.ts`<br>`apps/server/src/live/gateway/daemon-mux.ts`<br>`apps/server/src/live/host-metrics.ts`<br>`apps/server/src/live/lifecycle-controller.ts`<br>`apps/server/src/live/live-census.ts`<br>`apps/server/src/live/session-follower.ts`<br>`apps/server/src/live/settings-follower.ts`<br>`apps/server/src/machine-access.ts`<br>`apps/server/src/modules/bus.ts`<br>`apps/server/src/modules/checkouts/query.ts`<br>`apps/server/src/modules/checkouts/service.ts`<br>`apps/server/src/modules/checkouts/setting.ts`<br>`apps/server/src/modules/concertmaster/attention.ts`<br>`apps/server/src/modules/concertmaster/labels/murmur-labels.ts`<br>`apps/server/src/modules/concertmaster/service.ts`<br>`apps/server/src/modules/cost/service.ts`<br>`apps/server/src/modules/credentials/chatgpt-plan/service.ts`<br>`apps/server/src/modules/credentials/chatgpt-plan/session-renewal.ts`<br>`apps/server/src/modules/credentials/durable-stops.ts`<br>`apps/server/src/modules/credentials/found-logins.ts`<br>`apps/server/src/modules/credentials/health.ts`<br>`apps/server/src/modules/credentials/native-login.ts`<br>`apps/server/src/modules/credentials/placements.ts`<br>`apps/server/src/modules/credentials/session-judgment.ts`<br>`apps/server/src/modules/credentials/sign-in-attempts.ts`<br>`apps/server/src/modules/credentials/stop-flags.ts`<br>`apps/server/src/modules/daemon-request.ts`<br>`apps/server/src/modules/desktop/service.ts`<br>`apps/server/src/modules/desktop/topic.ts`<br>`apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/effects/registry.ts`<br>`apps/server/src/modules/effects/runner.ts`<br>`apps/server/src/modules/files/machine-queries.ts`<br>`apps/server/src/modules/fleet/dir-browse.ts`<br>`apps/server/src/modules/fleet/discovery-effects.ts`<br>`apps/server/src/modules/fleet/server-move-effect.ts`<br>`apps/server/src/modules/fleet/update-effect.ts`<br>`apps/server/src/modules/git/queries.ts`<br>`apps/server/src/modules/git/read.ts`<br>`apps/server/src/modules/hibernation/parking-facts.ts`<br>`apps/server/src/modules/hibernation/settings.ts`<br>`apps/server/src/modules/hosts/memory-roots.ts`<br>`apps/server/src/modules/hosts/processes-topic.ts`<br>`apps/server/src/modules/hosts/registry.ts`<br>`apps/server/src/modules/inference/complete.ts`<br>`apps/server/src/modules/inference/on-machine.ts`<br>`apps/server/src/modules/interactions/answer-delivery.ts`<br>`apps/server/src/modules/interactions/answer-effect.ts`<br>`apps/server/src/modules/interactions/native-menu-delivery.ts`<br>`apps/server/src/modules/interactions/synthesis.ts`<br>`apps/server/src/modules/issue-session-lifecycle.ts`<br>`apps/server/src/modules/issues/access-index.ts`<br>`apps/server/src/modules/issues/artifact-effects.ts`<br>`apps/server/src/modules/issues/git-effects.ts`<br>`apps/server/src/modules/issues/git-ref-watch-refresh.ts`<br>`apps/server/src/modules/issues/git-ref-watch.ts`<br>`apps/server/src/modules/issues/relay-dispatch.ts`<br>`apps/server/src/modules/issues/relay-gate.ts`<br>`apps/server/src/modules/issues/service/refusal.ts`<br>`apps/server/src/modules/issues/service/seat.ts`<br>`apps/server/src/modules/issues/start-effect.ts`<br>`apps/server/src/modules/issues/work-effects.ts`<br>`apps/server/src/modules/live-readings/index.ts`<br>`apps/server/src/modules/local-refresh/index.ts`<br>`apps/server/src/modules/logs/fleet-director.ts`<br>`apps/server/src/modules/logs/level-director.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/machine-nudges/index.ts`<br>`apps/server/src/modules/machine-queries/index.ts`<br>`apps/server/src/modules/machine-queries/link-rows.ts`<br>`apps/server/src/modules/machine-reports/index.ts`<br>`apps/server/src/modules/machine-settings/index.ts`<br>`apps/server/src/modules/machines/condition-topic.ts`<br>`apps/server/src/modules/machines/login-propagation.ts`<br>`apps/server/src/modules/machines/login-queries.ts`<br>`apps/server/src/modules/machines/records.ts`<br>`apps/server/src/modules/machines/refresh-query.ts`<br>`apps/server/src/modules/machines/rpc.ts`<br>`apps/server/src/modules/machines/service.ts`<br>`apps/server/src/modules/machines/small-queries.ts`<br>`apps/server/src/modules/memory/service.ts`<br>`apps/server/src/modules/messages/queued-apply.ts`<br>`apps/server/src/modules/messages/refusal.ts`<br>`apps/server/src/modules/notify/service.ts`<br>`apps/server/src/modules/operations/index.ts`<br>`apps/server/src/modules/operations/lifecycle.ts`<br>`apps/server/src/modules/perf/registry.ts`<br>`apps/server/src/modules/quota-history/quota-topic.ts`<br>`apps/server/src/modules/quota-history/reports.ts`<br>`apps/server/src/modules/records/session-record-live.ts`<br>`apps/server/src/modules/server-transfer/portable-fence.ts`<br>`apps/server/src/modules/sessions/access-stop-command.ts`<br>`apps/server/src/modules/sessions/access-stop-holds.ts`<br>`apps/server/src/modules/sessions/clone-start.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/instructions.ts`<br>`apps/server/src/modules/sessions/launch-config.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sessions/lifecycle.ts`<br>`apps/server/src/modules/sessions/park-command.ts`<br>`apps/server/src/modules/sessions/projection-failure.ts`<br>`apps/server/src/modules/sessions/queued-input-retry.ts`<br>`apps/server/src/modules/sessions/read-toolkit.ts`<br>`apps/server/src/modules/sessions/refs.ts`<br>`apps/server/src/modules/sessions/run-command.ts`<br>`apps/server/src/modules/sessions/run-end.ts`<br>`apps/server/src/modules/sessions/session-handoff-effect.ts`<br>`apps/server/src/modules/sessions/session-interrupt-effect.ts`<br>`apps/server/src/modules/sessions/session-launch-effect.ts`<br>`apps/server/src/modules/sessions/session-rows.ts`<br>`apps/server/src/modules/sessions/session-tool-tokens.ts`<br>`apps/server/src/modules/sessions/switch-credential.ts`<br>`apps/server/src/modules/sessions/tool-mounts.ts`<br>`apps/server/src/modules/sessions/upload-submit.ts`<br>`apps/server/src/modules/settings/service.ts`<br>`apps/server/src/modules/shells/service.ts`<br>`apps/server/src/modules/updates/grant-cause.ts`<br>`apps/server/src/modules/updates/operation-observer.ts`<br>`apps/server/src/modules/updates/operation.ts`<br>`apps/server/src/modules/updates/release-target.ts`<br>`apps/server/src/modules/updates/service.ts`<br>`apps/server/src/modules/updates/update-effect.ts`<br>`apps/server/src/modules/usage-summary.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/private-resources.ts`<br>`apps/server/src/process-log-writers.ts`<br>`apps/server/src/repo-discovery.ts`<br>`apps/server/src/repo-registry.ts`<br>`apps/server/src/server-mode.ts`<br>`apps/server/src/steward.ts`<br>`apps/server/src/store.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/notification-facts.ts`<br>`apps/server/src/system-notices.ts`<br>`apps/server/src/workspace-composition.ts`<br>`apps/server/src/workspace-edge.ts` |
+| `apps/server/src/relay.ts` | `apps/server/src/api-ports.ts`<br>`apps/server/src/api-services.ts`<br>`apps/server/src/application/issue-attach-orchestrator.ts`<br>`apps/server/src/boot-timing.ts`<br>`apps/server/src/build-version.ts`<br>`apps/server/src/capability-principal.ts`<br>`apps/server/src/codex-machine.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/composition/lifecycle-port.ts`<br>`apps/server/src/composition/reactions.ts`<br>`apps/server/src/data-events.ts`<br>`apps/server/src/features.ts`<br>`apps/server/src/gateway/activity-feed-sources.ts`<br>`apps/server/src/gateway/activity-feed.ts`<br>`apps/server/src/gateway/client-registry.ts`<br>`apps/server/src/gateway/daemon-link-kind.ts`<br>`apps/server/src/gateway/member-access-follower.ts`<br>`apps/server/src/gateway/presence-routing.ts`<br>`apps/server/src/gateway/topic-ingress.ts`<br>`apps/server/src/gateway/topic-routing.ts`<br>`apps/server/src/installation-services.ts`<br>`apps/server/src/ledger-composition.ts`<br>`apps/server/src/live/gateway/client-mux.ts`<br>`apps/server/src/live/gateway/daemon-mux.ts`<br>`apps/server/src/live/host-metrics.ts`<br>`apps/server/src/live/lifecycle-controller.ts`<br>`apps/server/src/live/live-census.ts`<br>`apps/server/src/live/session-follower.ts`<br>`apps/server/src/live/settings-follower.ts`<br>`apps/server/src/machine-access.ts`<br>`apps/server/src/modules/bus.ts`<br>`apps/server/src/modules/checkouts/query.ts`<br>`apps/server/src/modules/checkouts/service.ts`<br>`apps/server/src/modules/checkouts/setting.ts`<br>`apps/server/src/modules/concertmaster/attention.ts`<br>`apps/server/src/modules/concertmaster/labels/murmur-labels.ts`<br>`apps/server/src/modules/concertmaster/service.ts`<br>`apps/server/src/modules/cost/service.ts`<br>`apps/server/src/modules/credentials/chatgpt-plan/service.ts`<br>`apps/server/src/modules/credentials/chatgpt-plan/session-renewal.ts`<br>`apps/server/src/modules/credentials/durable-stops.ts`<br>`apps/server/src/modules/credentials/found-logins.ts`<br>`apps/server/src/modules/credentials/health.ts`<br>`apps/server/src/modules/credentials/native-login.ts`<br>`apps/server/src/modules/credentials/placements.ts`<br>`apps/server/src/modules/credentials/session-judgment.ts`<br>`apps/server/src/modules/credentials/sign-in-attempts.ts`<br>`apps/server/src/modules/credentials/stop-flags.ts`<br>`apps/server/src/modules/daemon-request.ts`<br>`apps/server/src/modules/desktop/service.ts`<br>`apps/server/src/modules/desktop/topic.ts`<br>`apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/effects/registry.ts`<br>`apps/server/src/modules/effects/runner.ts`<br>`apps/server/src/modules/files/machine-queries.ts`<br>`apps/server/src/modules/fleet/dir-browse.ts`<br>`apps/server/src/modules/fleet/discovery-effects.ts`<br>`apps/server/src/modules/fleet/server-move-effect.ts`<br>`apps/server/src/modules/fleet/update-effect.ts`<br>`apps/server/src/modules/git/queries.ts`<br>`apps/server/src/modules/git/read.ts`<br>`apps/server/src/modules/hibernation/parking-facts.ts`<br>`apps/server/src/modules/hibernation/settings.ts`<br>`apps/server/src/modules/hosts/memory-roots.ts`<br>`apps/server/src/modules/hosts/processes-topic.ts`<br>`apps/server/src/modules/hosts/registry.ts`<br>`apps/server/src/modules/inference/complete.ts`<br>`apps/server/src/modules/inference/on-machine.ts`<br>`apps/server/src/modules/interactions/answer-delivery.ts`<br>`apps/server/src/modules/interactions/answer-effect.ts`<br>`apps/server/src/modules/interactions/native-menu-delivery.ts`<br>`apps/server/src/modules/interactions/synthesis.ts`<br>`apps/server/src/modules/issue-session-lifecycle.ts`<br>`apps/server/src/modules/issues/access-index.ts`<br>`apps/server/src/modules/issues/artifact-effects.ts`<br>`apps/server/src/modules/issues/git-effects.ts`<br>`apps/server/src/modules/issues/git-ref-watch-refresh.ts`<br>`apps/server/src/modules/issues/git-ref-watch.ts`<br>`apps/server/src/modules/issues/relay-dispatch.ts`<br>`apps/server/src/modules/issues/relay-gate.ts`<br>`apps/server/src/modules/issues/service/refusal.ts`<br>`apps/server/src/modules/issues/service/seat.ts`<br>`apps/server/src/modules/issues/start-effect.ts`<br>`apps/server/src/modules/issues/work-effects.ts`<br>`apps/server/src/modules/live-readings/index.ts`<br>`apps/server/src/modules/local-refresh/index.ts`<br>`apps/server/src/modules/logs/level-director.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/machine-nudges/index.ts`<br>`apps/server/src/modules/machine-queries/index.ts`<br>`apps/server/src/modules/machine-queries/link-rows.ts`<br>`apps/server/src/modules/machine-reports/index.ts`<br>`apps/server/src/modules/machine-settings/index.ts`<br>`apps/server/src/modules/machines/condition-topic.ts`<br>`apps/server/src/modules/machines/login-propagation.ts`<br>`apps/server/src/modules/machines/login-queries.ts`<br>`apps/server/src/modules/machines/records.ts`<br>`apps/server/src/modules/machines/refresh-query.ts`<br>`apps/server/src/modules/machines/rpc.ts`<br>`apps/server/src/modules/machines/service.ts`<br>`apps/server/src/modules/machines/small-queries.ts`<br>`apps/server/src/modules/memory/service.ts`<br>`apps/server/src/modules/messages/queued-apply.ts`<br>`apps/server/src/modules/messages/refusal.ts`<br>`apps/server/src/modules/notify/service.ts`<br>`apps/server/src/modules/operations/index.ts`<br>`apps/server/src/modules/operations/lifecycle.ts`<br>`apps/server/src/modules/quota-history/quota-topic.ts`<br>`apps/server/src/modules/quota-history/reports.ts`<br>`apps/server/src/modules/records/session-record-live.ts`<br>`apps/server/src/modules/server-transfer/portable-fence.ts`<br>`apps/server/src/modules/sessions/access-stop-command.ts`<br>`apps/server/src/modules/sessions/access-stop-holds.ts`<br>`apps/server/src/modules/sessions/clone-start.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/instructions.ts`<br>`apps/server/src/modules/sessions/launch-config.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sessions/lifecycle.ts`<br>`apps/server/src/modules/sessions/park-command.ts`<br>`apps/server/src/modules/sessions/projection-failure.ts`<br>`apps/server/src/modules/sessions/queued-input-retry.ts`<br>`apps/server/src/modules/sessions/read-toolkit.ts`<br>`apps/server/src/modules/sessions/refs.ts`<br>`apps/server/src/modules/sessions/run-command.ts`<br>`apps/server/src/modules/sessions/run-end.ts`<br>`apps/server/src/modules/sessions/session-handoff-effect.ts`<br>`apps/server/src/modules/sessions/session-launch-effect.ts`<br>`apps/server/src/modules/sessions/session-rows.ts`<br>`apps/server/src/modules/sessions/session-tool-tokens.ts`<br>`apps/server/src/modules/sessions/switch-credential.ts`<br>`apps/server/src/modules/sessions/tool-mounts.ts`<br>`apps/server/src/modules/sessions/upload-submit.ts`<br>`apps/server/src/modules/settings/service.ts`<br>`apps/server/src/modules/shells/service.ts`<br>`apps/server/src/modules/updates/grant-cause.ts`<br>`apps/server/src/modules/updates/operation-observer.ts`<br>`apps/server/src/modules/updates/operation.ts`<br>`apps/server/src/modules/updates/release-target.ts`<br>`apps/server/src/modules/updates/service.ts`<br>`apps/server/src/modules/updates/update-effect.ts`<br>`apps/server/src/modules/usage-summary.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/private-resources.ts`<br>`apps/server/src/process-log-writers.ts`<br>`apps/server/src/repo-discovery.ts`<br>`apps/server/src/server-mode.ts`<br>`apps/server/src/steward.ts`<br>`apps/server/src/store.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/notification-facts.ts`<br>`apps/server/src/system-notices.ts`<br>`apps/server/src/workspace-composition.ts`<br>`apps/server/src/workspace-edge.ts` |
 | `apps/server/src/repo-discovery.ts` | `apps/server/src/repo-id.ts`<br>`apps/server/src/store.ts` |
 | `apps/server/src/repo-id.ts` | — |
-| `apps/server/src/repo-registry.ts` | `apps/server/src/modules/checkouts/query.ts`<br>`apps/server/src/modules/git/read.ts`<br>`apps/server/src/modules/repos/register-cloned.ts`<br>`apps/server/src/store.ts`<br>`apps/server/src/store/executor/executor.ts` |
+| `apps/server/src/repo-registry.ts` | `apps/server/src/modules/checkouts/query.ts`<br>`apps/server/src/modules/checkouts/service.ts`<br>`apps/server/src/modules/git/read.ts`<br>`apps/server/src/modules/machine-nudges/index.ts`<br>`apps/server/src/modules/machine-settings/service.ts`<br>`apps/server/src/modules/repos/register-cloned.ts`<br>`apps/server/src/store.ts` |
 | `apps/server/src/request-scheme.ts` | — |
 | `apps/server/src/self-hosted-workspace.ts` | — |
 | `apps/server/src/server-mode.ts` | — |

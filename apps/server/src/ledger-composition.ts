@@ -70,7 +70,6 @@ import { makePersonMemoryFeedCapture } from './modules/person-memory/records'
 import type { ReactionRegistry } from './modules/reactions/define'
 import { reactionScheduler } from './modules/reactions/schedule'
 import { serverReactions } from './modules/reactions/server-reactions'
-import { registerSessionInterruptSettler } from './modules/sessions/session-interrupt-settler'
 import { makeInstancePreferencesFeedCapture } from './modules/settings/instance-record'
 import { asSystemWrite, syncedWriteProvenance } from './plain-command-scope'
 import { composeReading, type LedgerCompositionOptions as ReadingOptions } from './read-composition'
@@ -183,12 +182,6 @@ export function composeLedger(
   // origin (`write-contexts.ts`).
   const writes = new WriteContexts(ledger, ledger.takeScopeMint())
   installStoreWriteHooks(store, writes, now)
-  // A Stop's record ends in the transaction that ended its command, in this process (POD-7675).
-  registerSessionInterruptSettler({
-    store,
-    writer: writes.system('effects.session-interrupt'),
-    now,
-  })
   // A machine command's effect record is written and moved in the command's transaction, in
   // this process (POD-8015).
   registerCommandStatusWriter({ store, writer: writes.system('effects.command-status'), now })

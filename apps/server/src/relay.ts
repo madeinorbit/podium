@@ -273,7 +273,6 @@ import { registerSessionRunHandlers } from './modules/sessions/run-command'
 import { registerSessionRunFollowUps } from './modules/sessions/run-end'
 import type { Session } from './modules/sessions/session'
 import { registerSessionHandoffEffect } from './modules/sessions/session-handoff-effect'
-import { registerSessionInterruptEffect } from './modules/sessions/session-interrupt-effect'
 import {
   refuseUnplaceable,
   registerSessionLaunchEffect,
@@ -446,12 +445,6 @@ interface SessionRegistryOptions {
    * and the shipped poll interval. A send never waits on it [POD-4661].
    */
   mailAwait?: { pollMs?: number; sleep?(ms: number): Promise<void> }
-  /**
-   * How long past a stop's record deadline the server waits for its machine command's result
-   * (POD-7675). Production policy is five seconds; a test that drives the
-   * last bound shortens it rather than waiting.
-   */
-  sessionInterruptGraceMs?: number
   /** Where the transcript lake keeps its parts (POD-6963 design 2.3): the workspace's
    *  `files` handle and its id. Opt-in: when unset (the default — every existing
    *  test), NO mirror traffic is produced. */
@@ -3868,16 +3861,6 @@ export class SessionRegistry {
     this.modules.sessionLaunches = registerSessionLaunchEffect({
       modules: () => this.modules,
       users: this.store.users,
-    })
-    // Stop names the turn it is for, and is a machine command whose end ends it (POD-7675).
-    registerSessionInterruptEffect({
-      localRefresh: localRefreshOf(this.store),
-      modules: () => this.modules,
-      now: this.now,
-      store: this.store,
-      ...(options.sessionInterruptGraceMs !== undefined
-        ? { graceMs: options.sessionInterruptGraceMs }
-        : {}),
     })
     // An agent's approval request is an effect record with a human gate (POD-6674).
     effectExecutors.register(approvals.executor())

@@ -16,7 +16,6 @@ import {
   asSessionId,
   firstAdminMemberId,
   parseMachineAccessRowId,
-  SESSION_INTERRUPT_KIND,
 } from '@podium/model'
 import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
@@ -32,6 +31,7 @@ import type { MemberOfRequest } from './identity/member-of-request'
 import { InstallationChildren, startInstallation } from './installation'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { MachineRoleRequired } from './machine-role-required'
+import { MACHINE_SCAN_KIND } from './modules/fleet/discovery-effects'
 import { createWorktreeEnsure } from './modules/issues/worktree-ensure-command'
 import { orderWorktreeRemoval } from './modules/issues/worktree-remove-command'
 import {
@@ -315,7 +315,7 @@ describe('composeData and composeLive on SQLite', () => {
     expect(registry.writes).toBe(composition.writes)
     // The registry's effect families registered on the data composition's executor registry.
     expect(machine.registry.modules.effects?.executors).toBe(api.effectExecutors)
-    expect(api.effectExecutors.get(SESSION_INTERRUPT_KIND)).toBeDefined()
+    expect(api.effectExecutors.get(MACHINE_SCAN_KIND)).toBeDefined()
   })
 
   it('hands every end handler the ledger its role composed, and registers a clone from it (POD-8177)', async () => {
@@ -450,6 +450,10 @@ describe('composeData and composeLive on SQLite', () => {
           },
         ) as never,
         staged: {},
+        writer: {
+          commit: () => Promise.reject(new Error('repo.create writes nothing in its build')),
+        } as never,
+        now: Date.now(),
       }
       const target = { kind: 'machine' as const, id: HOST.id }
       expect(await request.allowed(target, principal, context)).toBeDefined()

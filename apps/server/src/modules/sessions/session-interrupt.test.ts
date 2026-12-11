@@ -1,18 +1,24 @@
 /**
- * STOP IS ONE MACHINE COMMAND, AND ITS RECORD ENDS WITH IT (POD-6397, POD-7675).
+ * STOP IS ONE MACHINE COMMAND, AND ITS RECORD ENDS WITH IT (POD-6397, POD-7675, POD-8016).
  *
  * Driven through the REAL composed server (`makeOracle`): `effects.create` with kind
- * `session.interrupt` names the turn, the server hands the fixture daemon one
- * `session.interrupt` machine command, the test answers as the daemon does with one result, and
- * every assertion reads back the effect record and the frames the daemon was sent.
+ * `session.interrupt` stores the record and its command in one unit of work (the kind's
+ * `request`, on rows), the server hands the fixture daemon the command, the test answers as the
+ * daemon does with one result, and every assertion reads back the effect record, the queue and
+ * the frames the daemon was sent. No server timer ends a stop: only its command does. How each
+ * command end maps to the record is `sessionInterruptStatus.outcome`, tested in the protocol.
  */
 
-import { mintDeviceId, type SessionId } from '@podium/model'
+import { asSessionId, mintDeviceId, SESSION_INTERRUPT_KIND, type SessionId } from '@podium/model'
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
-import { getMachineCommand } from '../machine-commands'
+import { seedSessionRow } from '../../test-support/session-row-seed'
+import { commandIdOfEffect, effectIdOfCommand, getMachineCommand } from '../machine-commands'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
+import { SESSION_RETRACT_KIND } from './deliver-command'
+import { createInterruptCommand, SESSION_INTERRUPT_DEADLINE_MS } from './interrupt-command'
 import {
   disposeOracles,
   makeOracle,
@@ -20,11 +26,6 @@ import {
   stateMachineCommandMark,
   waitFor,
 } from './oracle-support'
-import {
-  interruptOutcomeOf,
-  SESSION_INTERRUPT_DEADLINE_MS,
-  SESSION_INTERRUPT_KIND,
-} from './session-interrupt-effect'
 
 afterEach(() => disposeOracles())
 
@@ -68,20 +69,50 @@ async function liveSession(o: Oracle): Promise<SessionId> {
   return sessionId
 }
 
-async function interrupt(o: Oracle, sessionId: SessionId, input: Record<string, unknown>) {
+/** A person presses Stop: the reply to their `effects.create`. */
+async function press(o: Oracle, sessionId: SessionId, input: Record<string, unknown>) {
   const id = mintDeviceId('eff_')
-  appliedReply(
-    await submit(
-      o,
-      envelope(
-        'effects.create',
-        { id, kind: SESSION_INTERRUPT_KIND, target: { kind: 'session', id: sessionId }, input },
-        `int-${id}`,
-      ),
+  const reply = await submit(
+    o,
+    envelope(
+      'effects.create',
+      { id, kind: SESSION_INTERRUPT_KIND, target: { kind: 'session', id: sessionId }, input },
+      `int-${id}`,
     ),
   )
+  return { id, reply }
+}
+
+async function interrupt(o: Oracle, sessionId: SessionId, input: Record<string, unknown>) {
+  const { id, reply } = await press(o, sessionId, input)
+  appliedReply(reply)
   return id
 }
+
+/** A person cancels the stop's record. */
+async function cancel(o: Oracle, id: string) {
+  appliedReply(await submit(o, envelope('effects.cancel', { id }, `cancel-${id}`)))
+}
+
+/** The daemon states it started the command, as a real one does before its result. */
+async function started(o: Oracle, command: MachineCommandMessage) {
+  const refusal = await reportToServer(o.reg, machineOf(o), 'machineCommandStarted', {
+    epoch: command.epoch,
+    id: command.id,
+  })
+  expect(refusal).toBeUndefined()
+}
+
+let rowSeq = 0
+/** A send queued for the session; `held`: a machine had it (a retract must ask for it back). */
+async function queued(o: Oracle, sessionId: SessionId, held = false): Promise<string> {
+  const id = `row-stop-${++rowSeq}`
+  await o.store.sync.enqueueMessage({ id, sessionId, text: 'next', queuedAt: rowSeq })
+  if (held) await o.store.sync.bumpQueuedAttempts(id)
+  return id
+}
+const queuedIds = async (o: Oracle, sessionId: SessionId) =>
+  (await o.store.sync.listQueuedMessages(sessionId)).map((row) => row.id)
 
 /** The stop's machine command, once the server handed it over. */
 async function handedOver(o: Oracle, sessionId: SessionId): Promise<MachineCommandMessage> {
@@ -110,8 +141,8 @@ async function result(
 
 const T0 = '2026-11-05T10:00:00.000Z'
 
-describe('a session.interrupt effect', () => {
-  it('hands the machine one command naming the turn, runs as "interrupting", and succeeds on `stopped`', async () => {
+describe('a session.interrupt record', () => {
+  it('hands the machine one command naming the turn, runs once started, and succeeds on `stopped`', async () => {
     const o = await makeOracle()
     const sessionId = await liveSession(o)
 
@@ -123,11 +154,8 @@ describe('a session.interrupt effect', () => {
       partition: `session-stop:${sessionId}`,
       body: { sessionId, turn: T0, waitMs: SESSION_INTERRUPT_DEADLINE_MS },
     })
-    await waitFor(
-      async () => (await effectOf(o, id))?.stage === 'interrupting',
-      'the stop to be asked for',
-    )
-    expect(await effectOf(o, id)).toMatchObject({ status: 'running', stage: 'interrupting' })
+    await started(o, command)
+    await waitFor(async () => (await effectOf(o, id))?.status === 'running', 'the stop to run')
 
     await result(o, command, 'succeeded', 'stopped')
     expect(await settled(o, id)).toMatchObject({
@@ -187,10 +215,8 @@ describe('a session.interrupt effect', () => {
     const o = await makeOracle({ machineCommandMark: false })
     const sessionId = await liveSession(o)
     const id = await interrupt(o, sessionId, { turn: T0 })
-    await waitFor(
-      async () => (await effectOf(o, id))?.stage === 'interrupting',
-      'the command to exist',
-    )
+    expect(await getMachineCommand(o.store, commandIdOfEffect(id))).toBeDefined()
+    expect(await effectOf(o, id)).toMatchObject({ status: 'pending' })
     // Past the latest start time (five seconds), the machine comes back and states its mark.
     await new Promise((resolve) => setTimeout(resolve, 5_300))
     stateMachineCommandMark(o.reg, machineOf(o), 0)
@@ -198,26 +224,44 @@ describe('a session.interrupt effect', () => {
       status: 'failed',
       error: { code: 'unreachable', message: expect.stringContaining('could not be reached') },
     })
-    expect((await getMachineCommand(o.store, `effect:${id}`))?.state).toBe('expired')
+    expect((await getMachineCommand(o.store, commandIdOfEffect(id)))?.state).toBe('expired')
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(stopCommands(o, sessionId)).toEqual([])
   }, 20_000)
 
-  it('no result at all: past the record deadline and its grace the record fails with `deadline` and the command is cancelled', async () => {
-    // The last bound, brought to just after the command is handed over.
-    const o = await makeOracle({ sessionInterruptGraceMs: 500 - SESSION_INTERRUPT_DEADLINE_MS })
+  it('a machine that took the stop and went offline: the record stays running, no server timer fails it, and it can be cancelled', async () => {
+    const o = await makeOracle()
     const sessionId = await liveSession(o)
     const id = await interrupt(o, sessionId, { turn: T0 })
     const command = await handedOver(o, sessionId)
-    expect(await settled(o, id)).toMatchObject({
-      status: 'failed',
-      error: { code: 'deadline' },
-    })
-    await waitFor(() => cancels(o, command.id).length > 0, 'the cancel of the command')
-    // The daemon answers the cancel: the record keeps its `deadline`.
+    await started(o, command)
+    await waitFor(async () => (await effectOf(o, id))?.status === 'running', 'the stop to run')
+    o.reg.gateway.detachDaemon(machineOf(o))
+    // Longer than the old start bound; the server holds no timer for a stop.
+    await new Promise((resolve) => setTimeout(resolve, 5_300))
+    expect(await effectOf(o, id)).toMatchObject({ status: 'running' })
+
+    // A person cancels: the record says so at once and ends when the machine answers.
+    await cancel(o, id)
+    expect(await effectOf(o, id)).toMatchObject({ status: 'running', cancelRequested: true })
     await result(o, command, 'cancelled')
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(await effectOf(o, id)).toMatchObject({ status: 'failed', error: { code: 'deadline' } })
+    expect(await settled(o, id)).toMatchObject({ status: 'cancelled' })
+  }, 20_000)
+
+  it("the machine's result after it reconnects settles the record", async () => {
+    const o = await makeOracle()
+    const sessionId = await liveSession(o)
+    const id = await interrupt(o, sessionId, { turn: T0 })
+    const command = await handedOver(o, sessionId)
+    await started(o, command)
+    o.reg.gateway.detachDaemon(machineOf(o))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(await effectOf(o, id)).toMatchObject({ status: 'running' })
+    await result(o, command, 'succeeded', 'stopped')
+    expect(await settled(o, id)).toMatchObject({
+      status: 'succeeded',
+      result: { ended: 'stopped', requested: 'protocol' },
+    })
   })
 
   it('sessions.interrupt answers its old shape through a session.interrupt record', async () => {
@@ -242,56 +286,150 @@ describe('a session.interrupt effect', () => {
   })
 })
 
-describe('how a stop record ends for its command', () => {
-  const plain = { result: null, cancelRequested: false }
-  const retracted = { result: { requested: 'retraction' }, cancelRequested: false }
-  const ended = (
-    state: 'succeeded' | 'failed' | 'expired' | 'cancelled' | 'unknown',
-    judged?: 'already' | 'stopped' | 'refused' | 'deadline',
-    reason: string | null = null,
-  ) => ({ state, reason, result: judged === undefined ? undefined : { ended: judged } })
+describe("the stop's work on rows, in the create's unit of work", () => {
+  it('a queued send no machine holds is gone when the record exists, and the record says so', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const sessionId = await liveSession(o)
+    const rowId = await queued(o, sessionId)
 
-  it('maps each daemon result', () => {
-    expect(interruptOutcomeOf(ended('succeeded', 'stopped'), plain)).toEqual({
+    const id = await interrupt(o, sessionId, {})
+    expect(await queuedIds(o, sessionId)).not.toContain(rowId)
+    expect(await effectOf(o, id)).toMatchObject({
+      status: 'pending',
+      result: { requested: 'retraction' },
+    })
+    // Its command still asks the daemon to stop whatever turn runs; none does.
+    stateMachineCommandMark(o.reg, machineOf(o), 0)
+    await result(o, await handedOver(o, sessionId), 'failed', 'refused', 'not_running')
+    expect(await settled(o, id)).toMatchObject({
       status: 'succeeded',
-      result: { ended: 'stopped', requested: 'protocol' },
-    })
-    expect(interruptOutcomeOf(ended('succeeded', 'already'), plain)).toEqual({
-      status: 'succeeded',
-      result: { ended: 'already' },
-    })
-    expect(interruptOutcomeOf(ended('failed', 'refused', 'not_running'), plain)).toEqual({
-      status: 'failed',
-      error: { code: 'refused', message: 'not_running' },
-    })
-    expect(interruptOutcomeOf(ended('failed', 'deadline', 'late'), plain)).toEqual({
-      status: 'failed',
-      error: { code: 'deadline', message: 'late' },
-    })
-    expect(interruptOutcomeOf(ended('expired'), plain)).toMatchObject({
-      status: 'failed',
-      error: { code: 'unreachable' },
+      result: { ended: 'requested', requested: 'retraction' },
     })
   })
 
-  it('a stop that pulled a queued send back succeeded with `retraction` when refused, already over or unreachable', () => {
-    const done = { status: 'succeeded', result: { ended: 'requested', requested: 'retraction' } }
-    expect(interruptOutcomeOf(ended('failed', 'refused', 'not_running'), retracted)).toEqual(done)
-    expect(interruptOutcomeOf(ended('succeeded', 'already'), retracted)).toEqual(done)
-    expect(interruptOutcomeOf(ended('expired'), retracted)).toEqual(done)
-    // A stop that did stop a turn says so, and one that ran out of time still failed.
-    expect(interruptOutcomeOf(ended('succeeded', 'stopped'), retracted)).toMatchObject({
-      result: { ended: 'stopped' },
-    })
-    expect(interruptOutcomeOf(ended('failed', 'deadline', 'late'), retracted)).toMatchObject({
-      status: 'failed',
-    })
+  it('a queued send a machine holds is asked back by a `session.retract`, in the same unit of work', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const sessionId = await liveSession(o)
+    const rowId = await queued(o, sessionId, true)
+
+    const id = await interrupt(o, sessionId, {})
+    // The row stays until the machine's retract answers; it is marked as being withdrawn.
+    const [row] = await o.store.sync.listQueuedMessages(sessionId)
+    expect(row).toMatchObject({ id: rowId })
+    const retracts = await o.store.machineCommands.ofKindInPartitionWithIdPrefix(
+      `session:${sessionId}`,
+      SESSION_RETRACT_KIND,
+      '',
+    )
+    expect(
+      retracts.map((command) => (JSON.parse(command.bodyJson) as { rowId?: string }).rowId),
+    ).toEqual([rowId])
+    // The stop itself did not pull it back yet: its record does not say so.
+    expect((await effectOf(o, id))?.result ?? null).toBeNull()
   })
 
-  it('a cancelled command ends the record only for a cancel a person asked for', () => {
-    expect(interruptOutcomeOf(ended('cancelled'), plain)).toBeUndefined()
-    expect(interruptOutcomeOf(ended('cancelled'), { ...plain, cancelRequested: true })).toEqual({
-      status: 'cancelled',
+  it('a stop for a named turn leaves the queue alone: its head may be the next turn', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const sessionId = await liveSession(o)
+    const rowId = await queued(o, sessionId)
+    await interrupt(o, sessionId, { turn: T0 })
+    expect(await queuedIds(o, sessionId)).toEqual([rowId])
+  })
+
+  it('a session that is not running: refused, unless a send was pulled back, which is the whole stop', async () => {
+    const o = await makeOracle()
+    const sessionId = await liveSession(o)
+    // Its row says it is not running (a stop reads rows only).
+    const row = await o.store.sessions.getSession(asSessionId(sessionId))
+    if (!row) throw new Error('no session row')
+    await seedSessionRow(o.store, fixtureWriteScope(), { ...row, status: 'hibernated' })
+    const refused = await press(o, sessionId, {})
+    expect(refused.reply).toMatchObject({ outcome: 'rejected' })
+    expect(await effectOf(o, refused.id)).toBeUndefined()
+
+    const rowId = await queued(o, sessionId)
+    const id = await interrupt(o, sessionId, {})
+    expect(await queuedIds(o, sessionId)).not.toContain(rowId)
+    expect(await effectOf(o, id)).toMatchObject({
+      status: 'succeeded',
+      result: { ended: 'requested', requested: 'retraction' },
     })
+    expect(await getMachineCommand(o.store, commandIdOfEffect(id))).toBeUndefined()
+  })
+
+  it('a shell has no turn to stop: refused with its own words, and nothing is stored', async () => {
+    const o = await makeOracle()
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await o.reg.gateway.routeDaemonFrame(machineOf(o), {
+      type: 'bind',
+      sessionId,
+      cmd: 'bash',
+      cwd: '/p',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+    })
+    const { id, reply } = await press(o, sessionId, {})
+    expect(reply).toMatchObject({ outcome: 'rejected' })
+    expect(JSON.stringify(reply)).toContain('Ctrl-C')
+    expect(await effectOf(o, id)).toBeUndefined()
+    expect(stopCommands(o, sessionId)).toEqual([])
+  })
+})
+
+describe('two stops of one session', () => {
+  it('pressed together: one stop runs, the older is cancelled, no row is withdrawn twice and neither press is refused', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const sessionId = await liveSession(o)
+    const rowId = await queued(o, sessionId)
+
+    const [first, second] = await Promise.all([press(o, sessionId, {}), press(o, sessionId, {})])
+    appliedReply(first.reply)
+    appliedReply(second.reply)
+    expect(await queuedIds(o, sessionId)).not.toContain(rowId)
+    const records = [await effectOf(o, first.id), await effectOf(o, second.id)]
+    // Exactly one pulled the row back, and exactly one stop is still to run.
+    expect(
+      records.filter((r) => (r?.result as { requested?: string } | null)?.requested),
+    ).toHaveLength(1)
+    expect(records.filter((r) => r?.status === 'pending')).toHaveLength(1)
+    expect(records.filter((r) => r?.status === 'cancelled')).toHaveLength(1)
+    const open = await o.store.machineCommands.openAllOfKindInPartition(
+      `session-stop:${sessionId}`,
+      SESSION_INTERRUPT_KIND,
+    )
+    expect(open).toHaveLength(1)
+  })
+
+  it('a second press while the first runs on the machine: the first is cancelled there and the second runs', async () => {
+    const o = await makeOracle()
+    const sessionId = await liveSession(o)
+    const first = await interrupt(o, sessionId, { turn: T0 })
+    const firstCommand = await handedOver(o, sessionId)
+    await started(o, firstCommand)
+    const second = await interrupt(o, sessionId, { turn: T0 })
+    // The cancel reaches the machine, which ends the first stop `cancelled` (the fixture daemon
+    // answers a cancel of a command it has not run).
+    await waitFor(() => cancels(o, firstCommand.id).length > 0, 'the cancel of the first stop')
+    expect(await settled(o, first)).toMatchObject({ status: 'cancelled', cancelRequested: true })
+    const secondCommand = await handedOver(o, sessionId)
+    expect(secondCommand.id).toBe(commandIdOfEffect(second))
+    await result(o, secondCommand, 'succeeded', 'stopped')
+    expect(await settled(o, second)).toMatchObject({ status: 'succeeded' })
+  })
+})
+
+describe('a stop no person asked for', () => {
+  it('an access stop is a command by its own id, with no record', async () => {
+    const o = await makeOracle()
+    const sessionId = await liveSession(o)
+    const command = await createInterruptCommand(o.store, {
+      sessionId: asSessionId(sessionId),
+      machineId: machineOf(o),
+    })
+    expect(command.id).toMatch(/^interrupt:/)
+    expect(effectIdOfCommand(command.id)).toBeUndefined()
+    expect(
+      await o.store.effects.listCommandRecords({ target: { kind: 'session', id: sessionId } }, 10),
+    ).toEqual([])
   })
 })

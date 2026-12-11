@@ -28,6 +28,7 @@ import {
 import { here } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
+import { sessionInterruptStatus } from '@podium/protocol/command-status'
 import {
   asMutationId,
   asSessionId,
@@ -163,8 +164,14 @@ const SessionComposer = observer(function SessionComposer({
     void conversation.interrupt(conversation.draft, { restore: false })
   }, [conversation])
   const onStop = turnActive && canInterrupt ? handleStop : undefined
-  // A Stop on its way, read from its record (POD-6397), on every device.
+  // A Stop on its way, read from its record (POD-6397), in the shared words of its command
+  // (POD-8016): queued, waiting for an offline machine, or waiting for the agent to stop.
   const interrupting = conversation.session?.interrupting === true
+  const stopLine = conversation.session?.interrupt?.statusText?.line
+  const interruptLine =
+    stopLine === undefined || stopLine === sessionInterruptStatus.running
+      ? 'Interrupting…'
+      : `Interrupting… ${stopLine}`
   // REPLY TO THE ASKER (C3, board ChatReply): while a reply is open the words
   // go to the agent that asked over messages.reply, never into the prompt, and
   // the attach control steps aside because a note carries text only.
@@ -183,7 +190,7 @@ const SessionComposer = observer(function SessionComposer({
       onSend={replying ? sendReply : onSend}
       value={draft}
       onChangeText={setDraft}
-      caption={replying ? reply.error : interrupting ? 'Interrupting…' : caption}
+      caption={replying ? reply.error : interrupting ? interruptLine : caption}
       captionTone={replying ? 'attention' : interrupting ? 'working' : captionTone}
       sendDisabled={replying ? reply.sending : sendDisabled}
       draftInsertion={draftInsertion}

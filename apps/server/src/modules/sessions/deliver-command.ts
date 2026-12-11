@@ -841,12 +841,34 @@ async function settleMessage(
   messageId: string,
   to: 'cancelled' | 'typing',
 ): Promise<void> {
-  const { store } = ctx
-  const outcome = await commitMessages(
+  await moveWithdrawnMessage(
+    ctx.store,
     ctx.ledger.writes.system('messages.daemon'),
+    sessionId,
+    messageId,
+    to,
+  )
+}
+
+/**
+ * A withdrawn row's message moves with `writer`, and its transition is saved: `cancelled` when
+ * the row was withdrawn before it was typed, `typing` when it was too late. `onlyFrom` moves it
+ * only from that status. Rows only: a stop moves the message of a row it deleted, or one the
+ * server still holds, in its create's unit of work (POD-8016).
+ */
+export async function moveWithdrawnMessage(
+  store: SessionStore,
+  writer: Parameters<typeof commitMessages>[0],
+  sessionId: SessionId,
+  messageId: string,
+  to: 'cancelled' | 'typing',
+  onlyFrom?: MessageRow['deliveryStatus'],
+): Promise<void> {
+  const outcome = await commitMessages(
+    writer,
     async (scope) =>
       to === 'cancelled'
-        ? await store.messages.markCancelled(scope, messageId)
+        ? await store.messages.markCancelled(scope, messageId, onlyFrom ? { onlyFrom } : {})
         : await store.messages.markTyping(scope, messageId),
   )
   if (!moved(outcome)) return

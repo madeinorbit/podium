@@ -267,6 +267,8 @@ async function createCommandRecord(
   const built = await request.build(parsed.data, input.target, ctx.principal, {
     ...requestContext(deps),
     staged,
+    writer: ctx.ledger,
+    now: deps.now(),
   })
   if (isRefusal(built)) throw new SyncWriteRefused(built)
   const onBehalfOf = onBehalfOfUser(ctx.principal)
@@ -313,7 +315,11 @@ async function createCommandRecord(
       {
         ...(deps.kinds === undefined ? {} : { kinds: deps.kinds }),
         now: deps.now(),
-        record: { writer: ctx.ledger, actor: attributionOf(ctx.principal).actor },
+        record: {
+          writer: ctx.ledger,
+          actor: attributionOf(ctx.principal).actor,
+          ...(built.recordResult === undefined ? {} : { result: built.recordResult }),
+        },
       },
     )
   } catch (error) {
