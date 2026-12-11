@@ -15,6 +15,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { ledgerFor } from '../ledger-composition'
 import { localRefreshOf } from '../modules/local-refresh'
 import type { SessionWriter } from '../modules/sessions/lifecycle'
+import { SessionColumnWrites } from '../modules/sessions/session-column-writes'
 import { SESSION_COLUMN_OWNER, type SessionsColumn } from '../modules/sessions/session-columns'
 import { SessionRows } from '../modules/sessions/session-rows'
 import { stopSessionRows } from '../modules/sessions/stop-rows'
@@ -48,10 +49,16 @@ async function until(check: () => boolean | Promise<boolean>, ms: number, what: 
   return performance.now() - started
 }
 
+/** What the fake daemon of M was sent. */
+let daemonFrames: unknown[] = []
+
 async function openMachine(store: SessionStore) {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
-  await attachHostDaemon(reg, () => {})
+  daemonFrames = []
+  await attachHostDaemon(reg, (frame) => {
+    daemonFrames.push(frame)
+  })
   return { store, reg }
 }
 
@@ -438,5 +445,187 @@ describe('a resume by the machine process right after an api process stopped the
     })
     expect(answer).toMatchObject({ ok: true, requested: true })
     expect(await t.m.reg.modules.sessions.sessionRun.openRun(t.id)).toBeDefined()
+  })
+})
+
+/** An api process's column writes (POD-8156): rows only, with its own store. */
+const columnsOf = (api: Awaited<ReturnType<typeof openApi>>) =>
+  new SessionColumnWrites({ rows: api.rows, park: { store: api.store, now: Date.now } })
+
+/** A writer that remembers the last change-log number of each commit. */
+function counted(writer: Awaited<ReturnType<typeof openApi>>['writer']) {
+  let seq = 0
+  return {
+    writer: {
+      commit: async <T>(op: Parameters<typeof writer.commit<T>>[0]) => {
+        const committed = await writer.commit(op)
+        seq = Math.max(seq, ...committed.changes.map((change) => change.seq ?? 0))
+        return committed
+      },
+    },
+    seq: () => seq,
+  }
+}
+
+const OFFER = {
+  message: 'Ready to review',
+  actions: [{ label: 'Merge', prompt: 'merge it' }],
+  createdAt: '2026-12-10T09:00:00.000Z',
+}
+
+describe("a session's columns by row (POD-8156)", () => {
+  it('keeps both values: the columns A wrote and the agent state M saved right after (2)', async () => {
+    const t = await twoProcesses()
+    // M's copy stays old: its follower is stopped, so its next write is the lost-update case.
+    t.m.reg.sessionFollower.close()
+    const columns = columnsOf(t.a)
+    await columns.setWorkState(t.a.writer, t.id, 'testing')
+    await columns.setConcertmaster(t.a.writer, t.id, true)
+    await columns.setOffer(t.a.writer, t.id, OFFER)
+    expect(t.resident()?.workState).toBeUndefined()
+    await reportToServer(t.m.reg, MACHINE, 'sessionAgentState', working(t.id))
+    const row = await t.a.store.sessions.getSession(t.id)
+    expect(row).toMatchObject({ workState: 'testing', concertmaster: true })
+    expect(row?.agentState).toMatchObject({ phase: 'working' })
+    expect((await t.a.store.sessions.offersOf([t.id]))[t.id]).toEqual(OFFER)
+  })
+
+  it("brings A's work state, mark and offer into M's copy within 3 s, and a dismissal after them", async () => {
+    const t = await twoProcesses()
+    const columns = columnsOf(t.a)
+    await columns.setWorkState(t.a.writer, t.id, 'testing')
+    await columns.setConcertmaster(t.a.writer, t.id, true)
+    await columns.setOffer(t.a.writer, t.id, OFFER)
+    await until(
+      () =>
+        t.resident()?.workState === 'testing' &&
+        t.resident()?.concertmaster === true &&
+        t.resident()?.offer?.createdAt === OFFER.createdAt,
+      3_000,
+      "the follower installs A's columns",
+    )
+    // M's next write of its own columns keeps them.
+    await reportToServer(t.m.reg, MACHINE, 'sessionAgentState', working(t.id))
+    expect(await t.a.store.sessions.getSession(t.id)).toMatchObject({
+      workState: 'testing',
+      concertmaster: true,
+    })
+    // A dismissal names the offer by its stamp: an older one leaves it, its own takes it.
+    expect(await columns.dismissOffer(t.a.writer, t.id, '2026-12-01T00:00:00.000Z')).toBe(false)
+    expect(await columns.dismissOffer(t.a.writer, t.id, OFFER.createdAt)).toBe(true)
+    await until(() => t.resident()?.offer === undefined, 3_000, 'the follower drops the offer')
+    await columns.setWorkState(t.a.writer, t.id, null)
+    await until(() => t.resident()?.workState === undefined, 3_000, 'the work state cleared')
+  })
+
+  it('archives and unarchives from two api processes at once: no error, the later commit wins, one change for each write that moved it (3)', async () => {
+    const t = await twoProcesses()
+    // A stopped session: the archive parks nothing, so each write is its column alone.
+    await t.m.reg.gateway.routeDaemonFrame(MACHINE, { type: 'agentExit', sessionId: t.id, code: 0 })
+    await until(
+      async () => (await t.a.store.sessions.getSession(t.id))?.status === 'exited',
+      3_000,
+      'the exit reaches the row',
+    )
+    for (let round = 0; round < 3; round++) {
+      const before = (await t.a.store.sync.changesSince(0, 100_000)).at(-1)?.seq ?? 0
+      const fromA = counted(t.a.writer)
+      const fromB = counted(t.b.writer)
+      const [archived, unarchived] = await Promise.all([
+        columnsOf(t.a).setArchived(fromA.writer, t.id, true),
+        columnsOf(t.b).setArchived(fromB.writer, t.id, false),
+      ])
+      expect(archived).toEqual({ archived: true, parked: false })
+      expect(unarchived).toEqual({ archived: false, parked: false })
+      const later = fromA.seq() > fromB.seq()
+      expect((await t.a.store.sessions.getSession(t.id))?.archived).toBe(later)
+      // One change for each write that moved the column. A write that commits first with the
+      // value the row already holds changes nothing and logs nothing (both engines capture a
+      // changed column only); on Postgres either write may commit first, on SQLite A does.
+      const changes = (await t.a.store.sync.changesSince(before, 100_000)).filter(
+        (change) => change.entity === 'session' && change.entityId === t.id,
+      )
+      const moved = [fromA.seq(), fromB.seq()].filter((seq) => seq > 0)
+      expect(moved.length).toBeGreaterThan(0)
+      const bySeq = (x: number, y: number) => x - y
+      expect(changes.map((change) => Number(change.seq)).sort(bySeq)).toEqual(moved.sort(bySeq))
+    }
+  })
+
+  it("parks a running session archived through A, in the archive's transaction; M stops it and drops its copy (4)", async () => {
+    const t = await twoProcesses()
+    expect((await t.a.store.sessions.getSession(t.id))?.status).toBe('live')
+    const saved = await columnsOf(t.a).setArchived(t.a.writer, t.id, true)
+    expect(saved).toEqual({ archived: true, parked: true })
+    // Read before M runs anything: the row and the park command are the archive's commit.
+    const row = await t.a.store.sessions.getSession(t.id)
+    expect(row).toMatchObject({ archived: true, stopReason: 'parent' })
+    expect(['hibernated', 'exited']).toContain(row?.status)
+    const parks = await t.a.store.machineCommands.openAllOfKindInPartition(
+      `session:${t.id}`,
+      'session.park',
+    )
+    expect(parks).toHaveLength(1)
+    // M: the park reaches its daemon, and its follower drops the resident copy.
+    await until(
+      () => daemonFrames.some((frame) => JSON.stringify(frame).includes('session.park')),
+      3_000,
+      'the park reaches the daemon',
+    )
+    await until(() => t.resident() === undefined, 3_000, 'the follower drops the copy')
+  })
+
+  it('has the columns A wrote while M was down in its copy after the load (6)', async () => {
+    const t = await twoProcesses()
+    await t.m.reg.dispose()
+    registries.splice(registries.indexOf(t.m.reg), 1)
+    const columns = columnsOf(t.a)
+    await columns.setWorkState(t.a.writer, t.id, 'implementing')
+    await columns.setConcertmaster(t.a.writer, t.id, true)
+    await columns.setOffer(t.a.writer, t.id, OFFER)
+    const reg = await SessionRegistry.create(t.m.store, undefined, { instanceId: 'default' })
+    registries.push(reg)
+    const copy = await reg.modules.sessions.residency.withSession(t.id, 'test', async () => {
+      const session = reg.modules.sessions.sessions.get(t.id)
+      return {
+        workState: session?.workState,
+        concertmaster: session?.concertmaster,
+        offer: session?.offer?.createdAt,
+      }
+    })
+    expect(copy).toEqual({ workState: 'implementing', concertmaster: true, offer: OFFER.createdAt })
+  })
+
+  it("parks the closer's running session in the close's transaction (5)", async () => {
+    const t = await twoProcesses()
+    // M's follower stopped: what the row holds is the close's commit, not M's reaction to it.
+    t.m.reg.sessionFollower.close()
+    const services = t.m.reg.services
+    const owner = (await t.a.store.sessions.getSession(t.id))?.ownerUserId
+    expect(owner).toBeTruthy()
+    const writer = services.issues.reports.store.serverWriter
+    const issue = await services.issues.crud.create(writer, {
+      repoPath: '/write-model',
+      machineId: MACHINE,
+      title: 'closes with a running session',
+      startNow: false,
+      ...(owner ? { ownerUserId: owner } : {}),
+    })
+    await columnsOf(t.a).setIssue(t.a.writer, t.id, issue.id)
+    await columnsOf(t.a).setOffer(t.a.writer, t.id, OFFER)
+    await services.issues.crud.update(
+      writer,
+      issue.id,
+      { stage: 'done' },
+      owner ? { caller: owner } : {},
+    )
+    const row = await t.a.store.sessions.getSession(t.id)
+    expect(row).toMatchObject({ issueId: issue.id })
+    expect(['hibernated', 'exited']).toContain(row?.status)
+    expect(
+      await t.a.store.machineCommands.openAllOfKindInPartition(`session:${t.id}`, 'session.park'),
+    ).toHaveLength(1)
+    // The close retires the agent's offer with it.
+    expect((await t.a.store.sessions.offersOf([t.id]))[t.id]).toBeUndefined()
   })
 })

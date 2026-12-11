@@ -84,6 +84,7 @@ import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
+import { sessionColumns } from './test-support/session-columns'
 import {
   type DeliveredFrame,
   deliveredFrames,
@@ -4871,7 +4872,7 @@ describe('hibernation', () => {
       { kind: 'person', userId: owner! },
       { text: 'Works late evenings, Berlin time.', tier: 'profile', said: true },
     )
-    await reg.modules.sessions.setConcertmaster(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setConcertmaster(reg.modules.sessions.serverWriter, {
       sessionId: marked,
       concertmaster: true,
     })

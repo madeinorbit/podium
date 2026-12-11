@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { sessionColumns } from './test-support/session-columns'
 
 const registries: SessionRegistry[] = []
 const dirs: string[] = []
@@ -47,7 +48,7 @@ async function fixture() {
     await store.issues.upsertIssue(fixtureWriteScope(), { ...row!, seq: 1, repoId })
   }
   const { sessionId } = await sessions.createSession({ agentKind: 'shell', cwd: '/unmapped' })
-  await sessions.setSessionIssueId(sessions.serverWriter, sessionId, b.id)
+  await sessionColumns(registry).setSessionIssueId(sessions.serverWriter, sessionId, b.id)
   return { registry, store, sessions, sessionId, repoId }
 }
 

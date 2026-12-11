@@ -83,6 +83,7 @@ function fixture(fallback = false, agentKind: 'claude-code' | 'codex' = 'claude-
     adoptWorktree: async () => {
       published.push('adopt')
     },
+    issueIdOf: async () => asIssueId('projection-issue'),
   }
   return {
     projection: new SessionDaemonProjection(ports),

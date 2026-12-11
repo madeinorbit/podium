@@ -30,7 +30,7 @@ import { normalizeBlankIssueText } from '../blank-text'
 import { issueProjectionRows, issueRowToProjection } from '../projection'
 import { IssueNotFound } from './not-found'
 import { IssueRefusal } from './refusal'
-import type { IssueDeps, IssueWriter } from './types'
+import type { IssueDeps, IssueMemberRow, IssueWriter } from './types'
 
 /** The columns a repository-scope test reads off a row. */
 type IssueScopeRow = Pick<IssueRow, 'repoId' | 'repoPath' | 'machineId'>
@@ -152,6 +152,28 @@ export class IssueStore {
    *  POD-6160, so it answers for sessions that are not resident. */
   async factsFor(row: Pick<IssueRow, 'id' | 'worktreePath' | 'stage'>): Promise<SessionFacts[]> {
     return await this.deps.readSessionFactsByIssue(row.worktreePath, row.id)
+  }
+
+  /**
+   * The issue's member sessions as their rows hold them (POD-8156): what an issue write that
+   * changes them reads, in any process. Without the rows port (test deps), from the session
+   * list: the same members.
+   */
+  async memberRows(
+    row: Pick<IssueRow, 'id' | 'worktreePath' | 'stage'>,
+  ): Promise<IssueMemberRow[]> {
+    if (this.deps.issueMemberRows) return await this.deps.issueMemberRows(row.worktreePath, row.id)
+    return (await this.sessionsFor(row)).map((s) => {
+      const actsFor = s.delegation?.onBehalfOf ?? s.createdBy?.onBehalfOf
+      return {
+        sessionId: s.sessionId,
+        ...(s.issueId ? { issueId: s.issueId } : {}),
+        status: s.status,
+        archived: s.archived === true,
+        hasOffer: s.offer !== undefined,
+        ...(actsFor ? { actsFor } : {}),
+      }
+    })
   }
 
   /**

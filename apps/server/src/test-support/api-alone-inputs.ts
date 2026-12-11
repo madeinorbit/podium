@@ -27,9 +27,53 @@ export interface ApiAloneFixtures {
   readonly sessionId: string
   /** A second session of that machine whose row says `live` (POD-8187: a lock's other agent). */
   readonly otherSessionId: string
+  /** A running session of that machine for the session-column cases, with an agent offer
+   *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
+  readonly columnSessionId: string
+  /** The issues of `/srv/repo` the issue writes take, one per case that consumes it (POD-8156). */
+  readonly issues: Readonly<Record<ApiAloneIssue, string>>
   /** The person the harness signs in: the session's owner. */
   readonly userId: string
 }
+
+/**
+ * THE ISSUES OF THE ISSUE WRITES (POD-8156), seeded through the machine process. `proposed` is
+ * at stage `proposed`; `restore` is deleted with its session before the copy.
+ */
+export const API_ALONE_ISSUES = [
+  'attach',
+  'join',
+  'claim',
+  'archive',
+  'close',
+  'delete',
+  'restore',
+  'update',
+  'updateClose',
+  'proposed',
+  'superseded',
+  'successor',
+  'duplicate',
+  'canonical',
+  'record',
+] as const
+export type ApiAloneIssue = (typeof API_ALONE_ISSUES)[number]
+
+/** The issues with a running session of the person on them: the write reaches the session. */
+export const ISSUES_WITH_A_SESSION: readonly ApiAloneIssue[] = [
+  'archive',
+  'close',
+  'delete',
+  'restore',
+  'update',
+  'updateClose',
+  'superseded',
+  'duplicate',
+  'record',
+]
+
+/** The stamp of the seeded agent offers. */
+export const API_ALONE_OFFER_AT = '2026-12-01T00:00:00.000Z'
 
 export interface ApiAloneCase {
   /** The branch it drives, named in a failure. */
@@ -101,6 +145,93 @@ const SNOOZE_CLEARS: readonly ApiAloneCase[] = [
   { name: 'a person ends the snooze', input: ({ sessionId }) => ({ sessionId }) },
   { name: 'a session that does not exist', input: () => ({ sessionId: ABSENT_SESSION }) },
 ]
+
+/**
+ * A session's columns, by row (POD-8156): archive a running session (it is parked with it), the
+ * same again, unarchive; a work state set and cleared; the offer dismissed by an old stamp, by
+ * its own and again; and each against a session that is not there.
+ */
+const ARCHIVES: readonly ApiAloneCase[] = [
+  {
+    name: 'a running session archived',
+    input: ({ columnSessionId }) => ({ sessionId: columnSessionId, archived: true }),
+  },
+  {
+    name: 'archived again',
+    input: ({ columnSessionId }) => ({ sessionId: columnSessionId, archived: true }),
+  },
+  {
+    name: 'unarchived',
+    input: ({ columnSessionId }) => ({ sessionId: columnSessionId, archived: false }),
+  },
+  {
+    name: 'a session that does not exist',
+    input: () => ({ sessionId: ABSENT_SESSION, archived: true }),
+  },
+]
+
+const WORK_STATES: readonly ApiAloneCase[] = [
+  {
+    name: 'a work state',
+    input: ({ columnSessionId }) => ({ sessionId: columnSessionId, workState: 'testing' }),
+  },
+  {
+    name: 'cleared',
+    input: ({ columnSessionId }) => ({ sessionId: columnSessionId, workState: null }),
+  },
+  {
+    name: 'a session that does not exist',
+    input: () => ({ sessionId: ABSENT_SESSION, workState: 'testing' }),
+  },
+]
+
+const OFFER_DISMISSALS: readonly ApiAloneCase[] = [
+  {
+    name: 'an older offer',
+    input: ({ columnSessionId }) => ({
+      sessionId: columnSessionId,
+      offerCreatedAt: '2026-11-30T00:00:00.000Z',
+    }),
+  },
+  {
+    name: 'the offer it shows',
+    input: ({ columnSessionId }) => ({
+      sessionId: columnSessionId,
+      offerCreatedAt: API_ALONE_OFFER_AT,
+    }),
+  },
+  {
+    name: 'no offer any more',
+    input: ({ columnSessionId }) => ({
+      sessionId: columnSessionId,
+      offerCreatedAt: API_ALONE_OFFER_AT,
+    }),
+  },
+]
+
+const SET_ISSUES: readonly ApiAloneCase[] = [
+  {
+    name: 'attached to a task',
+    input: ({ columnSessionId, issues }) => ({
+      sessionId: columnSessionId,
+      issueId: issues.attach,
+    }),
+  },
+  {
+    name: 'detached',
+    input: ({ columnSessionId }) => ({ sessionId: columnSessionId, issueId: null }),
+  },
+  {
+    name: 'a session that does not exist',
+    input: ({ issues }) => ({ sessionId: ABSENT_SESSION, issueId: issues.attach }),
+  },
+]
+
+/** An issue write by id, with a replay identity per case. */
+const byId = (issue: ApiAloneIssue, tag: string, extra: object = {}): ApiAloneCase => ({
+  name: `the ${issue} task`,
+  input: ({ issues }) => ({ id: issues[issue], mutationId: `mut_api_alone_${tag}`, ...extra }),
+})
 
 /** The same branches through a tRPC route: each case carries its mutation id (see rename). */
 const throughRoute = (cases: readonly ApiAloneCase[], tag: string): ApiAloneCase[] =>
@@ -266,6 +397,85 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
     {
       name: 'a session that does not exist',
       input: (fixtures) => ({ id: rowId({ ...fixtures, sessionId: ABSENT_SESSION }) }),
+    },
+  ],
+  // A session's columns, by row (POD-8156).
+  'trpc:sessions.setArchived': throughRoute(ARCHIVES, 'archive'),
+  'sync:sessions.setArchived': ARCHIVES,
+  'trpc:sessions.setWorkState': throughRoute(WORK_STATES, 'work_state'),
+  'sync:sessions.setWorkState': WORK_STATES,
+  'trpc:sessions.dismissOffer': throughRoute(OFFER_DISMISSALS, 'dismiss_offer'),
+  'sync:sessions.dismissOffer': OFFER_DISMISSALS,
+  'sync:sessions.setIssueId': SET_ISSUES,
+  // An issue's sessions, by row (POD-8156).
+  'trpc:issues.attachSession': [
+    {
+      name: 'a session attached to a task',
+      input: ({ columnSessionId, issues }) => ({
+        sessionId: columnSessionId,
+        targetId: issues.attach,
+      }),
+    },
+    {
+      name: 'attached to the task it is on',
+      input: ({ columnSessionId, issues }) => ({
+        sessionId: columnSessionId,
+        targetId: issues.attach,
+      }),
+    },
+    {
+      name: 'a session that does not exist',
+      input: ({ issues }) => ({ sessionId: ABSENT_SESSION, targetId: issues.attach }),
+    },
+  ],
+  'trpc:issues.join': [byId('join', 'join')],
+  'trpc:issues.claim': [
+    { name: 'the person claims it', input: ({ issues }) => ({ id: issues.claim }) },
+  ],
+  'trpc:issues.archive': [byId('archive', 'archive_issue'), byId('archive', 'archive_again')],
+  'trpc:issues.close': [byId('close', 'close'), byId('close', 'close_again')],
+  'trpc:issues.delete': [byId('delete', 'delete')],
+  'trpc:issues.restore': [byId('restore', 'restore')],
+  'trpc:issues.update': [
+    {
+      name: 'archived',
+      input: ({ issues }) => ({
+        id: issues.update,
+        patch: { archived: true },
+        mutationId: 'mut_api_alone_update_archived',
+      }),
+    },
+    {
+      name: 'closed by its stage',
+      input: ({ issues }) => ({
+        id: issues.updateClose,
+        patch: { stage: 'done' },
+        mutationId: 'mut_api_alone_update_done',
+      }),
+    },
+  ],
+  'trpc:issues.promote': [byId('proposed', 'promote')],
+  'trpc:issues.supersede': [
+    {
+      name: 'a task superseded by another',
+      input: ({ issues }) => ({ oldId: issues.superseded, newId: issues.successor }),
+    },
+  ],
+  'trpc:issues.duplicate': [
+    {
+      name: 'a task marked a duplicate',
+      input: ({ issues }) => ({ id: issues.duplicate, canonicalId: issues.canonical }),
+    },
+  ],
+  // A plain field names no revision; an archive and a close reach the session on it.
+  'sync:records.issueProjection.edit': [
+    {
+      name: 'archived',
+      input: ({ issues }) => ({ id: issues.record, patch: { archived: true } }),
+    },
+    {
+      name: 'closed by its stage',
+      input: ({ issues }) => ({ id: issues.record, patch: { stage: 'done' } }),
     },
   ],
   // ---- The database services on the data composition (POD-8187) ----

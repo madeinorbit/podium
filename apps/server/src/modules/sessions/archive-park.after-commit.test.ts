@@ -20,6 +20,7 @@ import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
+import { sessionColumns } from '../../test-support/session-columns'
 import { runStarted } from '../../test-support/session-run'
 import { clientSessionViews } from '../../test-support/session-views'
 import { cancelMachineCommand } from '../machine-commands'
@@ -99,7 +100,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
 
     await expect(
       reg.sessionStore.transact(async () => {
-        await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+        await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
           sessionId,
           archived: true,
         })
@@ -120,7 +121,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
 
     let parksInsideTheUnitOfWork = -1
     await reg.sessionStore.transact(async () => {
-      await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
         sessionId,
         archived: true,
       })
@@ -146,7 +147,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
       },
     )
     const sessionId = await liveResumable(reg)
-    await reg.modules.sessions.setSessionIssueId(
+    await sessionColumns(reg).setSessionIssueId(
       reg.modules.sessions.serverWriter,
       sessionId,
       issue.id,
@@ -161,6 +162,8 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
 
     expect(await parksOf(reg, sessionId)).toHaveLength(1)
     expect(stopsFor(daemon, sessionId)).toHaveLength(0)
+    // The archive and its park are row writes (POD-8156): the follower drops the parked copy.
+    await reg.sessionFollower.catchUp(sessionId)
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
   })
 
@@ -170,7 +173,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
     // A row parked before parks were commands: archived, parked, no open park,
     // and the machine still runs the agent.
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
@@ -217,7 +220,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
     const { reg, daemon } = await makeRegistry()
     const sessionId = await liveResumable(reg)
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })

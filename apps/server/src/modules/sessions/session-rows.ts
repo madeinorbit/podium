@@ -25,9 +25,11 @@ import type {
   SessionDesired,
   SessionId,
   UserId,
+  WorkState,
 } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
-import type { SessionRow, SessionStore } from '../../store'
+import type { OfferRecord, SessionRow, SessionStore } from '../../store'
+import { readIssue } from '../issues/issue-reader'
 import { type NudgeStore, nudgeMachine } from '../machine-nudges'
 import {
   type ConversationMove,
@@ -52,6 +54,21 @@ export const SESSION_LIFECYCLE_NUDGE = 'session-lifecycle'
 export interface WishBy {
   readonly user: UserId | null
   readonly agent: SessionId | null
+}
+
+/** What an archive saved: the flag, and what the row says of the process (POD-8156). */
+export interface SavedArchive {
+  readonly archived: boolean
+  readonly row: SessionRow
+}
+
+/**
+ * Whose task an attach puts the session's issue on (POD-6290): the human the session acts for,
+ * through their agent when an agent spawned it. The caller records it with the issue's rows.
+ */
+export interface IssueParticipant {
+  readonly user: UserId
+  readonly via: 'agent' | 'start'
 }
 
 /** The birth a ref is allocated from: the letter of an issue, or the draft number of a repo. */
@@ -206,6 +223,100 @@ export class SessionRows {
     if (saved === undefined) return 'absent'
     await nudgeMachine(this.store, saved.machineId, SESSION_LIFECYCLE_NUDGE)
     return saved
+  }
+
+  /**
+   * A person archives or unarchives the session: `archived`, no condition (the later commit
+   * wins). The answer carries the saved row: an archive of a running session also parks it, in
+   * the same transaction (`stop-rows.ts` `parkArchivedRows`).
+   */
+  async setArchived(
+    scope: WriteScope,
+    id: SessionId,
+    archived: boolean,
+  ): Promise<SavedArchive | Absent> {
+    const result = await this.store.sessions.updateColumns(scope, id, { archived })
+    if (result.kind !== 'updated') return 'absent'
+    return { archived: result.row.archived, row: result.row }
+  }
+
+  /** A person's work state of the session (`null` clears it). */
+  async setWorkState(
+    scope: WriteScope,
+    id: SessionId,
+    workState: WorkState | null,
+  ): Promise<{ readonly workState: WorkState | null } | Absent> {
+    const result = await this.store.sessions.updateColumns(scope, id, { workState })
+    if (result.kind !== 'updated') return 'absent'
+    return { workState: (result.row.workState ?? null) as WorkState | null }
+  }
+
+  /** The Concertmaster mark (POD-7211); who may set it is the command's to decide. */
+  async setConcertmaster(
+    scope: WriteScope,
+    id: SessionId,
+    concertmaster: boolean,
+  ): Promise<{ readonly concertmaster: boolean } | Absent> {
+    const result = await this.store.sessions.updateColumns(scope, id, { concertmaster })
+    if (result.kind !== 'updated') return 'absent'
+    return { concertmaster: result.row.concertmaster === true }
+  }
+
+  /**
+   * THE SESSION'S ISSUE (`null`: detached). An attach is the naming point (#474): a session
+   * with no birth ref yet takes the issue's letter (or, the issue gone, its repository's draft
+   * number) in the same transaction, through {@link allocateRef}; a detach names nothing. The
+   * answer names who the attach makes a participant of the issue, for the caller to record in
+   * this transaction (`recordParticipation`).
+   */
+  async setIssue(
+    scope: WriteScope,
+    id: SessionId,
+    issueId: IssueId | null,
+  ): Promise<
+    { readonly issueId: IssueId | null; readonly participant?: IssueParticipant } | Absent
+  > {
+    const result = await this.store.sessions.updateColumns(scope, id, { issueId })
+    if (result.kind !== 'updated') return 'absent'
+    const row = result.row
+    if (issueId === null) return { issueId: null }
+    if (!row.refIssueId && row.refDraft == null) {
+      const birth = await this.birthOf(row, issueId)
+      if (birth !== undefined) await this.allocateRef(scope, id, birth)
+    }
+    const user = row.delegation?.onBehalfOf ?? row.ownerUserId
+    return {
+      issueId,
+      ...(user
+        ? { participant: { user, via: row.delegation?.parentBindingId ? 'agent' : 'start' } }
+        : {}),
+    }
+  }
+
+  /** Where an attach's birth ref comes from: the issue, or (gone) the session's repository. */
+  private async birthOf(row: SessionRow, issueId: IssueId): Promise<RefBirth | undefined> {
+    if (await readIssue(this.store.issues, issueId)) return { issueId }
+    const repoId = await this.store.repos.resolveRepoIdForPath(row.cwd, row.machineId)
+    if ((await this.store.repos.prefixForRepoId(repoId)) === null) return undefined
+    return { repoId }
+  }
+
+  /** The agent's action offer (`podium offer`): set, or replaced. */
+  async setOffer(scope: WriteScope, id: SessionId, offer: OfferRecord): Promise<void> {
+    await this.store.sessions.setOffer(scope, id, offer)
+  }
+
+  /** The session's offer goes, whichever it is (the agent's own clear, a closed issue). */
+  async clearOffer(scope: WriteScope, id: SessionId): Promise<void> {
+    await this.store.sessions.clearOffer(scope, id)
+  }
+
+  /**
+   * A person dismisses the offer they saw, named by its `createdAt`: an offer made since stays.
+   * True when it went.
+   */
+  async dismissOffer(scope: WriteScope, id: SessionId, createdAt: string): Promise<boolean> {
+    return await this.store.sessions.dismissOffer(scope, id, createdAt)
   }
 
   /** A new session's row, whole: the one write of its `creation` columns. */

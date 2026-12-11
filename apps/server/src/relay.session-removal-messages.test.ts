@@ -191,7 +191,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
       handedTo: member,
     })
 
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -287,7 +287,7 @@ describe('a deleted issue takes the messages still waiting for it (POD-4817)', (
       status: 'stored',
     })
 
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -305,7 +305,7 @@ describe('a deleted issue takes the messages still waiting for it (POD-4817)', (
 
     // The sender was told not to wait; bringing the issue back does not
     // resurrect a message it already gave up on.
-    await registry.modules.issueSessionLifecycle.restoreIssue(
+    await registry.services.issueSessions.restoreIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -324,7 +324,7 @@ describe('a deleted issue takes the messages still waiting for it (POD-4817)', (
     })
 
     await expect(
-      registry.modules.issueSessionLifecycle.deleteIssue(
+      registry.services.issueSessions.deleteIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       ),
@@ -336,7 +336,7 @@ describe('a deleted issue takes the messages still waiting for it (POD-4817)', (
 
   it('a message reaching an issue already deleted fails on its delivery attempt', async () => {
     const { registry, store, issue, sender } = await withIssue('Already gone')
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )

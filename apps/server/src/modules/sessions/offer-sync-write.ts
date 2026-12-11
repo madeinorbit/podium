@@ -6,7 +6,8 @@
  * of the synced session record, so its two writes are sync commands: they enter
  * through `submit`, deduplicate by the envelope's mutationId, and their session
  * row carries the command's provenance. Nothing outside the database runs: the
- * write is the row and its push.
+ * write is the row and its push. Registered by the api services, so every process
+ * serves it (POD-8156): the machine process learns the offer from the change log.
  *
  * CLASSIFIED SYNCED, not plain (ADR 12 D1): the offer is lasting state on a record
  * every device lists ("needs you", the tray card), written by the agent.
@@ -31,8 +32,8 @@ import { type CommandDef, defineCommands } from '@podium/commands'
 import type { SessionId } from '@podium/model'
 import { bareSelfRefCount, selfRefNudge } from '@podium/protocol'
 import { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { CONCERTMASTER_OFFER_REFUSAL } from '../concertmaster/briefing'
 import { seatRefusal } from '../issues/service/seat'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -72,8 +73,6 @@ export const offerCommands = defineCommands('offer', {
     cli: { summary: "Remove the calling session's action offer." },
   },
 } satisfies Record<'set' | 'clear', CommandDef>)
-
-export const OFFER_SYNC_COMMANDS = ['offer.set', 'offer.clear'] as const
 
 const refused = (message: string): never => {
   throw new SyncWriteRefused({ kind: 'invalid', message })
@@ -136,7 +135,9 @@ const NO_ACTOR = refuseTarget({
 })
 
 export interface OfferSyncDeps {
-  modules(): RegistryModules
+  services(): Pick<ApiServices, 'issues' | 'sessionColumns'>
+  /** Whether the session is a Concertmaster now: its row's mark, behind the feature. */
+  isConcertmaster(sessionId: SessionId): Promise<boolean>
 }
 
 export function registerOfferCommands(registry: SyncWriteRegistry, deps: OfferSyncDeps): void {
@@ -148,13 +149,13 @@ export function registerOfferCommands(registry: SyncWriteRegistry, deps: OfferSy
       if (actor === undefined) return NO_ACTOR
       // D5 (POD-6108): only a session with no coordinator above it may put a
       // decision in front of the user; every other session asks its coordinator.
-      const seat = await deps.modules().issues.reports.seatFor(actor)
+      const seat = await deps.services().issues.reports.seatFor(actor)
       if (seat.kind === 'below') {
         return refuseTarget({ kind: 'unauthorized', message: seatRefusal(seat, '`podium offer`') })
       }
       // A Concertmaster's person reads its curated chat, where an offer is not
       // shown: it says and asks there instead (POD-7211).
-      if ((await deps.modules().concertmaster?.isConcertmaster(actor)) === true) {
+      if (await deps.isConcertmaster(actor)) {
         return refuseTarget({ kind: 'unauthorized', message: CONCERTMASTER_OFFER_REFUSAL })
       }
       return NO_TARGET
@@ -163,7 +164,7 @@ export function registerOfferCommands(registry: SyncWriteRegistry, deps: OfferSy
       const actor = actorOf(ctx.principal)
       if (actor === undefined) throw new SyncWriteRefused(NO_ACTOR.syncWriteRefused)
       const offer = validOffer(raw)
-      const { issues, sessions } = deps.modules()
+      const { issues, sessionColumns } = deps.services()
       // The agent's OWN issue: explicit attachment first, else cwd containment
       // (see `capabilityForSession`). Both the retirement guard and the
       // self-reference nudge below are about that one issue.
@@ -185,7 +186,10 @@ export function registerOfferCommands(registry: SyncWriteRegistry, deps: OfferSy
             `NEW work, file that work as its own issue and offer from there.`,
         }
       }
-      await sessions.setOffer(ctx.ledger, { sessionId: actor, ...offer })
+      await sessionColumns.setOffer(ctx.ledger, actor, {
+        ...offer,
+        createdAt: new Date().toISOString(),
+      })
       // Self-reference nudge (POD-389): advisory only, the offer is already set.
       const notice =
         ownRef && bareSelfRefCount(offer.message, ownRef) > 0
@@ -202,7 +206,7 @@ export function registerOfferCommands(registry: SyncWriteRegistry, deps: OfferSy
     handle: async (ctx) => {
       const actor = actorOf(ctx.principal)
       if (actor === undefined) throw new SyncWriteRefused(NO_ACTOR.syncWriteRefused)
-      await deps.modules().sessions.clearOffer(ctx.ledger, actor)
+      await deps.services().sessionColumns.clearOffer(ctx.ledger, actor)
       return { ok: true, cleared: true }
     },
   })

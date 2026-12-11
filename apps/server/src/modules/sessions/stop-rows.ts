@@ -4,7 +4,7 @@ import type { SessionParkCommandBody } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
 import { attributionOf, type CommandPrincipal, systemPrincipal } from '../../command-principal'
 import { isMemberCwd } from '../../issue-util'
-import type { SessionStore } from '../../store'
+import type { SessionRow, SessionStore } from '../../store'
 import { deepestOwner } from '../issues/folder-owner'
 import { shellHeldFromRows } from '../issues/worktree-command-end'
 import { freeOptionsOf, freeWorktreeIfUnused } from '../issues/worktree-free-command'
@@ -12,6 +12,7 @@ import { cancelMachineCommand } from '../machine-commands'
 import { orderPark } from './park-command'
 import { lastActiveAtStop, type SessionActivity } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
+import type { SessionRows } from './session-rows'
 
 export interface StopRowsInput {
   sessionId: SessionId
@@ -254,4 +255,79 @@ export async function stopIssueRows(
       ...(deferredKill ? { deferredKill: true } : {}),
     }
   })
+}
+
+/** What an archive by row needs (POD-8156): the stop's row ports and the session rows. */
+export interface ArchiveRowsPorts extends Omit<StopRowsPorts, 'writer'> {
+  readonly sessionRows: Pick<SessionRows, 'setArchived'>
+}
+
+/**
+ * A PERSON ARCHIVES OR UNARCHIVES A SESSION, BY ROW (POD-8156), in any process: the `archived`
+ * column and, when the archive finds the session running, its park, in ONE transaction of
+ * `writer`. Unarchiving does not resume a session. `absent`: no such session, or a tombstone.
+ */
+export async function archiveSessionRows(
+  ports: ArchiveRowsPorts,
+  writer: Pick<SessionWriter, 'commit'>,
+  sessionId: SessionId,
+  archived: boolean,
+): Promise<{ readonly archived: boolean; readonly parked: boolean } | 'absent'> {
+  return (
+    await writer.commit({
+      write: async (scope) => {
+        const saved = await ports.sessionRows.setArchived(scope, sessionId, archived)
+        if (saved === 'absent') return 'absent' as const
+        const parked = archived ? await parkArchivedRows(ports, scope, saved.row) : false
+        return { archived: saved.archived, parked }
+      },
+    })
+  ).result
+}
+
+/**
+ * ARCHIVE ALSO PARKS THE PROCESS (POD-108), from the archive's saved row and in its transaction:
+ * the same park as a stop, `hibernated` when a cold resume is possible (a shell, or a resume
+ * ref), else `exited`, with `stop_reason = 'parent'` and the park command (POD-7756). Unlike a
+ * hibernate it does not refuse a working agent: archiving a working session was confirmed. Unlike
+ * a stop it leaves every reader's read mark (archiving IS the acknowledgement) and the worktree
+ * alone. Mail to a session that cannot come back fails, and its queue goes (POD-5284). The row
+ * is written WHERE it is still on the machine and in the status the archive read; another
+ * writer that moved it first wins, and nothing is parked. The machine process's follower drops
+ * its resident copy of a session whose row a request parked. True when it parked.
+ */
+export async function parkArchivedRows(
+  ports: Omit<StopRowsPorts, 'writer'>,
+  scope: WriteScope,
+  row: SessionRow,
+): Promise<boolean> {
+  const { store } = ports
+  if (row.status !== 'live' && row.status !== 'starting') return false
+  const resumable = row.agentKind === 'shell' || !!row.resumeValue
+  const lastActiveAt = lastActiveAtStop(row.lastActiveAt, await ports.savedActivity?.(row.id))
+  const written = await store.sessions.updateColumns(
+    scope,
+    row.id,
+    {
+      status: resumable ? 'hibernated' : 'exited',
+      ...(resumable ? {} : { exitCode: row.exitCode ?? 0 }),
+      ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
+      stoppedAt: new Date(ports.now()).toISOString(),
+      stopReason: 'parent',
+    },
+    { machineId: row.machineId, status: row.status },
+  )
+  if (written.kind !== 'updated') return false
+  await orderPark(store, {
+    sessionId: row.id,
+    machineId: row.machineId,
+    durableLabel: row.durableLabel,
+  })
+  if (!resumable) {
+    await ports.failMessagesToRemovedSessions?.(scope, [row.id])
+    await store.sync.deleteQueuedMessagesForSession(row.id)
+    // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+    await store.messages.clearTurnHop(row.id)
+  }
+  return true
 }

@@ -341,6 +341,13 @@ export interface IssueDeps {
    *  its record (POD-6160). Injected by the relay; optional so existing test
    *  deps literals stay valid. */
   readSessionIssueId?(sessionId: SessionId): Promise<IssueId | null>
+  /**
+   * An issue's member sessions as their rows hold them (POD-8156): what an issue write that
+   * changes its sessions (an archive's cascade, a close's offer retire, a parent close's
+   * sweep, an attach) reads, in any process. Membership is {@link IssueDeps.listSessionsForIssue}'s.
+   * Absent: those writes read the session facts instead (test deps).
+   */
+  issueMemberRows?(worktreePath: string | null, issueId: IssueId): Promise<IssueMemberRow[]>
   /** Move a session's explicit issue attachment (persist + sessions broadcast). */
   setSessionIssueId?(
     writer: IssueWriter,
@@ -387,6 +394,8 @@ export interface IssueDeps {
    * work.
    */
   onIssueClosed?(input: {
+    /** The close's own writer: the stop joins its transaction (POD-8156). */
+    writer: IssueWriter
     issueId: IssueId
     /** Whose sessions the close stops (POD-6287, MU-24): the human who closed
      *  it, else the task's assignee. Nobody else's. */
@@ -576,4 +585,16 @@ export type IssuePatch = Partial<
    * else, so it never reaches the row.
    */
   agentProfile?: string | null
+}
+
+/** One member session of an issue as its row holds it (POD-8156). */
+export interface IssueMemberRow {
+  readonly sessionId: SessionId
+  readonly issueId?: IssueId
+  readonly status: SessionMeta['status']
+  readonly archived: boolean
+  /** Whether an agent offer stands on the session. */
+  readonly hasOffer: boolean
+  /** The human the session acts for, as the server wrote it at start. */
+  readonly actsFor?: UserId
 }

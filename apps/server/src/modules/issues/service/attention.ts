@@ -225,7 +225,7 @@ export class IssueAttentionModule {
         // Last session leaving is hopscotch: the origin becomes a signpost and
         // maybeTakeOriginWorktree will take a pending checkout. 878's
         // replacement-coordinator rule applies only when someone stays.
-        const others = (await this.store.sessionsFor(prev)).filter(
+        const others = (await this.store.memberRows(prev)).filter(
           (session) =>
             session.sessionId !== opts.sessionId &&
             !session.archived &&
@@ -521,7 +521,7 @@ export class IssueAttentionModule {
     const row = await this.store.row(id)
     if (!row || row.deletedAt || !row.draft || row.worktreePath) return
     if ((await this.store.childRows(id)).length > 0) return
-    if ((await this.store.sessionsFor(row)).some((session) => session.issueId === id)) return
+    if ((await this.store.memberRows(row)).some((session) => session.issueId === id)) return
     await this.crud().purgeEmptyDraft(id)
   }
 
@@ -855,8 +855,8 @@ export class IssueAttentionModule {
    *  issue must not leave its sessions live — that orphans a bare WORKTREE row in
    *  the sidebar where the issue used to be. Fires only on archive→true (manual,
    *  context-menu, and the S5 auto-archive sweep); un-archiving does NOT restore
-   *  sessions. Reuses the session registry's own archive path (setSessionArchived →
-   *  relay.setArchived) so each archived session persists + broadcasts. Skips
+   *  sessions. Each archive is the session's row write (setSessionArchived, POD-8156),
+   *  in the issue archive's transaction; a running session is parked with it. Skips
    *  already-archived sessions so a re-archive is a no-op with no redundant
    *  broadcast.
    *
@@ -874,10 +874,10 @@ export class IssueAttentionModule {
   ): Promise<void> {
     const setArchived = this.store.deps.setSessionArchived
     if (!setArchived) return
-    for (const s of await this.store.sessionsFor(row)) {
+    for (const s of await this.store.memberRows(row)) {
       if (s.archived) continue
       // The human the session acts for, as the server wrote it at start: no read.
-      const owner = s.delegation?.onBehalfOf ?? s.createdBy?.onBehalfOf
+      const owner = s.actsFor
       if (archivedBy && owner != null && owner !== archivedBy) continue
       await setArchived(writer, s.sessionId, true)
     }
@@ -893,8 +893,8 @@ export class IssueAttentionModule {
   public async retireIssueOffers(writer: IssueWriter, row: IssueRow): Promise<void> {
     const clearOffer = this.store.deps.clearSessionOffer
     if (!clearOffer) return
-    for (const s of await this.store.sessionsFor(row)) {
-      if (!s.offer) continue
+    for (const s of await this.store.memberRows(row)) {
+      if (!s.hasOffer) continue
       await clearOffer(writer, s.sessionId)
     }
   }

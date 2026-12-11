@@ -5,6 +5,7 @@ import { SessionRegistry } from '../../relay'
 import { attachTestClient } from '../../test-support/client-transport'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { relayFeed } from '../../test-support/relay-feed'
+import { sessionColumns } from '../../test-support/session-columns'
 
 // POD-797: session broadcasts retain their own POD-722 coalescing behavior but never
 // republish the now-session-free issue residue.
@@ -76,7 +77,7 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     // The paired half: this client is not simply deaf. A REAL change reaches it
     // through the same sink — without this, the assertions above are equally
     // satisfied by a connection that was never served at all.
-    await reg.modules.sessions.setWorkState(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setWorkState(reg.modules.sessions.serverWriter, {
       sessionId: s1,
       workState: 'testing',
     })
@@ -110,7 +111,7 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     // live state a user sees comes from the `session` entity, which DID update.
     const { reg, s1, inbox } = await setup()
 
-    await reg.modules.sessions.setWorkState(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setWorkState(reg.modules.sessions.serverWriter, {
       sessionId: s1,
       workState: 'testing',
     })

@@ -26,6 +26,7 @@ import { openTestStore } from './test-support/open-test-store'
 import { logStoreRecords } from './test-support/record-writer'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
+import { rowIssueId, sessionColumns } from './test-support/session-columns'
 import { nameSessionRow } from './test-support/session-name'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
@@ -92,20 +93,18 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       return await realAppend(rows, eventTime)
     })
     await expect(
-      sessions.setSessionIssueId(sessions.serverWriter, sessionId, issue.id),
+      sessionColumns(registry).setSessionIssueId(sessions.serverWriter, sessionId, issue.id),
     ).rejects.toThrow('attach failed')
     // The rejected append was this session's: the issue create's event capture
     // may come first, and must not be the one that fails.
     expect(appended.flat()).toContain(`session:${sessionId}`)
-    expect(await sessions.readSessionIssueId(sessionId)).toBeNull()
+    expect(await rowIssueId(registry, sessionId)).toBeNull()
     append.mockRestore()
-    await sessions.setSessionIssueId(sessions.serverWriter, sessionId, issue.id)
+    await sessionColumns(registry).setSessionIssueId(sessions.serverWriter, sessionId, issue.id)
     const attached = await registry.sessionStore.sessions.getSession(sessionId)
     expect(attached?.issueId).toBe(issue.id)
     expect(attached?.refIssueId).toBe(issue.id)
     expect(attached?.refLetter).toBeTruthy()
-    await sessions.setSessionCwd(sessions.serverWriter, sessionId, '/w/new')
-    expect((await registry.sessionStore.sessions.getSession(sessionId))?.cwd).toBe('/w/new')
   })
 
   it('resolves the trusted principal for snooze and read operations', async () => {

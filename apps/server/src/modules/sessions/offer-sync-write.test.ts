@@ -11,7 +11,6 @@
 import type { SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
 import { envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle } from './oracle-support'
 
@@ -58,7 +57,6 @@ describe('offer.set and offer.clear on the entry point', () => {
     const o = await makeOracle()
     for (const name of ['offer.set', 'offer.clear']) {
       expect(o.reg.modules.syncWrite.registry.names()).toContain(name)
-      expect(FAMILY_COMMAND_NAMES).toContain(name)
     }
   })
 
@@ -77,7 +75,7 @@ describe('offer.set and offer.clear on the entry point', () => {
       message: 'Retry backoff is ready',
     })
 
-    const setOffer = vi.spyOn(o.reg.modules.sessions, 'setOffer')
+    const setOffer = vi.spyOn(o.reg.services.sessionColumns, 'setOffer')
     const replay = await relay(o, sessionId, 'r-offer-2', 'sync', 'submit', env)
     expect(replay.result).toMatchObject({
       outcome: 'applied',
@@ -123,7 +121,7 @@ describe('offer.set and offer.clear on the entry point', () => {
 
   it('is not served on tRPC: the operator has no session to offer on', async () => {
     const o = await makeOracle()
-    const setOffer = vi.spyOn(o.reg.modules.sessions, 'setOffer')
+    const setOffer = vi.spyOn(o.reg.services.sessionColumns, 'setOffer')
     expect(await submit(o, envelope('offer.set', OFFER, 'mut_offer_trpc'))).toEqual({
       outcome: 'rejected',
       refusal: { kind: 'unauthorized' },

@@ -15,7 +15,7 @@ import type {
   TranscriptItemRef,
   UserId,
 } from '@podium/model'
-import type { MetadataChange, SubscriptionRegistry } from '@podium/protocol'
+import type { SubscriptionRegistry } from '@podium/protocol'
 import type { QueueDrainAbandonedReason, RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type {
   LedgerCommitOp,
@@ -63,22 +63,6 @@ export interface SessionLedger {
   commit<T>(op: LedgerCommitOp<T>): Promise<LedgerCommitResult<T>>
 }
 
-/** Prepared half of a cross-aggregate issue/session deletion transaction. */
-export interface SessionDeletePlan {
-  sessionIds: string[]
-  /** Inside the issue delete's commit, with its scope. */
-  write(scope: WriteScope): Promise<void>
-  apply(changes: MetadataChange[], ledgerCursor: number): void
-}
-
-/** Prepared half of restoring issue-owned session tombstones. */
-export interface SessionRestorePlan {
-  sessionIds: string[]
-  /** Inside the issue restore's commit, with its scope. */
-  write(scope: WriteScope): Promise<void>
-  apply(changes: MetadataChange[], ledgerCursor: number): void
-}
-
 export interface SessionLifecycleDeps {
   /** Deployment-qualified durable namespace, injected by the composition root. */
   durableLabelFor(sessionId: SessionId): string
@@ -89,6 +73,12 @@ export interface SessionLifecycleDeps {
    * a request does.
    */
   userState: import('./session-user-state').SessionUserState
+  /**
+   * A session's archive, work state, Concertmaster mark, issue and offer, by row (POD-8156): the
+   * api services' member, so the machine process's own writes of them (the auto-archive) are the
+   * row writes a request makes.
+   */
+  columns: import('./session-column-writes').SessionColumnWrites
   /** The saved readings (POD-8050): `session.activity` is a session's terminal activity. */
   savedReadings: import('../live-readings').SavedReadings
   now(): number

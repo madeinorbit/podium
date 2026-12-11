@@ -52,11 +52,13 @@ import {
   authorize,
   type IssueId,
   type SessionId,
+  type UserId,
+  type WorkState,
 } from '@podium/model'
 
 import type { MutationLedgerPort } from '@podium/sync'
 import { actsInOrReport, type CommandPrincipal } from '../../../command-principal'
-import type { SessionLifecycle } from '../lifecycle'
+import type { SessionColumnWrites } from '../session-column-writes'
 import type { SessionWriter } from '../session-lifecycle-types'
 import type { SessionUserState } from '../session-user-state'
 import type { SessionStatePrincipal, SessionStateService } from './service'
@@ -133,9 +135,19 @@ export interface SessionUserStateDeps {
   >
 }
 
-/** What the commands on an owned session need: the session service. */
-export interface SessionStateDeps {
-  sessions: Pick<SessionLifecycle, 'setSessionIssueId' | 'sessionOwner' | 'dismissOffer'>
+/**
+ * What the commands on an owned session's columns need (POD-8156): the session's owner and the
+ * column writes, both rows only, so the api services serve them with no session service
+ * (`session-column-sync-write.ts`).
+ */
+export interface SessionColumnDeps {
+  /** The session's owner, from its row; undefined: no such session (or a tombstone). */
+  sessionOwner(sessionId: SessionId): Promise<{ readonly owner: UserId } | undefined>
+  columns: Pick<SessionColumnWrites, 'setArchived' | 'setWorkState' | 'setIssue' | 'dismissOffer'>
+}
+
+/** What the draft command needs besides: the session-state service (POD-8113). */
+export interface SessionStateDeps extends SessionColumnDeps {
   state: SessionStateService
   /**
    * FRAMEWORK IDEMPOTENCY (POD-382) — `@podium/sync`'s `MutationLedger`, the ONE
@@ -198,12 +210,12 @@ export type SessionStateEnvelopeDeps = SessionStateDeps & SessionUserStateDeps
  * makes today's not-found behaviour and tomorrow's invisible-session behaviour the
  * same code path.
  */
-const ownedSession: TargetResolver = async (input, _principal, deps) => {
+const ownedSession: TargetResolver<SessionColumnDeps> = async (input, _principal, deps) => {
   // Same decode edge as `sessionIdOf` below; kept inline because the empty-string
   // case returns EARLY here rather than being handed on.
   const sessionId = typeof input.sessionId === 'string' ? asSessionId(input.sessionId) : ''
   if (!sessionId) return undefined
-  const owner = await deps.sessions.sessionOwner(sessionId)
+  const owner = await deps.sessionOwner(sessionId)
   if (owner === undefined) return undefined
   // Private class (design §4.1, POD-6283): owner only, admin scope included.
   return { kind: 'private', id: sessionId, owner: owner.owner }
@@ -304,27 +316,40 @@ const USER_STATE_REGISTRATIONS: Record<
   },
 }
 
-const OWNED_REGISTRATIONS: Record<string, Registration> = {
+/**
+ * THE COMMANDS ON AN OWNED SESSION'S COLUMNS (POD-8156): archive, work state, issue and offer
+ * dismissal, one row statement each with no session object. Served by the api services in every
+ * process (`session-column-sync-write.ts`).
+ */
+export const SESSION_COLUMN_COMMANDS = [
+  'sessions.setArchived',
+  'sessions.setWorkState',
+  'sessions.setIssueId',
+  'sessions.dismissOffer',
+] as const
+export type SessionColumnCommand = (typeof SESSION_COLUMN_COMMANDS)[number]
+
+const COLUMN_REGISTRATIONS: Record<SessionColumnCommand, Registration<SessionColumnDeps>> = {
   'sessions.setArchived': {
     target: ownedSession,
-    handler: (input, _principal, deps, writer) => {
-      return deps.state.setArchived(writer, sessionIdOf(input.sessionId), input.archived === true)
+    handler: async (input, _principal, deps, writer) => {
+      await deps.columns.setArchived(writer, sessionIdOf(input.sessionId), input.archived === true)
     },
   },
   'sessions.setWorkState': {
     target: ownedSession,
-    handler: (input, _principal, deps, writer) => {
-      return deps.state.setWorkState(
+    handler: async (input, _principal, deps, writer) => {
+      await deps.columns.setWorkState(
         writer,
         sessionIdOf(input.sessionId),
-        (input.workState ?? null) as never,
+        (input.workState ?? null) as WorkState | null,
       )
     },
   },
   'sessions.setIssueId': {
     target: ownedSession,
-    handler: (input, _principal, deps, writer) => {
-      return deps.sessions.setSessionIssueId(
+    handler: async (input, _principal, deps, writer) => {
+      await deps.columns.setIssue(
         writer,
         sessionIdOf(input.sessionId),
         issueIdOrNull(input.issueId),
@@ -337,13 +362,17 @@ const OWNED_REGISTRATIONS: Record<string, Registration> = {
       // The stale-stamp case returns false and writes nothing — see the contract:
       // a dismissal names ONE offer, so a click aimed at a replaced offer must not
       // clear the one that replaced it.
-      await deps.sessions.dismissOffer(
+      await deps.columns.dismissOffer(
         writer,
         sessionIdOf(input.sessionId),
         str(input.offerCreatedAt),
       )
     },
   },
+}
+
+const OWNED_REGISTRATIONS: Record<string, Registration> = {
+  ...COLUMN_REGISTRATIONS,
   'sessions.setDraft': {
     target: ownedSession,
     handler: async (input, principal, deps) => {
@@ -440,9 +469,8 @@ export class SessionStateRegistry {
       await this.deps.mutations.apply(mutationId, name, () =>
         registration.handler(input, principal, this.deps, this.writer),
       )
-    // No session is made resident for the command (POD-8153): the per-user rows and the draft
-    // are written by row, and a write that still goes through a session object holds it for
-    // that write alone (`SessionLifecycle.mutateSessionMeta`).
+    // No session is made resident for the command (POD-8153, POD-8156): the per-user rows, the
+    // draft and the session's columns are written by row.
     const applied = await run()
     return { outcome: applied.outcome, value: applied.value }
   }
@@ -539,11 +567,13 @@ function commandForSync<D>(
   }
 }
 
-/** A command on an owned session (archive, work state, issue, offer, draft). */
-export function sessionStateCommandForSync(
-  name: string,
-): SessionStateSyncCommand<SessionStateDeps> | undefined {
-  return commandForSync(OWNED_REGISTRATIONS, name)
+/** A command on an owned session's columns (POD-8156): archive, work state, issue, offer. */
+export function sessionColumnCommandForSync(
+  name: SessionColumnCommand,
+): SessionStateSyncCommand<SessionColumnDeps> {
+  const command = commandForSync(COLUMN_REGISTRATIONS, name)
+  if (command === undefined) throw new Error(`no session column command named ${name}`)
+  return command
 }
 
 /** A per-person command (POD-8157): the read mark and the snooze, rows only. */

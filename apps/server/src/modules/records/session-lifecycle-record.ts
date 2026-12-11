@@ -14,14 +14,16 @@
  * (`live/lifecycle-controller.ts`) and records what it did as `observedRevision`. Registered by
  * the api services (`api-services.ts`), so every process serves it.
  *
- * NOT YET BY ROW (each through {@link SessionRecordLive}, which only a process with the machine
- * role installs; elsewhere they answer 503 `machine_role_required`): the `archived` and
- * `workState` labels (their session-state commands, POD-8156) and `remove` (kill, POD-8066).
- * The `name` label is a row write already (POD-8186).
+ * The labels are row writes too: `name` (POD-8186), `archived` and `workState` (their
+ * session-state commands on `SessionColumnWrites`, POD-8156; an archive of a running session
+ * parks it in the same transaction). NOT YET BY ROW: `remove` (kill, POD-8066), through
+ * {@link SessionRecordLive}, which only a process with the machine role installs; elsewhere it
+ * answers 503 `machine_role_required`.
  */
 
 import { SESSION_RECORD } from '@podium/commands'
 import type { MachineId, SessionDesired, SessionId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { SessionStore } from '../../store'
 import type { LinkProbe } from '../machine-queries/link-probe'
@@ -32,8 +34,13 @@ import {
   ownedTarget,
   type RenameServices,
 } from '../sessions/rename-target-path'
+import { sessionColumnDeps } from '../sessions/session-column-sync-write'
 import { rowSessionTarget } from '../sessions/session-gate-rows'
 import type { SessionRows } from '../sessions/session-rows'
+import {
+  sessionColumnCommandForSync,
+  sessionStatePrincipalFor,
+} from '../sessions/session-state/registry'
 import { SyncWriteRefused } from '../sync-write/entry'
 import {
   NO_TARGET,
@@ -45,20 +52,6 @@ import { registerRecordKind } from './generic'
 
 /** What the record does that is not by row yet: the machine process's session services. */
 export interface SessionRecordLive {
-  /** The gate of the `archived` and `workState` labels: their session-state commands'. */
-  labelTarget(
-    sessionId: SessionId,
-    principal: Exclude<CommandPrincipal, { kind: 'system' }>,
-    labels: readonly ('archived' | 'workState')[],
-    edited: Edited | undefined,
-  ): Promise<SyncWriteTarget>
-  /** Write the `archived` and `workState` labels through their session-state commands. */
-  editLabels(
-    ctx: SyncWriteContext,
-    sessionId: SessionId,
-    patch: Readonly<Record<string, unknown>>,
-    unset: readonly string[],
-  ): Promise<void>
   /** Kill: the session row deleted (`records.session.remove`, POD-8066). */
   kill(ctx: SyncWriteContext, sessionId: SessionId): Promise<void>
   /** Whether this process holds the machine's daemon link now (POD-8158). */
@@ -96,8 +89,7 @@ export class SessionRecordLiveSlot {
   get(): SessionRecordLive {
     if (this.port === undefined) {
       throw new MachineRoleRequiredHere(
-        'machine_role_required: archiving, a work state and a kill of a session are served by ' +
-          'the machine process (POD-8156, POD-8066)',
+        'machine_role_required: a kill of a session is served by the machine process (POD-8066)',
       )
     }
     return this.port
@@ -106,8 +98,11 @@ export class SessionRecordLiveSlot {
 
 export interface SessionLifecycleRecordDeps {
   readonly store: SessionStore
-  /** The wish and the name label's row writes (POD-8153, POD-8186). */
-  readonly services: RenameServices & { readonly sessionRows: SessionRows }
+  /** The wish and the labels' row writes (POD-8153, POD-8186, POD-8156). */
+  readonly services: RenameServices & { readonly sessionRows: SessionRows } & Pick<
+      ApiServices,
+      'sessionPrincipals' | 'sessionColumns'
+    >
   readonly live: SessionRecordLiveSlot
   /** After a wish commits: is the row naming its machine's link holder still true? */
   readonly linkProbe: Pick<LinkProbe, 'probe'>
@@ -118,7 +113,7 @@ export interface SessionLifecycleRecordDeps {
  * the session record, each written by the command that always wrote it, under
  * that command's own gate: rename's (owned target, the live delegation ceiling,
  * the precedence rule for an agent's pick) and the session-state commands'
- * (`sessions.setArchived`, which parks an archived session after commit;
+ * (`sessions.setArchived`, which parks an archived session in its transaction;
  * `sessions.setWorkState`). They never move the spec revision.
  */
 const LABELS = ['name', 'archived', 'workState'] as const
@@ -135,8 +130,6 @@ const labelFields = (edited: Edited): string[] =>
   named(edited).filter((k) => (LABELS as readonly string[]).includes(k))
 const touchesLifecycle = (edited: Edited): boolean =>
   named(edited).some((k) => !(LABELS as readonly string[]).includes(k))
-const stateLabels = (labels: readonly string[]): ('archived' | 'workState')[] =>
-  labels.filter((k): k is 'archived' | 'workState' => k === 'archived' || k === 'workState')
 
 async function labelTarget(
   deps: SessionLifecycleRecordDeps,
@@ -151,9 +144,18 @@ async function labelTarget(
     if (owned === undefined || !mayWrite(principal, owned)) return undefined
     target = owned
   }
-  const state = stateLabels(labels)
-  if (state.length > 0) {
-    const gate = await deps.live.get().labelTarget(sessionId, principal, state, edited)
+  const caller = sessionStatePrincipalFor(principal)
+  for (const [field, command] of [
+    ['archived', 'sessions.setArchived'],
+    ['workState', 'sessions.setWorkState'],
+  ] as const) {
+    if (!labels.includes(field)) continue
+    const value = edited?.patch[field] ?? null
+    const gate = await sessionColumnCommandForSync(command).target(
+      { sessionId, [field]: value },
+      caller,
+      sessionColumnDeps(deps.services),
+    )
     if (gate === undefined) return undefined
     target ??= gate
   }
@@ -176,8 +178,22 @@ async function editLabels(
     )
     if (!outcome.ok) throw new SyncWriteRefused({ kind: 'conflict' })
   }
-  if (stateLabels(labelFields({ patch, unset })).length > 0) {
-    await deps.live.get().editLabels(ctx, sessionId, patch, unset)
+  const caller = sessionStatePrincipalFor(ctx.principal)
+  if (typeof patch.archived === 'boolean') {
+    await sessionColumnCommandForSync('sessions.setArchived').handle(
+      { sessionId, archived: patch.archived },
+      caller,
+      sessionColumnDeps(deps.services),
+      ctx.ledger,
+    )
+  }
+  if (patch.workState !== undefined || unset.includes('workState')) {
+    await sessionColumnCommandForSync('sessions.setWorkState').handle(
+      { sessionId, workState: patch.workState ?? null },
+      caller,
+      sessionColumnDeps(deps.services),
+      ctx.ledger,
+    )
   }
 }
 

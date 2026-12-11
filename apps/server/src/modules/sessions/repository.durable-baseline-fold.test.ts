@@ -5,8 +5,8 @@ import { firstAdminMemberId } from '@podium/model'
  *
  * `SessionRepository.persist` writes through the ledger, whose `transact`
  * degrades to a SAVEPOINT whenever the caller already has a span open —
- * `IssueAttachOrchestrator` wraps a whole attach in one, and the write funnel
- * opens one around every `mutateSessionMeta`. Releasing that savepoint is not a
+ * a machine write inside a caller's unit of work (a report batch's transaction)
+ * runs as one. Releasing that savepoint is not a
  * commit: the enclosing span can still roll back and take the sessions row with
  * it. Installing the draft as "the committed baseline" at release therefore
  * makes process memory claim a state the database threw away — and the next

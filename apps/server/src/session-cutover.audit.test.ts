@@ -52,7 +52,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentCommandPrincipal, CommandPrincipal } from './command-principal'
 import type { MachineOwnershipIndex, MachineOwnershipRow } from './machine-access'
 import { ownershipSnapshotFromMachines } from './machine-access'
-import { sessionCommandCtx, sessionCommandServices } from './modules/sessions/command-ctx'
+import { sessionCommandServices } from './modules/sessions/command-ctx'
 import {
   dispatchSessionCommand,
   SessionCommandCtx,
@@ -67,13 +67,13 @@ import {
 } from './modules/sessions/oracle-support'
 import { renameOnTargetPath } from './modules/sessions/rename-target-path'
 import { asyncSessionIssueAccess, type SessionVisibility } from './modules/sessions/session-access'
+import { sessionColumnDeps } from './modules/sessions/session-column-sync-write'
 import { SessionStateRegistry } from './modules/sessions/session-state/registry'
 import { sessionSurfaceManifest } from './modules/sessions/trpc'
 import { scopedMutationId } from './modules/sync-write/legacy-receipt'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR } from './test-support/capabilities'
-import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 import { seedRows } from './test-support/seed-rows'
 import { soleHumanSessionStatePrincipal } from './test-support/session-state-principal'
 
@@ -431,7 +431,7 @@ describe('AC2 · framework idempotency is the single implementation', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     const presence = new SessionStateRegistry(
       {
-        sessions: o.reg.modules.sessions,
+        ...sessionColumnDeps(o.reg.services),
         state: o.reg.modules.sessions.state,
         userState: o.reg.modules.sessions.userState,
 
@@ -1101,7 +1101,7 @@ describe('AC7 · the command surface is not an existence oracle', () => {
     const o = await makeOracle()
     const presence = new SessionStateRegistry(
       {
-        sessions: o.reg.modules.sessions,
+        ...sessionColumnDeps(o.reg.services),
         state: o.reg.modules.sessions.state,
         userState: o.reg.modules.sessions.userState,
 

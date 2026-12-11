@@ -5,6 +5,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
+import { repairOldInstall } from './installation'
 import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { IssueRow, SessionStore } from './store'
@@ -13,6 +14,7 @@ import { attachTestClient } from './test-support/client-transport'
 import { feedDelta } from './test-support/feed-delta'
 import { openTestStore } from './test-support/open-test-store'
 import { relayFeed } from './test-support/relay-feed'
+import { sessionColumns } from './test-support/session-columns'
 import { seedSessionRow } from './test-support/session-row-seed'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
@@ -234,7 +236,7 @@ async function issueWorkForOneFieldSessionChange(
 ): Promise<number> {
   await registry.modules.sessions.flushBroadcasts()
   const before = await authoritySnapshot(registry)
-  await registry.modules.sessions.setWorkState(registry.modules.sessions.serverWriter, {
+  await sessionColumns(registry).setWorkState(registry.modules.sessions.serverWriter, {
     sessionId: asSessionId(sessionId),
     workState: 'testing',
   })
@@ -298,6 +300,8 @@ describe('issueProjection is the only issue record', () => {
 
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     registries.push(registry)
+    // The boot's repairs of an older install run after the load, as the installation runs them.
+    await repairOldInstall(registry, store)
     await registry.modules.sessions.flushBroadcasts()
 
     expect((await store.sessions.loadSessions()).find((row) => row.id === sessionId)?.issueId).toBe(

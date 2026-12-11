@@ -90,6 +90,20 @@ function agentRows(): DrivenRow[] {
     agent('lock.release', [
       { name: 'the lock it holds', call: () => ({ kind: 'lock', proc: 'release', input: LOCK }) },
     ]),
+    // The agent's own offer, by row (POD-8156): its clear. Its set waits on POD-8162 (the seat
+    // check reads the calling session through the session facts).
+    agent('offer.clear', [
+      {
+        name: 'the offer standing',
+        call: () => ({
+          kind: 'sync',
+          command: 'offer.clear',
+          mutationId: 'mut_api_alone_agent_offer_clear',
+          input: {},
+        }),
+        as: (fixtures) => fixtures.columnSessionId,
+      },
+    ]),
     agent('workflows.create', [
       {
         name: 'a global workflow',
@@ -390,17 +404,12 @@ for (const engine of ENGINES) {
       await levelsReachMachine(harness)
 
       // POD-8187 acceptance 3: an open port met in A answers 503 `machine_role_required` naming
-      // the port, and A's log names it. One of each kind: a session fact, a session write, a
-      // machine link read. The issue is the machine process's write (its create is c).
+      // the port, and A's log names it. A session fact and a machine link read (the issue
+      // service's session writes are rows since POD-8156, `issues.attachSession` among them).
+      // The issue is the machine process's write (its create is c).
       const issueId = await seededIssue(harness)
       for (const [name, type, input, port] of [
         ['issues.get', 'query', { id: issueId }, 'sessionFacts.listSessionsForIssue'],
-        [
-          'issues.attachSession',
-          'mutation',
-          { sessionId: harness.fixtures.sessionId, targetId: issueId },
-          'issueSessions.attachSession',
-        ],
         ['models.catalog', 'query', {}, 'machineLinks.defaultMachine'],
       ] as const) {
         const answer = await openPortAnswer(harness, name, type, input)
@@ -459,6 +468,11 @@ for (const engine of ENGINES) {
         planted('notRunning'),
         planted('swallowedLiveOf'),
       ])
+      // A control row that fails says why, as a driven row does.
+      for (const failure of failures) {
+        if (failure.entry === 'planted:noop' || failure.entry === 'planted:rowRead')
+          console.error(JSON.stringify(failure))
+      }
       expect(failures.map((failure) => failure.entry)).toEqual([
         'planted:notRunning',
         'planted:swallowedLiveOf',

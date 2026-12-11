@@ -34,6 +34,7 @@ import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { exportedCorpus, seededStore } from '../../test-support/issue-corpus'
 import { openTestStore } from '../../test-support/open-test-store'
+import { sessionColumns } from '../../test-support/session-columns'
 import { corpusSessions, seedCorpusSessions } from '../../test-support/session-corpus'
 import { nameSessionRow } from '../../test-support/session-name'
 import { residentRecords } from '../../test-support/session-records'
@@ -48,7 +49,6 @@ import {
   subjectMeta,
 } from './records'
 import type { Session } from './session'
-import { wireRecord } from './view'
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {
@@ -346,18 +346,18 @@ describe('durable session records: the database answers as the session does', ()
         resume: { kind: 'claude', value: `conv-${id}` },
       })
     }
-    await sessions.setOffer(sessions.serverWriter, {
+    await sessionColumns(reg).setOffer(sessions.serverWriter, {
       sessionId: exited,
       message: 'next',
       actions: [{ label: 'Merge', prompt: 'merge' }],
     } as never)
     await nameSessionRow(reg, { sessionId: renamed, name: 'Renamed' })
-    await sessions.setSessionIssueId(sessions.serverWriter, attached, issue.id)
+    await sessionColumns(reg).setSessionIssueId(sessions.serverWriter, attached, issue.id)
     await reg.gateway.routeDaemonFrame(machine, { type: 'agentExit', sessionId: exited, code: 0 })
     await reg.gateway.routeDaemonFrame(machine, { type: 'agentExit', sessionId: renamed, code: 1 })
     expect((await sessions.hibernateSession({ sessionId: hibernated })).ok).toBe(true)
     await reg.gateway.routeDaemonFrame(machine, { type: 'agentExit', sessionId: archived, code: 0 })
-    await sessions.setArchived(sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(sessions.serverWriter, {
       sessionId: archived,
       archived: true,
     } as never)

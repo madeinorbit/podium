@@ -21,6 +21,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { attachTestClient } from '../../test-support/client-transport'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { sessionColumns } from '../../test-support/session-columns'
 import type { WriteContexts } from '../../write-contexts'
 
 const registries: SessionRegistry[] = []
@@ -179,9 +180,9 @@ describe('the parking facts of a session', () => {
     const id = await w.bound()
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('none'))
     const sessions = w.reg.modules.sessions
-    await sessions.setSessionIssueId(sessions.serverWriter, id, issue.id)
+    await sessionColumns(w.reg).setSessionIssueId(sessions.serverWriter, id, issue.id)
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
-    await sessions.setSessionIssueId(sessions.serverWriter, id, null)
+    await sessionColumns(w.reg).setSessionIssueId(sessions.serverWriter, id, null)
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('none'))
   })
 
@@ -200,7 +201,7 @@ describe('the parking facts of a session', () => {
     await w.reg.issues.crud.update(w.writer, issue.id, { stage: 'backlog' } as never)
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
     // Deleting the issue deletes its sessions: their facts are dropped on the machine.
-    await w.reg.modules.issueSessionLifecycle.deleteIssue(w.writer, issue.id)
+    await w.reg.services.issueSessions.deleteIssue(w.writer, issue.id)
     await vi.waitFor(() =>
       expect(w.settingFrames(HIBERNATION_SESSION_SETTING_KEY, id).at(-1)?.type).toBe(
         'machineSettingDrop',

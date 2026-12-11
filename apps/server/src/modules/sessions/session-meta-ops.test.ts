@@ -1,12 +1,10 @@
-import { asIssueId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { followed } from '../../test-support/followed-fields'
-import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
+import { messageTestWriter } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
-import { seedSessionRow } from '../../test-support/session-row-seed'
 import { storeSql } from '../../test-support/store-sql'
 import { Session } from './session'
 import { SessionMetaOps, type SessionMetaOpsPorts } from './session-meta-ops'
@@ -17,7 +15,6 @@ const writer = { ...fixtureCommitWriter(), capture: async () => [] }
 const stamp = '2026-09-01T12:00:00.000Z'
 const offer = { message: 'Ready to review', actions: [], createdAt: stamp }
 const sessionId = asSessionId('offer-session')
-const issueId = asIssueId('offer-issue')
 const cleanups: (() => void)[] = []
 afterEach(() => {
   vi.restoreAllMocks()
@@ -50,27 +47,14 @@ async function fixture() {
         live.installDurableState(draft)
       },
     ),
-    draft: vi.fn((live) => live.captureDurableState()),
-    persistDraft: vi.fn(async (_writer, live, draft, write) => {
-      await write?.(fixtureWriteScope())
-      live.installDurableState(draft)
-    }),
-    publishSessionProjection: vi.fn(),
   } satisfies SessionMetaOpsPorts['repository']
   const ports: SessionMetaOpsPorts = {
     store,
     repository,
     sessions,
     broadcastSessions: vi.fn(),
-    funnel: { run: async (op) => op.write() },
     now: () => Date.parse(stamp),
-    failMessagesToRemovedSessions: vi.fn(async () => {}),
     sessionTeardown: { tryAutoArchiveStoppedObserved: vi.fn() },
-    state: {
-      setWorkState: vi.fn(),
-      setConcertmaster: vi.fn(),
-      setArchived: vi.fn(),
-    },
     userState: {
       markRead: vi.fn(),
       markUnread: vi.fn(),
@@ -83,7 +67,6 @@ async function fixture() {
     view: {
       buildProjectionPass: async () => ({}) as never,
       principalForTrustedUser: vi.fn(),
-      prepareRefAllocation: vi.fn(),
       overlay: vi.fn(),
       wire: vi.fn((s: Session) => s.toMeta()),
     },
@@ -92,18 +75,21 @@ async function fixture() {
 }
 
 describe('async offer persistence', () => {
-  it('dismisses the named offer when the session has left memory, returning true', async () => {
-    const { store, ops } = await fixture()
+  // The dismissal is one statement on the offer's stamp (POD-8156), in any process.
+  it('dismisses the named offer by its stamp, returning true once', async () => {
+    const { store } = await fixture()
     await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    expect(await ops.dismissOffer(writer, sessionId, stamp)).toBe(true)
+    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, stamp)).toBe(true)
     expect(await store.sessions.offerCreatedAt(sessionId)).toBeUndefined()
-    expect(await ops.dismissOffer(writer, sessionId, stamp)).toBe(false)
+    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, stamp)).toBe(false)
   })
 
   it('leaves a replacement offer intact when an old stamp is dismissed', async () => {
-    const { store, ops } = await fixture()
+    const { store } = await fixture()
     await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    expect(await ops.dismissOffer(writer, sessionId, 'old-stamp')).toBe(false)
+    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, 'old-stamp')).toBe(
+      false,
+    )
     expect(await store.sessions.offerCreatedAt(sessionId)).toBe(stamp)
   })
 
@@ -132,59 +118,6 @@ describe('async offer persistence', () => {
       expect(repository.write).toHaveBeenCalledOnce()
     },
   )
-
-  it('waits for a durable clear and propagates its failure instead of reporting dismissal', async () => {
-    const { store, ops } = await fixture()
-    await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    let fail!: (error: Error) => void
-    const pending = new Promise<void>((_resolve, reject) => {
-      fail = reject
-    })
-    const clear = vi.spyOn(store.sessions, 'clearOffer').mockReturnValue(pending)
-    const dismissal = ops.dismissOffer(writer, sessionId, stamp)
-    const assertion = expect(dismissal).rejects.toThrow('offer deletion refused')
-    // Fail the clear once it is awaited: on Postgres the dismissal reaches it after its own
-    // reads, and a rejection nobody awaits yet is reported as unhandled.
-    await vi.waitFor(() => expect(clear).toHaveBeenCalled())
-    fail(new Error('offer deletion refused'))
-    await assertion
-    expect(await store.sessions.offerCreatedAt(sessionId)).toBe(stamp)
-  })
-
-  it('publishes a resident offer only after the repository write has settled', async () => {
-    const { ops, repository, ports, sessions, session } = await fixture()
-    sessions.set(sessionId, session)
-    let finish!: () => void
-    repository.write.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve
-        }),
-    )
-    const setting = ops.setOffer(writer, { sessionId, message: offer.message, actions: [] })
-    expect(ports.broadcastSessions).not.toHaveBeenCalled()
-    finish()
-    await setting
-    expect(ports.broadcastSessions).toHaveBeenCalledOnce()
-  })
-
-  it('restores the rows only: no session object in this process (POD-8313)', async () => {
-    const { store, ops, session, sessions, repository } = await fixture()
-    await seedSessionRow(store, fixtureWriteScope(), { ...session.toRow(), status: 'live' })
-    await store.sessions.softDeleteForIssue(fixtureWriteScope(), [sessionId], issueId, stamp)
-    const plan = await ops.prepareIssueSessionRestore(issueId)
-    expect(plan.sessionIds).toEqual([sessionId])
-    await plan.write(fixtureWriteScope())
-    expect(plan.apply([], 7)).toBeUndefined()
-    expect(repository.publishSessionProjection).toHaveBeenCalledWith([], 7)
-    expect(sessions.size).toBe(0)
-    expect(await store.sessions.loadDeletedSessionsForIssue(issueId)).toEqual([])
-    // A parked row: exited, which the boot load leaves alone and a lease materializes.
-    const row = await store.sessions.getSession(sessionId)
-    expect(row?.deletedAt).toBeNull()
-    expect(row?.status).toBe('exited')
-    expect(row?.exitCode).toBeNull()
-  })
 })
 
 describe('continueSession contract routing', () => {

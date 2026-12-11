@@ -22,6 +22,7 @@ import { asMutationId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
+import { sessionColumns } from '../../test-support/session-columns'
 import { deliverCommandsSent, deliveredSends, endDeliver } from '../../test-support/session-deliver'
 import { runStarted } from '../../test-support/session-run'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
@@ -225,7 +226,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
-    await o.reg.modules.sessions.setOffer(o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(o.reg).setOffer(o.reg.modules.sessions.serverWriter, {
       sessionId,
       message: 'Ready to merge',
       actions: [],
@@ -241,7 +242,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     // on its own, so pinning that would not tell us whether the mutationId lock
     // is there at all. Dedup is on the id ALONE, which is what makes a replay
     // safe when the input the client re-sends has moved on.
-    await o.reg.modules.sessions.setOffer(o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(o.reg).setOffer(o.reg.modules.sessions.serverWriter, {
       sessionId,
       message: 'Ready to land',
       actions: [],

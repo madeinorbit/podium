@@ -38,6 +38,7 @@ import { memberFacts } from '../../../store/fixtures/test-support'
 import { OPERATOR } from '../../../test-support/capabilities'
 import { attachHostDaemon, grantMachineUse } from '../../../test-support/host-daemon'
 import { openTestStore } from '../../../test-support/open-test-store'
+import { sessionColumnDeps } from '../session-column-sync-write'
 import { type SessionStatePrincipal, SessionStateRegistry } from './registry'
 
 const registries: SessionRegistry[] = []
@@ -67,7 +68,7 @@ async function fixture() {
   await attachHostDaemon(reg, () => {})
   const sessionState = new SessionStateRegistry(
     {
-      sessions: reg.modules.sessions,
+      ...sessionColumnDeps(reg.services),
       state: reg.modules.sessions.state,
       userState: reg.modules.sessions.userState,
       mutations: reg.modules.mutations,
@@ -391,7 +392,7 @@ describe('a queued write drained AFTER the caller lost the session is rejected a
     let owner: string = BOB
     // Override the owner lookup so the owner is a LIVE read, which is the
     // property under test. A snapshot would make this test pass trivially.
-    const sessions = base.reg.modules.sessions as unknown as {
+    const sessions = base.reg.services.sessionPrincipals as unknown as {
       sessionOwner: (id: string) => Promise<{ owner: string } | undefined>
     }
     const realOwner = sessions.sessionOwner.bind(sessions)
@@ -584,7 +585,7 @@ describe('the composer draft rejects a stale revision instead of overwriting', (
     await attachHostDaemon(reg, () => {})
     const sessionState = new SessionStateRegistry(
       {
-        sessions: reg.modules.sessions,
+        ...sessionColumnDeps(reg.services),
         state: reg.modules.sessions.state,
         userState: reg.modules.sessions.userState,
         mutations: reg.modules.mutations,

@@ -18,7 +18,7 @@
  *   call reaches them (POD-8187): a lock command (`LockCommandDispatcher.dispatch`) or a synced
  *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
  */
-import { asMutationId, asSessionId } from '@podium/model'
+import { asIssueId, asMachineId, asMutationId, asSessionId, asUserId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import type { ApiServices } from '../api-services'
 import type { MemberOfRequest } from '../identity/member-of-request'
@@ -43,6 +43,19 @@ export type CoreApiAloneOp =
   | { op: 'resident'; sessionId: string }
   /** The agent of `sessionId` calls a lock command or a synced write (POD-8187). */
   | { op: 'agent'; sessionId: string; call: AgentCall }
+  /** Seed an issue of the repository `repoPath` and answer its id (POD-8156). */
+  | {
+      op: 'issue'
+      repoPath: string
+      machineId: string
+      title: string
+      stage?: 'proposed' | 'backlog'
+      parentId?: string
+    }
+  /** Delete an issue with its sessions, as a person does: a restore's fixture (POD-8156). */
+  | { op: 'deleteIssue'; issueId: string }
+  /** Seed an agent's offer on a session, stamped `createdAt` (POD-8156). */
+  | { op: 'offer'; sessionId: string; createdAt: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -115,6 +128,24 @@ export function coreTestApiAlone(deps: {
       }
     }
   }
+  /** An issue as a person creates it, from the services; deleted after when asked. */
+  async function seedIssue(op: Extract<CoreApiAloneOp, { op: 'issue' }>): Promise<string> {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const writer = services.issues.reports.store.serverWriter
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error('the core has no administrator')
+    const created = await services.issues.crud.create(writer, {
+      repoPath: op.repoPath,
+      machineId: asMachineId(op.machineId),
+      title: op.title,
+      startNow: false,
+      ownerUserId: asUserId(owner.id),
+      ...(op.stage ? { stage: op.stage } : {}),
+      ...(op.parentId ? { parentId: asIssueId(op.parentId) } : {}),
+    })
+    return created.id
+  }
+
   const raw = storeSql(store)
   const pg = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '') === 'pg'
 
@@ -199,6 +230,25 @@ export function coreTestApiAlone(deps: {
         return await planted(op.name, op.sessionId)
       case 'agent':
         return await asAgent(op.sessionId, op.call)
+      case 'issue':
+        return await seedIssue(op)
+      case 'deleteIssue': {
+        if (services === undefined) throw new Error('this core holds no data composition')
+        await services.issueSessions.deleteIssue(
+          services.issues.reports.store.serverWriter,
+          op.issueId,
+        )
+        return null
+      }
+      case 'offer': {
+        if (services === undefined) throw new Error('this core holds no data composition')
+        await services.sessionColumns.setOffer(
+          services.issues.reports.store.serverWriter,
+          asSessionId(op.sessionId),
+          { message: 'Ready to review', actions: [], createdAt: op.createdAt },
+        )
+        return null
+      }
       case 'resident': {
         const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined

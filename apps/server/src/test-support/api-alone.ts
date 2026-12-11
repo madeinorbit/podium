@@ -44,7 +44,15 @@ import type WebSocket from 'ws'
 import { API_SURFACE } from '../api-surface'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
 import { appRouter } from '../router'
-import { API_ALONE_INPUTS, type ApiAloneCase, type ApiAloneFixtures } from './api-alone-inputs'
+import {
+  API_ALONE_INPUTS,
+  API_ALONE_ISSUES,
+  API_ALONE_OFFER_AT,
+  type ApiAloneCase,
+  type ApiAloneFixtures,
+  type ApiAloneIssue,
+  ISSUES_WITH_A_SESSION,
+} from './api-alone-inputs'
 import type { CoreApiAloneOp, CoreChangeRow, CoreSnapshot } from './core-test-api-alone'
 import {
   type CoreTestDaemon,
@@ -569,6 +577,47 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     })
     // A repository on it: the lock rows take their lock in it.
     await world.session(M, { op: 'addRepo', machineId: daemon.machineId, path: '/srv/repo' })
+    // THE ISSUES AND SESSIONS OF THE ISSUE WRITES (POD-8156): one issue per case that consumes
+    // it, a running session on each one whose write reaches its sessions, and a running session
+    // of its own for the session-column cases.
+    const live = async (tag: string, issueId?: string) => {
+      const id = `sess-api-alone-${mintDeviceId(`${tag}_`).slice(3, 15)}`
+      await world.sessionRow(M, {
+        op: 'seed',
+        row: {
+          sessionId: id,
+          machineId: daemon.machineId,
+          status: 'live',
+          ...(issueId ? { issueId } : {}),
+        },
+      })
+      return id
+    }
+    const issue = async (title: string, extra: { stage?: 'proposed' } = {}) =>
+      (await world.apiAlone(M, {
+        op: 'issue',
+        repoPath: '/srv/repo',
+        machineId: daemon.machineId,
+        title,
+        ...extra,
+      })) as string
+    const issues: Record<ApiAloneIssue, string> = {} as Record<ApiAloneIssue, string>
+    for (const name of API_ALONE_ISSUES) {
+      issues[name] = await issue(
+        `api-alone ${name}`,
+        name === 'proposed' ? { stage: 'proposed' } : {},
+      )
+    }
+    const columnSessionId = await live('ac')
+    const onIssue = new Map<ApiAloneIssue, string>()
+    for (const name of ISSUES_WITH_A_SESSION) onIssue.set(name, await live('ai', issues[name]))
+    // The agent's offers a dismissal names and a close retires.
+    for (const at of [columnSessionId, onIssue.get('close')]) {
+      if (at === undefined) continue
+      await world.apiAlone(M, { op: 'offer', sessionId: at, createdAt: API_ALONE_OFFER_AT })
+    }
+    // The restore's issue: deleted with its session before the copy.
+    await world.apiAlone(M, { op: 'deleteIssue', issueId: issues.restore })
     // Its owner is the person the harness signs in: the per-person rows are theirs (POD-8157).
     const seeded = (await world.sessionRow(M, { op: 'read', sessionId })) as {
       ownerUserId?: string
@@ -600,6 +649,8 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       machineId: daemon.machineId,
       sessionId,
       otherSessionId,
+      columnSessionId,
+      issues,
       userId,
     }
     const ref = reference

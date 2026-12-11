@@ -70,7 +70,6 @@ import {
 } from '@podium/sync'
 import { type ApiPortGroups, releaseApiPorts } from './api-ports'
 import { type ApiServices, composeApiServices } from './api-services'
-import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { bootStage } from './boot-timing'
 import { serverBuildVersion } from './build-version'
 import { capabilityPrincipalResolver } from './capability-principal'
@@ -1571,7 +1570,6 @@ export class SessionRegistry {
     this.ledger = ledger
     this.writes = writes
     const settings = data.services.settings
-    const issueArbitration = data.services.issueArbitration
     // THE write funnel (modules/funnel): authorize → repo write → change append →
     // broadcast. Bridges this process's ledger appends onto the bus. Saved data reaches a
     // client app only from a Sync process, which follows the log (POD-7769).
@@ -2140,6 +2138,7 @@ export class SessionRegistry {
       store: this.store,
       // A person's read marks and snoozes, by row: the api services' (POD-8157).
       userState: data.services.sessionUserState,
+      columns: data.services.sessionColumns,
       now: () => this.now(),
       bus: this.bus,
       daemonLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
@@ -2647,14 +2646,7 @@ export class SessionRegistry {
     this.bus.on('issue.runtimeDerived', applyRuntimeDerived)
     checkoutWrites.install(issues.reports.store)
     issueUploads.install(issues.crud)
-    const issueSessionLifecycle = new IssueSessionLifecycle({
-      workspaceId: this.store.workspaceId,
-      store: this.store,
-      issues,
-      sessions: sessionsSvc,
-      ledger: issueArbitration.ledger,
-      arbitrate: (writer) => issueArbitration.wrap(writer),
-    })
+    const issueSessionLifecycle = new IssueSessionLifecycle({ issues, sessions: sessionsSvc })
     sessionIssues.install(issueSessionLifecycle)
 
     // CREDENTIAL HEALTH (credential management §7, §8; Task 13). What a
@@ -3088,8 +3080,9 @@ export class SessionRegistry {
               deleted: Boolean(row.deletedAt),
             }
       },
+      // The mark is a request column, by row (POD-8156).
       setMark: async (writer, sessionId, on) =>
-        await sessionsSvc.setConcertmaster(writer, { sessionId, concertmaster: on }),
+        await data.services.sessionColumns.setConcertmaster(writer, sessionId, on),
       send: async (writer, from, input) => await messagesSvc.send(writer, from, input),
       message: async (id) => await messagesSvc.message(id),
       asked: async (sessionId, ask) => await concertmasterAttention.asked(sessionId, ask),
@@ -3362,11 +3355,6 @@ export class SessionRegistry {
           id: 'session-read-toolkit',
         }),
       now: () => new Date(this.now()).toISOString(),
-    })
-
-    const issueAttach = new IssueAttachOrchestrator({
-      transact: async (work) => await this.store.transact(work),
-      attention: issues.attention,
     })
 
     // Scheduled automations (#470). The spawn goes straight to
@@ -3761,13 +3749,6 @@ export class SessionRegistry {
     this.apiPorts = ports
     data.services.machineQueries.bindLive(machineQueries)
     ports.sessionFacts.bind(sessionsSvc)
-    ports.sessionWrites.bind({
-      setSessionIssueId: (writer, sessionId, issueId) =>
-        sessionsSvc.setSessionIssueId(writer, sessionId, issueId),
-      setArchived: (writer, input) => sessionsSvc.setArchived(writer, input),
-      clearOffer: (writer, sessionId) => sessionsSvc.clearOffer(writer, sessionId),
-      archiveSession: (writer, sessionId) => sessionsSvc.state.setArchived(writer, sessionId, true),
-    })
     ports.sessionRuns.bind({
       createSession: (input) => sessionsSvc.createSession(input),
       launchCredential: (ref, owner) => sessionsSvc.launchCredential(ref, owner),
@@ -3865,14 +3846,6 @@ export class SessionRegistry {
         )
         return r.ok ? { ok: true, via: r.via } : r
       },
-    })
-    ports.issueSessions.bind({
-      onIssueClosed: async (input) => await issueSessionLifecycle.stopClosedIssue(input),
-      deleteIssue: async (writer, id, by) =>
-        await issueSessionLifecycle.deleteIssue(writer, id, by),
-      restoreIssue: async (writer, id) => await issueSessionLifecycle.restoreIssue(writer, id),
-      stopIssueSessions: async (input) => await issueSessionLifecycle.stopIssue(input),
-      attachSession: async (caller, input) => await issueAttach.execute(caller, input),
     })
     ports.modelCalls.bind({
       complete: async (input) =>

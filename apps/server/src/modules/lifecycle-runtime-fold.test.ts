@@ -95,7 +95,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
 
     await expect(
       store.transact(async () => {
-        await registry.modules.issueSessionLifecycle.deleteIssue(
+        await registry.services.issueSessions.deleteIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         )
@@ -134,7 +134,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
 
     await expect(
       store.transact(async () => {
-        await registry.modules.issueSessionLifecycle.deleteIssue(
+        await registry.services.issueSessions.deleteIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         )
@@ -155,7 +155,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
     })
 
     await store.transact(async () => {
-      await registry.modules.issueSessionLifecycle.deleteIssue(
+      await registry.services.issueSessions.deleteIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
@@ -171,7 +171,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
       title: 'issue to restore',
       startNow: false,
     })
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -179,7 +179,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
 
     await expect(
       store.transact(async () => {
-        await registry.modules.issueSessionLifecycle.restoreIssue(
+        await registry.services.issueSessions.restoreIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         )
@@ -209,7 +209,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
       cwd: '/w',
       issueId: issue.id,
     })
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -217,7 +217,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
 
     await expect(
       store.transact(async () => {
-        await registry.modules.issueSessionLifecycle.restoreIssue(
+        await registry.services.issueSessions.restoreIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         )

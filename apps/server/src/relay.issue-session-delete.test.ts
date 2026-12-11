@@ -49,7 +49,7 @@ describe('issue/session deletion lifecycle', () => {
       projectionEvents.push(event),
     )
 
-    const result = await registry.modules.issueSessionLifecycle.deleteIssue(
+    const result = await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -87,13 +87,11 @@ describe('issue/session deletion lifecycle', () => {
     )
     expect(removed().every((body) => !('retire' in body))).toBe(true)
     expect(messages.some((m) => (m as { type?: string }).type === 'kill')).toBe(false)
-    expect(projectionEvents).toHaveLength(1)
-    expect(projectionEvents[0]?.changes.map((change) => change.op)).toEqual(['remove', 'remove'])
-    expect(projectionEvents[0]?.ledgerCursor).toBeGreaterThanOrEqual(
-      projectionEvents[0]?.changes.at(-1)?.seq ?? 0,
-    )
+    // Rows only, in any process (POD-8156): the machine process's own projection is not told;
+    // its follower reads the tombstones from the change log.
+    expect(projectionEvents).toHaveLength(0)
 
-    const restored = await registry.modules.issueSessionLifecycle.restoreIssue(
+    const restored = await registry.services.issueSessions.restoreIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -108,12 +106,7 @@ describe('issue/session deletion lifecycle', () => {
       (s) => restored.restoredSessionIds.includes(s.sessionId),
     )
     expect(restoredMetas.map((s) => s.status)).toEqual(['exited', 'exited'])
-    expect(projectionEvents).toHaveLength(2)
-    expect(projectionEvents[1]?.generation).toBeGreaterThan(projectionEvents[0]?.generation ?? 0)
-    expect(projectionEvents[1]?.changes.map((change) => change.op)).toEqual(['upsert', 'upsert'])
-    expect(projectionEvents[1]?.ledgerCursor).toBeGreaterThanOrEqual(
-      projectionEvents[1]?.changes.at(-1)?.seq ?? 0,
-    )
+    expect(projectionEvents).toHaveLength(0)
     offProjection()
     await registry.dispose()
   })
@@ -131,13 +124,13 @@ describe('issue/session deletion lifecycle', () => {
         cwd: '/repo',
         issueId: issue.id,
       })
-      await registry.modules.issueSessionLifecycle.deleteIssue(
+      await registry.services.issueSessions.deleteIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
       // The follower tears the resident copy down from the tombstone.
       await vi.waitFor(() => expect(registry.modules.sessions.sessions.has(sessionId)).toBe(false))
-      const restored = await registry.modules.issueSessionLifecycle.restoreIssue(
+      const restored = await registry.services.issueSessions.restoreIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
@@ -177,7 +170,7 @@ describe('issue/session deletion lifecycle', () => {
           ? vi.spyOn(store.sessions, 'softDeleteSessions').mockImplementationOnce(reject)
           : vi.spyOn(store.sync, 'deleteQueuedMessagesForSession').mockImplementationOnce(reject)
       await expect(
-        registry.modules.issueSessionLifecycle.deleteIssue(
+        registry.services.issueSessions.deleteIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         ),
@@ -208,7 +201,7 @@ describe('issue/session deletion lifecycle', () => {
         cwd: '/repo',
         issueId: issue.id,
       })
-      await registry.modules.issueSessionLifecycle.deleteIssue(
+      await registry.services.issueSessions.deleteIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
@@ -217,7 +210,7 @@ describe('issue/session deletion lifecycle', () => {
         throw new Error('session restore failed')
       })
       await expect(
-        registry.modules.issueSessionLifecycle.restoreIssue(
+        registry.services.issueSessions.restoreIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         ),
@@ -255,7 +248,7 @@ describe('issue/session deletion lifecycle', () => {
     })
 
     await expect(
-      registry.modules.issueSessionLifecycle.deleteIssue(
+      registry.services.issueSessions.deleteIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       ),
@@ -289,7 +282,7 @@ describe('issue/session deletion lifecycle', () => {
         issueId: issue.id,
       })
     ).sessionId
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
@@ -310,7 +303,7 @@ describe('issue/session deletion lifecycle', () => {
       })
 
     await expect(
-      registry.modules.issueSessionLifecycle.restoreIssue(
+      registry.services.issueSessions.restoreIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       ),
@@ -345,7 +338,7 @@ describe('issue/session deletion lifecycle', () => {
         cwd: '/repo',
         issueId: issue.id,
       })
-      await registry.modules.issueSessionLifecycle.deleteIssue(
+      await registry.services.issueSessions.deleteIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
@@ -376,7 +369,7 @@ describe('issue/session deletion lifecycle', () => {
         // Catch inside the enclosing span: its successful commit must not save
         // any writes or commit callbacks left behind by the failed restore.
         await expect(
-          registry.modules.issueSessionLifecycle.restoreIssue(
+          registry.services.issueSessions.restoreIssue(
             registry.issues.reports.store.serverWriter,
             issue.id,
           ),

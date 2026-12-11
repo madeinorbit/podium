@@ -12,6 +12,7 @@ import { worldSnapshot } from './test-support/bootstrap-snapshot'
 import { reportInventoryToServer } from './test-support/daemon-inventory'
 import { feedDelta } from './test-support/feed-delta'
 import { grantMachineUse } from './test-support/host-daemon'
+import { sessionColumns } from './test-support/session-columns'
 import { runStarted } from './test-support/session-run'
 
 const NOW = Date.parse('2026-10-02T12:00:00.000Z')
@@ -394,7 +395,7 @@ describe('S1 session companion records', () => {
       title: 'Birth',
       startNow: false,
     })
-    await f.sessions.setSessionIssueId(f.sessions.serverWriter, f.sessionId, birth.id)
+    await sessionColumns(f.reg).setSessionIssueId(f.sessions.serverWriter, f.sessionId, birth.id)
     const before = await f.sessions.sessionById(f.sessionId)
     expect(before).toMatchObject({ refRepoId: repoId, refSeq: birth.seq, refLetter: 'A' })
     const next = await f.reg.issues.crud.create(f.reg.issues.reports.store.serverWriter, {
@@ -402,7 +403,7 @@ describe('S1 session companion records', () => {
       title: 'Next',
       startNow: false,
     })
-    await f.sessions.setSessionIssueId(f.sessions.serverWriter, f.sessionId, next.id)
+    await sessionColumns(f.reg).setSessionIssueId(f.sessions.serverWriter, f.sessionId, next.id)
     expect(await f.sessions.sessionById(f.sessionId)).toMatchObject({
       refRepoId: repoId,
       refSeq: birth.seq,

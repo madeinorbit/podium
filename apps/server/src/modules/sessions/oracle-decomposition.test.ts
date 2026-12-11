@@ -1,5 +1,5 @@
 import { attachTestClient } from '../../test-support/client-transport'
-import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
+import { messageTestWriter } from '../../test-support/message-writer'
 /**
  * SessionService decomposition oracle (POD-392).
  *
@@ -31,13 +31,8 @@ import { reportToServer } from '../../test-support/machine-reports'
 import { runStarted, started } from '../../test-support/session-run'
 import { sealCredentialSecret } from '../credentials/vault'
 import { mailHarness } from '../messages/characterization-support'
-import {
-  disposeOracles,
-  MUST_NOT_CHANGE,
-  makeOracle,
-  messageOf,
-  provisional,
-} from './oracle-support'
+import { disposeOracles, MUST_NOT_CHANGE, makeOracle, messageOf } from './oracle-support'
+import { sessionColumnDeps } from './session-column-sync-write'
 import { type SessionStatePrincipal, SessionStateRegistry } from './session-state/registry'
 
 afterEach(() => disposeOracles())
@@ -151,7 +146,7 @@ async function twoUserOracle() {
   }
   const sessionState = new SessionStateRegistry(
     {
-      sessions: o.reg.modules.sessions,
+      ...sessionColumnDeps(o.reg.services),
       state: o.reg.modules.sessions.state,
       userState: o.reg.modules.sessions.userState,
 

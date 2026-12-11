@@ -13,6 +13,7 @@ import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { rawSql } from './test-support/issue-corpus'
 import { openTestStore } from './test-support/open-test-store'
+import { sessionColumns } from './test-support/session-columns'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
 import { countStatements } from './test-support/statement-count'
@@ -76,7 +77,7 @@ describe('session birth naming (#474)', () => {
       agentKind: 'shell',
       cwd: '/elsewhere',
     })
-    await reg.modules.sessions.setSessionIssueId(
+    await sessionColumns(reg).setSessionIssueId(
       reg.modules.sessions.serverWriter,
       sessionId,
       issue.id,
@@ -100,11 +101,7 @@ describe('session birth naming (#474)', () => {
     })
 
     await expect(
-      reg.modules.sessions.setSessionIssueId(
-        reg.modules.sessions.serverWriter,
-        sessionId,
-        issue.id,
-      ),
+      sessionColumns(reg).setSessionIssueId(reg.modules.sessions.serverWriter, sessionId, issue.id),
     ).rejects.toThrow('first attachment append failed')
     append.mockRestore()
     expect((await meta(sessionId))?.issueId).toBeUndefined()
@@ -123,7 +120,7 @@ describe('session birth naming (#474)', () => {
     })
     expect(events).toEqual([])
 
-    await reg.modules.sessions.setSessionIssueId(
+    await sessionColumns(reg).setSessionIssueId(
       reg.modules.sessions.serverWriter,
       sessionId,
       issue.id,
@@ -175,7 +172,7 @@ describe('session birth naming (#474)', () => {
       cwd: '/r/podium',
       issueId: issue.id,
     })
-    await reg.modules.sessions.setSessionIssueId(
+    await sessionColumns(reg).setSessionIssueId(
       reg.modules.sessions.serverWriter,
       sessionId,
       other.id,

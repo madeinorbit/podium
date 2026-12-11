@@ -1,11 +1,9 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
   type ArtifactId,
   type ArtifactUploadPacket,
   type Attribution,
-  asArtifactId,
   asIssueId,
-  asSessionId,
   asUserId,
   canonicalIssueCloseReason,
   type IssueId,
@@ -16,7 +14,6 @@ import {
   IssuePanelTodoWire,
   type IssueProjection,
   isAbsoluteMachinePath,
-  isIssueStage,
   isSortKey,
   type MachineId,
   machinePathBasename,
@@ -42,7 +39,6 @@ import {
   releaseChatUploads,
   type UploadClaim,
 } from '../../files/upload-move'
-import { readIssue } from '../issue-reader'
 import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import type { IssueStore } from './core'
 import { createIssueRow } from './creation'
@@ -928,7 +924,7 @@ export class IssueCrudModule {
       }
       // The sessions attached to this child, from the database (POD-6160): with
       // no worktree path, membership is exactly `issueId === child.id`.
-      const live = (await this.store.deps.readSessionFactsByIssue(null, child.id)).some(
+      const live = (await this.store.memberRows({ ...child, worktreePath: null })).some(
         (s) => s.issueId === child.id && !s.archived && s.status !== 'exited',
       )
       if (live) {
@@ -1369,7 +1365,7 @@ export class IssueCrudModule {
           // owns a tail that a restart could lose (POD-8069).
           const closedBy = opts?.caller ?? committed.ownerUserId
           if (!wasClosed && this.store.isClosed(committed) && closedBy)
-            await this.onIssueClosed?.({ issueId: committed.id, closedBy })
+            await this.onIssueClosed?.({ writer, issueId: committed.id, closedBy })
           if (wasClosed && !this.store.isClosed(committed))
             await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
           if (reassigned && previousOwner && committed.ownerUserId) {

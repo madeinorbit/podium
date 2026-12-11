@@ -29,6 +29,7 @@ import { captureLogs } from './test-support/capture-logs'
 import { attachDaemonWithInventory } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openParkCommands } from './test-support/park-commands'
+import { sessionColumns } from './test-support/session-columns'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 
 const geometry = { cols: 80, rows: 24 }
@@ -1151,7 +1152,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     const inScope = await create('the agent’s task')
     const elsewhere = await create('another task')
     const attach = async (sessionId: SessionId, issueId: string) =>
-      await registry.modules.sessions.setSessionIssueId(
+      await sessionColumns(registry).setSessionIssueId(
         registry.modules.sessions.serverWriter,
         sessionId,
         issueId as never,

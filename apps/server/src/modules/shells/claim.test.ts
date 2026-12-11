@@ -137,9 +137,8 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
     await expectClaim(restarted, retry.sessionId, 'fresh')
   })
 
-  // Known live-path blocker, retained for the session request route conversion (POD-8156).
-  // Removing `fails` belongs to that conversion: this request must never restore a Session.
-  it.fails('exited-shell replacement must not open a resident session in the request', async () => {
+  // The replaced shell is archived by row (POD-8156): this request never restores a Session.
+  it('exited-shell replacement must not open a resident session in the request', async () => {
     const registry = await open()
     await seedDockShell(registry, 'exited')
     const watch = watchDockResidency(registry)

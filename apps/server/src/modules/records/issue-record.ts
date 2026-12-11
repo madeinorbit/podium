@@ -14,8 +14,8 @@
  */
 
 import { ISSUE_RECORD } from '@podium/commands'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { IssueCaller } from '../issues/command-ctx'
 import { type AnyIssueCommandDef, issueRegistry } from '../issues/registry'
 import { issueRefusalOf, issueTarget } from '../issues/sync-write'
@@ -23,8 +23,9 @@ import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET, type SyncWriteContext, type SyncWriteRegistry } from '../sync-write/registry'
 import { registerRecordKind } from './generic'
 
+/** The issue family's services, in any process (POD-8156): no registry, no session object. */
 export interface IssueRecordDeps {
-  modules(): RegistryModules
+  services(): Pick<ApiServices, 'issues' | 'issueCommands'>
 }
 
 function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
@@ -58,7 +59,7 @@ export function registerIssueRecord(registry: SyncWriteRegistry, deps: IssueReco
       })
     }
     try {
-      return await deps.modules().issueCommands.withoutDedup().run(caller, name, def, parsed.data)
+      return await deps.services().issueCommands.withoutDedup().run(caller, name, def, parsed.data)
     } catch (error) {
       const refusal = issueRefusalOf(error)
       if (refusal === undefined) throw error
@@ -72,11 +73,11 @@ export function registerIssueRecord(registry: SyncWriteRegistry, deps: IssueReco
       if (caller === undefined) return undefined
       // A create is additive, as `issues.create`: the role decides.
       if (op === 'create') return NO_TARGET
-      return await issueTarget(deps.modules(), defOf('update'), { id }, caller)
+      return await issueTarget(deps.services(), defOf('update'), { id }, caller)
     },
     read: async (id) => {
       // `getMeta` also resolves display refs; a record is addressed by its id only.
-      const row = await deps.modules().issues.reports.getMeta(id)
+      const row = await deps.services().issues.reports.getMeta(id)
       return row !== null && row.id === id ? { revision: row.revision ?? undefined } : undefined
     },
     create: async (ctx, id, fields) => await run(ctx, 'create', { ...fields, id, startNow: false }),

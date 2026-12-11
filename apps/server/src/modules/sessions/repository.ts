@@ -1,4 +1,4 @@
-import type { IssueId, MachineId, SessionId } from '@podium/model'
+import type { MachineId, SessionId } from '@podium/model'
 import { bootStage } from '../../boot-timing'
 
 /**
@@ -63,6 +63,15 @@ import type { SessionStatePrincipal, SessionStateService } from './session-state
 import type { SessionView } from './view'
 
 const log = createLogger('server:sessions')
+
+/** Whether two offers are the same one: its stamp and its content. */
+function sameOffer(
+  a: SessionDurableState['offer'],
+  b: SessionDurableState['offer'] | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return JSON.stringify(a) === JSON.stringify(b)
+}
 
 /**
  * Overlay a whole-state draft onto live committed fields [POD-3720].
@@ -182,8 +191,9 @@ export interface FollowedSession {
  * THE MACHINE SIDE'S WRITE ORIGINS (POD-8153): a daemon's reports, the live fields and the
  * activity flush, the boot restores. Their session writes never name a `request` column
  * (`session-columns.ts`). `sessions.lifecycle` is not one of them yet: the server's own
- * account still makes request-like writes through it (an issue attach at boot, the
- * credential switch) until those requests write their rows themselves (POD-8156, POD-8158).
+ * account still makes request-like writes through it (the credential switch) until those
+ * requests write their rows themselves (POD-8158). An issue attach and an archive, the boot's
+ * and the auto-archive's included, are row writes (`session-column-writes.ts`, POD-8156).
  */
 export const MACHINE_WRITE_ORIGINS: ReadonlySet<string> = new Set([
   'sessions.daemon',
@@ -318,8 +328,8 @@ export class SessionRepository {
    *
    * A SAVEPOINT RELEASE IS NOT A COMMIT. `persist` commits through the ledger,
    * whose `transact` degrades to a savepoint whenever a caller already has a
-   * span open — `IssueAttachOrchestrator` wraps a whole attach in one, and the
-   * write funnel opens one around every `mutateSessionMeta`. Installing the
+   * span open — a machine write inside a caller's unit of work, such as a report
+   * batch's transaction. Installing the
    * draft when that savepoint releases makes memory claim a row the enclosing
    * span can still roll back: `committedDurableState` then reports a state no
    * commit kept, and the next failed persist restores the live object to it —
@@ -1049,6 +1059,11 @@ export class SessionRepository {
    * A row that is a tombstone, gone, or on another machine is NOT installed: the answer says
    * so and the follower's reactions drop the copy. A session with no baseline (not yet
    * inserted) is left alone.
+   *
+   * THE OFFER (POD-8156) is a row of its own table that a request writes (the agent's
+   * `podium offer`, a dismissal, an issue's close): it is read in a second statement and
+   * installed the same way, so the machine's own clears (the next turn, the person's send) see
+   * the offer a request set.
    */
   async followRows(sessionIds: readonly SessionId[]): Promise<FollowedSession[]> {
     const resident = sessionIds.filter((id) => this.sessions.has(id))
@@ -1057,6 +1072,7 @@ export class SessionRepository {
       const ids = resident.filter((id) => this.sessions.has(id))
       if (ids.length === 0) return []
       const rows = await this.store.sessions.getSessions(ids)
+      const offers = await this.store.sessions.offersOf(ids)
       const out: FollowedSession[] = []
       for (const id of ids) {
         const session = this.sessions.get(id)
@@ -1091,14 +1107,20 @@ export class SessionRepository {
           if (committed) this.capturedSessionStates.set(id, { ...committed, status: from.status })
         }
         const moved = FOLLOWED_COLUMNS.filter((column) => !sameColumns(baseline, from, [column]))
-        if (moved.length === 0) continue
+        const offer = offers[id]
+        const offerMoved = !sameOffer(baseline.offer, offer)
+        if (moved.length === 0 && !offerMoved) continue
         if (moved.includes('machineId')) {
           out.push({ session, gone: true, moved })
           continue
         }
-        session.installDurableState(withColumnsOf(session.captureDurableState(), from, moved))
+        const followed = (state: SessionDurableState): SessionDurableState => {
+          const next = withColumnsOf(state, from, moved)
+          return offerMoved ? { ...next, offer: offer ? structuredClone(offer) : undefined } : next
+        }
+        session.installDurableState(followed(session.captureDurableState()))
         const committed = this.capturedSessionStates.get(id)
-        if (committed) this.capturedSessionStates.set(id, withColumnsOf(committed, from, moved))
+        if (committed) this.capturedSessionStates.set(id, followed(committed))
         out.push({ session, gone: false, moved })
       }
       return out

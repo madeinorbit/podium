@@ -31,7 +31,6 @@
  * not reach protected state and this module does not reach theirs.
  */
 
-import { createLogger } from '@podium/logger'
 import {
   applyDraftEdit,
   type Capability,
@@ -43,7 +42,6 @@ import {
   type MachineId,
   type SessionId,
   type UserId,
-  type WorkState,
   type WorkspaceId,
 } from '@podium/model'
 import type { DraftEditMessage, LiveServerMessage } from '@podium/protocol'
@@ -53,9 +51,7 @@ import type { ClientConn } from '../../../gateway/client-registry'
 import { mayReachPrivate } from '../../../issue-authz'
 import type { SessionStore } from '../../../store'
 import type { StoredDraftDoc } from '../../../store/sessions'
-import type { Session, SessionDurableState } from '../session'
-
-const log = createLogger('server:sessions')
+import type { Session } from '../session'
 
 import type { SessionWriter } from '../session-lifecycle-types'
 
@@ -79,16 +75,6 @@ export type SessionStateRecord = Pick<
   Session,
   'sessionId' | 'machineId' | 'lastActiveAt' | 'archived' | 'workState'
 > & { hasBoundDriver?: boolean }
-
-/**
- * The only DURABLE fields this module may WRITE [POD-3330], as they appear on a
- * draft rather than on the live session. Read state through
- * {@link SessionStateRecord}; change it through one of these.
- */
-export type SessionStateDraft = Pick<
-  SessionDurableState,
-  'archived' | 'workState' | 'concertmaster'
->
 
 /**
  * The half of a full-list pass's memo that ownership resolution reads
@@ -157,13 +143,6 @@ export interface SessionStatePorts {
     memo: SessionOwnerMemo,
     sessionIds: readonly SessionId[],
   ) => Promise<void>
-  /** Shared session-field mutation through the host's canonical metadata seam
-   *  — the funnel span and the broadcast that makes it visible. */
-  readonly mutateSession: (
-    writer: SessionWriter,
-    sessionId: SessionId,
-    mutate: (draft: SessionStateDraft) => void,
-  ) => Promise<void>
   /** The draft tag a composer's live edits write (`sessions.live`, POD-6601). */
   readonly liveWriter: SessionWriter
   readonly broadcastToClients: (
@@ -183,9 +162,6 @@ export interface SessionStatePorts {
    * `heldByDevice` changed. Called from {@link SessionStateService.pushPriorities}, not awaited.
    */
   readonly onHeldChanged?: (sessionId: SessionId) => void
-
-  /** Lifecycle owns process parking and issue cleanup after archive. */
-  readonly onArchived: (writer: SessionWriter, sessionId: SessionId) => Promise<void>
 }
 
 export class SessionStateService {
@@ -300,39 +276,6 @@ export class SessionStateService {
       if (await this.ports.sessionOwner({ sessionId, memo })) found.add(sessionId)
     }
     return found
-  }
-
-  // -------------------------------------------------------------------------
-  // Shared session facts
-  // -------------------------------------------------------------------------
-
-  async setArchived(writer: SessionWriter, sessionId: SessionId, archived: boolean): Promise<void> {
-    await this.ports.mutateSession(writer, sessionId, (draft) => {
-      draft.archived = archived
-    })
-    if (archived) await this.ports.onArchived(writer, sessionId)
-  }
-
-  async setWorkState(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    workState: WorkState | null,
-  ): Promise<void> {
-    await this.ports.mutateSession(writer, sessionId, (draft) => {
-      draft.workState = workState ?? undefined
-    })
-  }
-
-  /** Set or clear the Concertmaster mark (POD-7211). Who may is the command's
-   *  to decide (`concertmaster.assign`): the session's own person. */
-  async setConcertmaster(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    concertmaster: boolean,
-  ): Promise<void> {
-    await this.ports.mutateSession(writer, sessionId, (draft) => {
-      draft.concertmaster = concertmaster
-    })
   }
 
   // -------------------------------------------------------------------------

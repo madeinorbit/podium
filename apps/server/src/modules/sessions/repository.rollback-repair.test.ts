@@ -17,6 +17,7 @@ import type { SessionStore } from '../../store'
 import { followed } from '../../test-support/followed-fields'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { sessionColumns } from '../../test-support/session-columns'
 import { repositoryWriter } from '../../test-support/session-repository-writer'
 
 const registries: SessionRegistry[] = []
@@ -77,7 +78,7 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
     const f = await fixture()
     await renameInRolledBackSpan(f)
     expect(await rowName(f.store, f.sessionId)).toBe('committed')
-    await f.sessions.setWorkState(f.sessions.serverWriter, {
+    await sessionColumns(f.reg).setWorkState(f.sessions.serverWriter, {
       sessionId: f.sessionId,
       workState: 'done',
     } as never)
@@ -96,12 +97,14 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
       'committed',
     )
     expect((await f.sessions.readSessionFactsById(f.sessionId))?.name).toBe('committed')
-    // The next publication of this session restates the committed name.
+    // The next publication of this session restates the committed name: a machine-side write
+    // (a person's columns are row writes since POD-8156, and publish nothing here).
     published.length = 0
-    await f.sessions.setWorkState(f.sessions.serverWriter, {
-      sessionId: f.sessionId,
-      workState: 'done',
-    } as never)
+    const session = f.sessions.sessions.get(f.sessionId)
+    if (session === undefined) throw new Error('the fixture session is not resident')
+    await f.sessions.repository.write(f.sessions.serverWriter, session, (draft) => {
+      draft.title = 'next publication'
+    })
     expect(published.join('\n')).toContain('"committed"')
     expect(published.join('\n')).not.toContain('rolled back')
     expect(f.sessions.sessions.get(f.sessionId)?.name).toBe('committed')

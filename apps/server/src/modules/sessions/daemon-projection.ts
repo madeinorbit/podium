@@ -58,6 +58,12 @@ export interface SessionDaemonProjectionPorts {
     machineId: MachineId,
     folder: MachineReportBody<'sessionCwd'>,
   ): Promise<void>
+  /**
+   * The session's issue, from its row: an attach is a request write (POD-8156) that any process
+   * makes, and this report can arrive before the follower installed it (THE RULE FOR HANDLERS,
+   * `live/session-follower.ts`).
+   */
+  issueIdOf(sessionId: SessionId): Promise<IssueId | null | undefined>
 }
 
 const log = createLogger('server:sessions')
@@ -307,7 +313,8 @@ export class SessionDaemonProjection {
       })
       moved = true
     }
-    if (session.issueId) await this.ports.adoptWorktree(session.issueId, machineId, report)
+    const issueId = await this.ports.issueIdOf(session.sessionId)
+    if (issueId) await this.ports.adoptWorktree(issueId, machineId, report)
     return moved ? this.broadcastAfterCommit : undefined
   }
 

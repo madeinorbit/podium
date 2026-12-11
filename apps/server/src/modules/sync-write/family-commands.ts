@@ -26,7 +26,6 @@ import {
 } from '../messages/sync-write'
 import { registerNoticeCommands } from '../notices/sync-write'
 import { registerPersonMemoryCommands } from '../person-memory/sync-write'
-import { OFFER_SYNC_COMMANDS, registerOfferCommands } from '../sessions/offer-sync-write'
 import { registerSessionFamilyCommands } from '../sessions/sync-write'
 import { registerShellCommands, SHELL_SYNC_COMMANDS } from '../shells/sync-write'
 import { WORKFLOW_SYNC_FAMILY } from '../workflows/sync-write'
@@ -40,8 +39,8 @@ export const FAMILY_COMMAND_NAMES = [
   'automations.setEnabled',
   'automations.remove',
   'conversations.setMeta',
-  // The session command plane's immediate writes (POD-6416).
-  'sessions.setIssueId',
+  // The session command plane's immediate writes (POD-6416). `sessions.setIssueId` is a row
+  // write of the api services (POD-8156).
   'sessions.continue',
   'workflows.create',
   'workflows.revise',
@@ -54,8 +53,6 @@ export const FAMILY_COMMAND_NAMES = [
   'workflows.adopt',
   // The machine and repository writes (POD-6417).
   ...FLEET_SYNC_COMMANDS,
-  // An agent's action offer, on its own session (POD-6419).
-  ...OFFER_SYNC_COMMANDS,
   // An agent's approval request, on its own session (POD-6603).
   APPROVAL_REQUEST_COMMAND,
   // The dock shell for a worktree; its start is an effect record (POD-6419).
@@ -83,7 +80,6 @@ export function registerFamilyCommands(registry: SyncWriteRegistry, deps: Family
   registerSyncFamily(registry, MAIL_SYNC_FAMILY, deps)
   registerMailAwaitObserved(registry, deps)
   registerSessionFamilyCommands(registry, deps)
-  registerOfferCommands(registry, deps)
   registerApprovalRequest(registry, deps)
   registerShellCommands(registry, deps)
   registerFleetCommands(registry, { ...deps.fleet, modules: deps.modules, roleOf: deps.roleOf })

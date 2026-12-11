@@ -51,7 +51,8 @@ export interface SurfaceRow {
 /**
  * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
  * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics and the
- * log levels. Add a row here in the commit that converts it; a write's inputs go in
+ * log levels, POD-8156 a session's columns and an issue's sessions. Add a row here in the commit
+ * that converts it; a write's inputs go in
  * `test-support/api-alone-inputs.ts`.
  */
 export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
@@ -69,6 +70,26 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'sync:sessions.markUnread',
   'sync:snoozes.set',
   'sync:snoozes.clear',
+  // A session's columns and an issue's sessions, by row (POD-8156).
+  'trpc:sessions.setArchived',
+  'trpc:sessions.setWorkState',
+  'trpc:sessions.dismissOffer',
+  'sync:sessions.setArchived',
+  'sync:sessions.setWorkState',
+  'sync:sessions.dismissOffer',
+  'sync:sessions.setIssueId',
+  'trpc:issues.attachSession',
+  'trpc:issues.join',
+  'trpc:issues.claim',
+  'trpc:issues.archive',
+  'trpc:issues.close',
+  'trpc:issues.delete',
+  'trpc:issues.restore',
+  'trpc:issues.update',
+  'trpc:issues.promote',
+  'trpc:issues.supersede',
+  'trpc:issues.duplicate',
+  'sync:records.issueProjection.edit',
   'sync:records.sessionUserState.edit',
   'sync:records.sessionUserState.remove',
   // The database services on the data composition (POD-8187): the reads of design 8.2.
@@ -192,7 +213,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('sessions', [
     // By row, with no session object, in every process (POD-8186).
     [['rename'], A],
-    [['setArchived', 'setWorkState', 'dismissOffer'], spec('b', 'POD-8156')],
+    // By row, with no session object, in every process (POD-8156).
+    [['setArchived', 'setWorkState', 'dismissOffer'], A],
     // A person's read mark, by row, in every process (POD-8157).
     [['markRead', 'markUnread'], A],
     // A lifecycle wish, by row; the machine link's holder acts on it (POD-8158).
@@ -284,12 +306,14 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     ],
     [['doctor', 'preflight'], spec('d', 'POD-8025')],
     [['artifactRead'], spec('d', 'POD-8024', 'POD-8162')],
-    [['applySuggestion', 'supersede', 'duplicate', 'restore'], spec('b', 'POD-8156')],
-    [['update', 'promote'], spec('b', 'POD-8156', 'POD-8188')],
-    [
-      ['attachSession', 'join', 'claim', 'archive', 'close', 'delete', 'stop'],
-      spec('b', 'POD-8156'),
-    ],
+    // What they do to the issue's sessions is rows, in every process (POD-8156).
+    [['applySuggestion', 'supersede', 'duplicate', 'restore'], A],
+    [['update', 'promote'], spec('b', 'POD-8188')],
+    [['attachSession', 'join', 'claim', 'archive', 'close', 'delete'], A],
+    // An effect record: its create needs the kind's input and deadline, which the machine
+    // process's live composition registers until POD-8161 makes the kinds data. Its run stops
+    // the issue's sessions by row (`stopIssueRows`, POD-8156).
+    [['stop'], spec('c', 'POD-8161')],
     [['create'], spec('c', 'POD-8161')],
     [['mailSend'], spec('c', 'POD-8062')],
     [['answerQuestion'], spec('c', 'POD-8108')],
@@ -468,15 +492,18 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ),
   ['notices.markRead', A],
   ['notices.markAllRead', A],
-  ['offer.set', spec('b', 'POD-8156')],
-  ['offer.clear', spec('b', 'POD-8156')],
+  // By row, in every process (POD-8156).
+  // The seat check reads the calling session through the session facts (POD-8162).
+  ['offer.set', spec('b', 'POD-8162')],
+  ['offer.clear', A],
   ['records.agentProfile.create', A],
   ['records.agentProfile.edit', A],
   ['records.agentProfile.remove', A],
   ['records.effect.edit', spec('c', 'POD-8161')],
   ['records.instancePreferences.edit', A],
   ['records.issueProjection.create', spec('b', 'POD-8187')],
-  ['records.issueProjection.edit', spec('b', 'POD-8156')],
+  // Its archive and close reach the sessions by row (POD-8156).
+  ['records.issueProjection.edit', A],
   ['records.issueUserState.edit', A],
   ['records.machine.edit', spec('b', 'POD-8188')],
   ['records.pin.create', A],
@@ -497,7 +524,8 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['records.userPreferences.edit', A],
   ['records.userReadPosition.edit', A],
   ['records.workflowBinding.edit', A],
-  ['sessions.setIssueId', spec('b', 'POD-8156')],
+  // By row, in every process (POD-8156).
+  ['sessions.setIssueId', A],
   // By row, with no session object, in every process (POD-8186).
   ['sessions.title', A],
 ])

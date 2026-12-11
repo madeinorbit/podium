@@ -21,6 +21,7 @@ import {
   TEST_DAEMON_DATABASE_ID,
 } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { sessionColumns } from '../../test-support/session-columns'
 import { runEnded } from '../../test-support/session-run'
 import { storeSql } from '../../test-support/store-sql'
 import { shellActivityInputs } from './session-activity'
@@ -291,7 +292,13 @@ describe('the sessionActivity report on the server', () => {
       cwd: '/p',
     })
     const sessions = reg.modules.sessions
-    await sessions.setOffer(sessions.serverWriter, { sessionId, message: 'Ready', actions: [] })
+    // The offer is a row write (POD-8156); the resident copy is what the reports below act on.
+    await sessions.residency.ensure(sessionId, 'test fixture')
+    await sessionColumns(reg).setOffer(sessions.serverWriter, {
+      sessionId,
+      message: 'Ready',
+      actions: [],
+    })
     const offerAt = Date.parse(sessions.sessions.get(sessionId)!.offer!.createdAt)
     const time = (ms: number) => new Date(offerAt + ms).toISOString()
     const offered = async () => (await store.sessions.listOffers())[sessionId] !== undefined
@@ -328,7 +335,11 @@ describe('the sessionActivity report on the server', () => {
     ])
     expect(await asks()).toBe(0)
     // A new offer shows again.
-    await sessions.setOffer(sessions.serverWriter, { sessionId, message: 'Again', actions: [] })
+    await sessionColumns(reg).setOffer(sessions.serverWriter, {
+      sessionId,
+      message: 'Again',
+      actions: [],
+    })
     expect(await offered()).toBe(true)
     expect(await asks()).toBe(1)
   })
@@ -351,7 +362,8 @@ describe('the sessionActivity report on the server', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await reg.modules.sessions.setOffer(reg.modules.sessions.serverWriter, {
+    await reg.modules.sessions.residency.ensure(sessionId, 'test fixture')
+    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
       sessionId,
       message: 'Ready to merge',
       actions: [],
@@ -455,7 +467,7 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
   it('(5, 11) a person submits into an active session: the next report hides the offer, the working turn keeps it hidden', async () => {
     const s = await shell(undefined, 'claude-code')
     const sessions = s.reg.modules.sessions
-    await sessions.setOffer(sessions.serverWriter, {
+    await sessionColumns(s.reg).setOffer(sessions.serverWriter, {
       sessionId: s.sessionId,
       message: 'Ready to merge',
       actions: [],
@@ -487,7 +499,7 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
   it('(5) R2 takes a person submit: the activity after a working state retires the offer row', async () => {
     const s = await shell(undefined, 'claude-code')
     const sessions = s.reg.modules.sessions
-    await sessions.setOffer(sessions.serverWriter, {
+    await sessionColumns(s.reg).setOffer(sessions.serverWriter, {
       sessionId: s.sessionId,
       message: 'Ready to merge',
       actions: [],

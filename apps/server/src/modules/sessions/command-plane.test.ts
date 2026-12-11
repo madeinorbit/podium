@@ -40,6 +40,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { attachCommandDaemon, grantMachineUse } from '../../test-support/host-daemon'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { reportToServer } from '../../test-support/machine-reports'
+import { rowIssueId } from '../../test-support/session-columns'
 import { runStarted } from '../../test-support/session-run'
 import { DurableIssueAccessIndex } from '../issues/access-index'
 import { messageRecordOf } from '../message-feed/feed'
@@ -612,7 +613,7 @@ describe('draft launch compensation', () => {
         entry: 'mock.png',
       }),
     ])
-    expect(await o.reg.modules.sessions.readSessionIssueId(created.sessionId)).toBe(draft?.id)
+    expect(await rowIssueId(o.reg, created.sessionId)).toBe(draft?.id)
     expect(
       (await o.reg.issues.crud.panelArtifactRead(draft?.id ?? '', { index: 1 })).dataBase64,
     ).toBe('UE5H')
@@ -641,7 +642,7 @@ describe('draft launch compensation', () => {
     expect((await o.reg.issues.reports.list('/p')).filter((candidate) => candidate.draft)).toEqual(
       [],
     )
-    expect(await o.reg.modules.sessions.readSessionIssueId(created.sessionId)).toBe(issue.id)
+    expect(await rowIssueId(o.reg, created.sessionId)).toBe(issue.id)
   })
 
   it('gives an agent started with no task its own draft, on create and on a fresh resume', async () => {
@@ -659,9 +660,7 @@ describe('draft launch compensation', () => {
     const drafts = (await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)
     expect(drafts).toHaveLength(2)
     for (const { sessionId } of [created, resumed])
-      expect(drafts.map((issue) => issue.id)).toContain(
-        await o.reg.modules.sessions.readSessionIssueId(sessionId),
-      )
+      expect(drafts.map((issue) => issue.id)).toContain(await rowIssueId(o.reg, sessionId))
   })
 
   it('joins a shared task worktree for either member while each session keeps its starter', async () => {
@@ -696,9 +695,9 @@ describe('draft launch compensation', () => {
       { agentKind: 'codex', cwd: '/p/.worktrees/a' },
     )
 
-    const colleagueTask = await o.reg.modules.sessions.readSessionIssueId(colleague.sessionId)
+    const colleagueTask = await rowIssueId(o.reg, colleague.sessionId)
     expect(colleagueTask).toBe(task.id)
-    expect(await o.reg.modules.sessions.readSessionIssueId(owner.sessionId)).toBe(task.id)
+    expect(await rowIssueId(o.reg, owner.sessionId)).toBe(task.id)
     expect(await o.reg.modules.sessions.sessionOwner(colleague.sessionId)).toEqual({
       owner: COLLEAGUE,
     })
@@ -762,7 +761,7 @@ describe('draft launch compensation', () => {
       },
     )
 
-    const joined = await o.reg.modules.sessions.readSessionIssueId(resumed.sessionId)
+    const joined = await rowIssueId(o.reg, resumed.sessionId)
     expect(joined).toBe(task.id)
     expect(await o.reg.modules.sessions.sessionOwner(resumed.sessionId)).toEqual({
       owner: COLLEAGUE,
@@ -801,7 +800,7 @@ describe('draft launch compensation', () => {
       },
     )
 
-    expect(await o.reg.modules.sessions.readSessionIssueId(sessionId)).toBeNull()
+    expect(await rowIssueId(o.reg, sessionId)).toBeNull()
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
   })
 

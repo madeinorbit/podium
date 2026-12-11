@@ -237,15 +237,19 @@ export interface IssueCommandDeps {
   isConcertmaster?(sessionId: SessionId): Promise<boolean>
   /** Stop every session on an issue and free its worktree (keep branch)
    * Injected from SessionLifecycle; optional in bare tests. */
-  stopIssueSessions?(input: {
-    issueId: IssueId
-    force?: boolean
-    callerSessionId?: SessionId
-    /** Stop only this member's sessions on the task (POD-6287, MU-24). */
-    ownedBy?: import('@podium/model').UserId
-    /** Who asked for the stop — stamped onto the free-worktree audit comment (POD-1344). */
-    principal: CommandPrincipal
-  }): Promise<{
+  stopIssueSessions?(
+    /** The command's writer: the stop is in its transaction (POD-8156). */
+    writer: IssueWriter,
+    input: {
+      issueId: IssueId
+      force?: boolean
+      callerSessionId?: SessionId
+      /** Stop only this member's sessions on the task (POD-6287, MU-24). */
+      ownedBy?: import('@podium/model').UserId
+      /** Who asked for the stop — stamped onto the free-worktree audit comment (POD-1344). */
+      principal: CommandPrincipal
+    },
+  ): Promise<{
     ok: boolean
     reason?: string
     stopped: string[]

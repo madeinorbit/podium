@@ -124,15 +124,13 @@ import type { SessionWorkspace } from './workspace'
 
 /** Composition types — live in session-lifecycle-types.ts (POD-1396). */
 export type {
-  SessionDeletePlan,
   SessionLedger,
   SessionLifecycleDeps,
-  SessionRestorePlan,
   SessionWriter,
   SessionWriters,
 } from './session-lifecycle-types'
 
-import type { SessionLifecycleDeps, SessionRestorePlan } from './session-lifecycle-types'
+import type { SessionLifecycleDeps } from './session-lifecycle-types'
 
 /** Daemon frames that may concern a parked session (POD-6160 D2f). */
 const DAEMON_FRAMES_FOR_PARKED: ReadonlySet<string> = new Set([
@@ -668,21 +666,9 @@ export class SessionLifecycle {
   authorizeClientDrive(principal: ClientPrincipal, sessionId: SessionId): Promise<boolean> {
     return this.sessionAuthz.authorizeClientDrive(principal, sessionId)
   }
-  setOffer(...args: Parameters<SessionMetaOps['setOffer']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setOffer', () => this.sessionMetaOps.setOffer(...args))
-  }
   clearOffer(writer: SessionWriter, sessionId: SessionId): Promise<void> {
     return this.leased(sessionId, 'clearOffer', () =>
       this.sessionMetaOps.clearOffer(writer, sessionId),
-    )
-  }
-  dismissOffer(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    offerCreatedAt: string,
-  ): Promise<boolean> {
-    return this.leased(sessionId, 'dismissOffer', () =>
-      this.sessionMetaOps.dismissOffer(writer, sessionId, offerCreatedAt),
     )
   }
   /**
@@ -769,7 +755,8 @@ export class SessionLifecycle {
   private sessionStateEnvelope(): SessionStateRegistry {
     this.sessionStateRegistry ??= new SessionStateRegistry(
       {
-        sessions: this,
+        sessionOwner: (sessionId) => this.sessionOwner(sessionId),
+        columns: this.deps.columns,
         state: this.state,
         userState: this.userState,
         mutations: this.mutations,
@@ -781,18 +768,6 @@ export class SessionLifecycle {
   private readonly mutations!: MutationLedgerPort
   /** Idempotency is MutationLedger's (POD-382); not re-exposed here. */
   /** The write funnel's session-metadata face: apply the field write, persist the */
-  private mutateSessionMeta(
-    ...args: Parameters<SessionMetaOps['mutateSessionMeta']>
-  ): Promise<void> {
-    return this.leased(args[1], 'mutateSessionMeta', () =>
-      this.sessionMetaOps.mutateSessionMeta(...args),
-    )
-  }
-  setArchived(...args: Parameters<SessionMetaOps['setArchived']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setArchived', () =>
-      this.sessionMetaOps.setArchived(...args),
-    )
-  }
   private parkArchivedSession(writer: SessionWriter, sessionId: SessionId): Promise<void> {
     return this.sessionTeardown.parkArchivedSession(writer, sessionId)
   }
@@ -815,29 +790,6 @@ export class SessionLifecycle {
   }
   private async rearmUnread(writer: SessionWriter, sessionId: SessionId): Promise<void> {
     await this.userState.rearmUnreadForAll(writer, sessionId)
-  }
-  setSessionIssueId(...args: Parameters<SessionMetaOps['setSessionIssueId']>): Promise<void> {
-    return this.leased(args[1], 'setSessionIssueId', () =>
-      this.sessionMetaOps.setSessionIssueId(...args),
-    )
-  }
-  /** A session's explicit issue, running or parked (POD-6160: from its row
-   *  where it is not resident). */
-  async readSessionIssueId(sessionId: SessionId): Promise<IssueId | null> {
-    return (await this.records.ownershipOf(sessionId, 'sessionIssueId'))?.issueId ?? null
-  }
-  setSessionCwd(...args: Parameters<SessionMetaOps['setSessionCwd']>): Promise<void> {
-    return this.leased(args[1], 'setSessionCwd', () => this.sessionMetaOps.setSessionCwd(...args))
-  }
-  setWorkState(...args: Parameters<SessionMetaOps['setWorkState']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setWorkState', () =>
-      this.sessionMetaOps.setWorkState(...args),
-    )
-  }
-  setConcertmaster(...args: Parameters<SessionMetaOps['setConcertmaster']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setConcertmaster', () =>
-      this.sessionMetaOps.setConcertmaster(...args),
-    )
   }
   /** Whether any row, deleted ones included, holds this id (POD-6398). */
   async sessionRowExists(sessionId: SessionId): Promise<boolean> {
@@ -1008,14 +960,6 @@ export class SessionLifecycle {
     return this.sessionRevival.run
   }
 
-  prepareIssueSessionDelete(
-    ...args: Parameters<SessionMetaOps['prepareIssueSessionDelete']>
-  ): ReturnType<SessionMetaOps['prepareIssueSessionDelete']> {
-    return this.sessionMetaOps.prepareIssueSessionDelete(...args)
-  }
-  prepareIssueSessionRestore(issueId: IssueId): Promise<SessionRestorePlan> {
-    return this.sessionMetaOps.prepareIssueSessionRestore(issueId)
-  }
   /**
    * Delete a session: rows only, no resident copy is read or held (POD-8066); the machine
    * process's follower tears its copy down from the tombstone.

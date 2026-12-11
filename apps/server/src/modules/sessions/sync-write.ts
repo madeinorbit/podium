@@ -10,9 +10,9 @@
  * point's, would wait on itself.
  *
  *  - SESSION STATE (`session-state/registry.ts`): archive, work state, offer
- *    dismissal. The target is everything that envelope checks before `authorize`.
- *    Snoozes and read marks are rows of the person, registered by the api services
- *    (`session-user-state-sync-write.ts`, POD-8157).
+ *    dismissal and the issue are row writes registered by the api services
+ *    (`session-column-sync-write.ts`, POD-8156); snoozes and read marks are rows of
+ *    the person, registered there too (`session-user-state-sync-write.ts`, POD-8157).
  *  - RENAME (`rename-target-path.ts`, POD-351's target path): the owned target
  *    and the live delegation ceiling. A rename the precedence rule refuses
  *    (SP-eb60) is a definitive `conflict`.
@@ -28,16 +28,14 @@
  *
  * And the command plane's writes that the apps send at once (POD-6416, plan
  * Task 16), on the same registration: `sessions.continue` (a stored `continue`
- * message for an agent; a keystroke for a shell, typed after the commit) and
- * `sessions.setIssueId` (the session-state envelope's own target and handler).
- * Their old routes are adapters onto `submit` ({@link submitPlaneCommand}).
+ * message for an agent; a keystroke for a shell, typed after the commit). Its old
+ * route is an adapter onto `submit` ({@link submitPlaneCommand}).
  */
 
 import { randomUUID } from 'node:crypto'
 import { type CommandDef, sessionCommandPlane } from '@podium/commands'
 import { asMutationId, MessageId, type SessionId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
-import { TRPCError } from '@trpc/server'
 import type { CommandPrincipal } from '../../command-principal'
 import { ModelValidationError } from '../../model-validation'
 import type { RegistryModules } from '../../relay'
@@ -61,12 +59,6 @@ import {
   type SessionCommandKey,
 } from './command-plane'
 import type { SessionWriter } from './lifecycle'
-import {
-  SESSION_USER_STATE_COMMANDS,
-  type SessionStateDeps,
-  sessionStateCommandForSync,
-  sessionStatePrincipalFor,
-} from './session-state/registry'
 
 /** The session-state commands the apps queue (client `OUTBOX_COMMANDS`). */
 export const QUEUED_SESSION_STATE_COMMANDS = [
@@ -85,7 +77,7 @@ export const QUEUED_SEND_COMMANDS = ['sendText', 'resumeAndSend'] as const
 /**
  * The session-state writes the apps send at once rather than queue. No shipped
  * client calls `sessions.setIssueId`, so it has no route: `sync.submit` is its
- * only door (POD-6416).
+ * only door (POD-6416). Registered by the api services (POD-8156).
  */
 export const IMMEDIATE_SESSION_STATE_COMMANDS = ['sessions.setIssueId'] as const
 
@@ -94,42 +86,6 @@ export const IMMEDIATE_PLANE_COMMANDS = ['continue'] as const
 
 export interface SessionSyncWriteDeps {
   modules(): RegistryModules
-}
-
-function sessionStateDeps(modules: RegistryModules): SessionStateDeps {
-  return {
-    sessions: modules.sessions,
-    state: modules.sessions.state,
-    mutations: modules.mutations,
-  }
-}
-
-function registerSessionState(
-  registry: SyncWriteRegistry,
-  deps: SessionSyncWriteDeps,
-  names: readonly string[],
-): void {
-  for (const name of names) {
-    const command = sessionStateCommandForSync(name)
-    if (!command) throw new Error(`sync write: no session-state command named ${name}`)
-    registry.register({
-      name,
-      def: command.def,
-      target: async (input, { principal }) =>
-        (await command.target(
-          input as Record<string, unknown>,
-          sessionStatePrincipalFor(principal),
-          sessionStateDeps(deps.modules()),
-        )) ?? undefined,
-      handle: async (ctx, input) =>
-        await command.handle(
-          input as Record<string, unknown>,
-          sessionStatePrincipalFor(ctx.principal),
-          sessionStateDeps(deps.modules()),
-          ctx.ledger,
-        ),
-    })
-  }
 }
 
 /** The plane's per-call context for a principal: its gates and its mail port. */
@@ -353,14 +309,9 @@ export function registerSessionCommands(
   registry: SyncWriteRegistry,
   deps: SessionSyncWriteDeps,
 ): void {
-  // A person's read mark and snooze are the api services' (POD-8157,
-  // `session-user-state-sync-write.ts`): registered there, in every process.
-  const perPerson: readonly string[] = SESSION_USER_STATE_COMMANDS
-  registerSessionState(
-    registry,
-    deps,
-    QUEUED_SESSION_STATE_COMMANDS.filter((name) => !perPerson.includes(name)),
-  )
+  // Every queued session-state command is a row write of the api services, registered there in
+  // every process: a person's read mark and snooze (POD-8157), and the session's columns
+  // (POD-8156, `session-column-sync-write.ts`).
   registerSends(registry, deps)
 }
 
@@ -369,7 +320,6 @@ export function registerSessionFamilyCommands(
   registry: SyncWriteRegistry,
   deps: SessionSyncWriteDeps,
 ): void {
-  registerSessionState(registry, deps, IMMEDIATE_SESSION_STATE_COMMANDS)
   for (const key of IMMEDIATE_PLANE_COMMANDS) {
     registerPlaneCommand(registry, deps, key, (_ctx, input) => input, 'authorize')
   }

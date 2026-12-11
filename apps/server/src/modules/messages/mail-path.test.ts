@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { failureNoticeId } from '../../message-ids'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
+import { sessionColumns } from '../../test-support/session-columns'
 import {
   disposeOracles,
   makeOracle as makeBareOracle,
@@ -166,7 +167,7 @@ describe('the mail writes are on the sync write entry point', () => {
       agentKind: 'shell',
       cwd: '/r',
     })
-    await f.o.reg.modules.sessions.setArchived(f.o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(f.o.reg).setArchived(f.o.reg.modules.sessions.serverWriter, {
       sessionId: retired,
       archived: true,
     })

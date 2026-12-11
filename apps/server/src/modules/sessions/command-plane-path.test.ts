@@ -435,7 +435,7 @@ describe('sessions.setIssueId is on sync.submit only', () => {
 
   it('an unknown session is refused before the handler', async () => {
     const o = await makeOracle()
-    const setSessionIssueId = vi.spyOn(o.reg.modules.sessions, 'setSessionIssueId')
+    const setSessionIssueId = vi.spyOn(o.reg.services.sessionColumns, 'setIssue')
 
     const reply = await submit(
       o,

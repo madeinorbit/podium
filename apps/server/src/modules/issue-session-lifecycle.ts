@@ -1,45 +1,17 @@
-import {
-  type IssueId,
-  type IssueProjection,
-  isIssueClosed,
-  type UserId,
-  type WorkspaceId,
-} from '@podium/model'
-import type { LedgerWriter } from '@podium/sync'
-import { systemPrincipal } from '../command-principal'
-import type { SessionStore } from '../store'
-import { afterCommit } from '../store/executor/executor'
 import type { IssueService } from './issues/service'
-import { IssueNotFound } from './issues/service/not-found'
-import { freeWorktreeIfUnused } from './issues/worktree-free-command'
 import type { SessionIssueWorkflowPort } from './sessions/issue-workflow-port'
 import type { SessionLifecycle, SessionLifecycleDeps } from './sessions/lifecycle'
 
-export interface DeleteIssueResult {
-  issue: IssueProjection
-  deletedSessionIds: string[]
-}
-
-export interface RestoreIssueResult {
-  issue: IssueProjection
-  restoredSessionIds: string[]
-}
-
-/** What an issue delete or restore commits on: the command's own writer. */
-type IssueLifecycleWriter = Pick<LedgerWriter, 'commit'>
-
+/**
+ * The issue workflow around a session's start, resume, resurrect and stop, in the machine
+ * process. What an issue write does to its sessions (a close's stop, a delete, a restore) is a
+ * row write any process makes (`issue-session-rows.ts`, POD-8156).
+ */
 export class IssueSessionLifecycle {
   constructor(
     private readonly deps: {
-      /** The workspace these issues and sessions belong to (POD-7483). */
-      workspaceId: WorkspaceId
-      /** The workspace's store: the close's free command is stored in it (POD-7674). */
-      store: SessionStore
       issues: IssueService
       sessions: SessionLifecycle
-      ledger: Pick<LedgerWriter, 'commit'>
-      /** The issue revision arbitration, applied to a command's own writer. */
-      arbitrate: (writer: IssueLifecycleWriter) => IssueLifecycleWriter
     },
   ) {}
 
@@ -105,131 +77,5 @@ export class IssueSessionLifecycle {
   async stopIssue(input: Parameters<SessionLifecycle['stopIssue']>[0]) {
     const issueId = await this.deps.issues.reports.resolveRef(input.issueId)
     return await this.deps.sessions.stopIssue({ ...input, issueId }, this.sessionWorkflow())
-  }
-  /**
-   * THE CLOSE (POD-7674; ADR 15 D2, D4, D5): what the server does after an issue was closed. It
-   * asks no machine anything:
-   *
-   * - the closer's running sessions on the issue are parked: the row and its park command
-   *   (POD-7756), and for a shell the shell table for a closed issue. The worktree is not looked
-   *   at first: unsaved changes do not keep them running, because parking loses nothing;
-   * - "free if unused" ({@link freeWorktreeIfUnused}) stores the worktree's `worktree.free`
-   *   command when nothing uses the worktree any more. The daemon checks the disk, keeps a dirty
-   *   worktree, and removes a clean one.
-   *
-   * The issue row is the authority: it is read again right before, so a close cleanup that runs
-   * after a reopen does nothing. There is no sweep: a free waits for an offline machine as a
-   * stored command, and a worktree still in use is asked about again when its last session ends.
-   */
-  async stopClosedIssue(input: {
-    issueId: IssueId
-    /** Whose sessions the close stops (POD-6287): the closer's, nobody else's. */
-    closedBy?: UserId
-  }): Promise<void> {
-    const issueId = await this.deps.issues.reports.resolveRef(input.issueId)
-    const current = await this.deps.store.issues.getIssue(issueId)
-    if (!current || current.deletedAt || !isIssueClosed(current)) return
-    await this.stopIssue({
-      issueId,
-      ownedBy: input.closedBy ?? current.closedByUserId ?? current.ownerUserId ?? undefined,
-      closing: true,
-      principal: systemPrincipal(this.deps.workspaceId, 'issue-close'),
-    })
-  }
-
-  /** Soft-delete an issue and tombstone all of its local member sessions.
-   *  Both durable entity changes land in one ledger transaction, with each
-   *  session's `session.remove` (POD-8066); broadcasts follow the commit. */
-  async deleteIssue(
-    writer: IssueLifecycleWriter,
-    id: string,
-    /** Whose sessions the deletion ends (POD-6287, MU-24): the deleter's own.
-     *  Another member's session on the task keeps running. Absent, for the
-     *  server's own deletions: every member session. */
-    by?: UserId,
-  ): Promise<DeleteIssueResult> {
-    // Membership and no-op results use durable facts, without report joins.
-    const current = await this.deps.issues.reports.getMeta(id)
-    if (!current) throw new IssueNotFound(id)
-    if (current.deletedAt)
-      return {
-        issue: await this.deps.issues.reports.store.projection(current),
-        deletedSessionIds: [],
-      }
-
-    const sessionPlan = await this.deps.sessions.prepareIssueSessionDelete(
-      current.id,
-      current.worktreePath,
-      by,
-    )
-    const issuePlan = await this.deps.issues.crud.prepareSoftDelete(current.id)
-
-    await this.deps.arbitrate(writer).commit({
-      // Rows only (POD-8066): the sessions' tombstones, their saved exits and their
-      // `session.remove` commands, with the issue's delete. The machine process's session
-      // follower tears its resident copies down from the tombstones.
-      write: async (scope) => {
-        await sessionPlan.write(scope)
-        await issuePlan.write(scope)
-      },
-      apply: (_result, changes) => {
-        const ledgerCursor = changes.at(-1)?.seq
-        if (ledgerCursor === undefined) {
-          throw new Error('issue/session delete committed no changes')
-        }
-        sessionPlan.apply(changes, ledgerCursor)
-      },
-    })
-    // The two BROADCASTS are mechanism 3, not mechanism 1, and they are
-    // registered separately for that reason: a fan-out failure is an external
-    // effect nobody waits for, and routing it through the commit application
-    // above would report a socket problem as a divergent projection.
-    afterCommit(async () => {
-      this.deps.sessions.broadcastSessions()
-      await issuePlan.publish()
-    }, 'issue-session-delete-broadcast')
-
-    return { issue: issuePlan.wire(), deletedSessionIds: sessionPlan.sessionIds }
-  }
-  /** Restore an issue and the exact sessions tombstoned by its deletion. Session
-   *  metadata returns as exited because the deletion deliberately killed the PTY;
-   *  resumable sessions can then be started through the normal resurrection path. */
-  async restoreIssue(writer: IssueLifecycleWriter, id: string): Promise<RestoreIssueResult> {
-    // No-op restores return the same normalized shape as committed ones.
-    const current = await this.deps.issues.reports.getMeta(id)
-    if (!current) throw new IssueNotFound(id)
-    if (!current.deletedAt)
-      return {
-        issue: await this.deps.issues.reports.store.projection(current),
-        restoredSessionIds: [],
-      }
-
-    const sessionPlan = await this.deps.sessions.prepareIssueSessionRestore(current.id)
-    const issuePlan = await this.deps.issues.crud.prepareRestore(current.id)
-
-    await this.deps.arbitrate(writer).commit({
-      write: async (scope) => {
-        await sessionPlan.write(scope)
-        await issuePlan.write(scope)
-      },
-      // The restore is rows only (POD-8313): the restored sessions are parked rows that no
-      // process installs; the apply publishes the committed projection.
-      apply: (_result, changes) => {
-        const ledgerCursor = changes.at(-1)?.seq
-        if (ledgerCursor === undefined) {
-          throw new Error('issue/session restore committed no changes')
-        }
-        sessionPlan.apply(changes, ledgerCursor)
-      },
-    })
-    afterCommit(async () => {
-      this.deps.sessions.broadcastSessions()
-      await issuePlan.publish()
-    }, 'issue-session-restore-broadcast')
-
-    return {
-      issue: issuePlan.wire(),
-      restoredSessionIds: sessionPlan.sessionIds,
-    }
   }
 }

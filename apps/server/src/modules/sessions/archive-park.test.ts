@@ -14,6 +14,7 @@ import { attachHostDaemon } from '../../test-support/host-daemon'
 import { settleLocalRefresh } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
+import { sessionColumns } from '../../test-support/session-columns'
 import { runStarted } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
@@ -98,7 +99,7 @@ describe('archive parks the session process [POD-108]', () => {
       touched: ['README.md'],
     })
     const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
@@ -136,7 +137,7 @@ describe('archive parks the session process [POD-108]', () => {
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r', { resume: false })
 
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
@@ -157,7 +158,7 @@ describe('archive parks the session process [POD-108]', () => {
     expect(r.ok).toBe(true)
     expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
 
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
@@ -174,13 +175,13 @@ describe('archive parks the session process [POD-108]', () => {
     })
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
     const spawnsBefore = daemon.filter((c) => c.type === 'spawn').length
 
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: false,
     })
@@ -199,7 +200,7 @@ describe('archive parks the session process [POD-108]', () => {
     })
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })

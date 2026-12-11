@@ -18,6 +18,7 @@ import type { SessionStore } from '../../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { sessionColumns } from '../../test-support/session-columns'
 import { agentNameRow, nameSessionRow } from '../../test-support/session-name'
 import { durableView, isRunningStatus } from './records'
 
@@ -109,12 +110,17 @@ async function scenario(evict: boolean) {
   await step('rename', () => nameSessionRow(reg, { sessionId: s0!, name: 'Renamed' }))
   await step('agentName', () => agentNameRow(reg, { sessionId: s1!, name: 'Agent named' }))
   await step('archive', () =>
-    sessions.setArchived(sessions.serverWriter, { sessionId: s2!, archived: true }),
+    sessionColumns(reg).setArchived(sessions.serverWriter, { sessionId: s2!, archived: true }),
   )
   await step('workState', () =>
-    sessions.setWorkState(sessions.serverWriter, { sessionId: s3!, workState: 'done' } as never),
+    sessionColumns(reg).setWorkState(sessions.serverWriter, {
+      sessionId: s3!,
+      workState: 'done',
+    } as never),
   )
-  await step('issue', () => sessions.setSessionIssueId(sessions.serverWriter, s4!, issue.id))
+  await step('issue', () =>
+    sessionColumns(reg).setSessionIssueId(sessions.serverWriter, s4!, issue.id),
+  )
   await step('read', () => sessions.markSessionRead(sessions.serverWriter, admin, s5!))
   await step('unread', () => sessions.markSessionUnread(sessions.serverWriter, admin, s5!))
   await step('snooze', () =>
@@ -125,7 +131,7 @@ async function scenario(evict: boolean) {
     }),
   )
   await step('offer', () =>
-    sessions.setOffer(sessions.serverWriter, {
+    sessionColumns(reg).setOffer(sessions.serverWriter, {
       sessionId: s6!,
       message: 'next',
       actions: [{ label: 'Go', prompt: 'go' }],
@@ -133,7 +139,7 @@ async function scenario(evict: boolean) {
   )
   await step('dismissOffer', async () => {
     const offer = (await sessions.records.read([s6!])).get(s6!)?.offer
-    return await sessions.dismissOffer(sessions.serverWriter, s6!, offer!.createdAt)
+    return await sessionColumns(reg).dismissOffer(sessions.serverWriter, s6!, offer!.createdAt)
   })
   await step('transcript', async () =>
     (

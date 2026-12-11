@@ -118,8 +118,10 @@ describe('the concertmaster commands on the entry point', () => {
     expect(
       ledger.some((m) => m.fromKind === 'system' && /podium concertmaster say/.test(m.body)),
     ).toBe(true)
-    // Clearing it is the way back.
+    // Clearing it is the way back. The mark is a row write (POD-8156): the resident copy the
+    // read prefers has it once the follower read the change.
     appliedReply(await mark(o, sessionId, false))
+    await o.reg.sessionFollower.catchUp(sessionId)
     expect((await o.reg.modules.sessions.sessionById(sessionId))?.concertmaster).toBeUndefined()
   })
 

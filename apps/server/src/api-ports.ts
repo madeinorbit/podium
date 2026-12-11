@@ -16,7 +16,6 @@
  * running", never `undefined`.
  */
 import type { AgentKind, MachineId, SessionId, UpdateChannel, WorkspaceId } from '@podium/model'
-import type { LedgerWriter } from '@podium/sync'
 import type { CommandPrincipal } from './command-principal'
 import { MachineRoleRequired } from './machine-role-required'
 import type { EffectExecutor } from './modules/effects/registry'
@@ -44,7 +43,6 @@ export type ApiPortOwner =
   | 'POD-8076'
   | 'POD-8127'
   | 'POD-8131'
-  | 'POD-8156'
   | 'POD-8161'
   | 'POD-8162'
   | 'POD-8163'
@@ -135,17 +133,7 @@ export type SessionFactPorts = Pick<
   | 'readSessionFactsByIssue'
   | 'readSessionFactsByIssues'
   | 'readSessionFactsByWorktree'
-  | 'readSessionIssueId'
 >
-
-/** A request's writes of a session's columns through the resident session. */
-export interface SessionWritePorts {
-  readonly setSessionIssueId: SessionLifecycle['setSessionIssueId']
-  readonly setArchived: SessionLifecycle['setArchived']
-  readonly clearOffer: SessionLifecycle['clearOffer']
-  /** The dock's archive of its shell (`SessionStateService.setArchived`). */
-  archiveSession(writer: Pick<LedgerWriter, 'commit'>, sessionId: SessionId): Promise<unknown>
-}
 
 /** Starting a session, and what a start reads of the machine process. */
 export interface SessionRunPorts {
@@ -212,15 +200,6 @@ export interface AnswerPorts {
   readonly answerSessionQuestion: NonNullable<IssueCommandDeps['answerSessionQuestion']>
 }
 
-/** An issue's sessions, as the issue session lifecycle stops, deletes and attaches them. */
-export interface IssueSessionPorts {
-  readonly onIssueClosed: NonNullable<IssueDeps['onIssueClosed']>
-  readonly deleteIssue: IssueCommandDeps['deleteIssue']
-  readonly restoreIssue: IssueCommandDeps['restoreIssue']
-  readonly stopIssueSessions: NonNullable<IssueCommandDeps['stopIssueSessions']>
-  readonly attachSession: IssueCommandDeps['attachSession']
-}
-
 /** Podium's own model calls (the issue assistant): through the credential keeper. */
 export interface ModelCallPorts {
   readonly complete: NonNullable<IssueDeps['complete']>
@@ -249,14 +228,12 @@ export interface RegistryPorts {
 export interface ApiPortGroups {
   readonly registry: OpenPorts<RegistryPorts>
   readonly sessionFacts: OpenPorts<SessionFactPorts>
-  readonly sessionWrites: OpenPorts<SessionWritePorts>
   readonly sessionRuns: OpenPorts<SessionRunPorts>
   readonly sessionInbox: OpenPorts<SessionInboxPorts>
   readonly machineLinks: OpenPorts<MachineLinkPorts>
   readonly daemonRpc: OpenPorts<DaemonRpcPorts>
   readonly transcriptLake: OpenPorts<TranscriptLakePorts>
   readonly answers: OpenPorts<AnswerPorts>
-  readonly issueSessions: OpenPorts<IssueSessionPorts>
   readonly modelCalls: OpenPorts<ModelCallPorts>
   readonly updateTarget: OpenPorts<UpdateTargetPorts>
   readonly effectKinds: OpenPorts<EffectKindPorts>
@@ -276,13 +253,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
       readSessionFactsByIssue: true,
       readSessionFactsByIssues: true,
       readSessionFactsByWorktree: true,
-      readSessionIssueId: true,
-    }),
-    sessionWrites: openPorts<SessionWritePorts>('sessionWrites', workspaceId, {
-      setSessionIssueId: true,
-      setArchived: true,
-      clearOffer: true,
-      archiveSession: true,
     }),
     sessionRuns: openPorts<SessionRunPorts>('sessionRuns', workspaceId, {
       createSession: true,
@@ -334,13 +304,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
       contractRouted: true,
       deliverStructured: true,
       answerSessionQuestion: true,
-    }),
-    issueSessions: openPorts<IssueSessionPorts>('issueSessions', workspaceId, {
-      onIssueClosed: true,
-      deleteIssue: true,
-      restoreIssue: true,
-      stopIssueSessions: true,
-      attachSession: true,
     }),
     modelCalls: openPorts<ModelCallPorts>('modelCalls', workspaceId, { complete: true }),
     updateTarget: openPorts<UpdateTargetPorts>('updateTarget', workspaceId, {
@@ -440,41 +403,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8162',
     'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
     'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionFacts',
-    'readSessionIssueId',
-    'POD-8162',
-    'the session lifecycle: a resident session answers, else its row (issues, messages, gate, automations, approvals, interactions, dock)',
-    'a read of the session rows, as an api process answers it (design 3.2)',
-  ),
-  row(
-    'sessionWrites',
-    'setSessionIssueId',
-    'POD-8156',
-    'the resident session, which writes the column and holds it in memory (issues)',
-    'one row write; the machine process follows the row',
-  ),
-  row(
-    'sessionWrites',
-    'setArchived',
-    'POD-8156',
-    'the resident session, which writes the column and holds it in memory (issues)',
-    'one row write; the machine process follows the row',
-  ),
-  row(
-    'sessionWrites',
-    'clearOffer',
-    'POD-8156',
-    'the resident session, which writes the column and holds it in memory (issues)',
-    'one row write; the machine process follows the row',
-  ),
-  row(
-    'sessionWrites',
-    'archiveSession',
-    'POD-8156',
-    'the session state service: the resident shell archives itself (dockShells)',
-    'one row write; the machine process follows the row',
   ),
   row(
     'sessionRuns',
@@ -748,41 +676,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8064',
     "the resident session and its inbox: the tray's answer (issueCommands)",
     'an answer record the machine process delivers',
-  ),
-  row(
-    'issueSessions',
-    'onIssueClosed',
-    'POD-8156',
-    'the issue session lifecycle: a closed issue stops its sessions (issues)',
-    'row writes the machine process follows',
-  ),
-  row(
-    'issueSessions',
-    'deleteIssue',
-    'POD-8156',
-    'the issue session lifecycle: a delete ends its sessions (issueCommands)',
-    'row writes the machine process follows',
-  ),
-  row(
-    'issueSessions',
-    'restoreIssue',
-    'POD-8156',
-    'the issue session lifecycle (issueCommands)',
-    'row writes the machine process follows',
-  ),
-  row(
-    'issueSessions',
-    'stopIssueSessions',
-    'POD-8156',
-    'the issue session lifecycle: park every member, free the worktree (issueCommands)',
-    'row writes the machine process follows',
-  ),
-  row(
-    'issueSessions',
-    'attachSession',
-    'POD-8156',
-    'the issue attach service: the resident session moves to the issue (issueCommands)',
-    'row writes the machine process follows',
   ),
   row(
     'modelCalls',

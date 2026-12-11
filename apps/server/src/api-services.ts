@@ -44,6 +44,7 @@ import { resolveSpawnDefaults } from '@podium/runtime'
 import { type LedgerWriter, MutationLedger, type WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import { type ApiPortGroups, type MachineLinkPorts, openApiPorts } from './api-ports'
+import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { capabilityPrincipalResolver } from './capability-principal'
 import {
   attributionOf,
@@ -88,6 +89,7 @@ import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
 import { InteractionService } from './modules/interactions/service'
+import { IssueSessionRows } from './modules/issue-session-rows'
 import { DurableIssueAccessIndex } from './modules/issues/access-index'
 import { issueArtifactEffectPort } from './modules/issues/artifact-effects'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
@@ -140,9 +142,12 @@ import {
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
+import { registerOfferCommands } from './modules/sessions/offer-sync-write'
 import { SessionRecords } from './modules/sessions/records'
 import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
+import { registerSessionColumnCommands } from './modules/sessions/session-column-sync-write'
+import { SessionColumnWrites } from './modules/sessions/session-column-writes'
 import {
   createSpawnLaunchInUnit,
   SESSION_LAUNCH_KIND,
@@ -241,6 +246,13 @@ export interface ApiUpdateTarget {
 export interface ApiServices {
   /** A request's session writes, one statement each (POD-8153). */
   readonly sessionRows: SessionRows
+  /**
+   * A session's archive, work state, Concertmaster mark, issue and offer, by row in a command's
+   * writer (POD-8156): what the registrations, the issue service and the dock write through.
+   */
+  readonly sessionColumns: SessionColumnWrites
+  /** An issue's sessions by row (POD-8156): a close's stop, a stop, a delete, a restore. */
+  readonly issueSessions: IssueSessionRows
   /**
    * The durable session records, from rows only: an api process holds no session object, and
    * a machine process's request path reads the row as an api process does.
@@ -374,6 +386,14 @@ export const API_SYNC_REGISTRATIONS = [
   // A session's lifecycle wish, by row (POD-8158); its remove (kill) still reaches a registry.
   'records.session.edit',
   'records.session.remove',
+  // A session's columns, by row (POD-8156).
+  'sessions.setArchived',
+  'sessions.setWorkState',
+  'sessions.setIssueId',
+  'sessions.dismissOffer',
+  // The agent's action offer, by row (POD-8156).
+  'offer.set',
+  'offer.clear',
 ] as const
 
 /** No session is resident where these services read: the records come from rows. */
@@ -435,7 +455,29 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
   const featureEnabled = async (id: Parameters<typeof isFeatureEnabled>[0]) =>
     isFeatureEnabled(id, await store.settings.getSettings())
+  // A Concertmaster is a marked session's row, behind the `concertmaster` feature: the check
+  // `ConcertmasterService.isConcertmaster` makes, from the row (POD-8187).
+  const isConcertmaster = async (sessionId: SessionId): Promise<boolean> =>
+    (await featureEnabled('concertmaster')) &&
+    (await store.sessions.getSession(sessionId))?.concertmaster === true
   const sessionRecords = new SessionRecords({ store, sessions: NO_RESIDENT_SESSIONS })
+  const sessionRows = new SessionRows(store)
+  // A session's columns by row (POD-8156). The participant record and the mail a park fails are
+  // the issue and message services', built below.
+  const sessionColumns = new SessionColumnWrites({
+    rows: sessionRows,
+    park: {
+      store,
+      now,
+      failMessagesToRemovedSessions: async (scope, sessionIds, opts) =>
+        await messages.failMessagesToRemovedSessions(scope, sessionIds, opts),
+      // The stop rule's input (POD-8055): the saved activity, read in the park's transaction.
+      savedActivity: async (sessionId) =>
+        (await store.savedReadings.sessionActivities([sessionId])).get(sessionId)?.value,
+    },
+    recordParticipation: async (writer, issueId, user, via) =>
+      await issues.attention.recordParticipation(writer, issueId, user, via),
+  })
   // WHO A CAPABILITY IS, FROM ROWS (POD-8187): the checks the registry's sessions run, with no
   // session resident, so every answer is the parked session's.
   const issueAccess = new DurableIssueAccessIndex(store.issues, store.grants, store.repos)
@@ -517,11 +559,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
   const memoryPrompt = new MemoryPrompt({
     memory: personMemory,
-    // A Concertmaster is a marked session's row, behind the `concertmaster` feature: the check
-    // `ConcertmasterService.isConcertmaster` makes, from the row (POD-8187).
-    isConcertmaster: async (sessionId) =>
-      (await featureEnabled('concertmaster')) &&
-      (await store.sessions.getSession(sessionId))?.concertmaster === true,
+    isConcertmaster,
     settings: async (owner) => await memorySettingsOf(store.settings, owner),
   })
   const agentProfiles = new AgentProfileService({
@@ -763,13 +801,34 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       await machines.requireRepoHostStructure(machineId),
     findRepoOnMachine: async (repoPath, machineId) =>
       await ports.sessionRuns.call.findRepoOnMachine(repoPath, machineId),
-    readSessionIssueId: async (sessionId) => await facts.readSessionIssueId(sessionId),
-    setSessionIssueId: (writer, sessionId, issueId) =>
-      ports.sessionWrites.call.setSessionIssueId(writer, sessionId, issueId),
-    setSessionArchived: (writer, sessionId, archived) =>
-      ports.sessionWrites.call.setArchived(writer, { sessionId, archived }),
-    clearSessionOffer: (writer, sessionId) =>
-      ports.sessionWrites.call.clearOffer(writer, sessionId),
+    // An issue's member sessions from their rows (POD-8156): no session object in any process.
+    issueMemberRows: async (worktreePath, issueId) =>
+      (await sessionRecords.issueMembers(worktreePath, issueId, 'issueMemberRows')).map(
+        (record) => {
+          const actsFor = record.delegation?.onBehalfOf ?? record.createdBy?.onBehalfOf
+          return {
+            sessionId: record.sessionId,
+            ...(record.issueId ? { issueId: record.issueId } : {}),
+            status: record.status,
+            archived: record.archived === true,
+            hasOffer: record.offer !== undefined,
+            ...(actsFor ? { actsFor } : {}),
+          }
+        },
+      ),
+    // A session's issue is a request column: its row is the truth (POD-8156).
+    readSessionIssueId: async (sessionId) => {
+      const row = await store.sessions.getSession(sessionId)
+      return row && !row.deletedAt ? (row.issueId ?? null) : null
+    },
+    // A session's columns by row, in the issue write's transaction (POD-8156).
+    setSessionIssueId: async (writer, sessionId, issueId) =>
+      await sessionColumns.setIssue(writer, sessionId, issueId),
+    setSessionArchived: async (writer, sessionId, archived) => {
+      await sessionColumns.setArchived(writer, sessionId, archived)
+    },
+    clearSessionOffer: async (writer, sessionId) =>
+      await sessionColumns.clearOffer(writer, sessionId),
     // A worktree the server created or removed (an issue start, a handoff import, POD-821) asks
     // the machine to look now: a machine query, through this process's link or its holder.
     onWorktreesChanged: (_repoPath, machineId) => {
@@ -784,8 +843,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     arbitrate: (writer) => issueArbitration.wrap(writer),
     // A created issue is a data event (for a plugin's analytics, `installation.ts`).
     onIssueCreated: (event) => parts.events.emit('issue.created', event),
-    // A closed issue stops its sessions (the issue session lifecycle, POD-8156).
-    onIssueClosed: async (input) => await ports.issueSessions.call.onIssueClosed(input),
+    // A closed issue parks the closer's sessions, by row in the close's transaction (POD-8156).
+    onIssueClosed: async ({ writer, ...input }) =>
+      await issueSessionRows.stopClosedIssue(writer, input),
     // Save the notices with the reassignment. A failed notice rolls back only its savepoint.
     onIssueReassigned: async (writer, facts_) => {
       try {
@@ -1404,6 +1464,25 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     },
   })
 
+  // ---- an issue's sessions, by row (POD-8156) ----
+  const issueSessionRows = new IssueSessionRows({
+    workspaceId: store.workspaceId,
+    store,
+    issues,
+    records: sessionRecords,
+    now,
+    failMessagesToRemovedSessions: async (scope, sessionIds, opts) =>
+      await messages.failMessagesToRemovedSessions(scope, sessionIds, opts),
+    savedActivity: async (sessionId) =>
+      (await store.savedReadings.sessionActivities([sessionId])).get(sessionId)?.value,
+    arbitrate: (writer) => issueArbitration.wrap(writer),
+  })
+  // One transaction around an attach: the new issue, its edge, the session's row, the cleanup.
+  const issueAttach = new IssueAttachOrchestrator({
+    transact: async (work) => await store.transact(work),
+    attention: issues.attention,
+  })
+
   // ---- the issue command dispatcher ----
   const issueCommands = new IssueCommandDispatcher({
     workspaceId: store.workspaceId,
@@ -1418,12 +1497,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       record: async (id) => await store.effects.get(id),
     }),
     arbitration: issueArbitration,
-    attachSession: async (caller, input) =>
-      await ports.issueSessions.call.attachSession(caller, input),
+    // The issue's sessions by row (POD-8156): attach, delete, restore and stop.
+    attachSession: async (caller, input) => await issueAttach.execute(caller, input),
     issues,
-    deleteIssue: async (writer, id, by) =>
-      await ports.issueSessions.call.deleteIssue(writer, id, by),
-    restoreIssue: async (writer, id) => await ports.issueSessions.call.restoreIssue(writer, id),
+    deleteIssue: async (writer, id, by) => await issueSessionRows.deleteIssue(writer, id, by),
+    restoreIssue: async (writer, id) => await issueSessionRows.restoreIssue(writer, id),
     mutations,
     sessionById: async (sessionId) => await facts.sessionById(sessionId),
     // Relayed and MCP capabilities, resolved in this store (POD-7558), from rows (POD-8187).
@@ -1464,10 +1542,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       }
       return await ports.answers.call.answerSessionQuestion(writer, sessionId, answer, caller)
     },
-    isConcertmaster: async (sessionId) =>
-      (await featureEnabled('concertmaster')) &&
-      (await store.sessions.getSession(sessionId))?.concertmaster === true,
-    stopIssueSessions: async (input) => await ports.issueSessions.call.stopIssueSessions(input),
+    isConcertmaster,
+    stopIssueSessions: async (writer, input) => await issueSessionRows.stopIssue(writer, input),
   })
 
   // ---- interactions ----
@@ -1531,8 +1607,10 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         })
         return { sessionId }
       },
-      archiveSession: (writer, sessionId) =>
-        ports.sessionWrites.call.archiveSession(writer, sessionId) as never,
+      // The replaced shell's archive, by row in the claim's transaction (POD-8156).
+      archiveSession: async (writer, sessionId) => {
+        await sessionColumns.setArchived(writer, sessionId, true)
+      },
     },
   })
 
@@ -1545,7 +1623,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
   const sessionRecordLive = new SessionRecordLiveSlot()
   const services: ApiServices = {
-    sessionRows: new SessionRows(store),
+    sessionRows,
+    sessionColumns,
+    issueSessions: issueSessionRows,
     sessionRecords,
     sessionUserState: new SessionUserState({ store, now }),
     lifecycleWishes: new LifecycleWishes({
@@ -1608,6 +1688,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     live: sessionRecordLive,
     linkProbe,
   })
+  registerSessionColumnCommands(syncWrite.registry, services)
+  registerOfferCommands(syncWrite.registry, { services: () => services, isConcertmaster })
   // EVERY SYNCED WRITE, FAMILY BY FAMILY (ADR 12 D2, POD-8187): registered here, so every
   // process that serves the workspace has them. A family reads the services; what it still
   // reads of the registry goes through the `registry` port, `machine_role_required` without M.

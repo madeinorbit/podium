@@ -1322,7 +1322,7 @@ const defs = {
       // Stopping a task stops the CALLER's sessions on it, nobody else's
       // (POD-6287, MU-24): a person's own, or for an agent its human's.
       const ownedBy = ctx.markerUser()
-      const r = await ctx.deps.stopIssueSessions({
+      const r = await ctx.deps.stopIssueSessions(ctx.writer, {
         issueId: input.id,
         principal: ctx.requirePrincipal(),
         ...(ownedBy ? { ownedBy } : {}),

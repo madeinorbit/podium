@@ -41,7 +41,6 @@ import {
   isNotNull,
   isNull,
   lt,
-  lte,
   or,
   type Placeholder,
   type SQL,
@@ -1136,6 +1135,22 @@ const deleteOfferOf = prepared((db, t) =>
     db
       .delete(t.offers)
       .where(inWorkspace(t.offers, eq(t.offers.sessionId, param(t.offers.sessionId, 'id')))),
+  ).prepare(),
+)
+
+/** A person's dismissal of ONE offer (POD-8156): the row goes only while it is that offer. */
+const deleteOfferStamped = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.offers)
+      .where(
+        inWorkspace(
+          t.offers,
+          eq(t.offers.sessionId, param(t.offers.sessionId, 'sessionId')),
+          eq(t.offers.createdAt, param(t.offers.createdAt, 'createdAt')),
+        ),
+      )
+      .returning({ sessionId: t.offers.sessionId }),
   ).prepare(),
 )
 
@@ -3093,6 +3108,23 @@ export class SessionsRepository {
   /** Remove a session's offer (no-op if none). */
   async clearOffer(_scope: WriteScope, sessionId: SessionId): Promise<void> {
     await deleteOfferOf(this.db).run({ id: asSessionId(sessionId.trim()) })
+  }
+
+  /**
+   * Remove a session's offer only while it is the one made at `createdAt` (POD-8156): one
+   * statement, so an offer made between a person's look and their dismissal stays. True when
+   * it removed one.
+   */
+  async dismissOffer(
+    _scope: WriteScope,
+    sessionId: SessionId,
+    createdAt: string,
+  ): Promise<boolean> {
+    const rows = await deleteOfferStamped(this.db).all({
+      sessionId: asSessionId(sessionId.trim()),
+      createdAt,
+    })
+    return rows.length > 0
   }
 
   // ---- tab order ----

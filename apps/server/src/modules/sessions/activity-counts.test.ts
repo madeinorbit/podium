@@ -16,6 +16,7 @@ import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { sessionColumns } from '../../test-support/session-columns'
 import { storeSql } from '../../test-support/store-sql'
 
 const registries: SessionRegistry[] = []
@@ -39,7 +40,11 @@ it('(17) ten commands of one shell: change-log entries, session row writes, save
     geometry: { cols: 80, rows: 24 },
   })
   const sessions = reg.modules.sessions
-  await sessions.setOffer(sessions.serverWriter, { sessionId, message: 'Ready', actions: [] })
+  await sessionColumns(reg).setOffer(sessions.serverWriter, {
+    sessionId,
+    message: 'Ready',
+    actions: [],
+  })
   const start = Date.parse(sessions.sessions.get(sessionId)!.offer!.createdAt) + 1_000
 
   const raw = storeSql(store)

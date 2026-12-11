@@ -311,6 +311,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         machineId,
         folder,
       }),
+    issueIdOf: async (sessionId) => (await store.sessions.getSession(sessionId))?.issueId,
   })
 
   bag.workspace = new SessionWorkspace({ store, issueAccess: bag.deps.issueAccess })
@@ -326,9 +327,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // the port's own comment for why the two-parameter form was unsafe.
     sessionOwner: ({ sessionId, memo }) => ownership.sessionOwner(sessionId, memo),
     primeOwnerMemo: (memo, sessionIds) => bag.primeOwnerMemo(memo, sessionIds),
-    mutateSession: (writer, sessionId, mutate) => {
-      return bag.mutateSessionMeta(writer, sessionId, (draft: SessionDurableState) => mutate(draft))
-    },
     liveWriter: bag.deps.writers.live,
     broadcastToClients: (message, options) => bag.broadcastToClients(message, options),
     deliverToClient: (clientId, message) => {
@@ -338,9 +336,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     onNativeViewReleased: (sessionId) => bag.inbox?.drain(sessionId),
     onHeldChanged: (sessionId) => bag.bus.emit('session.heldChanged', { sessionId }),
-    onArchived: async (writer, sessionId) => {
-      await bag.parkArchivedSession(writer, sessionId)
-    },
   })
   // The durable records of sessions read from the database (POD-6160).
   bag.records = new SessionRecords({ store, sessions: bag.sessions })
@@ -1321,7 +1316,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
     now: () => bag.now(),
-    setArchived: (input) => bag.setArchived(bag.deps.writers.lifecycle, input),
+    // The archive is a request column, by row (POD-8156): the auto-archive writes it as a
+    // request does, and a running session is parked in the same transaction.
+    setArchived: async ({ sessionId, archived }) => {
+      await bag.deps.columns.setArchived(bag.deps.writers.lifecycle, sessionId, archived)
+    },
     rearmUnread: (sessionId) => bag.rearmUnread(bag.deps.writers.lifecycle, sessionId),
     broadcastSessions: () => bag.broadcastSessions(),
     installedIssueProjection: (issueId) => bag.deps.installedIssueProjection(issueId),
@@ -1364,23 +1363,16 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   bag.sessionMetaOps = new SessionMetaOps({
     broadcastSessions: () => bag.broadcastSessions(),
-    records: bag.records,
-    funnel: bag.funnel,
     now: () => bag.now(),
-    failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
     repository: bag.repository,
     sessionTeardown: bag.sessionTeardown,
     sessions: bag.sessions,
-    state: bag.state,
     userState: bag.userState,
     store,
     toPtyInput: (mid: string, input: unknown) => bag.toPtyInput(mid, input),
     // An agent's continue is a message from system:auto-continue (POD-4846),
     // sent by the message ledger the composition root wires in.
     ...(bag.deps.sendContinue ? { sendContinue: bag.deps.sendContinue } : {}),
-    ...(bag.deps.recordIssueParticipation
-      ? { recordIssueParticipation: bag.deps.recordIssueParticipation }
-      : {}),
     view: bag.view,
   })
   // Revival needs sessionStart.spawn, workspace, repository, launchConfig,
