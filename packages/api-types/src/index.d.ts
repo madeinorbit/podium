@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, EffectRecordWire, AgentKind, CredentialId, TranscriptItem, UpdateChannel, MachinePresenceSource, AgentPhase, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, AgentKind, CredentialId, AgentPhase, EffectRecordWire, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as _podium_protocol from '@podium/protocol';
@@ -363,415 +363,6 @@ interface UserAccountRow {
     disabledAt: string | null;
 }
 
-/**
- * The send vocabulary — the nouns every messages module and every caller of the
- * delivery service speaks (POD-1397).
- *
- * These types were declared in `service.ts` and imported from there by the issue
- * registry, the session command plane and the mailbox surface. They live here so
- * that a module which speaks them does not have to import the service that
- * implements them: a type-only cycle still binds two files together in a
- * reader's head, and it is the same "each half reaches into the other" shape a
- * split is supposed to remove.
- *
- * `service.ts` re-exports them, so existing importers are unaffected.
- */
-
-/** What actually happened to a send, surfaced to the sender so a message that
- *  reached no one is never a bare success [POD-834 §04b]:
- *   - `delivered`   CONFIRMED in the target's transcript (echo or turn boundary),
- *                   or injection-is-delivery for an unwrapped operator body;
- *   - `queued`      handed on toward the target (the daemon's delivery queue, or
- *                   held for a parked target's next run) — NOT yet confirmed;
- *                   the daemon's settlement confirms it later [POD-4661];
- *   - `held`        issue-addressed, issue live but NO live session — held for
- *                   the issue's next session (delivered at its next boundary);
- *   - `spawning`    a wake spawned a fresh agent to receive it;
- *   - `dead_letter` the target was gone; NOT delivered. */
-type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
-
-/** One artifact's stored content, as `panelArtifactRead` answers it. */
-interface IssueArtifactContent {
-    /** 1-based position in the issue's artifact list — what the CLI prints. */
-    index: number;
-    /** Source path the artifact was added from. */
-    path: string;
-    title?: string;
-    addedAt: string;
-    artifactId: ArtifactId;
-    /** Primary file of the snapshot bundle. */
-    entry: string;
-    files: {
-        path: string;
-        size: number;
-    }[];
-    /** Relpath actually read (`entry` unless the caller asked for another). */
-    file: string;
-    contentType: string;
-    size: number;
-    /** Streaming alternative to `dataBase64`, on the same server. */
-    url: string;
-    dataBase64: string;
-}
-
-/**
- * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
- *
- * A session's seat answers one question: may it talk to the user, or does it ask a
- * coordinator? Only a session with no coordinator above it may talk to the user —
- * the top coordinator, or the lone session of a single-issue mission. Every other
- * session asks the NEAREST coordinator at or above its own issue, by issue mail.
- *
- * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
- * marker counts only while it can answer — the issue is open and the session still
- * exists unarchived — so a coordinator that is gone never leaves a session blocked
- * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
- * coordinator above it, and the top coordinator asks nobody.
- *
- * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
- * human: the person it belongs to. A coordinator counts only while it acts for that
- * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
- * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
- * Alice's task asks Bob, never the task's assignee. On a one-member instance every
- * session has the same human and nothing is skipped.
- */
-
-interface SeatCoordinator {
-    issueId: IssueId;
-    /** Human-facing ref (`POD-12`), as commands take it. */
-    ref: string;
-    title: string;
-    sessionId: SessionId;
-}
-
-/** One page of `issues.searchNormalized` (POD-7108). */
-interface IssueSearchPage {
-    hits: (IssueProjection & {
-        displayRef: string;
-    })[];
-    /** Continues the answer after the last hit; `null` when it is complete. */
-    next: string | null;
-}
-
-/**
- * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the sign-in, the keeper,
- * and the machine that listens for the browser's return.
- *
- * - THE SIGN-IN ({@link ChatgptSignInFlow}) reads and writes rows only, so any server process
- *   serves it, an `api` process included (POD-8189): it is an api service
- *   (`ApiServices.chatgptSignIn`, built by {@link composeChatgptSignIn}). A machine's listener is
- *   the machine command `chatgpt.listen` (`listen-command.ts`), created with the attempt.
- * - THE KEEPER ({@link ChatgptPlanService}, `registry.modules.chatgptPlan`) issues and renews the
- *   plan's tokens for the machine process.
- */
-
-type ChatgptSignInVia = 'machine' | 'paste';
-
-/** What the command line app reads of one record. */
-interface CommandRecordReply {
-    readonly record: EffectRecordWire;
-    /**
-     * Whether the record's machine has a daemon link, from the machine's SAVED row
-     * (`machines.availability_json`), never from this process's links: an api process holds
-     * none. `undefined` when the machine never saved one.
-     */
-    readonly machineOnline: boolean | undefined;
-    readonly machineName: string | undefined;
-}
-
-type ReclaimDiskEstimateState = {
-    status: 'unknown';
-    recoverableBytes: null;
-    measuredAt: null;
-    error?: string;
-} | {
-    status: 'measuring';
-    recoverableBytes: null;
-    measuredAt: null;
-} | {
-    status: 'ready';
-    recoverableBytes: number;
-    measuredAt: string;
-};
-
-interface SessionSpawnResult {
-    sessionId: SessionId;
-    agentId: string;
-    harness: AgentKind;
-    model: string | null;
-    effort: string | null;
-    machine: string;
-    machineId: MachineId;
-    /** The credential the session runs on; `null`: none, the harness's own login. */
-    credentialId: CredentialId | null;
-    /** The task prompt as its spawner's message, when a session spawned this one
-     *  and the prompt is queued rather than launched with the process (POD-4778):
-     *  the id the spawner checks with `podium mail status`. */
-    promptMessageId?: string;
-}
-
-interface LinearIssue {
-    identifier: string;
-    title: string;
-    state: string;
-    assignee?: string;
-    url: string;
-}
-
-/** One machine for which the setting was saved, including machines that are away. */
-interface RaisedDaemon {
-    machineId: MachineId;
-    name: string;
-    /** Whether its daemon is connected, from the saved machine record. */
-    connected: boolean;
-}
-interface SetDaemonLevelResult {
-    level: LogsSetDaemonLevelInput['level'];
-    /** Absolute end time of the saved value, in Unix milliseconds. */
-    until: number;
-    /** Every machine for which the setting was saved, in registry order. */
-    daemons: RaisedDaemon[];
-}
-
-/**
- * `logs.setLevel` — THE OPERATOR REACHING A RUNNING CLIENT (POD-1920, chunk 7 of
- * [spec:2026-08-11-logging-strategy-design]).
- *
- * Its whole job is to turn "raise this one user's client to `debug`" into `setLogLevel` frames
- * on the client app connections that match a selector.
- *
- * ---------------------------------------------------------------------------
- * THE RAISE IS A ROW, WITH AN ABSOLUTE DEADLINE (POD-8164)
- * ---------------------------------------------------------------------------
- * Any process may take the command, an api process too, and it holds no client socket. So the
- * command saves the workspace's newest raise (`settings.saveClientLogLevel`: level, selector,
- * deadline) and, after the commit, sends the `client-log-level` wake-up. Every process holding
- * client sockets ({@link ClientLogLevelHolder}) reads the row and pushes the frame down the
- * `/client` socket of each matching connection, with the time left until the deadline. It also
- * pushes it to a matching client that says `hello` before the deadline. A client never holds a
- * raise past the deadline the operator was told: a reconnect or a reload gets only the time
- * left, and after the deadline nothing is pushed. A null level puts the matching clients back
- * to their default and ends the saved raise.
- *
- * ---------------------------------------------------------------------------
- * THE REPLY IS THE DISCOVERY MECHANISM
- * ---------------------------------------------------------------------------
- * There is no separate "list connected clients" query. Each socket holder writes which of its
- * connections it reached (`settings.saveClientLogLevelAnswer`, one row per holder) and sends the
- * wake-up again; the command waits for the first answer to its raise, a few seconds at most,
- * and replies with the connections the answers name, each with the self-description it sent in
- * `hello`. So an operator with no idea what is connected raises everything, reads who that
- * was, and narrows on the next call. When no holder answers in time, the reply has no
- * `clients`: the raise is saved and reaches matching clients as they connect.
- *
- * A `clientId` selector names one connection, as a previous reply listed it. When that
- * connection is gone by the time a holder reads the raise, nothing happens, and a new
- * connection never matches it: its id is new.
- */
-
-/** One connection a raise reached, as the operator needs to see it. */
-interface RaisedClient {
-    clientId: string;
-    role?: string;
-    v?: string;
-    machineId?: MachineId;
-}
-interface SetLevelResult {
-    /** What the level now is on the clients below; `null` means "their default". */
-    level: LogsSetLevelInput['level'];
-    /** The saved raise's deadline, Unix milliseconds. */
-    until: number;
-    /** The connections the socket holders reached; absent when none answered in time. */
-    clients?: RaisedClient[];
-}
-
-/**
- * CLIENT LOG INGESTION — the service behind `logs.forward` and `logs.crash`
- * (chunk 3 of [spec:2026-08-11-logging-strategy-design]).
- *
- * Two jobs, deliberately in one service because they share the origin tagging
- * and both are "a client's records, landing on the user's own server":
- *
- *  - `forward` appends a batch to a PER-ORIGIN rotating NDJSON file under the
- *    server's log dir, using the same file sink and the same 10 MB × 5 policy
- *    the server's own logs use (chunk 2). Per-origin because a web client and a
- *    phone interleaved in one file are two investigations sharing a haystack.
- *  - `crash` stores the error plus the client's whole ring buffer as a durable
- *    crash event, and then — and only then — offers it to the telemetry crash
- *    tier, which scrubs it and checks consent before anything can leave.
- *
- * ORDER MATTERS AT THE CRASH SEAM. The durable event is written FIRST and the
- * telemetry hop is best-effort after it. The crash event on the user's own disk
- * is the artifact support actually needs (`podium logs export-crash`); the
- * telemetry signature is an anonymous aggregate that may be switched off. A
- * failure in the optional half must never cost the mandatory one.
- *
- * ---------------------------------------------------------------------------
- * `forward` DOES NOT WRITE INSIDE THE REQUEST (POD-3167)
- * ---------------------------------------------------------------------------
- * It used to. The argument for it was that the cost lands on the request that
- * carried the batch and on nobody else — which is true of the CPU accounting and
- * false of the latency. The file sink writes SYNCHRONOUSLY and deliberately (a
- * buffered async sink loses precisely the records worth having, and `Sink.write`
- * may not reject), so a 500-record batch — the contract's cap — blocked the one
- * event loop this process serves everything on, and the request that paid for it
- * was whichever one happened to arrive next.
- *
- * So `forward` TAGS and QUEUES, and the writes happen in bounded slices between
- * event-loop turns, through `QueuedRecordWriter` — the same primitive the fleet
- * daemon store uses, with this file's policy: `logs/clients`, a 64-file budget,
- * and the queue budget below. `accepted` is therefore a queue admission rather
- * than a completed write; the records reach disk within a few turns, and all of
- * them reach it before `close()` returns.
- *
- * NOTHING HERE THROWS AT THE ENDPOINT for a storage failure. This is the
- * logging layer: a full disk must not turn a client's crash report into a 500,
- * and a client whose crash report failed cannot do anything useful with the
- * error anyway. Failures degrade to a single server-side log line and a truthful
- * count in the response.
- *
- * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
- * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
- * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
- * told to B's bus only.
- *
- * ITS FILES ARE KEPT PER WORKSPACE (POD-8104): `clients/<workspace>/<origin>.ndjson`, the folder
- * picked from the workspace each call carries. An origin is what a client says about itself, so
- * the same one can arrive from two workspaces; their records never share a file. One sink per
- * file in the process.
- */
-
-interface ForwardResult {
-    /** Records ACCEPTED for writing. Not "written": the writes are deferred off
-     *  the request, so this is a queue admission and the only way to be short of
-     *  the batch is a service that is already closed. */
-    accepted: number;
-    /** The file they were filed under, so a client can be told where to look. */
-    origin: string;
-    /** Drops the CLIENT reported in this batch — its own bounded queue overflowed,
-     *  or a batch went unsendable. A SENDER-side loss. */
-    dropped: number;
-    /** Drops THIS SERVER made for this origin since boot, under its own
-     *  backpressure. Reported apart from {@link dropped} because a client that
-     *  cannot reach the server and a server that cannot keep up are different
-     *  problems with different fixes, and one number would answer neither. */
-    serverDropped: number;
-}
-interface CrashResult {
-    /** The stored event's id, or undefined when the write failed. */
-    id?: string;
-}
-
-/**
- * PERSON MEMORY (POD-7745, person memory design §5–§9, §11).
- *
- * Facts an agent learned about its person, kept in the workspace's database: the
- * person's shared memory (scope `user`) and each lasting bot's own (scope `agent`,
- * a Concertmaster session, POD-7720). This service is what every memory surface
- * calls: the `podium memory` command (write, forget, recall), the memory section
- * of the prompt (its read), and the Memory screen (edit, pin, forget).
- *
- * WHO MAY DO WHAT (§5.2, §11, D7). A session works for the person who owns it
- * (`sessions.owner_user_id`); it reads and writes that person's shared memory, and,
- * when it is a lasting bot, its own. A bot's own memory is reachable from that bot
- * alone. A session with no owner has no memory. The person reaches all of their
- * facts from the Memory screen. There is no read path for anyone else: a workspace
- * admin included. A removed member's memory is deleted with them ({@link removeOwner}).
- *
- * WRITES (§8.2). One short transaction: find a duplicate, insert or reinforce, add
- * the evidence row, capture the change. A duplicate (the same text once case, spaces
- * and punctuation are folded, in the same scope) adds no fact: it reinforces the one
- * it matched (§6.3). `replaces` keeps the old fact as history (G3); an inferred fact
- * may not replace one the person said. Recall and the section read never reinforce.
- *
- * Faded facts are not deleted here (the daily job does that, §9.3); they are left
- * out of the section and of recall unless recall asks for `all`.
- */
-
-/** The Memory screen's export (§10): every fact, history included, with its evidence. */
-interface MemoryExport {
-    readonly owner: UserId;
-    readonly exportedAt: string;
-    readonly facts: readonly (MemoryFactRow & {
-        readonly evidence: readonly MemoryEvidenceRow[];
-    })[];
-}
-
-/**
- * THE MEMORY SECTION OF THE PROMPT (POD-7747, person memory design §7.1, G1, D2).
- *
- * The person's profile and a recent slice of their log and notes, as a plain list
- * of facts (Grok Bot's `profile.md`, not a summary a model wrote). One text,
- * written once, reaches the agent three ways, as the Concertmaster rules do
- * (`concertmaster/briefing.ts`):
- *
- *  - the `podium:memory` source of the session instruction registry, at session
- *    start (registered before `podium:profile`, `relay.ts`);
- *  - a block of `podium issue prime`, for a fresh or compacted context
- *    (`issues/relay-dispatch.ts`); a harness's prompt is fixed at start, so a
- *    running session sees new facts only after a prime (G1);
- *  - the message that marks a Concertmaster, and a teammate's first prompt.
- *
- * WHO GETS IT. A session gets its own person's memory and nobody else's: the
- * section is read for the session's owner (`PersonMemoryService.section`), so a
- * session owned by someone else never sees it, even on the person's issue. A
- * session with no owner gets nothing. Phase 1 (D2) gives it to Concertmaster
- * sessions only; {@link MEMORY_IN_EVERY_SESSION} is the one switch the "Memory in
- * every session" task flips.
- *
- * NOTHING AT ALL, not even the header, when the person has no facts or has
- * switched memory off.
- *
- * THE BUDGET (§7.1). The whole text fits the person's budget (800 tokens by
- * default, about four characters a token). Profile facts are always in it: a
- * profile write that would pass the budget is refused at write (§6.2). Recent
- * facts fill the rest, highest retention first, and stop at the first that does
- * not fit; then a last line says how many were left out and how to recall them.
- */
-
-/** "What agents see" (§10): the rendered section, its size, and the person's setting. */
-interface MemoryPreview {
-    readonly text: string;
-    readonly tokens: number;
-    readonly enabled: boolean;
-    readonly budgetTokens: number;
-}
-
-/**
- * A SESSION'S TRANSCRIPT, READ FROM ITS MACHINE OR FROM THE LAKE (POD-8163).
- *
- * One read for the chat view (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
- * `sessions.recap`), the answer synthesis and delivery, and the credential switch's tail. It
- * reads the session's row, never a resident session, and asks the session's machine the
- * `transcript.read` machine query: over this process's link where it holds one, through the
- * link holder otherwise (POD-8030). Any process serves it; nothing of it waits in memory past
- * the kind's time limit.
- *
- * Where the page comes from, in order (POD-4783, docs/spec/search-v1.md §2.2):
- * 1. a session whose lake holds an archived predecessor file: the lake, because only it can
- *    answer a cursor across the whole chain;
- * 2. the machine, when it holds a link: its native file is fresher than the mirror;
- * 3. the lake, when the machine is offline, refuses, or answers an empty page.
- * A machine without a link marks the page `offline` with its name, so an empty page does not
- * read as "done" (POD-4808).
- */
-
-/** A page of a session's transcript as the server answers it. */
-interface TranscriptSlice {
-    /** The client's buffer is replaced: a retired cursor was read as a first page. */
-    reset?: boolean;
-    items: TranscriptItem[];
-    head?: string;
-    tail?: string;
-    hasMore: boolean;
-    /** The session's machine has no live link, so this page is the best the server could do
-     *  without it (POD-4808). Present whenever the machine is offline — even when the lake
-     *  served mirrored history. The name is the machine row's. */
-    offline?: {
-        machineName: string;
-    };
-}
-
 /** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
 
 declare const TunnelHealthReport: z.ZodObject<{
@@ -860,6 +451,101 @@ type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED
 /** Connect itself could not be reached or refused the request. Never a failed check. */
  | 'CONNECT_UNAVAILABLE';
 
+/** One artifact's stored content, as `panelArtifactRead` answers it. */
+interface IssueArtifactContent {
+    /** 1-based position in the issue's artifact list — what the CLI prints. */
+    index: number;
+    /** Source path the artifact was added from. */
+    path: string;
+    title?: string;
+    addedAt: string;
+    artifactId: ArtifactId;
+    /** Primary file of the snapshot bundle. */
+    entry: string;
+    files: {
+        path: string;
+        size: number;
+    }[];
+    /** Relpath actually read (`entry` unless the caller asked for another). */
+    file: string;
+    contentType: string;
+    size: number;
+    /** Streaming alternative to `dataBase64`, on the same server. */
+    url: string;
+    dataBase64: string;
+}
+
+/**
+ * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
+ *
+ * A session's seat answers one question: may it talk to the user, or does it ask a
+ * coordinator? Only a session with no coordinator above it may talk to the user —
+ * the top coordinator, or the lone session of a single-issue mission. Every other
+ * session asks the NEAREST coordinator at or above its own issue, by issue mail.
+ *
+ * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
+ * marker counts only while it can answer — the issue is open and the session still
+ * exists unarchived — so a coordinator that is gone never leaves a session blocked
+ * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
+ * coordinator above it, and the top coordinator asks nobody.
+ *
+ * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
+ * human: the person it belongs to. A coordinator counts only while it acts for that
+ * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
+ * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
+ * Alice's task asks Bob, never the task's assignee. On a one-member instance every
+ * session has the same human and nothing is skipped.
+ */
+
+interface SeatCoordinator {
+    issueId: IssueId;
+    /** Human-facing ref (`POD-12`), as commands take it. */
+    ref: string;
+    title: string;
+    sessionId: SessionId;
+}
+
+/** One page of `issues.searchNormalized` (POD-7108). */
+interface IssueSearchPage {
+    hits: (IssueProjection & {
+        displayRef: string;
+    })[];
+    /** Continues the answer after the last hit; `null` when it is complete. */
+    next: string | null;
+}
+
+/**
+ * THE VERSION THIS SERVER BUILD OFFERS, PER CHANNEL: PROCESS STATE (POD-8192).
+ *
+ * A release feed answers the same for every workspace a process holds, and a source host's
+ * `dev` identity is the installation's, so the published target of a channel is one fact per
+ * process. What one workspace's machines did with it (their convergence rows, grants, rollouts)
+ * is that workspace's, in its own {@link UpdatesService}. Each of those follows this object:
+ * every change of a channel's target is handed to each follower, which applies it to its own
+ * machines, so a hosted process publishes one target and keeps each workspace's fleet apart.
+ */
+/** What one channel's last release-target lookup produced. */
+type ChannelCheckOutcome = {
+    status: 'ok';
+} | {
+    status: 'unavailable';
+    reason: string;
+};
+/**
+ * One channel's refresh bookkeeping — the answer to "when did this instance last
+ * ask, and what did it hear?".
+ *
+ * Without it a boot-time failure is indistinguishable from a target that was
+ * checked a minute ago and genuinely has nothing published, which is exactly the
+ * state Settings has to be able to describe ("checked 2 h ago"). Spec §9.2 makes
+ * the cadence part of the contract: shown, not implied.
+ */
+interface ChannelCheckRecord {
+    channel: UpdateChannel;
+    checkedAt: number;
+    outcome: ChannelCheckOutcome;
+}
+
 interface WaveMachine {
     id: string;
     name?: string;
@@ -927,27 +613,6 @@ interface WaveMachine {
     coordinator?: boolean;
 }
 
-/** What one channel's last release-target lookup produced. */
-type ChannelCheckOutcome = {
-    status: 'ok';
-} | {
-    status: 'unavailable';
-    reason: string;
-};
-/**
- * One channel's refresh bookkeeping — the answer to "when did this instance last
- * ask, and what did it hear?".
- *
- * Without it a boot-time failure is indistinguishable from a target that was
- * checked a minute ago and genuinely has nothing published, which is exactly the
- * state Settings has to be able to describe ("checked 2 h ago"). Spec §9.2 makes
- * the cadence part of the contract: shown, not implied.
- */
-interface ChannelCheckRecord {
-    channel: UpdateChannel;
-    checkedAt: number;
-    outcome: ChannelCheckOutcome;
-}
 /** The one decision an explicit per-machine Apply can produce. */
 type MachineApplyOutcome = {
     result: 'granted';
@@ -989,7 +654,165 @@ type MachineApplyOutcome = {
     platform: string;
 };
 
+/**
+ * CLIENT LOG INGESTION — the service behind `logs.forward` and `logs.crash`
+ * (chunk 3 of [spec:2026-08-11-logging-strategy-design]).
+ *
+ * Two jobs, deliberately in one service because they share the origin tagging
+ * and both are "a client's records, landing on the user's own server":
+ *
+ *  - `forward` appends a batch to a PER-ORIGIN rotating NDJSON file under the
+ *    server's log dir, using the same file sink and the same 10 MB × 5 policy
+ *    the server's own logs use (chunk 2). Per-origin because a web client and a
+ *    phone interleaved in one file are two investigations sharing a haystack.
+ *  - `crash` stores the error plus the client's whole ring buffer as a durable
+ *    crash event, and then — and only then — offers it to the telemetry crash
+ *    tier, which scrubs it and checks consent before anything can leave.
+ *
+ * ORDER MATTERS AT THE CRASH SEAM. The durable event is written FIRST and the
+ * telemetry hop is best-effort after it. The crash event on the user's own disk
+ * is the artifact support actually needs (`podium logs export-crash`); the
+ * telemetry signature is an anonymous aggregate that may be switched off. A
+ * failure in the optional half must never cost the mandatory one.
+ *
+ * ---------------------------------------------------------------------------
+ * `forward` DOES NOT WRITE INSIDE THE REQUEST (POD-3167)
+ * ---------------------------------------------------------------------------
+ * It used to. The argument for it was that the cost lands on the request that
+ * carried the batch and on nobody else — which is true of the CPU accounting and
+ * false of the latency. The file sink writes SYNCHRONOUSLY and deliberately (a
+ * buffered async sink loses precisely the records worth having, and `Sink.write`
+ * may not reject), so a 500-record batch — the contract's cap — blocked the one
+ * event loop this process serves everything on, and the request that paid for it
+ * was whichever one happened to arrive next.
+ *
+ * So `forward` TAGS and QUEUES, and the writes happen in bounded slices between
+ * event-loop turns, through `QueuedRecordWriter` — the same primitive the fleet
+ * daemon store uses, with this file's policy: `logs/clients`, a 64-file budget,
+ * and the queue budget below. `accepted` is therefore a queue admission rather
+ * than a completed write; the records reach disk within a few turns, and all of
+ * them reach it before `close()` returns.
+ *
+ * NOTHING HERE THROWS AT THE ENDPOINT for a storage failure. This is the
+ * logging layer: a full disk must not turn a client's crash report into a 500,
+ * and a client whose crash report failed cannot do anything useful with the
+ * error anyway. Failures degrade to a single server-side log line and a truthful
+ * count in the response.
+ *
+ * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
+ * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
+ * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
+ * told to B's bus only.
+ *
+ * ITS FILES ARE KEPT PER WORKSPACE (POD-8104): `clients/<workspace>/<origin>.ndjson`, the folder
+ * picked from the workspace each call carries. An origin is what a client says about itself, so
+ * the same one can arrive from two workspaces; their records never share a file. One sink per
+ * file in the process.
+ */
+
+interface ForwardResult {
+    /** Records ACCEPTED for writing. Not "written": the writes are deferred off
+     *  the request, so this is a queue admission and the only way to be short of
+     *  the batch is a service that is already closed. */
+    accepted: number;
+    /** The file they were filed under, so a client can be told where to look. */
+    origin: string;
+    /** Drops the CLIENT reported in this batch — its own bounded queue overflowed,
+     *  or a batch went unsendable. A SENDER-side loss. */
+    dropped: number;
+    /** Drops THIS SERVER made for this origin since boot, under its own
+     *  backpressure. Reported apart from {@link dropped} because a client that
+     *  cannot reach the server and a server that cannot keep up are different
+     *  problems with different fixes, and one number would answer neither. */
+    serverDropped: number;
+}
+interface CrashResult {
+    /** The stored event's id, or undefined when the write failed. */
+    id?: string;
+}
+
+interface SessionSpawnResult {
+    sessionId: SessionId;
+    agentId: string;
+    harness: AgentKind;
+    model: string | null;
+    effort: string | null;
+    machine: string;
+    machineId: MachineId;
+    /** The credential the session runs on; `null`: none, the harness's own login. */
+    credentialId: CredentialId | null;
+    /** The task prompt as its spawner's message, when a session spawned this one
+     *  and the prompt is queued rather than launched with the process (POD-4778):
+     *  the id the spawner checks with `podium mail status`. */
+    promptMessageId?: string;
+}
+
 type OperationActionResult = Record<string, unknown>;
+
+/**
+ * The send vocabulary — the nouns every messages module and every caller of the
+ * delivery service speaks (POD-1397).
+ *
+ * These types were declared in `service.ts` and imported from there by the issue
+ * registry, the session command plane and the mailbox surface. They live here so
+ * that a module which speaks them does not have to import the service that
+ * implements them: a type-only cycle still binds two files together in a
+ * reader's head, and it is the same "each half reaches into the other" shape a
+ * split is supposed to remove.
+ *
+ * `service.ts` re-exports them, so existing importers are unaffected.
+ */
+
+/** What actually happened to a send, surfaced to the sender so a message that
+ *  reached no one is never a bare success [POD-834 §04b]:
+ *   - `delivered`   CONFIRMED in the target's transcript (echo or turn boundary),
+ *                   or injection-is-delivery for an unwrapped operator body;
+ *   - `queued`      handed on toward the target (the daemon's delivery queue, or
+ *                   held for a parked target's next run) — NOT yet confirmed;
+ *                   the daemon's settlement confirms it later [POD-4661];
+ *   - `held`        issue-addressed, issue live but NO live session — held for
+ *                   the issue's next session (delivered at its next boundary);
+ *   - `spawning`    a wake spawned a fresh agent to receive it;
+ *   - `dead_letter` the target was gone; NOT delivered. */
+type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
+
+/**
+ * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the sign-in, the keeper,
+ * and the machine that listens for the browser's return.
+ *
+ * - THE SIGN-IN ({@link ChatgptSignInFlow}) reads and writes rows only, so any server process
+ *   serves it, an `api` process included (POD-8189): it is an api service
+ *   (`ApiServices.chatgptSignIn`, built by {@link composeChatgptSignIn}). A machine's listener is
+ *   the machine command `chatgpt.listen` (`listen-command.ts`), created with the attempt.
+ * - THE KEEPER ({@link ChatgptPlanService}, `registry.modules.chatgptPlan`) issues and renews the
+ *   plan's tokens for the machine process.
+ */
+
+type ChatgptSignInVia = 'machine' | 'paste';
+
+type NativeLoginAttemptStatus = NativeLoginAttemptState;
+interface NativeLoginAttempt {
+    readonly sessionId: SessionId;
+    readonly machineId: MachineId;
+    readonly machineName: string;
+    readonly status: NativeLoginAttemptStatus;
+    readonly error?: string;
+}
+
+type ReclaimDiskEstimateState = {
+    status: 'unknown';
+    recoverableBytes: null;
+    measuredAt: null;
+    error?: string;
+} | {
+    status: 'measuring';
+    recoverableBytes: null;
+    measuredAt: null;
+} | {
+    status: 'ready';
+    recoverableBytes: number;
+    measuredAt: string;
+};
 
 /**
  * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
@@ -1032,13 +855,87 @@ interface AgentConcurrencyHistoryResult {
     buckets: AgentConcurrencyBucket[];
 }
 
-type NativeLoginAttemptStatus = NativeLoginAttemptState;
-interface NativeLoginAttempt {
-    readonly sessionId: SessionId;
-    readonly machineId: MachineId;
-    readonly machineName: string;
-    readonly status: NativeLoginAttemptStatus;
-    readonly error?: string;
+interface LinearIssue {
+    identifier: string;
+    title: string;
+    state: string;
+    assignee?: string;
+    url: string;
+}
+
+/**
+ * PERSON MEMORY (POD-7745, person memory design §5–§9, §11).
+ *
+ * Facts an agent learned about its person, kept in the workspace's database: the
+ * person's shared memory (scope `user`) and each lasting bot's own (scope `agent`,
+ * a Concertmaster session, POD-7720). This service is what every memory surface
+ * calls: the `podium memory` command (write, forget, recall), the memory section
+ * of the prompt (its read), and the Memory screen (edit, pin, forget).
+ *
+ * WHO MAY DO WHAT (§5.2, §11, D7). A session works for the person who owns it
+ * (`sessions.owner_user_id`); it reads and writes that person's shared memory, and,
+ * when it is a lasting bot, its own. A bot's own memory is reachable from that bot
+ * alone. A session with no owner has no memory. The person reaches all of their
+ * facts from the Memory screen. There is no read path for anyone else: a workspace
+ * admin included. A removed member's memory is deleted with them ({@link removeOwner}).
+ *
+ * WRITES (§8.2). One short transaction: find a duplicate, insert or reinforce, add
+ * the evidence row, capture the change. A duplicate (the same text once case, spaces
+ * and punctuation are folded, in the same scope) adds no fact: it reinforces the one
+ * it matched (§6.3). `replaces` keeps the old fact as history (G3); an inferred fact
+ * may not replace one the person said. Recall and the section read never reinforce.
+ *
+ * Faded facts are not deleted here (the daily job does that, §9.3); they are left
+ * out of the section and of recall unless recall asks for `all`.
+ */
+
+/** The Memory screen's export (§10): every fact, history included, with its evidence. */
+interface MemoryExport {
+    readonly owner: UserId;
+    readonly exportedAt: string;
+    readonly facts: readonly (MemoryFactRow & {
+        readonly evidence: readonly MemoryEvidenceRow[];
+    })[];
+}
+
+/**
+ * THE MEMORY SECTION OF THE PROMPT (POD-7747, person memory design §7.1, G1, D2).
+ *
+ * The person's profile and a recent slice of their log and notes, as a plain list
+ * of facts (Grok Bot's `profile.md`, not a summary a model wrote). One text,
+ * written once, reaches the agent three ways, as the Concertmaster rules do
+ * (`concertmaster/briefing.ts`):
+ *
+ *  - the `podium:memory` source of the session instruction registry, at session
+ *    start (registered before `podium:profile`, `relay.ts`);
+ *  - a block of `podium issue prime`, for a fresh or compacted context
+ *    (`issues/relay-dispatch.ts`); a harness's prompt is fixed at start, so a
+ *    running session sees new facts only after a prime (G1);
+ *  - the message that marks a Concertmaster, and a teammate's first prompt.
+ *
+ * WHO GETS IT. A session gets its own person's memory and nobody else's: the
+ * section is read for the session's owner (`PersonMemoryService.section`), so a
+ * session owned by someone else never sees it, even on the person's issue. A
+ * session with no owner gets nothing. Phase 1 (D2) gives it to Concertmaster
+ * sessions only; {@link MEMORY_IN_EVERY_SESSION} is the one switch the "Memory in
+ * every session" task flips.
+ *
+ * NOTHING AT ALL, not even the header, when the person has no facts or has
+ * switched memory off.
+ *
+ * THE BUDGET (§7.1). The whole text fits the person's budget (800 tokens by
+ * default, about four characters a token). Profile facts are always in it: a
+ * profile write that would pass the budget is refused at write (§6.2). Recent
+ * facts fill the rest, highest retention first, and stop at the first that does
+ * not fit; then a last line says how many were left out and how to recall them.
+ */
+
+/** "What agents see" (§10): the rendered section, its size, and the person's setting. */
+interface MemoryPreview {
+    readonly text: string;
+    readonly tokens: number;
+    readonly enabled: boolean;
+    readonly budgetTokens: number;
 }
 
 interface UpdateFleetMachine {
@@ -1167,6 +1064,120 @@ type DiscoveredRepo = {
     /** Names of other machines that carry the same repo (origin match). */
     alsoOn: string[];
 };
+
+/** What the command line app reads of one record. */
+interface CommandRecordReply {
+    readonly record: EffectRecordWire;
+    /**
+     * Whether the record's machine has a daemon link, from the machine's SAVED row
+     * (`machines.availability_json`), never from this process's links: an api process holds
+     * none. `undefined` when the machine never saved one.
+     */
+    readonly machineOnline: boolean | undefined;
+    readonly machineName: string | undefined;
+}
+
+/** One machine for which the setting was saved, including machines that are away. */
+interface RaisedDaemon {
+    machineId: MachineId;
+    name: string;
+    /** Whether its daemon is connected, from the saved machine record. */
+    connected: boolean;
+}
+interface SetDaemonLevelResult {
+    level: LogsSetDaemonLevelInput['level'];
+    /** Absolute end time of the saved value, in Unix milliseconds. */
+    until: number;
+    /** Every machine for which the setting was saved, in registry order. */
+    daemons: RaisedDaemon[];
+}
+
+/**
+ * `logs.setLevel` — THE OPERATOR REACHING A RUNNING CLIENT (POD-1920, chunk 7 of
+ * [spec:2026-08-11-logging-strategy-design]).
+ *
+ * Its whole job is to turn "raise this one user's client to `debug`" into `setLogLevel` frames
+ * on the client app connections that match a selector.
+ *
+ * ---------------------------------------------------------------------------
+ * THE RAISE IS A ROW, WITH AN ABSOLUTE DEADLINE (POD-8164)
+ * ---------------------------------------------------------------------------
+ * Any process may take the command, an api process too, and it holds no client socket. So the
+ * command saves the workspace's newest raise (`settings.saveClientLogLevel`: level, selector,
+ * deadline) and, after the commit, sends the `client-log-level` wake-up. Every process holding
+ * client sockets ({@link ClientLogLevelHolder}) reads the row and pushes the frame down the
+ * `/client` socket of each matching connection, with the time left until the deadline. It also
+ * pushes it to a matching client that says `hello` before the deadline. A client never holds a
+ * raise past the deadline the operator was told: a reconnect or a reload gets only the time
+ * left, and after the deadline nothing is pushed. A null level puts the matching clients back
+ * to their default and ends the saved raise.
+ *
+ * ---------------------------------------------------------------------------
+ * THE REPLY IS THE DISCOVERY MECHANISM
+ * ---------------------------------------------------------------------------
+ * There is no separate "list connected clients" query. Each socket holder writes which of its
+ * connections it reached (`settings.saveClientLogLevelAnswer`, one row per holder) and sends the
+ * wake-up again; the command waits for the first answer to its raise, a few seconds at most,
+ * and replies with the connections the answers name, each with the self-description it sent in
+ * `hello`. So an operator with no idea what is connected raises everything, reads who that
+ * was, and narrows on the next call. When no holder answers in time, the reply has no
+ * `clients`: the raise is saved and reaches matching clients as they connect.
+ *
+ * A `clientId` selector names one connection, as a previous reply listed it. When that
+ * connection is gone by the time a holder reads the raise, nothing happens, and a new
+ * connection never matches it: its id is new.
+ */
+
+/** One connection a raise reached, as the operator needs to see it. */
+interface RaisedClient {
+    clientId: string;
+    role?: string;
+    v?: string;
+    machineId?: MachineId;
+}
+interface SetLevelResult {
+    /** What the level now is on the clients below; `null` means "their default". */
+    level: LogsSetLevelInput['level'];
+    /** The saved raise's deadline, Unix milliseconds. */
+    until: number;
+    /** The connections the socket holders reached; absent when none answered in time. */
+    clients?: RaisedClient[];
+}
+
+/**
+ * A SESSION'S TRANSCRIPT, READ FROM ITS MACHINE OR FROM THE LAKE (POD-8163).
+ *
+ * One read for the chat view (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
+ * `sessions.recap`), the answer synthesis and delivery, and the credential switch's tail. It
+ * reads the session's row, never a resident session, and asks the session's machine the
+ * `transcript.read` machine query: over this process's link where it holds one, through the
+ * link holder otherwise (POD-8030). Any process serves it; nothing of it waits in memory past
+ * the kind's time limit.
+ *
+ * Where the page comes from, in order (POD-4783, docs/spec/search-v1.md §2.2):
+ * 1. a session whose lake holds an archived predecessor file: the lake, because only it can
+ *    answer a cursor across the whole chain;
+ * 2. the machine, when it holds a link: its native file is fresher than the mirror;
+ * 3. the lake, when the machine is offline, refuses, or answers an empty page.
+ * A machine without a link marks the page `offline` with its name, so an empty page does not
+ * read as "done" (POD-4808).
+ */
+
+/** A page of a session's transcript as the server answers it. */
+interface TranscriptSlice {
+    /** The client's buffer is replaced: a retired cursor was read as a first page. */
+    reset?: boolean;
+    items: TranscriptItem[];
+    head?: string;
+    tail?: string;
+    hasMore: boolean;
+    /** The session's machine has no live link, so this page is the best the server could do
+     *  without it (POD-4808). Present whenever the machine is offline — even when the lake
+     *  served mirrored history. The name is the machine row's. */
+    offline?: {
+        machineName: string;
+    };
+}
 
 /**
  * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
@@ -5654,14 +5665,15 @@ type Output_sessions_uploadImage = ({
     refusal?: undefined;
 }) | ({
     attachment?: undefined;
+    path: string;
+    refusal?: undefined;
+}) | ({
+    attachment?: undefined;
     path?: undefined;
     refusal: {
-        cause?: "agent-exited" | "dropped-by-agent" | "not-accepting-input" | "not-recorded" | "rejected-by-agent" | "unconfirmed" | undefined;
         detail?: string | undefined;
         reason: "busy" | "invalid_value" | "lease_held" | "needs_user" | "no_archive_yet" | "no_resume_ref" | "not_running" | "session_ended" | "staging_failed" | "turn_ended" | "unsupported";
     };
-}) | ({
-    path: string;
 });
 type Output_setup_channel = ({
     channel: FleetUpdateChannel;
@@ -6493,7 +6505,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             };
             output: {
                 ok: true;
-                providerRevocation?: any;
+                providerRevocation?: "confirmed" | "not-confirmed" | undefined;
             };
             meta: unknown;
         }>;
@@ -7936,7 +7948,10 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 sessionId: string;
             };
-            output: any;
+            output: {
+                ok: boolean;
+                reason?: string;
+            };
             meta: unknown;
         }>;
         "create": TRPC.TRPCMutationProcedure<{
