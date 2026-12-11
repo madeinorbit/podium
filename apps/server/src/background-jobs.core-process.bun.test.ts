@@ -868,12 +868,12 @@ async function residentMb(pid: number): Promise<number | undefined> {
   }
 }
 
-// Waits on POD-8105 / POD-8395: the worker child composes its ledger without registering
-// session.interrupt status. Its sweep expires the command but leaves the effect pending.
-test.skip.each([
+// POD-8395: the production worker child loads session.interrupt's store-only status through
+// its ledger composition, so expiring the command also settles the Stop record.
+test.each([
   ['pg'],
   ['sqlite'],
-] as const)("in the machine worker child, an offline machine's Stop fails 'unreachable' when the child's sweep expires it (%s; waits on POD-8105 / POD-8395)", async (engine) => {
+] as const)("in the machine worker child, an offline machine's Stop fails 'unreachable' when the child's sweep expires it (%s)", async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 2,
     sqliteProcesses: 2,
@@ -897,7 +897,7 @@ test.skip.each([
     ).toEqual([])
     expect(
       await cluster.machineCommand(0, { op: 'get', commandId: `effect:${effectId}` }),
-    ).toMatchObject({ state: 'expired' })
+    ).toMatchObject({ state: 'expired', reason: 'start-by-passed' })
     // Still the same child: it did not restart on the way.
     expect((await cluster.jobDiagnostics(1)).backgroundWorker?.pid).toBe(child.pid)
   } finally {
