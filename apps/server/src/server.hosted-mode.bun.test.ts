@@ -305,7 +305,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           })
           expect(status.status).toBe(200)
           expect(await status.json()).toMatchObject({
-            readiness: { state: 'unconfigured' },
+            readiness: { state: 'unconfigured',server:{capabilities:{hosted:true, setupRoutes:false, hostSignIn:false}} },
           })
           const query = await fetch(`${f.origin()}/trpc/machines.list`, {
             headers: { ...asMember, ...naming },

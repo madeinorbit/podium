@@ -179,19 +179,20 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
 
   const retry = useCallback(() => setAttempt((value) => value + 1), [])
   if (state === 'checking') return null
-  if (state === 'offline' || (state !== 'unreachable' &&
-    (state.state === 'ready' || (state.state === 'degraded' && (acceptedDegraded || state.server?.capabilities.hosted))))) {
+  if (state === 'offline' || serverProfile?.activation === 'offline-cache') {
+    return <ServerCapabilitiesContext.Provider value={offlineServerCapabilities}>{children}</ServerCapabilitiesContext.Provider>
+  }
+  if (state !== 'unreachable' && (state.state === 'ready' || (state.state === 'degraded' &&
+      (acceptedDegraded || (state.reason === 'agent_unavailable' && state.server?.capabilities.hosted))))) {
     // An empty hosted workspace is ready for its first machine.
-    const capabilities = state === 'offline' || serverProfile?.activation === 'offline-cache'
-      ? offlineServerCapabilities
-      : state.server?.capabilities ?? legacyServerCapabilities
+    const capabilities = state.server?.capabilities ?? legacyServerCapabilities
     return <ServerCapabilitiesContext.Provider value={capabilities}>{children}</ServerCapabilitiesContext.Provider>
   }
   let displayState: ReadinessDisplayState
   if (state === 'unreachable') displayState = state
   else if (state.server?.capabilities.setupRoutes === false) displayState = 'workspace-unavailable'
   else if (state.reason === 'configuration_invalid') displayState = 'configuration_invalid'
-  else displayState = state.state
+  else displayState = state.state === 'degraded' ? 'degraded' : state.state === 'activation_pending' ? 'activation_pending' : 'unconfigured'
   return (
     <LaunchReadyView screen="server-unavailable">
       <ReadinessScreen

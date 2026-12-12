@@ -113,7 +113,7 @@ function useAccountActions() {
       } catch {
         Alert.alert(
           'Remote logout failed',
-          'This phone still has the credential needed to retry. Keep it, or remove local data now and later revoke this phone from Settings → Account on the server.',
+          'This phone still has the credential needed to retry. Keep it, or remove local data now and later revoke this phone from Settings → Account in Podium.',
           [
             { text: 'Keep signed in', style: 'cancel' },
             {
@@ -124,7 +124,7 @@ function useAccountActions() {
                   if (Platform.OS !== 'web') {
                     Alert.alert(
                       'Removed locally',
-                      'The remote phone session may still be active. Revoke it from Settings → Account on the server.',
+                      'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
                     )
                   }
                 })
@@ -137,7 +137,7 @@ function useAccountActions() {
       await finishLocalLogout().catch((cause: unknown) =>
         Alert.alert(
           'Logged out remotely',
-          `The server session was revoked, but local cleanup failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `This phone session was revoked, but local cleanup failed: ${cause instanceof Error ? cause.message : String(cause)}`,
         ),
       )
     } finally {
@@ -148,7 +148,7 @@ function useAccountActions() {
   const removeCurrent = () => {
     Alert.alert(
       `Remove ${profile.name}?`,
-      'Podium will first revoke this phone session, then remove this server account and its local offline data.',
+      'Podium will first revoke this phone session, then remove the connection and its offline data from this phone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -171,9 +171,9 @@ function useAccountActions() {
                 } catch {
                   Alert.alert(
                     'Remote revocation failed',
-                    'Keep this server to retry with its credential, or remove it locally and later revoke the phone from Settings → Account on the server.',
+                    'Keep this connection to retry with its credential, or remove it locally and later revoke the phone from Settings → Account in Podium.',
                     [
-                      { text: 'Keep server', style: 'cancel' },
+                      { text: 'Keep connection', style: 'cancel' },
                       {
                         text: 'Remove locally',
                         style: 'destructive',
@@ -181,7 +181,7 @@ function useAccountActions() {
                           void removeLocally().then(() =>
                             Alert.alert(
                               'Removed locally',
-                              'The remote phone session may still be active. Revoke it from Settings → Account on the server.',
+                              'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
                             ),
                           )
                         },
@@ -518,7 +518,7 @@ const SettingsServers = observer(function SettingsServers() {
                 style={styles.renameInput}
                 value={profileName}
                 onChangeText={setProfileName}
-                accessibilityLabel="Server name"
+                accessibilityLabel={hosted ? 'Connection name' : 'Server name'}
               />
               <PressableScale
                 style={styles.renameButton}
@@ -533,9 +533,9 @@ const SettingsServers = observer(function SettingsServers() {
               style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
               onPress={beginAddServer}
               accessibilityRole="button"
-              accessibilityLabel="Add server"
+              accessibilityLabel={hosted ? 'Add connection' : 'Add server'}
             >
-              <Text style={styles.tintLabel}>Add server</Text>
+              <Text style={styles.tintLabel}>{hosted ? 'Add connection' : 'Add server'}</Text>
             </PressableScale>
           </Card>
         </>

@@ -344,7 +344,10 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
         .catch(() => {})
     }
     reprobeRef.current = phase === 'degraded' ? reprobe : null
-    if (phase === 'unreachable') {
+    if (phase === 'unreachable' && authServer?.capabilities.hosted) {
+    return <BootScreen eyebrow="Connection interrupted" headline="Podium Cloud" prose="Check your connection and try again." primary={{ label:'Retry connection', onClick: () => setAttempt((n) => n + 1) }} />
+  }
+  if (phase === 'unreachable') {
       let delay = RECOVERY_FIRST_MS
       const next = (): void => {
         timer = setTimeout(() => {
@@ -369,6 +372,9 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
   // round-trip. The reload-in-flight case stays on loading too, and a splash
   // beats a blank page there as well (POD-1249).
   if (phase === 'loading') return <LoadingScreen />
+  if (phase === 'unreachable' && authServer?.capabilities.hosted) {
+    return <BootScreen eyebrow="Connection interrupted" headline="Podium Cloud" prose="Check your connection and try again." primary={{ label:'Retry connection', onClick: () => setAttempt((n) => n + 1) }} />
+  }
   if (phase === 'unreachable') {
     return <SetupUnreachable httpOrigin={httpOrigin} onRetry={() => setAttempt((n) => n + 1)} />
   }

@@ -65,7 +65,7 @@ export function AccessSection(): JSX.Element | null {
       </p>
     )
   if (!viewer.sections.includes('access')) return null
-  return setupRoutes ? <AccessPage /> : <HostAccess />
+  return setupRoutes ? <AccessPage /> : <WorkspaceAccess />
 }
 
 const AccessPage = observer(function AccessPage() {
@@ -101,10 +101,10 @@ const AccessPage = observer(function AccessPage() {
     )
   if (network.hostInfo?.mode === 'daemon' || network.hostInfo?.mode === 'client')
     return <NetworkSection view={network} />
-  return <HostAccess network={network} />
+  return <WorkspaceAccess network={network} />
 })
 
-const HostAccess = observer(function HostAccess({ network }: { network?: NetworkSettingsView }) {
+const WorkspaceAccess = observer(function WorkspaceAccess({ network }: { network?: NetworkSettingsView }) {
   const { hostSignIn, hosted } = useServerCapabilities()
   const trpc = useSettingsTrpc()
   const answer = useMemo(
@@ -151,9 +151,11 @@ const HostAccess = observer(function HostAccess({ network }: { network?: Network
     }
   }
   const data = answer.answer
-  const total = data?.signInsTotal ?? 0
   const visible = filterSignIns(data?.signIns ?? [], filter)
   const advanced = filterSignIns(data?.signIns ?? [], 'advanced')
+  const hidden = hostSignIn ? 0 : advanced.length
+  const total = (data?.signInsTotal ?? 0) - hidden
+  const loaded = (data?.signIns.length ?? 0) - hidden
   const signInRow = (signIn: SignIn) => (
     <SignInRow
       key={signIn.id}
@@ -230,8 +232,8 @@ const HostAccess = observer(function HostAccess({ network }: { network?: Network
                 </p>
               )}
               <p className="settings-list-note settings-prose">
-                Showing {data.signIns.length} of {total} sign-ins
-                {total > data.signIns.length ? ', latest expiry first' : ''}.
+                Showing {loaded} of {total} sign-ins
+                {total > loaded ? ', latest expiry first' : ''}.
                 {filter === 'phones' && ` ${visible.length} phones in this list.`}{hostSignIn && ' Host recovery sign-ins are listed under Advanced.'}
               </p>
             </>

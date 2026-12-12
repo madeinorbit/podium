@@ -1,4 +1,4 @@
-import { accountCapabilities } from '../test-support/auth-capabilities'
+import { accountCapabilities, cloudServer } from '../test-support/auth-capabilities'
 /**
  * Mobile principal identity tripwire.
  *
@@ -18,6 +18,7 @@ const STATUS_FIELDS = [
   'syncBoundaryId',
   'memberId',
   'capabilities',
+  'server',
   'prompt',
   'denied',
 ] as const
@@ -51,6 +52,7 @@ describe('the mobile auth status names its replica principal', () => {
           syncBoundaryId: 'installation-a',
           memberId: 'alice',
           capabilities: accountCapabilities,
+          readiness: {state:'ready',reason:null,dataPlane:'available',server:{capabilities:cloudServer}},
           prompt: 'email-password',
           denied: 'not_workspace_member',
         }),
@@ -60,6 +62,7 @@ describe('the mobile auth status names its replica principal', () => {
       )) as typeof globalThis.fetch
     try {
       return fetchAuthStatus('http://example.invalid').then((status) => {
+        expect(status.server?.capabilities).toEqual(cloudServer)
         expect(Object.keys(status).sort()).toEqual([...STATUS_FIELDS].sort())
       })
     } finally {
