@@ -106,7 +106,7 @@ esac
   })
   machineId = loadIdentity({ dir: state }).machineId
   await vi.waitFor(
-    () => expect(instance.handle.registry.modules.machines.linkedHere(machineId)).toBe(true),
+    () => expect(instance.handle.registry.live.machines.linkedHere(machineId)).toBe(true),
     { timeout: 25_000 },
   )
   await instance.handle.registry.sessionStore.repos.addRepo(root, machineId)
@@ -136,7 +136,7 @@ it('host.memory-breakdown measures memory on the daemon', async () => {
   expect(answer.otherBytes).toBeGreaterThanOrEqual(0)
 })
 it('host.disk-reclaim-estimate measures the server-selected checkout', async () => {
-  const answer = await instance.handle.registry.modules.machineQueries.ask(
+  const answer = await instance.handle.registry.live.machineQueries.ask(
     K.hostDiskReclaimEstimate,
     machineId,
     { roots: [root], reclaimRoots: [root] },
@@ -159,7 +159,7 @@ it('harness.changes lists the recorded edits without changing them', async () =>
 it('transcript.paths reports only the confirmed missing paths', async () => {
   const missing = join(root, 'missing.jsonl')
   expect(
-    await instance.handle.registry.modules.machineQueries.ask(K.transcriptPaths, machineId, {
+    await instance.handle.registry.live.machineQueries.ask(K.transcriptPaths, machineId, {
       paths: [join(root, 'transcript.jsonl'), missing],
     }),
   ).toEqual({ missingPaths: [missing] })

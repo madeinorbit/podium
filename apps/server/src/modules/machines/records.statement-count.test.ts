@@ -81,7 +81,7 @@ async function fixture(size: number): Promise<Fixture> {
     ],
   }
   // The records and checkouts as they stand before the counted run.
-  await o.reg.modules.checkouts.applyReport(machine, scan.repositories[0]!)
+  await o.reg.live.checkouts.applyReport(machine, scan.repositories[0]!)
   // The setup's own deliveries run before the count, not inside it.
   await o.reg.changeLedger.authority.settled()
   return { o, machine, scan }
@@ -137,7 +137,7 @@ const unchangedScan: StatementPin<Fixture> = {
   run: async (f) =>
     await delivered(
       f,
-      await f.o.reg.modules.checkouts.applyReport(f.machine, f.scan.repositories[0]!),
+      await f.o.reg.live.checkouts.applyReport(f.machine, f.scan.repositories[0]!),
     ),
 }
 
@@ -221,7 +221,7 @@ const oneNewWorktree: StatementPin<Fixture> = {
     repo.worktrees = [...repo.worktrees, { path: `/home/u/.worktrees/new-${++seq}`, branch: 'new' }]
     return await delivered(
       f,
-      await f.o.reg.modules.checkouts.applyReport(f.machine, f.scan.repositories[0]!),
+      await f.o.reg.live.checkouts.applyReport(f.machine, f.scan.repositories[0]!),
     )
   },
 }
@@ -325,7 +325,7 @@ it('a burst of agent edits, commits and heartbeats writes no worktree or machine
   for (let step = 0; step < 40; step++) {
     repo.headSha = `head-${step}`
     repo.worktrees = repo.worktrees.map((tree, at) => ({ ...tree, headSha: `wt-${at}-${step}` }))
-    await f.o.reg.modules.checkouts.applyReport(f.machine, f.scan.repositories[0]!)
+    await f.o.reg.live.checkouts.applyReport(f.machine, f.scan.repositories[0]!)
     // A heartbeat from the same host (the fixture's hostname).
     await f.o.store.machines.touchMachine(f.machine, hostname)
   }

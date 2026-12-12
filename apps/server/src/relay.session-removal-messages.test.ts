@@ -10,8 +10,8 @@
  */
 import { asThreadId, type MessageDeliveryStatus, type SessionId } from '@podium/model'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { failureNoticeId } from './message-ids'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
@@ -72,8 +72,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
   it('kill fails every open message for the session, each sender told once, a confirmed one untouched', async () => {
     const { registry, store } = await registryWithDaemon()
     const create = async () =>
-      (await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/repo' }))
-        .sessionId
+      (await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })).sessionId
     const sender = await create()
     const target = await create()
     const toTarget = { kind: 'session', id: target } as const
@@ -97,7 +96,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
       handedTo: target,
     })
 
-    await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
       sessionId: target,
     })
 
@@ -123,7 +122,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
 
     // A repeated delete finds nothing open and tells nobody twice.
     const before = await store.messages.listLedger({ limit: 100 })
-    await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
       sessionId: target,
     })
     expect(await store.messages.listLedger({ limit: 100 })).toHaveLength(before.length)
@@ -132,8 +131,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
   it('fails the messages in the tombstone’s own commit: a tombstone that rolls back leaves them open', async () => {
     const { registry, store } = await registryWithDaemon()
     const create = async () =>
-      (await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/repo' }))
-        .sessionId
+      (await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })).sessionId
     const sender = await create()
     const target = await create()
     const handed = await seed(store, {
@@ -147,7 +145,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
     })
 
     await expect(
-      registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+      registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
         sessionId: target,
       }),
     ).rejects.toThrow('tombstone failed')
@@ -155,7 +153,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
     expect(await statusOf(store, handed)).toBe('dispatched')
     expect(await noticeOf(store, handed)).toBeNull()
     expect(
-      (await registry.modules.sessions.listSessions(undefined, 'rpc')).some(
+      (await registry.live.sessions.listSessions(undefined, 'rpc')).some(
         (s) => s.sessionId === target,
       ),
     ).toBe(true)
@@ -169,10 +167,10 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
       startNow: false,
     })
     const sender = (
-      await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })
+      await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })
     ).sessionId
     const member = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/repo',
         issueId: issue.id,
@@ -214,10 +212,10 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
       startNow: false,
     })
     const sender = (
-      await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })
+      await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })
     ).sessionId
     const member = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/repo',
         issueId: issue.id,
@@ -238,7 +236,7 @@ describe('a removed session takes its waiting messages with it (POD-4816)', () =
       handedTo: member,
     })
 
-    await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
       sessionId: member,
     })
 
@@ -264,7 +262,7 @@ describe('a deleted issue takes the messages still waiting for it (POD-4817)', (
       startNow: false,
     })
     const sender = (
-      await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })
+      await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })
     ).sessionId
     return { registry, store, issue, sender }
   }

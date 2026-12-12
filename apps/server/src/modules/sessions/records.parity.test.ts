@@ -29,7 +29,7 @@ import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { exportedCorpus, seededStore } from '../../test-support/issue-corpus'
@@ -73,7 +73,7 @@ async function sessionView<T>(
   id: SessionId,
   view: (s: Session) => T,
 ): Promise<T> {
-  return await reg.modules.sessions.residency.withSession(id, 'test', (session) => view(session!))
+  return await reg.live.sessions.residency.withSession(id, 'test', (session) => view(session!))
 }
 
 type DriverFacts = Pick<SessionMeta, 'driverId' | 'configureFields' | 'attachKinds'>
@@ -97,7 +97,7 @@ describe('measured driver facts across session publication paths', () => {
     let reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await attachHostDaemon(reg)
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/driver-publication',
       })
@@ -112,8 +112,8 @@ describe('measured driver facts across session publication paths', () => {
           ...facts,
         })
       await bind()
-      await reg.modules.sessions.flushBroadcasts()
-      expect(driverFacts(await reg.modules.sessions.sessionById(sessionId))).toEqual(facts)
+      await reg.live.sessions.flushBroadcasts()
+      expect(driverFacts(await reg.live.sessions.sessionById(sessionId))).toEqual(facts)
 
       // Reproduce the live failure: boot reconciles before any daemon can rebind.
       const beforeBoot = await store.sync.maxChangeSeq()
@@ -122,7 +122,7 @@ describe('measured driver facts across session publication paths', () => {
       await store.close()
       store = await openTestStore(file, machineId)
       reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-      const sessions = reg.modules.sessions
+      const sessions = reg.live.sessions
       expect(driverFacts(await sessions.sessionById(sessionId))).toEqual(facts)
       // Wire facts are retained without inventing an in-process driver handle.
       expect(sessions.sessions.get(sessionId)?.driverId).toBeUndefined()
@@ -206,7 +206,7 @@ describe('measured driver facts across session publication paths', () => {
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const { sessionId } = await sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/driver-replacement',
@@ -267,14 +267,14 @@ describe('durable session records: the database answers as the session does', ()
     const reg = await boot(store)
     // Historical projection is an owned background task, not a boot barrier.
     // Compare the quiescent records after its leases and writes have drained.
-    await reg.modules.sessions.runtimeGateway.replayBoardProjection()
+    await reg.live.sessions.runtimeGateway.replayBoardProjection()
     // Boot replays stored runtime events, and a turn a human started records
     // input activity in memory; the activity flush writes it to the row within
     // seconds on a running server. Compare after it, as a reader would.
-    reg.modules.sessions.residency.sweep()
-    const map = reg.modules.sessions.sessions
+    reg.live.sessions.residency.sweep()
+    const map = reg.live.sessions.sessions
     const ids = (await store.sessions.loadSessions()).map((row) => row.id)
-    const records = await reg.modules.sessions.records.read(ids)
+    const records = await reg.live.sessions.records.read(ids)
     for (const id of ids) {
       expect({ id, view: fullView(records.get(id)!) }).toEqual({
         id,
@@ -283,7 +283,7 @@ describe('durable session records: the database answers as the session does', ()
     }
     // A record is a plain value: reading one never builds a Session.
     expect([...records.values()].filter(isResident)).toEqual([])
-    const resolved = await reg.modules.sessions.records.resolve(ids)
+    const resolved = await reg.live.sessions.records.resolve(ids)
     expect(resolved.size).toBe(ids.length)
     const parked = ids.filter((id) => !isRunningStatus(records.get(id)!.status))
     // Only the running sessions are in memory.
@@ -307,10 +307,10 @@ describe('durable session records: the database answers as the session does', ()
     await store.repos.addRepo('/r/podium', store.hostMachine!.id)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const machine = store.hostMachine!.id
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const issue = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       { repoPath: '/r/podium', title: 'T', startNow: false },
     )
     const spawn = async (
@@ -392,7 +392,7 @@ describe('durable session records: the database answers as the session does', ()
     await store.close()
     const store2 = await openTestStore(file)
     const reg2 = await boot(store2)
-    const records2 = await reg2.modules.sessions.records.read(ids)
+    const records2 = await reg2.live.sessions.records.read(ids)
     for (const id of ids) {
       expect({ id, view: fullView(records2.get(id)!) }).toEqual({
         id,
@@ -416,7 +416,7 @@ describe('durable session records: the database answers as the session does', ()
     const store = await openTestStore(file)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const { sessionId: id } = await sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
@@ -430,7 +430,7 @@ describe('durable session records: the database answers as the session does', ()
       geometry: { cols: 100, rows: 30 },
     } as never)
     expect(sessions.sessions.has(id)).toBe(true)
-    const times = async (s: SessionRegistry['modules']['sessions'], st: SessionStore) => ({
+    const times = async (s: SessionRegistry['live']['sessions'], st: SessionStore) => ({
       wired: (await s.sessionById(id))?.draftUpdatedAt,
       table: (await st.sessions.draftTimesOf([id])).get(id),
     })
@@ -462,10 +462,10 @@ describe('durable session records: the database answers as the session does', ()
     await store.close()
     const store2 = await openTestStore(file)
     const reg2 = await boot(store2)
-    expect(await times(reg2.modules.sessions, store2)).toEqual(at(moved))
+    expect(await times(reg2.live.sessions, store2)).toEqual(at(moved))
     // Sending or clearing the draft takes the time away.
-    await reg2.modules.sessions.state.setDraft({ sessionId: id, text: '' })
-    expect(await times(reg2.modules.sessions, store2)).toEqual(at(undefined))
+    await reg2.live.sessions.state.setDraft({ sessionId: id, text: '' })
+    expect(await times(reg2.live.sessions, store2)).toEqual(at(undefined))
   })
 
   it('selects the sessions its predicate selects from every row, over the benchmark corpus', async () => {
@@ -526,7 +526,7 @@ describe('durable session records: the database answers as the session does', ()
       }
     })
     const reg = await boot(store)
-    const records = reg.modules.sessions.records
+    const records = reg.live.sessions.records
     // THE ORACLE: each selection's rule applied to every row's record.
     const every = await records.read((await store.sessions.loadSessions()).map((row) => row.id))
     const oracle = residentRecords(every as unknown as ReadonlyMap<SessionId, Session>)
@@ -661,7 +661,7 @@ describe('durable session records: the database answers as the session does', ()
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/x',
     })
@@ -671,7 +671,7 @@ describe('durable session records: the database answers as the session does', ()
       '2026-10-01T00:00:00.000Z',
       'user' as never,
     )
-    const records = await reg.modules.sessions.records.read([sessionId, asSessionId('nope')])
+    const records = await reg.live.sessions.records.read([sessionId, asSessionId('nope')])
     expect(records.size).toBe(0)
   })
 })

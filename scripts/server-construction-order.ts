@@ -4,7 +4,7 @@ import ts from 'typescript'
 import { isTestFile } from './architecture-manifest'
 
 const REPO = resolve(import.meta.dirname, '..')
-const ROOT = resolve(REPO, 'apps/server/src/relay.ts')
+const ROOT = resolve(REPO, 'apps/server/src/live/relay.ts')
 const OUTPUT = resolve(REPO, 'docs/architecture/server-construction-order.md')
 const SERVER_SRC = resolve(REPO, 'apps/server/src')
 
@@ -42,7 +42,7 @@ export interface CompositionSite {
 export const SITES: CompositionSite[] = [
   {
     id: 'relay-root',
-    file: 'apps/server/src/relay.ts',
+    file: 'apps/server/src/live/relay.ts',
     kind: 'constructor',
     container: 'SessionRegistry',
     banDeferredClosures: true,

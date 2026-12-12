@@ -13,7 +13,7 @@ import { UPLOAD_PLACE_MAX_BYTES } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { runJobNow } from '../../test-support/jobs'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -102,7 +102,7 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
   registries.push(reg)
   const principal = userCommandPrincipal(store.workspaceId, owner, 'admin')
   const submit = async (input: unknown) =>
-    await reg.modules.syncWrite.submit(
+    await reg.services.syncWrite.submit(
       {
         mutationId: asMutationId(mintDeviceId('mut_')),
         command: 'effects.create',
@@ -307,7 +307,7 @@ describe('upload.place staged request', () => {
       store: f.store,
       waitMs: 1,
       submit: async (principal, envelope) =>
-        await f.reg.modules.syncWrite.submitDetailed(envelope, principal, 'trpc'),
+        await f.reg.services.syncWrite.submitDetailed(envelope, principal, 'trpc'),
     })
     expect(await service.place(f.principal, input(f))).toMatchObject({
       refusal: { detail: 'Test machine is offline; the image was not uploaded' },
@@ -391,7 +391,7 @@ describe('upload.place staged request', () => {
     expect(await defaultUploadMachine(f.store)).toBeUndefined()
     await f.store.machineLinks.hold(f.machineId, 'another-machine-process', 'test-pipe', Date.now())
     expect(await defaultUploadMachine(f.store)).toBe(f.machineId)
-    expect(f.reg.modules.machines.linkedHereIds()).toEqual([])
+    expect(f.reg.live.machines.linkedHereIds()).toEqual([])
     const { commandId } = await create(f, { machineId: undefined })
     expect(await getMachineCommand(f.store, commandId)).toMatchObject({ machineId: f.machineId })
   })

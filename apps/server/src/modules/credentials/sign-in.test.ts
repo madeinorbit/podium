@@ -23,7 +23,7 @@ import {
 } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composeWorkspaceLedger } from '../../ledger-composition'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'

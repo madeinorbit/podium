@@ -113,7 +113,7 @@ import type { ServerMessage } from '@podium/protocol'
 // TYPE-ONLY, and erased at runtime — the values are imported dynamically inside
 // {@link buildFixture} and {@link executionSeamQueryProbe} so `--baseline` can
 // read a report on a checkout whose server does not construct.
-import type { SessionRegistry } from '../apps/server/src/relay'
+import type { SessionRegistry } from '../apps/server/src/live/relay'
 import type { SessionStore } from '../apps/server/src/store'
 import type { StatementProbeHolder } from '../apps/server/src/store/executor'
 import type { RelayFeed } from '../apps/server/src/test-support/relay-feed'
@@ -263,7 +263,7 @@ const bindFrame = (sessionId: SessionId, cwd: string) => ({
  */
 async function buildFixture(): Promise<Fixture> {
   const { asMachineId, asUserId, firstAdminMemberId } = await model()
-  const { SessionRegistry } = await import('../apps/server/src/relay')
+  const { SessionRegistry } = await import('../apps/server/src/live/relay')
   const { SessionStore } = await import('../apps/server/src/store')
   // No change capture until the registry attaches its change log, as the test fixtures
   // open a store (`test-support/open-test-store.ts`): the machines below are written first.
@@ -325,7 +325,7 @@ async function buildFixture(): Promise<Fixture> {
     // daemon that can run an agent. The two machines stay in the fleet the reads walk.
     const machineId = store.hostMachine!.id
     const cwd = `/repo/w${index}`
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd,
       machineId: asMachineId(machineId),
@@ -334,7 +334,7 @@ async function buildFixture(): Promise<Fixture> {
   }
   // Settle the fixture's own broadcasts BEFORE any window opens. Letting setup
   // into the window is how a bench reports its own construction as hot-path cost.
-  registry.modules.sessions.flushBroadcasts()
+  registry.live.sessions.flushBroadcasts()
   const inbox: ServerMessage[] = []
   const { relayFeed } = await import('../apps/server/src/test-support/relay-feed')
   return {
@@ -362,7 +362,7 @@ function attachClient(fixture: Fixture, sink: (message: ServerMessage) => void):
  *  the feed has sent every row the log holds, so nothing is left pending in the report. */
 async function settle(fixture: Fixture): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
-  fixture.registry.modules.sessions.flushBroadcasts()
+  fixture.registry.live.sessions.flushBroadcasts()
   await fixture.feed.flush()
 }
 
@@ -575,7 +575,7 @@ async function measureRoundTrips(latencyMs: number, repeat: number): Promise<Rou
   let made = 0
   const operations: Record<string, () => Promise<unknown>> = {
     'sessions.createSession (in process, a draft in a repo)': async () =>
-      await fixture.registry.modules.sessions.createSession({
+      await fixture.registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: `/repo/new${made++}`,
       }),

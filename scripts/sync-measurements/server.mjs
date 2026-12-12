@@ -31,7 +31,7 @@ const { FeedServing } = await load('apps/server/src/gateway/feed-serving.ts')
 const { userClientPrincipal } = await load('apps/server/src/gateway/client-principal.ts')
 const { CLIENT_PLANE_LIVENESS } = await load('apps/server/src/gateway/plane-liveness.ts')
 const { NativeGatewaySocket, NATIVE_BACKPRESSURE_LIMIT_BYTES } = await load(
-  'apps/server/src/gateway/ws-server.ts',
+  'apps/server/src/live/gateway/ws-server.ts',
 )
 const { OrderedClientSend } = await load('apps/server/src/gateway/ordered-client-send.ts')
 const { WriteFunnel } = await load('apps/server/src/modules/funnel.ts')

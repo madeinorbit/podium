@@ -5,10 +5,10 @@ import { asMachineId, asUserId, firstAdminMemberId, type UpdateChannel } from '@
 import type { MobileWebIdentity, UpdateTarget } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import type { SnapshotChildRunner } from './migrations/snapshot-verifier'
 import { updateStartPortsOf } from './modules/updates/handlers'
 import { updateOperationDetails } from './modules/updates/operation'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -102,9 +102,9 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
   const hostMachineId = registry.sessionStore.hostMachine!.id
   // Registry construction no longer enrolls the host. Supply the enrolled
   // coordinator and its running identity before attaching an update receiver.
-  await registry.modules.machines.ensureHostMachine('updates-test')
-  await registry.modules.machines.recordComponent(hostMachineId, 'server')
-  await registry.modules.machines.setMachineBuild(
+  await registry.live.machines.ensureHostMachine('updates-test')
+  await registry.live.machines.recordComponent(hostMachineId, 'server')
+  await registry.live.machines.setMachineBuild(
     hostMachineId,
     { appVersion: process.env.PODIUM_APP_VERSION ?? 'dev' },
     ['update.delivery.feed', 'update.delivery.bundle'],
@@ -113,7 +113,7 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
   const hostUpdateReceiver = opts.hostUpdateReceiver ?? (() => {})
   if (hostUpdateReceiver !== false)
     await registry.gateway.attachDaemon(hostMachineId, hostUpdateReceiver)
-  await registry.modules.machines.setUpdateChannel(hostMachineId, 'dev')
+  await registry.live.machines.setUpdateChannel(hostMachineId, 'dev')
   const repos = registry.services.repos
 
   const readServedWeb =
@@ -147,7 +147,7 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
   const caller = appRouter.createCaller(context)
   // The machine process binds its own ports at its start (installation.ts); a request carries
   // none to the record it creates (POD-8127). This registry's are the harness's options.
-  registry.modules.updateEffects?.bindPorts(
+  registry.live.updateEffects?.bindPorts(
     updateStartPortsOf(context as unknown as Parameters<typeof updateStartPortsOf>[0]),
   )
   return { registry, caller }
@@ -163,7 +163,7 @@ async function startSettled(
   caller: ReturnType<typeof appRouter.createCaller>,
 ) {
   const started = await caller.updates.start()
-  const engine = registry.modules.operations.engine
+  const engine = registry.live.operations.engine
   await engine.whenSettled(started.operationId)
   const operation = (await engine.get(started.operationId))?.operation
   if (!operation) throw new Error(`operation ${started.operationId} is not on record`)
@@ -217,8 +217,8 @@ describe('read-only update space RPC', () => {
           tokenHash: 'fixture',
           ownerUserId: firstAdminMemberId(),
         })
-      vi.spyOn(registry.modules.updates, 'target').mockReturnValue(target())
-      const check = vi.spyOn(registry.modules.machines, 'checkUpdateSpace').mockResolvedValue({
+      vi.spyOn(registry.live.updates, 'target').mockReturnValue(target())
+      const check = vi.spyOn(registry.live.machines, 'checkUpdateSpace').mockResolvedValue({
         status: 'enough',
         checkedAt: 1,
         volumes: [],
@@ -243,16 +243,16 @@ describe('read-only update space RPC', () => {
   it('requests information without invoking fleet reconciliation, creating an operation or preparing an update', async () => {
     const { registry, caller } = await harness()
     try {
-      await registry.modules.updates.targets.setTarget('dev', target())
+      await registry.live.updates.targets.setTarget('dev', target())
       const fleet = vi
-        .spyOn(registry.modules.updates, 'fleet')
+        .spyOn(registry.live.updates, 'fleet')
         .mockRejectedValue(new Error('Preview must not reconcile the fleet'))
-      const check = vi.spyOn(registry.modules.machines, 'checkUpdateSpace').mockResolvedValue({
+      const check = vi.spyOn(registry.live.machines, 'checkUpdateSpace').mockResolvedValue({
         status: 'low',
         checkedAt: 1,
         volumes: [],
       })
-      const start = vi.spyOn(registry.modules.operations.engine, 'start')
+      const start = vi.spyOn(registry.live.operations.engine, 'start')
       const result = await caller.updates.checkSpace()
       expect(
         result.machines.some(
@@ -290,12 +290,12 @@ describe('fleet default update channel', () => {
     const { registry } = await harness()
     await addMachine(registry, 'unpinned')
 
-    const machine = (await registry.modules.machines.listMachines()).find(
+    const machine = (await registry.live.machines.listMachines()).find(
       (candidate) => candidate.id === 'unpinned',
     )
     expect(machine?.updateChannelOverride ?? null).toBeNull()
     expect(machine?.updateChannel).toBe('edge')
-    expect(await registry.modules.machines.updateChannel(asMachineId('unpinned'))).toBe('edge')
+    expect(await registry.live.machines.updateChannel(asMachineId('unpinned'))).toBe('edge')
     await registry.dispose()
   })
 
@@ -303,14 +303,14 @@ describe('fleet default update channel', () => {
     process.env.PODIUM_UPDATE_CHANNEL = 'edge'
     const { registry } = await harness()
     await addMachine(registry, 'pinned')
-    await registry.modules.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
+    await registry.live.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
 
-    expect(await registry.modules.machines.updateChannel(asMachineId('pinned'))).toBe('stable')
+    expect(await registry.live.machines.updateChannel(asMachineId('pinned'))).toBe('stable')
 
     // The fleet moves; the pinned machine does not.
     process.env.PODIUM_UPDATE_CHANNEL = 'dev'
-    expect(await registry.modules.machines.updateChannel(asMachineId('pinned'))).toBe('stable')
-    const pinned = (await registry.modules.machines.listMachines()).find(
+    expect(await registry.live.machines.updateChannel(asMachineId('pinned'))).toBe('stable')
+    const pinned = (await registry.live.machines.listMachines()).find(
       (candidate) => candidate.id === 'pinned',
     )
     expect(pinned?.updateChannelOverride).toBe('stable')
@@ -322,17 +322,17 @@ describe('fleet default update channel', () => {
     const { registry } = await harness()
     await addMachine(registry, 'follower')
     await addMachine(registry, 'pinned')
-    await registry.modules.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
+    await registry.live.updates.targets.setTarget(target())
 
-    const before = await registry.modules.machines.listMachines()
+    const before = await registry.live.machines.listMachines()
     const followerBefore = before.find((m) => m.id === 'follower')
     expect(followerBefore?.updateChannel).toBe('stable')
 
     // The fleet default moves — exactly what Settings → Updates writes.
     await registry.sessionStore.settings.updateDeployment({ updateChannel: 'dev' })
 
-    const after = await registry.modules.machines.listMachines()
+    const after = await registry.live.machines.listMachines()
     expect(after.find((m) => m.id === 'follower')?.updateChannel).toBe('dev')
     // Target is resolved per machine from its channel, so it moves with it.
     expect(after.find((m) => m.id === 'follower')?.targetVersion).not.toBe(
@@ -350,13 +350,13 @@ describe('fleet default update channel', () => {
     process.env.PODIUM_UPDATE_CHANNEL = 'edge'
     const { registry } = await harness()
     await addMachine(registry, 'released')
-    await registry.modules.machines.setUpdateChannel(asMachineId('released'), 'dev')
-    expect(await registry.modules.machines.updateChannel(asMachineId('released'))).toBe('dev')
+    await registry.live.machines.setUpdateChannel(asMachineId('released'), 'dev')
+    expect(await registry.live.machines.updateChannel(asMachineId('released'))).toBe('dev')
 
-    await registry.modules.machines.setUpdateChannel(asMachineId('released'), null)
+    await registry.live.machines.setUpdateChannel(asMachineId('released'), null)
 
-    expect(await registry.modules.machines.updateChannel(asMachineId('released'))).toBe('edge')
-    const released = (await registry.modules.machines.listMachines()).find(
+    expect(await registry.live.machines.updateChannel(asMachineId('released'))).toBe('edge')
+    const released = (await registry.live.machines.listMachines()).find(
       (candidate) => candidate.id === 'released',
     )
     expect(released?.updateChannelOverride ?? null).toBeNull()
@@ -393,12 +393,12 @@ describe('one default channel', () => {
     const { registry, caller } = await harness()
     await addMachine(registry, 'unpinned')
     const refreshTarget = vi
-      .spyOn(registry.modules.updates.targets, 'refreshTarget')
+      .spyOn(registry.live.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
 
-    const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'unpinned')
+    const machine = (await registry.live.updates.fleet()).find((row) => row.id === 'unpinned')
     expect(machine).toBeDefined()
-    expect(await registry.modules.updates.channelOf(machine as never)).toBe('edge')
+    expect(await registry.live.updates.channelOf(machine as never)).toBe('edge')
 
     await pinMachineChannel(caller, 'unpinned', null)
     await caller.machines.applyUpdate({ id: 'unpinned' })
@@ -414,11 +414,11 @@ describe('one default channel', () => {
     const { registry, caller } = await harness()
     await addMachine(registry, 'unpinned')
     const refreshTarget = vi
-      .spyOn(registry.modules.updates.targets, 'refreshTarget')
+      .spyOn(registry.live.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
 
-    const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'unpinned')
-    expect(await registry.modules.updates.channelOf(machine as never)).toBe('dev')
+    const machine = (await registry.live.updates.fleet()).find((row) => row.id === 'unpinned')
+    expect(await registry.live.updates.channelOf(machine as never)).toBe('dev')
 
     await caller.machines.applyUpdate({ id: 'unpinned' })
 
@@ -438,21 +438,21 @@ describe('one default channel', () => {
     })
     const sharedMachineId = asMachineId('shared')
     await registry.gateway.attachDaemon(sharedMachineId, () => {})
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       sharedMachineId,
       { appVersion: '0.4.1' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-26T00:00:00.000Z',
     )
     const refreshTarget = vi
-      .spyOn(registry.modules.updates.targets, 'refreshTarget')
+      .spyOn(registry.live.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
-    await registry.modules.updates.targets.setTarget('dev', target())
+    await registry.live.updates.targets.setTarget('dev', target())
 
     await pinMachineChannel(caller, 'shared', 'dev')
     const { outcome } = await caller.machines.applyUpdate({ id: 'shared' })
 
-    expect(await registry.modules.machines.updateChannel(sharedMachineId)).toBe('dev')
+    expect(await registry.live.machines.updateChannel(sharedMachineId)).toBe('dev')
     expect(refreshTarget.mock.calls.map(([channel]) => channel)).toEqual(['dev', 'dev'])
     expect(outcome).toEqual({ result: 'granted', version: '0.4.2' })
     await registry.dispose()
@@ -462,13 +462,13 @@ describe('one default channel', () => {
     process.env.PODIUM_UPDATE_CHANNEL = 'edge'
     const { registry, caller } = await harness()
     await addMachine(registry, 'pinned')
-    await registry.modules.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
+    await registry.live.machines.setUpdateChannel(asMachineId('pinned'), 'stable')
     const refreshTarget = vi
-      .spyOn(registry.modules.updates.targets, 'refreshTarget')
+      .spyOn(registry.live.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
 
-    const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'pinned')
-    expect(await registry.modules.updates.channelOf(machine as never)).toBe('stable')
+    const machine = (await registry.live.updates.fleet()).find((row) => row.id === 'pinned')
+    expect(await registry.live.updates.channelOf(machine as never)).toBe('stable')
 
     await caller.machines.applyUpdate({ id: 'pinned' })
 
@@ -491,7 +491,7 @@ describe('release target checks', () => {
     vi.stubEnv('PODIUM_UPDATE_FEED_POLLING', 'on')
     const fetchSpy = offline()
     const { registry, caller } = await harness()
-    await registry.modules.updates.targets.refreshTarget('stable')
+    await registry.live.updates.targets.refreshTarget('stable')
 
     const fleet = await caller.updates.fleet()
 
@@ -536,7 +536,7 @@ describe('release target checks', () => {
   it('does not integrity-check database snapshots while polling fleet state', async () => {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const { registry, caller } = await harness()
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
     const latestSnapshot = vi.spyOn(registry.sessionStore, 'latestDatabaseSnapshot')
 
     await caller.updates.fleet()
@@ -593,8 +593,8 @@ describe('the fleet counted is the fleet the global action would grant', () => {
     appVersion: string,
   ) => {
     const id = registry.sessionStore.hostMachine!.id
-    await registry.modules.machines.setUpdateChannel(id, channel)
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(id, channel)
+    await registry.live.machines.setMachineBuild(
       id,
       { appVersion },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -607,7 +607,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
   it('counts a stable-pinned host as behind its own stable target', async () => {
     const { registry, caller } = await harness()
     await hostAt(registry, 'stable', '0.1.2')
-    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
+    await registry.live.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
 
@@ -623,7 +623,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
     const release = '0.1.1-dev.1+6e57311'
     const { registry, caller } = await harness({ serverInstallKind: 'source' })
     const host = registry.sessionStore.hostMachine!.id
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       host,
       { appVersion: 'dev+6e57311', installKind: 'source' },
       ['machine.queries.v1'],
@@ -637,14 +637,14 @@ describe('the fleet counted is the fleet the global action would grant', () => {
       ownerUserId: firstAdminMemberId(),
     })
     await registry.gateway.attachDaemon(asMachineId('packaged'), () => {})
-    await registry.modules.machines.setUpdateChannel(asMachineId('packaged'), 'dev')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('packaged'), 'dev')
+    await registry.live.machines.setMachineBuild(
       asMachineId('packaged'),
       { appVersion: '0.1.1-dev.0+old0000', installKind: 'installed' },
       ['update.delivery.feed', 'machine.queries.v1'],
       '2026-08-22T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget('dev', target(release))
+    await registry.live.updates.targets.setTarget('dev', target(release))
 
     const offered = await caller.updates.fleet()
     expect(offered.total).toBe(1)
@@ -652,7 +652,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
     expect(offered.machines.map((machine) => machine.id)).toEqual(['packaged'])
     expect(offered.allMachines.map((machine) => machine.id)).toContain(host)
 
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       asMachineId('packaged'),
       { appVersion: release, installKind: 'installed' },
       ['update.delivery.feed', 'machine.queries.v1'],
@@ -690,14 +690,14 @@ describe('the fleet counted is the fleet the global action would grant', () => {
       tokenHash: 'vps-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('stable-vps'), 'stable')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('stable-vps'), 'stable')
+    await registry.live.machines.setMachineBuild(
       asMachineId('stable-vps'),
       { appVersion: '0.1.2' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
+    await registry.live.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
 
@@ -723,15 +723,15 @@ describe('the fleet counted is the fleet the global action would grant', () => {
       tokenHash: 'vps-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('stable-vps'), 'stable')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('stable-vps'), 'stable')
+    await registry.live.machines.setMachineBuild(
       asMachineId('stable-vps'),
       { appVersion: '0.1.2' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget('dev', target('dev+47a01e3'))
-    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
+    await registry.live.updates.targets.setTarget('dev', target('dev+47a01e3'))
+    await registry.live.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
 
@@ -748,16 +748,16 @@ describe('the fleet counted is the fleet the global action would grant', () => {
   it('scopes the wave to the same channel the operation would be computed on', async () => {
     const { registry, caller } = await harness()
     await hostAt(registry, 'stable', '0.1.2')
-    await registry.modules.updates.targets.setTarget('stable', target('0.1.3'))
+    await registry.live.updates.targets.setTarget('stable', target('0.1.3'))
 
     const fleet = await caller.updates.fleet()
-    const channel = await registry.modules.updates.operationChannel({
+    const channel = await registry.live.updates.operationChannel({
       kind: 'fleet',
       machineId: registry.sessionStore.hostMachine!.id,
     })
 
     expect(channel).toBe('stable')
-    expect(fleet.targetVersion).toBe(registry.modules.updates.target(channel)?.version)
+    expect(fleet.targetVersion).toBe(registry.live.updates.target(channel)?.version)
     await registry.dispose()
   })
 })
@@ -819,13 +819,13 @@ describe('updates tRPC', () => {
   it('refuses a convergence request when every place is already on target', async () => {
     process.env.PODIUM_APP_VERSION = '0.4.2'
     const { registry, caller } = await harness()
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: '0.4.2' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-10T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
 
     await expect(caller.updates.start()).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
@@ -844,13 +844,13 @@ describe('updates tRPC', () => {
       requestWebRebuild,
       servedWebDigest: () => digest,
     })
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -881,7 +881,7 @@ describe('updates tRPC', () => {
   async function devFleet(requestDestBundle: () => Promise<unknown>) {
     const { registry, caller } = await harness({ servedWebDigest: '47a01e3', requestDestBundle })
     const grants: unknown[] = []
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -894,10 +894,10 @@ describe('updates tRPC', () => {
       tokenHash: 'source-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('source-machine'), 'dev')
+    await registry.live.machines.setUpdateChannel(asMachineId('source-machine'), 'dev')
     // The caps an INSTALLED daemon reports (`build-report.ts`): a feed, and
     // nothing else now that the bundle kind is retired.
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       asMachineId('source-machine'),
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.feed'],
@@ -906,7 +906,7 @@ describe('updates tRPC', () => {
     await registry.gateway.attachDaemon('source-machine', (message) => grants.push(message))
     // A published dev release, as the resolver hands it over: an ordinary feed
     // artifact, on the instance trust root.
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       trust: 'instance',
@@ -966,7 +966,7 @@ describe('updates tRPC', () => {
       requestDestBundle,
     })
     const grants: unknown[] = []
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -979,15 +979,15 @@ describe('updates tRPC', () => {
       tokenHash: 'installed-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
+    await registry.live.machines.setMachineBuild(
       asMachineId('installed-edge'),
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1019,7 +1019,7 @@ describe('updates tRPC', () => {
       servedWebDigest: () => digest,
     })
     const grants: unknown[] = []
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -1032,15 +1032,15 @@ describe('updates tRPC', () => {
       tokenHash: 'installed-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
+    await registry.live.machines.setMachineBuild(
       asMachineId('installed-edge'),
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1092,7 +1092,7 @@ describe('updates tRPC', () => {
       artifacts: { ...approved.artifacts, headless: target(approved.version).artifacts.headless },
     }
     try {
-      await registry.modules.updates.targets.setTarget(approved)
+      await registry.live.updates.targets.setTarget(approved)
       await startSettled(registry, caller)
       await vi.waitFor(() => expect(requestDestBundle).toHaveBeenCalledOnce())
       expect(await registry.sessionStore.operations.approvedTarget('dev')).toEqual(approved)
@@ -1100,13 +1100,13 @@ describe('updates tRPC', () => {
 
       // Real publisher order: approve the bare identity, publish its bytes,
       // then finish preparation. No fixture write changes durable approval.
-      await registry.modules.updates.targets.setTargetFromProducer(published)
+      await registry.live.updates.targets.setTargetFromProducer(published)
       finish?.()
       await vi.waitFor(() =>
         expect(grants).toEqual([expect.objectContaining({ type: 'updateGrant' })]),
       )
       expect(await registry.sessionStore.operations.approvedTarget('dev')).toEqual(approved)
-      const operation = await registry.modules.operations.engine.active('lifecycle')
+      const operation = await registry.live.operations.engine.active('lifecycle')
       const machines = operation?.operation?.steps?.find((step) => step.id === 'machines')
       expect(machines).toBeDefined()
       expect(machines?.error).toBeUndefined()
@@ -1129,7 +1129,7 @@ describe('updates tRPC', () => {
       servedWebDigest: '47a01e3',
       requestDestBundle,
     })
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -1142,15 +1142,15 @@ describe('updates tRPC', () => {
       tokenHash: 'installed-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
+    await registry.live.machines.setMachineBuild(
       asMachineId('installed-edge'),
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1160,7 +1160,7 @@ describe('updates tRPC', () => {
     expect(result.grantedMachineIds).toEqual([])
     expect(grants).toEqual([])
     await vi.waitFor(() => expect(requestDestBundle).toHaveBeenCalledOnce())
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -1200,13 +1200,13 @@ describe('updates tRPC', () => {
       requestDestBundle,
       servedWebDigest: '47a01e3',
     })
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1278,15 +1278,15 @@ describe('updates tRPC', () => {
       tokenHash: 'installed-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('installed-edge'), 'dev')
+    await registry.live.machines.setMachineBuild(
       asMachineId('installed-edge'),
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('installed-edge', (message) => grants.push(message))
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1303,8 +1303,8 @@ describe('updates tRPC', () => {
       tokenHash: 'bundle-machine-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(bundleMachine, 'dev')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(bundleMachine, 'dev')
+    await registry.live.machines.setMachineBuild(
       bundleMachine,
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.bundle'],
@@ -1315,7 +1315,7 @@ describe('updates tRPC', () => {
     await startSettled(registry, caller)
     expect(requestCoordinatorRestart).not.toHaveBeenCalled()
     expect(
-      (await registry.modules.operations.engine.active('lifecycle'))?.operation?.steps?.map(
+      (await registry.live.operations.engine.active('lifecycle'))?.operation?.steps?.map(
         (step) => step.id,
       ),
     ).toContain('prepare')
@@ -1339,7 +1339,7 @@ describe('updates tRPC', () => {
      * driving them. It is now simply the order of the plan — `machines` before
      * `server` — with no loop and no 60-minute backstop.
      */
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -1358,7 +1358,7 @@ describe('updates tRPC', () => {
 
     // The one waved machine reports the target, so the wave is done and the
     // plan reaches the step that replaces this process.
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       asMachineId('installed-edge'),
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -1390,13 +1390,13 @@ describe('updates tRPC', () => {
       requestDestBundle,
       servedWebDigest: '47a01e3',
     })
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+aaaaaaa' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1412,7 +1412,7 @@ describe('updates tRPC', () => {
     } | null
     expect(planned?.steps?.map((step) => step.id)).toEqual(['prepare', 'machines'])
 
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: {
@@ -1430,7 +1430,7 @@ describe('updates tRPC', () => {
     await vi.waitFor(() =>
       expect(hostControl).toEqual([expect.objectContaining({ type: 'updateGrant' })]),
     )
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -1457,13 +1457,13 @@ describe('updates tRPC', () => {
       requestWebRebuild,
       servedWebDigest: '47a01e3',
     })
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: 'dev+47a01e3' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget({
+    await registry.live.updates.targets.setTarget({
       version: 'dev+47a01e3',
       critical: false,
       artifacts: { web: { digest: '47a01e3' } },
@@ -1486,13 +1486,13 @@ describe('updates tRPC', () => {
   describe('the phone website', () => {
     /** Server and target both on dev+47a01e3, so only a dist can be behind. */
     const settle = async (registry: SessionRegistry): Promise<void> => {
-      await registry.modules.machines.setMachineBuild(
+      await registry.live.machines.setMachineBuild(
         registry.sessionStore.hostMachine!.id,
         { appVersion: 'dev+47a01e3' },
         ['update.delivery.feed', 'update.delivery.bundle'],
         '2026-08-13T00:00:00.000Z',
       )
-      await registry.modules.updates.targets.setTarget({
+      await registry.live.updates.targets.setTarget({
         version: 'dev+47a01e3',
         critical: false,
         artifacts: { web: { digest: '47a01e3' } },
@@ -1571,7 +1571,7 @@ describe('updates tRPC', () => {
     process.env.PODIUM_APP_VERSION = '0.4.2'
     const requestCoordinatorRestart = vi.fn()
     const { registry, caller } = await harness(requestCoordinatorRestart)
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
 
     await expect(caller.updates.repairCompatibility()).resolves.toEqual({
       state: 'in-progress',
@@ -1596,7 +1596,7 @@ describe('updates tRPC', () => {
     const { registry, caller } = await harness()
     const grants: unknown[] = []
 
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: '0.4.2' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -1609,15 +1609,15 @@ describe('updates tRPC', () => {
       tokenHash: 'flatblock-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('remote-machine'), 'dev')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('remote-machine'), 'dev')
+    await registry.live.machines.setMachineBuild(
       asMachineId('remote-machine'),
       { appVersion: '0.4.1' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-10T00:00:00.000Z',
     )
     await registry.gateway.attachDaemon('remote-machine', (message) => grants.push(message))
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
 
     const result = await startSettled(registry, caller)
     expect(result.operation.state).not.toBe('failed')
@@ -1635,13 +1635,13 @@ describe('updates tRPC', () => {
     const requestCoordinatorRestart = vi.fn()
     const store = await fileBackedStore()
     const { registry, caller } = await harness({ store, requestCoordinatorRestart })
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: '0.4.2' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-10T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
 
     const result = await startSettled(registry, caller)
     expect(result.operation.state).not.toBe('failed')
@@ -1666,14 +1666,14 @@ describe('updates tRPC', () => {
       tokenHash: 'stable-token',
       ownerUserId: firstAdminMemberId(),
     })
-    await registry.modules.machines.setUpdateChannel(asMachineId('stable-machine'), 'stable')
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setUpdateChannel(asMachineId('stable-machine'), 'stable')
+    await registry.live.machines.setMachineBuild(
       asMachineId('stable-machine'),
       { appVersion: '0.4.1' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-10T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
 
     const fleet = await caller.updates.fleet()
     expect(fleet.machines.map((machine) => machine.id)).not.toContain('stable-machine')
@@ -1683,13 +1683,13 @@ describe('updates tRPC', () => {
   it('exposes the fleet query and answers a failed start as a failed operation', async () => {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const { registry, caller } = await harness()
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
 
     const fleet = await caller.updates.fleet()
     expect(fleet).toMatchObject({ targetVersion: '0.4.2', total: 1, behind: 1 })
     expect(fleet.machines[0]).toMatchObject({ state: 'current' })
 
-    vi.spyOn(registry.modules.updates, 'tick').mockImplementation(() => {
+    vi.spyOn(registry.live.updates, 'tick').mockImplementation(() => {
       throw new Error('The update transport is unavailable.')
     })
     // The start is a record the machine process runs: a step that throws fails the operation
@@ -1714,13 +1714,13 @@ describe('the update operation', () => {
   async function behindHarness(options: Parameters<typeof harness>[0] = {}) {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const built = await harness(options)
-    await built.registry.modules.machines.setMachineBuild(
+    await built.registry.live.machines.setMachineBuild(
       built.registry.sessionStore.hostMachine!.id,
       { appVersion: '0.4.1' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await built.registry.modules.updates.targets.setTarget(target())
+    await built.registry.live.updates.targets.setTarget(target())
     return built
   }
 
@@ -1768,7 +1768,7 @@ describe('the update operation', () => {
     writeTestBackup(store.dbPath, 'update-0.4.1-to-0.4.2')
     const { registry, caller } = await harness({ store })
     // The host is already on the target; only a daemon machine is behind.
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: '0.4.2' },
       ['update.delivery.feed', 'update.delivery.bundle'],
@@ -1783,14 +1783,14 @@ describe('the update operation', () => {
       ownerUserId: firstAdminMemberId(),
     })
     await registry.gateway.attachDaemon(behind, () => {})
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       behind,
       { appVersion: '0.4.1' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.machines.setUpdateChannel(behind, 'dev')
-    await registry.modules.updates.targets.setTarget(target('0.4.2'))
+    await registry.live.machines.setUpdateChannel(behind, 'dev')
+    await registry.live.updates.targets.setTarget(target('0.4.2'))
     const discover = vi.spyOn(registry.sessionStore, 'discoverDatabaseSnapshots')
 
     const started = await caller.updates.start()
@@ -1833,7 +1833,7 @@ describe('the update operation', () => {
       code: 'FORBIDDEN',
     })
     // Nothing started: no operation, and no record left behind.
-    expect(await registry.modules.operations.engine.active('lifecycle')).toBeUndefined()
+    expect(await registry.live.operations.engine.active('lifecycle')).toBeUndefined()
     await registry.dispose()
   })
 
@@ -1858,7 +1858,7 @@ describe('the update operation', () => {
     })
 
     // The operation's end is the record's end, in the standard status.
-    const engine = registry.modules.operations.engine
+    const engine = registry.live.operations.engine
     if ((await engine.active('lifecycle')) !== undefined) await engine.cancel(started.operationId)
     const want = { done: 'succeeded', failed: 'failed', canceled: 'cancelled' } as const
     let ended: string | undefined
@@ -1890,26 +1890,26 @@ describe('the update operation', () => {
     const { registry, caller } = await behindHarness({ requestCoordinatorRestart: () => {} })
     await caller.updates.start()
     // A publication during an operation must resolve the active operation.
-    await registry.modules.updates.targets.setTargetFromProducer(target('0.4.3'))
+    await registry.live.updates.targets.setTargetFromProducer(target('0.4.3'))
 
-    expect(registry.modules.updates.target('dev')?.version).toBe('0.4.2')
+    expect(registry.live.updates.target('dev')?.version).toBe('0.4.2')
     const fleet = await caller.updates.fleet()
     expect(fleet.targetVersion).toBe('0.4.2')
     expect(fleet.nextTargetVersion).toBe('0.4.3')
 
     // The operation ends; the queued version becomes an OFFER, not a second
     // operation — the human decision was about the version that just finished.
-    await registry.modules.operations.engine.cancel(fleet.operationId as string)
-    expect(registry.modules.updates.target('dev')?.version).toBe('0.4.3')
+    await registry.live.operations.engine.cancel(fleet.operationId as string)
+    expect(registry.live.updates.target('dev')?.version).toBe('0.4.3')
     expect((await caller.updates.fleet()).nextTargetVersion).toBeUndefined()
-    expect(await registry.modules.operations.engine.active('lifecycle')).toBeUndefined()
+    expect(await registry.live.operations.engine.active('lifecycle')).toBeUndefined()
     await registry.dispose()
   })
 
   it('retries the remainder as a NEW operation, linked to the one it retries', async () => {
     const { registry, caller } = await behindHarness({ requestCoordinatorRestart: () => {} })
     const first = await caller.updates.start()
-    await registry.modules.operations.engine.cancel(first.operationId)
+    await registry.live.operations.engine.cancel(first.operationId)
 
     const retried = await caller.updates.retry({ id: first.operationId })
     expect(retried.operationId).not.toBe(first.operationId)
@@ -1931,13 +1931,13 @@ describe('the update operation', () => {
   it('still refuses to start when every place is already on target', async () => {
     process.env.PODIUM_APP_VERSION = '0.4.2'
     const { registry, caller } = await harness()
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       registry.sessionStore.hostMachine!.id,
       { appVersion: '0.4.2' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-08-13T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget(target())
+    await registry.live.updates.targets.setTarget(target())
     await expect(caller.updates.fleet()).resolves.toMatchObject({
       startability: {
         startable: false,

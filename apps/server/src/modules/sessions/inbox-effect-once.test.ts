@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { asMachineId, asThreadId, type SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { composedLedgerOf } from '../../ledger-composition'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import {
   type EffectOnceCase,
@@ -61,7 +61,7 @@ async function open(file: string, fault: TransactionFault): Promise<Instance> {
   const store = await openTestStore(file, TEST_MACHINE)
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   // The inbox's ONE transaction (its `transact` dep) is the one a crash breaks.
-  const deps = inside(registry.modules.sessions.inbox).deps
+  const deps = inside(registry.live.sessions.inbox).deps
   deps.transact = fault.wrap(deps.transact.bind(deps))
   return { store, registry }
 }
@@ -95,7 +95,7 @@ async function withQueuedRow(
   registry: SessionRegistry,
   step: (inbox: InboxInside, session: Session, row: QueuedInboxMessage) => Promise<void>,
 ): Promise<void> {
-  const sessions = registry.modules.sessions
+  const sessions = registry.live.sessions
   const inbox = inside(sessions.inbox)
   await sessions.residency.withSession(EFFECT_ONCE_SESSION, 'effectOnce', async (session) => {
     if (!session) throw new Error('the fixture session is missing')
@@ -196,7 +196,7 @@ describe('a message write inside the inbox transaction', () => {
       })
       const changes = async () => await composition.ledger.cursor()
       const before = await changes()
-      const deps = inside(registry.modules.sessions.inbox).deps
+      const deps = inside(registry.live.sessions.inbox).deps
       const rolledBack = new Error('rolled back')
       await expect(
         deps.transact(async () => {

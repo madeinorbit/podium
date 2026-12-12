@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { REACTIONS } from './reactions'
 
 /**
@@ -35,8 +35,8 @@ describe('composition root reaction principals', () => {
   it('publishes the declared registry when every principal is in scope', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     registries.push(registry)
-    expect(registry.modules.reactions).toHaveLength(REACTIONS.length)
-    for (const reaction of registry.modules.reactions) {
+    expect(registry.live.reactions).toHaveLength(REACTIONS.length)
+    for (const reaction of registry.live.reactions) {
       if (reaction.principal.class === 'system') {
         expect(reaction.principal.writeScope).toBe('acted-on-entity')
       }

@@ -53,7 +53,7 @@ async function newIssue(o: Awaited<ReturnType<typeof makeOracle>>, title: string
 describe('the issue work effects', () => {
   it('every command that acts on machines has its kind registered', async () => {
     const o = await makeOracle()
-    const kinds = o.reg.modules.effects?.executors.kinds() ?? []
+    const kinds = o.reg.live.effects?.executors.kinds() ?? []
     for (const name of Object.keys(ISSUE_WORK_EFFECT_KIND) as IssueWorkCommand[]) {
       if (name === 'cleanup')
         expect(machineCommandKinds.get('issue.cleanup')?.status?.request).toBeDefined()
@@ -64,7 +64,7 @@ describe('the issue work effects', () => {
   it('the old stop creates a record through the entry point and answers its old shape', async () => {
     const o = await makeOracle()
     const issue = await newIssue(o, 'nothing running')
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const answer = await o.call.issues.stop({ id: issue.id })
 
@@ -147,7 +147,7 @@ describe('the issue work effects', () => {
   it('a stop the server lost with its worktree still there says so instead of guessing', async () => {
     const o = await makeOracle()
     const issue = await startedIssue(o, 'lost stop')
-    const executor = o.reg.modules.effects?.executors.get('issue.stop')
+    const executor = o.reg.live.effects?.executors.get('issue.stop')
     const record = { id: 'eff_x', target: { kind: 'issue', id: issue.id } }
     const outcome = await executor?.recover?.({ record, input: {} } as never)
     expect(outcome).toMatchObject({ status: 'unknown', error: { code: 'lost-track' } })
@@ -213,7 +213,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
       status: 'succeeded',
       result: { sessionId, output: 'already started' },
     })
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     await runStarted(o.reg, sessionId)
     expect(spawns(o, sessionId)).toHaveLength(1)
   })
@@ -236,12 +236,12 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
         throw new Error('roll back')
       }),
     ).rejects.toThrow('roll back')
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(spawns(o, sessionId)).toHaveLength(0)
 
     const committed = mintDeviceId('eff_')
     await o.store.effects.insert(fixtureWriteScope(), record(committed), Date.now())
-    await o.reg.modules.effects?.runner.poke('issue.addSession')
+    await o.reg.live.effects?.runner.poke('issue.addSession')
     expect(await settled(o, committed)).toMatchObject({ status: 'succeeded' })
     await runStarted(o.reg, sessionId)
     expect(spawns(o, sessionId)).toHaveLength(1)
@@ -273,7 +273,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
       },
       Date.now(),
     )
-    await o.reg.modules.effects?.runner.poke('issue.begin')
+    await o.reg.live.effects?.runner.poke('issue.begin')
     expect(await settled(o, id)).toMatchObject({ status: 'failed', error: { code: 'refused' } })
     expect(spawns(o, sessionId)).toHaveLength(0)
   })
@@ -281,7 +281,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
   it('the old addShell answers its old shape, through an issue.addSession record', async () => {
     const o = await makeOracle()
     const issue = await startedIssue(o, 'old shell')
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const answer = await o.call.issues.addShell({ id: issue.id })
 
@@ -308,7 +308,7 @@ describe('issue.stop', () => {
     const member = (
       await started(
         o.reg,
-        o.reg.modules.sessions.createSession({
+        o.reg.live.sessions.createSession({
           cwd: wt,
           agentKind: 'shell',
           issueId: asIssueId(issue.id),
@@ -325,8 +325,8 @@ describe('issue.stop', () => {
       geometry: { cols: 80, rows: 24 },
     })
     await runEnded(o.reg, member)
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
-    const service = vi.spyOn(o.reg.modules.issueSessionLifecycle, 'stopIssue')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
+    const service = vi.spyOn(o.reg.live.issueSessionLifecycle, 'stopIssue')
     const free = vi.spyOn(o.reg.issues.gitWorkflow, 'freeWorktreeKeepBranch')
 
     const answer = await o.call.issues.stop({ id: issue.id })
@@ -335,7 +335,7 @@ describe('issue.stop', () => {
     expect(service).toHaveBeenCalledOnce()
     const commands = entry.mock.calls.map(([env]) => env.command)
     expect(commands).toEqual(['effects.create'])
-    const row = await o.reg.modules.sessions.desiredStateOf(member)
+    const row = await o.reg.live.sessions.desiredStateOf(member)
     expect(row?.status).toMatch(/hibernated|exited/)
     expect(await o.store.machineCommands.openOfKind(o.machineId, 'session.park')).toHaveLength(1)
     expect(free).not.toHaveBeenCalled()

@@ -14,9 +14,9 @@ import type { UpdateTarget } from '@podium/protocol'
 import { updateFingerprint } from '@podium/runtime/machine-update'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { ChannelTargets } from './modules/updates/channel-targets'
 import type { UpdateRecoverySnapshot } from './modules/updates/recovery-store'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { storeSql } from './test-support/store-sql'
 import { openWorkspaceStores } from './test-support/workspace-stores'
@@ -111,8 +111,8 @@ describe('the registry load follows the process’s update targets', () => {
       machines: [],
       grants: [],
     })
-    expect(await registry.modules.updates.operationActive('stable')).toBe(false)
-    expect(registry.modules.updates.target('stable')?.version).toBe('0.4.3')
+    expect(await registry.live.updates.operationActive('stable')).toBe(false)
+    expect(registry.live.updates.target('stable')?.version).toBe('0.4.3')
   })
 
   it('leaves a checkpoint planned against the current target as it is', async () => {
@@ -123,7 +123,7 @@ describe('the registry load follows the process’s update targets', () => {
 
     expect(write).not.toHaveBeenCalled()
     expect((await store.updateRecovery.read())?.grants.map(([id]) => id)).toEqual(['box'])
-    expect(await registry.modules.updates.operationActive('stable')).toBe(true)
+    expect(await registry.live.updates.operationActive('stable')).toBe(true)
   })
 })
 
@@ -153,7 +153,7 @@ describe('two workspaces of one database follow one process', () => {
     expect(rowsOfB(before)).toHaveLength(1)
 
     // A's machine fails its update: A retires the grant and checkpoints.
-    await registryA.modules.updates.onStatus(boxA, {
+    await registryA.live.updates.onStatus(boxA, {
       type: 'updateStatus',
       grantId: 'box-a-grant',
       targetVersion: '0.4.2',
@@ -170,7 +170,7 @@ describe('two workspaces of one database follow one process', () => {
     // B's rows are byte for byte what they were, and its grant is still in flight.
     expect(rowsOfB(after)).toEqual(rowsOfB(before))
     expect((await b.updateRecovery.read())?.grants.map(([id]) => id)).toEqual(['box-b'])
-    expect(await registryB.modules.updates.operationActive('stable')).toBe(true)
-    expect(await registryA.modules.updates.operationActive('stable')).toBe(false)
+    expect(await registryB.live.updates.operationActive('stable')).toBe(true)
+    expect(await registryA.live.updates.operationActive('stable')).toBe(false)
   })
 })

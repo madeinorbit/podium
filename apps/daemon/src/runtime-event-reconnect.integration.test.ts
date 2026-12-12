@@ -12,7 +12,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
 import type { DaemonControlPeer } from '../../server/src/gateway/daemon-ports'
-import { SessionRegistry } from '../../server/src/relay'
+import { SessionRegistry } from '../../server/src/live/relay'
 import { assignHostMachine, attachCommandDaemon } from '../../server/src/test-support/host-daemon'
 import { runStarted } from '../../server/src/test-support/session-run'
 import { buildReport } from './build-report'
@@ -160,7 +160,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
       await started
       await settled()
 
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
       })
@@ -179,7 +179,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
       )
       await settled()
       const at = new Date(
-        Date.parse((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt ?? '') +
+        Date.parse((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? '') +
           1_000,
       ).toISOString()
 
@@ -190,7 +190,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
         event: {
           t: 'turn',
           ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
-          at: (await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt ?? at,
+          at: (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? at,
           provenance: 'bootstrap',
           cursor: { segmentId: 'segment', components: { seq: 1 } },
           observerGeneration: 1,
@@ -241,7 +241,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
       })
       await settled()
       expect(
-        await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
+        await registry.live.sessions.liveTopics.snapshot('session.condition', sessionId),
       ).toMatchObject({
         context: { status: 'available', sample: { id: 'before-disconnect', at } },
         contextUsagePercent: 10,
@@ -250,7 +250,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
       if (serverSend) registry.gateway.detachDaemon(machineId, serverSend)
       sockets[0]?.close()
       expect(
-        await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
+        await registry.live.sessions.liveTopics.snapshot('session.condition', sessionId),
       ).toMatchObject({
         context: { status: 'stale', sample: { id: 'before-disconnect', at } },
       })
@@ -306,7 +306,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
 
       expect(await registry.sessionStore.events.listRuntimeEvents(sessionId)).toHaveLength(2)
       expect(
-        await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
+        await registry.live.sessions.liveTopics.snapshot('session.condition', sessionId),
       ).toMatchObject({
         context: { status: 'available', sample: { id: 'after-disconnect', at } },
         contextUsagePercent: 20,
@@ -381,9 +381,9 @@ describe('coarse runtime events across a daemon disconnect', () => {
       // before it looks the session up.
       await registry.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
       await settled()
-      registry.modules.sessions.residency.sweep()
-      expect(registry.modules.sessions.sessions.has(sessionId)).toBe(false)
-      const materialize = vi.spyOn(registry.modules.sessions.residency, 'acquire')
+      registry.live.sessions.residency.sweep()
+      expect(registry.live.sessions.sessions.has(sessionId)).toBe(false)
+      const materialize = vi.spyOn(registry.live.sessions.residency, 'acquire')
       connection.send({
         type: 'runtimeEvent',
         deliveryId: 'stopped-bootstrap',

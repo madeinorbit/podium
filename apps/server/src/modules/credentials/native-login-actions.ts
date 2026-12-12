@@ -2,13 +2,14 @@
 
 import { asUserId, type MachineId, type UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import type { RegistryModules, SessionRegistry } from '../../relay'
+import type { LiveBridgeServices } from '../../api-ports'
+import type { SessionStore } from '../../store'
 
 export interface NativeLoginState {
-  readonly store: Pick<SessionRegistry['sessionStore'], 'nativeLogins' | 'machines'>
-  readonly machineService: RegistryModules['machines']
-  readonly nativeLogin: RegistryModules['nativeLogin']
-  readonly loginPropagation?: Pick<RegistryModules['loginPropagation'], 'schedule'>
+  readonly store: Pick<SessionStore, 'nativeLogins' | 'machines'>
+  readonly machineService: LiveBridgeServices['machines']
+  readonly nativeLogin: LiveBridgeServices['nativeLogin']
+  readonly loginPropagation?: Pick<LiveBridgeServices['loginPropagation'], 'schedule'>
   readonly machineStanding: () => Promise<ReadonlyMap<MachineId, 'custody' | 'use'>>
   readonly now?: () => Date
 }

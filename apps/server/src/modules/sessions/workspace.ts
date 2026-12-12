@@ -4,14 +4,13 @@ import {
   type MachineId,
   machinePathRelativeToRoot,
   machinePathSegments,
-  machinePathsEqual,
   type RepoId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
 import { cloneRefusalOf } from '../repos/ensure-on-machine'
-import { repoOnMachineByIdentity } from '../repos/identity'
+import { findRepoOnMachine, repoOnMachineByIdentity } from '../repos/identity'
 import { MANAGED_CLONES_FOLDER, managedCloneFolder } from '../repos/managed-folder'
 import type { StartClone } from './clone-start'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
@@ -101,28 +100,6 @@ export class SessionWorkspace {
   }
 
   /**
-   * Where a source repository ALREADY lives on another machine, or null (POD-1571).
-   *
-   * The lookup only, for the call sites that must not create anything: adding a session to a started issue, and recreating its
-   * worktree, both need a repository that is already there — the worktree they are
-   * about to use is IN it. Returning null on absence is the point: the caller then
-   * guards against the source path and `requireMachineForRepo` still refuses, with its
-   * actionable message. A resolver that clones on absence would make that refusal
-   * impossible.
-   */
-  async findRepoOnMachine(
-    sourceRepoPath: string,
-    targetMachineId: MachineId,
-  ): Promise<string | null> {
-    const source = (await this.ports.store.repos.listRepos()).find((repo) =>
-      machinePathsEqual(repo.path, sourceRepoPath),
-    )
-    if (!source) return null
-    if (source.machineId === targetMachineId) return source.path
-    return (await this.repoOnMachineByIdentity(source, targetMachineId))?.path ?? null
-  }
-
-  /**
    * WHERE A RESUMED SESSION RUNS, FROM STORED DATA ONLY (POD-7680 part A): the folder it starts
    * in and, for an issue session with a branch, the work-folder plan its `session.run` command
    * carries. The daemon makes the worktree; nothing here asks a machine. The decision of which
@@ -155,7 +132,7 @@ export class SessionWorkspace {
     )
     const targetRepoPath =
       !machineMoved && assignedMachineId && issueMachineId && issue.repoPath
-        ? await this.findRepoOnMachine(issue.repoPath, assignedMachineId)
+        ? await findRepoOnMachine(this.ports.store.repos, issue.repoPath, assignedMachineId)
         : null
     const repoPathMoved = Boolean(targetRepoPath && targetRepoPath !== issue.repoPath)
     const requestedMachineId = machineMoved || repoPathMoved ? assignedMachineId : undefined

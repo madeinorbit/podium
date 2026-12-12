@@ -260,13 +260,15 @@ const ALLOWED_DIRECT_SENDERS: Record<string, string> = {
     'Test-only Core-process triggers for the saved turn hop, including the next send after another process clears it.',
   'test-support/message-wake-cooldown.ts':
     'Test-only Core-process triggers for the wake claim: fresh sends must observe the other process’s cooldown row.',
+  'test-support/core-test-api-alone.ts':
+    'Test-only api-alone seed: a queued message for a session, made through the data composition.',
   'modules/messages/handlers/send.ts':
     'THE governed path itself — the `mail.send` handler, reached only through the contract.',
   'modules/messages/handlers/reply.ts': 'The `mail.reply` handler. Same: behind the contract.',
   'modules/messages/handlers/ask.ts':
     'The `mail.ask` handler — moved out of the gate’s hand-written switch by POD-729, which is ' +
     'why it is on this list at all rather than being an ungoverned send.',
-  'relay.ts':
+  'live/relay.ts':
     'TWO sites, both server-originated. (1) `sendMessage`, the port the ISSUES registry’s ' +
     '`mailSend` proc uses: gated by the issues registry’s own authz, but through a second ' +
     'contract home — a FINDING for POD-311, which owns collapsing the two tables, not something ' +
@@ -284,7 +286,7 @@ describe('every path to message delivery is accounted for', () => {
     for (const file of files) {
       const src = readFileSync(file, 'utf8')
       if (
-        /(?:messages\(\)|messagesSvc|modules\.messages|\bsvc)\.(?:send|sendAndConfirm|sendReply)\(/.test(
+        /(?:messages\(\)|messagesSvc|(?:modules|services)\.messages|\bsvc)\.(?:send|sendAndConfirm|sendReply)\(/.test(
           src,
         )
       ) {
@@ -498,7 +500,7 @@ describe('the two halves of the ceiling are one object', () => {
     // and this is the assertion that separates them: relay.ts must hand the
     // delivery service a port from `mailPolicy()`. A comment saying so is not
     // evidence; the source is.
-    const src = sourceOf('../../relay.ts')
+    const src = sourceOf('../../live/relay.ts')
     expect(src).toContain('const mail = principalMailPolicy({')
     expect(src).toContain('authorizeAtApply: mail.authorizeAtApply')
     // POD-1193: the wake-path machine-use gate is wired from the same policy

@@ -36,7 +36,7 @@ import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -141,7 +141,7 @@ async function fixture(size: number): Promise<Fixture> {
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -155,7 +155,7 @@ describe('a write to a parked session: constant statements', () => {
         target: (f) => f.store,
         run: async (f) => {
           const id = f.ids.at(-1)!
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
           await f.call.sessions.rename({ sessionId: id, name: 'Renamed' })
           await settle(f.reg)
           return id

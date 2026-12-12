@@ -49,8 +49,8 @@ import type { SyncSubmitRefusal } from '@podium/protocol'
 import { ABANDONED_REASON, commandReasonText } from '@podium/protocol/command-status'
 import type { MachineCommandKind } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
+import type { ApiServices } from '../../api-services'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
 import {
@@ -110,8 +110,8 @@ export interface EffectCommandDeps {
   readonly now: () => number
   /** The workspace's store: a machine command's record is created and cancelled with it. */
   readonly store: SessionStore
-  /** The workspace's composed modules: a request's permission check reads them. */
-  readonly modules: () => RegistryModules
+  /** The workspace's api services, read when built (the services wire this family first). */
+  readonly services: () => ApiServices
   /** The machine command kinds; default the server's own. */
   readonly kinds?: MachineCommandKinds
   /** The workspace's file storage: a request's staged command files (POD-8060). */
@@ -191,7 +191,7 @@ const statusOf = (
  * record's target, or the status's existing-record check for a server-ordered command.
  */
 async function commandRecordTarget(
-  deps: Pick<EffectCommandDeps, 'kinds' | 'store' | 'modules'>,
+  deps: Pick<EffectCommandDeps, 'kinds' | 'store' | 'services'>,
   row: Pick<EffectRow, 'kind' | 'target'>,
   principal: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
@@ -202,21 +202,19 @@ async function commandRecordTarget(
     : await allowed(row.target, principal, requestContext(deps))
 }
 
-// The modules are read only when a kind's request check reads them: `machine_role_required`
-// without the machine process.
 /**
- * What a kind's request reads with. `modules` stays a getter: an api process has no live
- * modules, and a request that never reads them must not ask for them. Never spread the result,
- * which would read the getter; pass what else the build takes as `extra`.
+ * What a kind's request reads with: the store and the api services. `services` stays a getter,
+ * read when a check reads it (the services are composed after this family is registered). Never
+ * spread the result, which would read the getter; pass what else the build takes as `extra`.
  */
 const requestContext = <T extends object = object>(
-  deps: Pick<EffectCommandDeps, 'store' | 'modules'>,
+  deps: Pick<EffectCommandDeps, 'store' | 'services'>,
   extra?: T,
 ) => ({
   ...(extra as T),
   store: deps.store,
-  get modules() {
-    return deps.modules()
+  get services() {
+    return deps.services()
   },
 })
 
@@ -228,7 +226,7 @@ const requestContext = <T extends object = object>(
 export async function effectRecordTarget(
   deps: Pick<
     EffectCommandDeps,
-    'repo' | 'effectKinds' | 'kindContext' | 'kinds' | 'store' | 'modules'
+    'repo' | 'effectKinds' | 'kindContext' | 'kinds' | 'store' | 'services'
   >,
   row: EffectRow | undefined,
   principal: CommandPrincipal,

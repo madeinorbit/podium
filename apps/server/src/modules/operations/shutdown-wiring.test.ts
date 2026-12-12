@@ -50,18 +50,18 @@ describe('operation timers in the shutdown path', () => {
   // order, and engine.test.ts proves stop fences pending timer work.
   it('are stopped through the module seam, not a captured local', () => {
     // A local reference would silently keep pointing at a replaced engine.
-    expect(serverSource()).toContain('registry.modules.operations.engine.stop()')
+    expect(serverSource()).toContain('registry.live.operations.engine.stop()')
   })
 })
 
 describe('the listen-failure close path (POD-2148)', () => {
   it('stops the engine', () => {
-    expect(failListenBody()).toContain('registry.modules.operations.engine.stop()')
+    expect(failListenBody()).toContain('registry.live.operations.engine.stop()')
   })
 
   it('stops it BEFORE closing the store', () => {
     const body = failListenBody()
-    const stop = body.indexOf('registry.modules.operations.engine.stop()')
+    const stop = body.indexOf('registry.live.operations.engine.stop()')
     const close = body.indexOf('store.close()')
     expect(stop).toBeGreaterThan(-1)
     expect(close).toBeGreaterThan(-1)

@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { asMachineId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon, routeUnderFakeTimers } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { deliverBody, deliverCommandsSent, takingDeliveries } from './test-support/session-deliver'
@@ -99,7 +99,7 @@ async function expectParity(reg: SessionRegistry, sessionId: SessionId) {
   expect((await reg.sessionStore.sync.queuedMessageCounts(sessionId)).get(sessionId) ?? 0).toBe(
     rows,
   )
-  const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+  const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
     (s) => s.sessionId === sessionId,
   )
   expect(meta?.queuedMessageCount ?? 0).toBe(rows)
@@ -113,12 +113,12 @@ describe('session queue counts come from the durable rows', () => {
       const storeA = await openTestStore(file, TEST_MACHINE)
       const regA = await SessionRegistry.create(storeA, undefined, { instanceId: 'default' })
       await attachHostDaemon(regA, () => {})
-      const idle = await regA.modules.sessions.createSession({
+      const idle = await regA.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/idle',
       })
       await runStarted(regA, idle.sessionId)
-      const { sessionId } = await regA.modules.sessions.createSession({
+      const { sessionId } = await regA.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/w',
       })
@@ -133,8 +133,8 @@ describe('session queue counts come from the durable rows', () => {
       // Rows admitted while live; the daemon never takes them, so they stay queued.
       for (const text of ['first', 'second']) {
         expect(
-          await regA.modules.sessions.queueText({
-            writer: regA.modules.sessions.serverWriter,
+          await regA.live.sessions.queueText({
+            writer: regA.live.sessions.serverWriter,
             sessionId,
             text,
           }),

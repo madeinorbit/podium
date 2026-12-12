@@ -25,7 +25,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { composedLedgerOf, composeLedger } from '../../ledger-composition'
 import { issues, jobs, offers, repos, sessions } from '../../migrations/schema'
-import type { RegistryModules } from '../../relay'
 import type { IssueRow, SessionRow, SessionStore } from '../../store'
 import { CAPTURE_COLUMNS, type CaptureColumnsSnapshot } from '../../sync/capture-columns'
 import { type RecordSources, touchedRecordsWithDetail } from '../../sync/record-sources'
@@ -44,7 +43,7 @@ import {
   type StatementPin,
 } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
-import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../jobs/kinds'
+import { createJobKinds, type JobKinds, type JobMachineParts, NO_PAYLOAD } from '../jobs/kinds'
 import { JobRunner, keptJobStore } from '../jobs/runner'
 import { createReportKindRegistry, defineReportKind } from '../machine-reports/registry'
 import { MachineReportService } from '../machine-reports/service'
@@ -990,36 +989,36 @@ describe('the handler', () => {
       recordKind: 'session',
       recordId: 's-1',
       op: 'upsert',
-      modules: undefined,
+      machine: undefined,
     })
     expect(seen[0]?.store).toBe(store)
     expect(await scheduled()).toEqual([])
   })
 
-  it('runs a flagged reaction on lane machine-link, with the module registry', async () => {
-    let modules: unknown
+  it('runs a flagged reaction on lane machine-link, with the machine parts', async () => {
+    let machine: unknown
     const reaction = registry.define({
       id: 'test.linked',
       description: 'A test.',
       on: { kind: 'session' },
       needsMachineLink: { removedBy: 'POD-0000' },
       run: async (ctx) => {
-        modules = ctx.modules
+        machine = ctx.machine
         return 'done'
       },
     })
     expect(reaction.jobKind.lane).toBe('machine-link')
     await writeSession('s-1')
     expect((await scheduled())[0]?.lane).toBe('machine-link')
-    const registryModules = {
+    const machineParts = {
       marker: true,
       workspaceId: store.workspaceId,
-    } as unknown as RegistryModules
+    } as unknown as JobMachineParts
     const runner = new JobRunner({
       database: store.database,
       kinds,
       lane: 'machine-link',
-      ...linkedTo(store.workspaceId, registryModules),
+      ...linkedTo(store.workspaceId, machineParts),
       holder: 'reactions-linked',
       workspaceStore: keptJobStore(store),
     })
@@ -1028,7 +1027,7 @@ describe('the handler', () => {
     } finally {
       await runner.close(0)
     }
-    expect(modules).toBe(registryModules)
+    expect(machine).toBe(machineParts)
     // A runner of lane worker never takes it.
     const worker = new JobRunner({
       database: store.database,

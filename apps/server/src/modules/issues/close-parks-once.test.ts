@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asUserId, type IssueId, type UserId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import {
@@ -87,7 +87,7 @@ async function close({ store, registry }: Instance): Promise<void> {
 
 /** `by`'s close, in one write transaction as the request runs it; `fault` may break it. */
 async function closeIssue(instance: Instance, issueId: IssueId, by: UserId): Promise<void> {
-  const issues = instance.registry.modules.issues
+  const issues = instance.registry.services.issues
   const transact = instance.fault.wrap(instance.store.transact.bind(instance.store))
   await transact(
     async () =>
@@ -102,7 +102,7 @@ async function closeCase(sessions: number): Promise<EffectOnceCase<Instance>> {
   let fixture: CloseFixture
   try {
     await prepare(seeded.store)
-    fixture = await seedCloseFixture(seeded.store, seeded.registry.modules.issues, {
+    fixture = await seedCloseFixture(seeded.store, seeded.registry.services.issues, {
       machineId: MACHINE,
       sessions,
       owner: CLOSER,
@@ -150,7 +150,7 @@ describe('a close parks the closer’s sessions once', () => {
     const instance = await open(join(directory, 'podium.db'), new TransactionFault())
     try {
       await prepare(instance.store)
-      const fixture = await seedCloseFixture(instance.store, instance.registry.modules.issues, {
+      const fixture = await seedCloseFixture(instance.store, instance.registry.services.issues, {
         machineId: MACHINE,
         sessions: 2,
         owner: CLOSER,
@@ -204,7 +204,7 @@ describe('a close parks the closer’s sessions once', () => {
       const fixtures = await Promise.all(
         instances.map(
           async (instance) =>
-            await seedCloseFixture(instance.store, instance.registry.modules.issues, {
+            await seedCloseFixture(instance.store, instance.registry.services.issues, {
               machineId: MACHINE,
               sessions: 2,
               owner: CLOSER,

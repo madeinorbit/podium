@@ -3,6 +3,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composeLedger, ledgerFor } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
+import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { crashBetweenEffectAndFinish, runJobTwice } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -263,23 +264,25 @@ describe('session end follow-ups without a relay', () => {
     const reading = new Promise<void>((resolve) => {
       entered = resolve
     })
-    const service = new InteractionService({
-      store: store.interactions,
-      now: () => new Date().toISOString(),
-      ...storedSessionDeps(store),
-      deliver: async () => ({ ok: false, message: 'not running' }),
-      policyPrincipal: () => ({
-        kind: 'system',
-        attribution: { actor: { kind: 'system', job: 'follow-ups' }, onBehalfOf: null },
-        principalRef: 'follow-ups',
-        delegation: null,
+    const service = deliveringThrough(
+      new InteractionService({
+        store: store.interactions,
+        now: () => new Date().toISOString(),
+        ...storedSessionDeps(store),
+        policyPrincipal: () => ({
+          kind: 'system',
+          attribution: { actor: { kind: 'system', job: 'follow-ups' }, onBehalfOf: null },
+          principalRef: 'follow-ups',
+          delegation: null,
+        }),
+        readTranscript: async () => {
+          entered()
+          await gate
+          return { items: [] }
+        },
       }),
-      readTranscript: async () => {
-        entered()
-        await gate
-        return { items: [] }
-      },
-    })
+      { deliver: async () => ({ ok: false, message: 'not running' }) },
+    )
     const asking = service.onStateChanged({
       sessionId: SESSION,
       prev: undefined,
@@ -301,26 +304,28 @@ describe('session end follow-ups without a relay', () => {
   it('does not reopen an unanswered policy delivery after the worker ended its session', async () => {
     // POD-8064: the default answer is ORDERED (its `session.answer` command); the worker's close
     // marks it passed, and the command's failure that follows leaves it answered/unverified.
-    const service = new InteractionService({
-      store: store.interactions,
-      now: () => new Date().toISOString(),
-      ...storedSessionDeps(store),
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] }),
-      policyPrincipal: () => ({
-        kind: 'system',
-        attribution: { actor: { kind: 'system', job: 'follow-ups' }, onBehalfOf: null },
-        principalRef: 'follow-ups',
-        delegation: null,
-      }),
-      transact: async (work) => await store.transact(work),
-      driverAnswers: {
-        machineOf: async () => MACHINE,
-        order: async (input) => {
-          await orderAnswerCommand(store, { ...input, now: Date.now() })
+    const service = deliveringThrough(
+      new InteractionService({
+        store: store.interactions,
+        now: () => new Date().toISOString(),
+        ...storedSessionDeps(store),
+        readTranscript: async () => ({ items: [] }),
+        policyPrincipal: () => ({
+          kind: 'system',
+          attribution: { actor: { kind: 'system', job: 'follow-ups' }, onBehalfOf: null },
+          principalRef: 'follow-ups',
+          delegation: null,
+        }),
+        transact: async (work) => await store.transact(work),
+        driverAnswers: {
+          machineOf: async () => MACHINE,
+          order: async (input) => {
+            await orderAnswerCommand(store, { ...input, now: Date.now() })
+          },
         },
-      },
-    })
+      }),
+      { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+    )
     await service.ask({
       interaction: {
         id: 'policy-recovery',

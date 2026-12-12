@@ -17,7 +17,7 @@ import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -54,7 +54,7 @@ function fullView(subject: SessionSubject): unknown {
 }
 
 async function parkedSession(reg: SessionRegistry, store: SessionStore): Promise<SessionId> {
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/x' })
+  const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/x' })
   await runStarted(reg, sessionId)
   await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
     type: 'agentExit',
@@ -77,7 +77,7 @@ describe('session residency (POD-6160 D2f)', () => {
       vi.spyOn(store.sessions, 'loadDraftDocs'),
     ]
     const reg = await boot(store)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     // Boot intentionally serves while this historical projection drains.
     // Join the owned pass before testing a quiescent residency boundary.
     await sessions.runtimeGateway.replayBoardProjection()
@@ -124,7 +124,7 @@ describe('session residency (POD-6160 D2f)', () => {
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const id = await parkedSession(reg, store)
     // The exit frame held it while it was handled; its release let it go.
     expect(sessions.sessions.has(id)).toBe(false)
@@ -148,7 +148,7 @@ describe('session residency (POD-6160 D2f)', () => {
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const id = await parkedSession(reg, store)
     sessions.residency.sweep()
     await store.sessions.softDeleteSessions(
@@ -167,7 +167,7 @@ describe('session residency (POD-6160 D2f)', () => {
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const id = await parkedSession(reg, store)
     sessions.residency.sweep()
     const equalsRow = async (session: Session) => {

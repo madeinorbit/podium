@@ -1972,7 +1972,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "Predicate over a command id that says whether the row's stopping view names a stop being cancelled or ended. It is declared beside its callers in this file, decides over values in hand and writes nothing.",
   },
-  'apps/server/src/relay.ts#SessionRegistry.<anonymous>': {
+  'apps/server/src/live/relay.ts#SessionRegistry.<anonymous>': {
     kind: 'opaque',
     why: 'Construction-time notice callbacks assigned in this composition root. Their real bodies and transaction calls are checked at their declarations.',
   },
@@ -2000,7 +2000,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the injected clock to timestamp and expire a saved claim; it writes nothing and publishes nothing.',
   },
-  'apps/server/src/relay.ts#SessionRegistry.now': {
+  'apps/server/src/live/relay.ts#SessionRegistry.now': {
     kind: 'contained',
     why: 'Reads the injected registry clock to timestamp the audit row in its transaction; no value is published outside the database.',
   },

@@ -33,8 +33,8 @@ import {
 } from '@podium/protocol/command-status'
 import type { LedgerWriter, WriteScope } from '@podium/sync'
 import type { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectSettlement } from '../../store/effects'
 import type { MachineCommandRow } from '../../store/machine-commands'
@@ -89,12 +89,12 @@ export const isAnswered = (
 ): built is RequestAnswered => 'answered' in built && !('partition' in built)
 
 /**
- * What a request reads with: the workspace's store and its composed modules. A kind is declared
- * at module load, before any workspace is composed, so the serving process hands them in.
+ * What a request reads with: the workspace's store and its api services. A kind is declared at
+ * module load, before any workspace is composed, so the serving process hands them in.
  */
 export interface CommandRequestContext {
   readonly store: SessionStore
-  readonly modules: RegistryModules
+  readonly services: ApiServices
 }
 
 /** What a request's `build` reads with: the context, and the files its `stage` stored. */

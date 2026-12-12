@@ -21,7 +21,7 @@ import {
 } from '@podium/runtime/machine-update-control'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HTTP_IDLE_TIMEOUT_S } from '../../gateway/ws-server'
+import { HTTP_IDLE_TIMEOUT_S } from '../../live/gateway/ws-server'
 import { runDrizzleMigrations } from '../../migrations'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
 import { selfHostedQueriesOver } from '../../test-support/self-hosted-queries'

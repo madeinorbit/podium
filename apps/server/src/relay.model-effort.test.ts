@@ -1,7 +1,7 @@
 import { asMachineId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachDaemonWithInventory } from './test-support/daemon-inventory'
 import { openTestStore } from './test-support/open-test-store'
 import { started } from './test-support/session-run'
@@ -40,7 +40,7 @@ async function captureSpawn(over: {
   await attachDaemonWithInventory(registry, 'm1', (m) => sent.push(m))
   await started(
     registry,
-    registry.modules.sessions.createSession({ cwd: '/wt', machineId: asMachineId('m1'), ...over }),
+    registry.live.sessions.createSession({ cwd: '/wt', machineId: asMachineId('m1'), ...over }),
   )
   const spawn = sent.find((m) => m.type === 'spawn')
   await registry.dispose()

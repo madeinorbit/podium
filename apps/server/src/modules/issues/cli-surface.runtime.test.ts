@@ -38,7 +38,7 @@ import { ARTIFACT_UPLOAD_CHUNK_BYTES, type IssueId } from '@podium/model'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { IssueToolProvider } from '../../issue-mcp'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { OPERATOR } from '../../test-support/capabilities'
 
 const registries: SessionRegistry[] = []

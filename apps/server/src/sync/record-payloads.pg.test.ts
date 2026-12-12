@@ -28,10 +28,10 @@ import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../command-principal'
 import type { ControlSend } from '../gateway/daemon-ports'
+import { SessionRegistry } from '../live/relay'
 import { migratePg } from '../migrations/pg/index'
 import * as pgSchema from '../migrations/pg/schema'
 import { syncServerTables } from '../migrations/sync-server-tables'
-import { SessionRegistry } from '../relay'
 import { appRouter } from '../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { SessionStore } from '../store'
@@ -145,7 +145,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
       } as never)
       children.push(issue.id)
       const cwd = `/repo/w${i}`
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd,
         issueId: issue.id,
@@ -190,7 +190,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
       await call.messages.send({ to: children[2] as never, body: `to the issue ${i}` })
     }
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
   } finally {
     await reg.dispose()
   }

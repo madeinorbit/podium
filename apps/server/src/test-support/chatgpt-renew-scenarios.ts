@@ -10,6 +10,7 @@
  */
 
 import { asCredentialId, asUserId, type CredentialId } from '@podium/model'
+import type { SessionRegistry } from '../live/relay'
 import { CHATGPT_PLAN_TYPE } from '../modules/credentials/chatgpt-plan/authorize'
 import { FAKE_CLIENT_ID } from '../modules/credentials/chatgpt-plan/fake-openai'
 import { type ChatgptTokenSet, parseTokenSet } from '../modules/credentials/chatgpt-plan/openai'
@@ -17,7 +18,6 @@ import { CHATGPT_RENEW } from '../modules/credentials/chatgpt-plan/renew-refs'
 import { SESSION_TOKEN_MIN_LEFT_MS } from '../modules/credentials/chatgpt-plan/session-renewal'
 import { sealCredentialSecret, withSecret } from '../modules/credentials/vault'
 import { scheduleJob } from '../modules/jobs/schedule'
-import type { SessionRegistry } from '../relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 
 /** The one sign-in of these scenarios. */
@@ -109,7 +109,7 @@ export const CHATGPT_RENEW_SCENARIOS: Readonly<Record<string, EffectOnceScenario
     },
     trigger: async (registry): Promise<RenewTriggerAnswer> => {
       const started = performance.now()
-      const issued = await registry.modules.chatgptPlan.keeper.issue(RENEW_CREDENTIAL, {
+      const issued = await registry.live.chatgptPlan.keeper.issue(RENEW_CREDENTIAL, {
         minLeftMs: SESSION_TOKEN_MIN_LEFT_MS,
       })
       return { ...issued, waitedMs: Math.round(performance.now() - started) }

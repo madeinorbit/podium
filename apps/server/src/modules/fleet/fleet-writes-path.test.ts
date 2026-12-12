@@ -54,8 +54,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
 /** The fixture, once its own attach-time work (inventory, broadcasts) has settled. */
 const oracle = async () => {
   const o = await makeOracle({ offlineMachines: [{ id: OFFLINE, name: 'offline-6417' }] })
-  const actualQueryAsk = o.reg.modules.machineQueries.ask.bind(o.reg.modules.machineQueries)
-  vi.spyOn(o.reg.modules.machineQueries, 'ask').mockImplementation(
+  const actualQueryAsk = o.reg.live.machineQueries.ask.bind(o.reg.live.machineQueries)
+  vi.spyOn(o.reg.live.machineQueries, 'ask').mockImplementation(
     async (kind, machineId, request, options) =>
       kind.kind === 'checkout.scan'
         ? { repositories: [], diagnostics: [] }
@@ -96,7 +96,7 @@ async function grantManage(o: Oracle, machineId: MachineId, grantee: UserId) {
 }
 
 const submitAs = async (o: Oracle, user: UserId, env: ReturnType<typeof envelope>) =>
-  await o.reg.modules.syncWrite.submitDetailed(
+  await o.reg.services.syncWrite.submitDetailed(
     env,
     userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member'),
     'trpc',
@@ -118,7 +118,7 @@ function failAfter(o: Oracle, method: 'renameMachine' | 'revokeMachine' | 'setUp
 describe('the fleet writes are on the sync write entry point', () => {
   it('registers every listed command', async () => {
     const o = await oracle()
-    const names = o.reg.modules.syncWrite.registry.names()
+    const names = o.reg.services.syncWrite.registry.names()
     for (const name of FLEET_SYNC_COMMANDS) expect(names, name).toContain(name)
     // The effects and the plain commands are not synced writes of their own.
     for (const name of [
@@ -223,7 +223,7 @@ describe('the fleet writes are on the sync write entry point', () => {
     const o = await oracle()
     const host = o.store.hostMachine!.id
     const before = await o.reg.changeLedger.cursor()
-    const issues = o.reg.modules.issues.reports.store
+    const issues = o.reg.services.issues.reports.store
     await issues.commitRepoWrite(
       issues.serverWriter,
       async () => await o.store.repos.addRepo('/abs/repo-scan-6524', host, undefined, 'SCN'),
@@ -269,7 +269,7 @@ describe('the fleet writes are on the sync write entry point', () => {
       )?.version ?? 0
     const nudgedBefore = await settingsNudge()
     const scan = vi
-      .spyOn(o.reg.modules.machineQueries, 'ask')
+      .spyOn(o.reg.live.machineQueries, 'ask')
       .mockImplementation(async (_kind, _mid, request) => {
         const { roots } = request as { roots: string[] }
         asked.push(spanOpen())
@@ -305,7 +305,7 @@ describe('the fleet writes are on the sync write entry point', () => {
 
   it('the kept routes are adapters onto submit, as the tRPC transport', async () => {
     const o = await oracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const rows = await o.call.machines.revoke({ id: OFFLINE })
     expect(rows.find((m) => m.id === OFFLINE)?.revokedAt).toEqual(expect.any(String))
     expect(entry).toHaveBeenCalledWith(
@@ -390,7 +390,6 @@ describe('the target check is the fleet gate, before the handler', () => {
   it('a hub-only command is refused on a server that does not run the hub role', async () => {
     const o = await oracle()
     const deps: FleetSyncDeps = {
-      modules: () => o.reg.modules,
       machines: () => o.reg.services.machines,
       roleOf: async (user) => await o.store.users.roleOf(user),
       repos: () => {
@@ -444,7 +443,7 @@ describe('work outside the database runs once after the commit, never after a ro
 
   it('revoke: the machine is retired once after the commit, not after a rollback', async () => {
     const o = await oracle()
-    const retire = vi.spyOn(o.reg.modules.machines, 'retireIncarnation')
+    const retire = vi.spyOn(o.reg.live.machines, 'retireIncarnation')
 
     failAfter(o, 'revokeMachine')
     await expect(
@@ -455,7 +454,7 @@ describe('work outside the database runs once after the commit, never after a ro
     expect((await o.store.machines.getMachine(OFFLINE))?.revokedAt).toBeNull()
 
     vi.restoreAllMocks()
-    const retireAgain = vi.spyOn(o.reg.modules.machines, 'retireIncarnation')
+    const retireAgain = vi.spyOn(o.reg.live.machines, 'retireIncarnation')
     await submit(o, envelope('machines.revoke', { id: OFFLINE }, 'm-fleet-rv-2'))
     await settle()
     expect(retireAgain).toHaveBeenCalledTimes(1)
@@ -465,7 +464,7 @@ describe('work outside the database runs once after the commit, never after a ro
 
   it('setUpdateChannel: the release feed is asked once after the commit, not after a rollback', async () => {
     const o = await oracle()
-    const refresh = vi.spyOn(o.reg.modules.updates.targets, 'refreshTarget').mockResolvedValue(true)
+    const refresh = vi.spyOn(o.reg.live.updates.targets, 'refreshTarget').mockResolvedValue(true)
 
     failAfter(o, 'setUpdateChannel')
     await expect(
@@ -483,7 +482,7 @@ describe('work outside the database runs once after the commit, never after a ro
 
     vi.restoreAllMocks()
     const refreshAgain = vi
-      .spyOn(o.reg.modules.updates.targets, 'refreshTarget')
+      .spyOn(o.reg.live.updates.targets, 'refreshTarget')
       .mockResolvedValue(true)
     await submit(
       o,
@@ -503,7 +502,7 @@ describe('work outside the database runs once after the commit, never after a ro
     await o.store.repos.addRepo('/abs/branches-6417', host)
     const store = vi.spyOn(o.store.repos, 'setRepoDefaultParentBranch')
     const asked: boolean[] = []
-    vi.mocked(o.reg.modules.machineQueries.ask).mockImplementation(
+    vi.mocked(o.reg.live.machineQueries.ask).mockImplementation(
       async (kind, _machineId, request) => {
         if (kind.kind === 'checkout.scan') return { repositories: [], diagnostics: [] }
         const input = request as { args?: { ref?: string } }
@@ -545,7 +544,7 @@ describe('the folder picker and apply-update are effect records', () => {
     const o = await oracle()
     const host = o.store.hostMachine!.id
     const created: string[] = []
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const answer = async <T>(kind: string, call: () => Promise<T>, path: string): Promise<T> => {
       const pending = call()
       let id: string | undefined
@@ -612,18 +611,16 @@ describe('the folder picker and apply-update are effect records', () => {
 
   it('applyUpdate is a machine.update record: the feed and the grant run from it, outside the unit', async () => {
     const o = await oracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const inSpan: boolean[] = []
-    vi.spyOn(o.reg.modules.updates.targets, 'refreshTarget').mockImplementation(async () => {
+    vi.spyOn(o.reg.live.updates.targets, 'refreshTarget').mockImplementation(async () => {
       inSpan.push(spanOpen())
       return true
     })
-    const grant = vi
-      .spyOn(o.reg.modules.updates, 'authorizeMachine')
-      .mockImplementation((async () => {
-        inSpan.push(spanOpen())
-        return { result: 'offline' }
-      }) as never)
+    const grant = vi.spyOn(o.reg.live.updates, 'authorizeMachine').mockImplementation((async () => {
+      inSpan.push(spanOpen())
+      return { result: 'offline' }
+    }) as never)
 
     const answer = await o.call.machines.applyUpdate({ id: OFFLINE })
     expect(answer.outcome).toEqual({ result: 'offline' })
@@ -647,7 +644,7 @@ describe('cloud and the repository refresh are plain commands', () => {
 
   it("refreshRepos answers its scans' diagnostics through the plain entry, no machine list", async () => {
     const o = await oracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const answer = await o.call.discovery.refreshRepos()
     expect(Array.isArray(answer.diagnostics)).toBe(true)
     expect(answer).not.toHaveProperty('machines')

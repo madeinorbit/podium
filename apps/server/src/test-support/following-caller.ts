@@ -10,6 +10,8 @@ export function followingCaller(
   context: Parameters<typeof appRouter.createCaller>[0],
 ): ReturnType<typeof appRouter.createCaller> {
   const caller = appRouter.createCaller(context)
-  const { registry } = context as { registry: Parameters<typeof followingStarts>[1] }
+  // A test's context carries the machine process's registry, which the request side names only
+  // by the parts it reads (`RequestRegistry`).
+  const { registry } = context as unknown as { registry: Parameters<typeof followingStarts>[1] }
   return followingStarts(caller, registry)
 }

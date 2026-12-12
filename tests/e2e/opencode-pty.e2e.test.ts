@@ -8,14 +8,14 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openDatabase } from '@podium/runtime/sqlite'
-import { opencodeSessionDbPath } from '../../packages/harness/src/opencode/db'
-import { connectHost, hostSocketPath } from '../../packages/pty/src/host'
 import { asMachineId } from '@podium/model'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
+import { openDatabase } from '@podium/runtime/sqlite'
 import { afterAll, describe, expect, it } from 'vitest'
 import { startDaemon } from '../../apps/daemon/src/daemon'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
+import { opencodeSessionDbPath } from '../../packages/harness/src/opencode/db'
+import { connectHost, hostSocketPath } from '../../packages/pty/src/host'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 import { seedOpencodeLogin } from './opencode-login'
 
@@ -50,7 +50,7 @@ async function startEnrolledDaemon(
   const machineId = readOrCreateLocalMachineId()
   // The transport fixture enrolls the host as a server only; this lane runs
   // agents on it, which session placement now requires to be assigned.
-  await srv.registry.modules.machines.changeAssignment(
+  await srv.registry.live.machines.changeAssignment(
     asMachineId(machineId),
     { server: true, agentExecution: true },
     'opencode-pty-lane',
@@ -68,9 +68,7 @@ async function startEnrolledDaemon(
   })
   await waitFor(
     async () =>
-      (await srv.registry.modules.machines.listMachines()).some(
-        (m) => m.id === machineId && m.online,
-      ),
+      (await srv.registry.live.machines.listMachines()).some((m) => m.id === machineId && m.online),
     'machine online',
   )
   return daemon
@@ -93,7 +91,7 @@ describe.skipIf(process.env.PODIUM_OPENCODE_LIVE !== '1')('OpenCode terminal fir
       const srv = await startServer({ port: 0 })
       server = srv
       daemon = await startEnrolledDaemon(srv, root, home)
-      const sessions = srv.registry.modules.sessions
+      const sessions = srv.registry.live.sessions
       const { sessionId } = await sessions.createSession({
         agentKind: 'opencode',
         cwd,
@@ -197,7 +195,7 @@ describe.skipIf(process.env.PODIUM_OPENCODE_LIVE !== '1')('OpenCode terminal fir
       const srv = await startServer({ port: 0 })
       server = srv
       daemon = await startEnrolledDaemon(srv, root, home)
-      const sessions = srv.registry.modules.sessions
+      const sessions = srv.registry.live.sessions
       const { sessionId } = await sessions.createSession({
         agentKind: 'opencode',
         cwd,
@@ -219,7 +217,10 @@ describe.skipIf(process.env.PODIUM_OPENCODE_LIVE !== '1')('OpenCode terminal fir
       const endedAfterMs = Date.now() - stoppedAt
       expect(state()?.idle?.kind).toBe('interrupted')
       expect(endedAfterMs).toBeLessThan(10_000)
-      console.log('OPENCODE_PTY_STOP', JSON.stringify({ sessionId, model, endedAfterMs, idle: state()?.idle }))
+      console.log(
+        'OPENCODE_PTY_STOP',
+        JSON.stringify({ sessionId, model, endedAfterMs, idle: state()?.idle }),
+      )
     } finally {
       await daemon?.close({ reapSessions: true })
       await server?.close()

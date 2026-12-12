@@ -15,7 +15,7 @@ import { DesktopAction } from '@podium/protocol'
 import WebSocket from 'ws'
 import { DesktopManager } from '../apps/daemon/src/desktop/manager'
 import type { GatewaySocket } from '../apps/server/src/gateway/ws-send'
-import { NativeGatewaySocket } from '../apps/server/src/gateway/ws-server'
+import { NativeGatewaySocket } from '../apps/server/src/live/gateway/ws-server'
 import { DesktopService } from '../apps/server/src/modules/desktop/service'
 import {
   type DesktopStreamSocket,

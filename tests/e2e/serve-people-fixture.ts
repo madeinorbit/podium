@@ -11,7 +11,7 @@ const instance = await startTwoMemberInstance({ runtimeWorkers: true })
 // The unit fixture registers repository roots but their checkout projection arrives later.
 // Seed those known roots before the browser's first sync, so it sees an established workspace.
 for (const machineId of Object.values(instance.machines)) {
-  await instance.handle.registry.modules.checkouts.registrationsChanged(machineId)
+  await instance.handle.registry.live.checkouts.registrationsChanged(machineId)
 }
 console.log(`PEOPLE_FIXTURE ${JSON.stringify({ origin: instance.origin })}`)
 let closing = false

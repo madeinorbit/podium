@@ -9,7 +9,7 @@
  * learns nothing from validation errors.
  */
 
-import { type Context, issueCaller, mods } from '../../trpc'
+import { type Context, issueCaller, liveBridge } from '../../trpc'
 import { familyState } from '../derived-family'
 import { plainCommands } from '../plain-command/commands'
 import type { PlainCommandRefusal } from '../plain-command/entry'
@@ -58,7 +58,7 @@ export function plainRoute<In = unknown, Out = unknown>(
     async (call) => {
       let reply: Awaited<ReturnType<typeof registry.run>>
       try {
-        // The workspace from the data composition and the modules when a handler reads them
+        // The workspace from the data composition and the live services when a handler reads them
         // (POD-8158): a command that needs no live state (`cloud.stop`) runs in an api process.
         reply = await registry.run(name, {
           principal: call.ctx.principal,
@@ -66,7 +66,7 @@ export function plainRoute<In = unknown, Out = unknown>(
           transport: 'trpc',
           input: call.input,
           caller: issueCaller(call.ctx),
-          modules: () => mods(call.ctx),
+          live: () => liveBridge(call.ctx),
           services: familyState(call.ctx).services,
           request: call.ctx,
         })

@@ -9,9 +9,9 @@
 import { asSessionId, asUserId, type MachineId } from '@podium/model'
 import { SESSION_RUN_IN_TURN, type SessionRunCommandBody } from '@podium/protocol/daemon'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import { createMachineCommand } from '../modules/machine-commands'
 import { SESSION_RUN_KIND, sessionPartition } from '../modules/sessions/run-command'
-import type { SessionRegistry } from '../relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { liveSessionRow } from './lifecycle-pass-scenarios'
 import { seedSessionRow } from './session-row-seed'
@@ -80,7 +80,7 @@ export const CREDENTIAL_RESTART_SCENARIOS: Readonly<Record<string, EffectOnceSce
   [RESTART_OWED_SCENARIO]: {
     seed: async (registry, { machineId }) => await seed(registry, machineId),
     trigger: async (registry) =>
-      await registry.modules.credentialHealth.onTurnBoundary(RESTART_OWED_SESSION, null),
+      await registry.live.credentialHealth.onTurnBoundary(RESTART_OWED_SESSION, null),
     count: restartsAsked,
   },
 }

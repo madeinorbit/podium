@@ -44,6 +44,7 @@ import { FLEET_CONTRACTS, type FleetContractName } from '@podium/commands'
 import { asMachineId, isAdminGrade, type MachineId, type UserRole } from '@podium/model'
 import type { MachineVerb } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
+import type { ApiMachines } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import {
   canManageMachineCustody,
@@ -53,7 +54,6 @@ import {
   machineAccessMessage,
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { Context } from '../../trpc'
 import { familyState } from '../derived-family'
@@ -414,7 +414,7 @@ export async function fleetAuthzDeps(ctx: Context): Promise<FleetAuthzDeps> {
  */
 /** What the gate reads of the machines: `ApiServices.machines` (rows and the machine ports). */
 export type FleetAuthzMachines = Pick<
-  RegistryModules['machines'],
+  ApiMachines,
   'ownershipRows' | 'grantsForMachines' | 'defaultMachine' | 'effectiveOwner'
 >
 

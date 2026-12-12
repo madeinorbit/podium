@@ -24,8 +24,8 @@ import { asMachineId, type EffectTarget, resolveMachineChannel } from '@podium/m
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { defineEffectKind, type EffectKindContext } from '../effects/kinds'
+import type { EffectRun } from '../effects/run-parts'
 import { trpcErrorRefusal } from '../sync-write/family'
 import { NO_TARGET, refuseTarget, type SyncWriteTarget } from '../sync-write/registry'
 import { fleetAuthzDepsFromRows, fleetAuthzFailure } from './authz'
@@ -42,9 +42,7 @@ export const MACHINE_UPDATE_WAIT_MS = 60_000
 export const MachineUpdateInput = z.object({}).strict()
 export type MachineUpdateInput = z.infer<typeof MachineUpdateInput>
 
-export interface MachineUpdateEffectDeps {
-  modules(): RegistryModules
-}
+export type MachineUpdateEffectDeps = Pick<EffectRun, 'live'>
 
 /** The apply gate for `principal` on machine `id`, as the target's answer: rows only. */
 export async function machineUpdateTarget(
@@ -82,12 +80,11 @@ export const machineUpdateKind = defineEffectKind<MachineUpdateInput>({
 })
 
 export function registerMachineUpdateEffect(deps: MachineUpdateEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('machine update effect: no effects module')
+  const effects = deps.live().effects
   effects.executors.register<MachineUpdateInput>({
     kind: MACHINE_UPDATE_KIND,
     run: async (ctx) => {
-      const { machines, updates } = deps.modules()
+      const { machines, updates } = deps.live()
       const machineId = asMachineId(ctx.record.target.id)
       const machine = (await machines.listMachines()).find(
         (candidate) => candidate.id === machineId,

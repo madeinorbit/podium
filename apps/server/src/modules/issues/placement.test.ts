@@ -13,7 +13,7 @@
  */
 import { asIssueId, asSessionId, type Capability, firstAdminMemberId } from '@podium/model'
 import { afterAll, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { OPERATOR } from '../../test-support/capabilities'

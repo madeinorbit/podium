@@ -72,7 +72,7 @@ function scenario(step: Step): EffectOnceScenario {
       count: async (store) => await admissionEvents(store),
     },
     seed: async (registry, { machineId }) => await seed(registry.sessionStore, machineId),
-    trigger: async (registry) => await step(registry.sessionStore, registry.modules.messages),
+    trigger: async (registry) => await step(registry.sessionStore, registry.services.messages),
     count: async (registry) => await admissionEvents(registry.sessionStore),
   }
 }

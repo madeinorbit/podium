@@ -8,7 +8,13 @@
  */
 import { asWorkspaceId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { API_PORTS, openApiPorts, openPorts, releaseApiPorts } from './api-ports'
+import {
+  API_PORTS,
+  type LiveBridgeServices,
+  openApiPorts,
+  openPorts,
+  releaseApiPorts,
+} from './api-ports'
 import { MachineRoleRequired } from './machine-role-required'
 
 const WS = asWorkspaceId('ws_ports')
@@ -62,10 +68,8 @@ describe('openPorts', () => {
 
   it('releases every group at once', () => {
     const groups = openApiPorts(WS)
-    groups.updateTarget.bind({ refreshTarget: async () => 'ok' })
+    groups.liveBridge.bind({ live: () => ({}) as LiveBridgeServices })
     releaseApiPorts(groups)
-    expect(() => groups.updateTarget.call.refreshTarget('stable')).toThrow(
-      /updateTarget\.refreshTarget/,
-    )
+    expect(() => groups.liveBridge.call.live()).toThrow(/liveBridge\.live/)
   })
 })

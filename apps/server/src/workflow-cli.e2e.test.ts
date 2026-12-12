@@ -50,10 +50,10 @@ describe('podium workflow CLI ↔ live server over the derived surface (e2e)', (
     server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     const registry = server.registry
     await attachHostDaemon(registry, () => {}, { repos: ['/repo/wt'] })
-    await registry.modules.settings.setSettingsFor(
+    await registry.services.settings.setSettingsFor(
       await firstAdminMemberId(registry.sessionStore),
       {
-        ...(await registry.modules.settings.getSettings()),
+        ...(await registry.services.settings.getSettings()),
         experimental: { workflows: true },
       },
     )
@@ -118,7 +118,7 @@ describe('podium workflow CLI ↔ live server over the derived surface (e2e)', (
     const registry = server.registry
     await attachHostDaemon(registry, () => {}, { repos: ['/repo/wt'] })
     const operator = { actor: { kind: 'operator' as const, id: null }, protectedWrite: true }
-    const created = await registry.modules.workflows.execute(operator, 'create', {
+    const created = await registry.services.workflows.execute(operator, 'create', {
       // Unique per attempt: the integration lane retries, and workflow names are
       // unique per scope (`workflows_scope_name_active`).
       name: `Advance smoke ${Math.random()}`,
@@ -130,12 +130,12 @@ describe('podium workflow CLI ↔ live server over the derived surface (e2e)', (
         { id: 'ship', title: 'Ship', instructions: 'ship', completionGuidance: 'shipped' },
       ],
     })
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/repo/wt',
       initialPrompt: 'do the work',
     })
-    const run = await registry.modules.workflows.startRun({
+    const run = await registry.services.workflows.startRun({
       sessionId,
       cwd: '/repo/wt',
       revisionId: created.revision.id,
@@ -162,7 +162,7 @@ describe('podium workflow CLI ↔ live server over the derived surface (e2e)', (
     expect(status).toContain('current: ship — Ship')
 
     // The advance actually landed in the store, not just in the rendered packet.
-    const after = await registry.modules.workflows.status({ runId: run.id }, operator)
+    const after = await registry.services.workflows.status({ runId: run.id }, operator)
     expect(after.steps.find((s) => s.stepId === 'build')?.status).toBe('complete')
 
     // The counterfactual: the OTHER step did not advance, so "complete" above is

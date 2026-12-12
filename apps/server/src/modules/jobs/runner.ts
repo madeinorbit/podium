@@ -40,8 +40,8 @@
  * set; none for an empty set), it ignores a job wake-up of any other workspace, and a row whose
  * workspace left the set before its turn (or an install-level row) is handed back, never run.
  * The machine-link runner's set is the workspaces live in its process with a daemon link (or
- * held permanently); a run holds its workspace's live composition (`modulesOf`) for as long as
- * it runs and gets that composition's modules as `ctx.modules`. A due row of a workspace no
+ * held permanently); a run holds its workspace's live composition (`machineOf`) for as long as
+ * it runs and gets that composition's services as `ctx.machine`. A due row of a workspace no
  * machine of which is connected waits: nothing here loads a workspace.
  *
  * DIAGNOSTICS. Per kind: runs, outcomes, failures, lost holds, the longest loop block, and for a
@@ -55,7 +55,6 @@ import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { countLiveConstruction } from '../../live/live-census'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
@@ -83,7 +82,14 @@ import {
   runInsideReaction,
   runOutsideReaction,
 } from '../reactions/depth'
-import { backoffMs, type JobKind, type JobKinds, type JobOutcome, jobKinds } from './kinds'
+import {
+  backoffMs,
+  type JobKind,
+  type JobKinds,
+  type JobMachineParts,
+  type JobOutcome,
+  jobKinds,
+} from './kinds'
 
 const log = createLogger('server:jobs')
 
@@ -164,9 +170,9 @@ export interface JobRunnerOptions {
   /**
    * Lane `machine-link` (required there, refused elsewhere): a hold on the live composition of
    * the job's workspace, taken only if it is live in this process, never loading it; `undefined`
-   * when it is not. A run holds it while it runs and gets its modules as `ctx.modules`.
+   * when it is not. A run holds it while it runs and gets its services as `ctx.machine`.
    */
-  readonly modulesOf?: (workspaceId: WorkspaceId) => JobModulesHold | undefined
+  readonly machineOf?: (workspaceId: WorkspaceId) => JobMachineHold | undefined
   /**
    * Lane `identity` (required there, refused elsewhere): the identity seam of the job's
    * workspace, held for one run and handed to it as `ctx.identity` (POD-7947, POD-8092).
@@ -230,9 +236,9 @@ export function keptJobStore(store: SessionStore): () => Promise<JobStoreHold> {
 }
 
 /** A machine-link run's hold on its workspace's live composition (POD-8092). */
-export interface JobModulesHold {
-  /** The live composition's modules: the run's `ctx.modules`. */
-  readonly modules: RegistryModules
+export interface JobMachineHold {
+  /** The live composition's services: the run's `ctx.machine`. */
+  readonly machine: JobMachineParts
   /** End the hold: called once, when the run ends (also on a throw and on an abort). */
   release(): void
 }
@@ -370,10 +376,10 @@ export class JobRunner {
     this.lane = options.lane
     if (options.lane === 'machine-link') {
       // Its runs reach the live composition of their workspace: only where it is live (POD-8092).
-      if (!options.workspaces || !options.modulesOf) {
-        throw new Error('a machine-link job runner needs `workspaces` and `modulesOf`')
+      if (!options.workspaces || !options.machineOf) {
+        throw new Error('a machine-link job runner needs `workspaces` and `machineOf`')
       }
-    } else if (options.modulesOf) {
+    } else if (options.machineOf) {
       throw new Error(`a job runner on lane ${options.lane} is handed no modules`)
     }
     if (options.lane === 'machine-link') countLiveConstruction('machineLinkJobLane')
@@ -688,7 +694,7 @@ export class JobRunner {
     let committed = false
     let finished: JobRunResult['outcome'] | undefined
     /** Lane `machine-link`: the run's hold on its workspace's live composition. */
-    let live: JobModulesHold | undefined
+    let live: JobMachineHold | undefined
     /** The run's hold on its workspace's store, ended with the run (POD-8296). */
     let storeHold: JobStoreHold | undefined
     let identity: JobIdentityHold | undefined
@@ -710,7 +716,7 @@ export class JobRunner {
       if (abort.signal.aborted) return result(await this.releaseAfterAbort(hold))
       if (this.lane === 'machine-link' && this.serves(hold.workspaceId)) {
         // Held for the whole run, and only if it is live here: this never loads it (POD-8092).
-        live = this.options.modulesOf?.(hold.workspaceId as WorkspaceId)
+        live = this.options.machineOf?.(hold.workspaceId as WorkspaceId)
       }
       if (!this.serves(hold.workspaceId) || (this.lane === 'machine-link' && !live)) {
         // Its workspace left the set before the row's turn: hand the row back for a process
@@ -722,11 +728,11 @@ export class JobRunner {
         await this.database.jobs.release(hold)
         return result('refused', `this runner does not serve workspace '${hold.workspaceId}'`)
       }
-      if (live && live.modules.workspaceId !== hold.workspaceId) {
-        // Never run with another workspace's modules and links.
+      if (live && live.machine.workspaceId !== hold.workspaceId) {
+        // Never run with another workspace's services and links.
         throw new Error(
           `the live composition handed for workspace '${hold.workspaceId}' is ` +
-            `'${live.modules.workspaceId}'`,
+            `'${live.machine.workspaceId}'`,
         )
       }
       const payload = kind.payload.safeParse(parsePayload(claimed.payloadJson))
@@ -775,7 +781,7 @@ export class JobRunner {
         workspaceId,
         store,
         database: this.database,
-        modules: live?.modules,
+        machine: live?.machine,
         machineQueries:
           workspaceId === undefined || store === undefined
             ? undefined

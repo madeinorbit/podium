@@ -14,8 +14,8 @@ import {
 import { CHANGE_LOG_OBSERVER, Ledger } from '@podium/sync'
 import { fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { localRefreshOf } from './modules/local-refresh'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { attachTestClient } from './test-support/client-transport'
@@ -64,7 +64,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('awaits metadata persistence and propagates issue attachment failures', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -77,7 +77,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       title: 'Attachment',
       startNow: false,
     })
-    const sessions = registry.modules.sessions
+    const sessions = registry.live.sessions
     // Fail the append that carries THIS session's row, and only that one: other
     // writers (the issue create's feed captures) may still be appending.
     const sync = registry.sessionStore.sync
@@ -109,11 +109,11 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('resolves the trusted principal for snooze and read operations', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    const sessions = registry.modules.sessions
+    const sessions = registry.live.sessions
     await sessions.setSnooze(sessions.serverWriter, {
       userId: firstAdminMemberId(),
       sessionId,
@@ -216,7 +216,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(b) an agentState persist yields a durable ledger change (the staleness-gap fix)', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -244,7 +244,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(b2) a title persist yields a durable ledger change', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -265,7 +265,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const registry = await makeRegistry()
     const delta = await deltaClient(registry)
     const before = delta.inbox.length
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -278,7 +278,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       sessionId,
       name: 'renamed-mid-stream',
     })
-    await registry.modules.sessions.flushBroadcasts() // drain the coalesced pipeline
+    await registry.live.sessions.flushBroadcasts() // drain the coalesced pipeline
     await vi.waitFor(() => {
       const received = batches(delta.inbox.slice(before)).flatMap((b) => b.changes)
       expect(received.length).toBeGreaterThanOrEqual(2)
@@ -298,11 +298,11 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const registry = await makeRegistry()
     const delta = await deltaClient(registry)
     const before = delta.inbox.length
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     await vi.waitFor(() => {
       const seen = sessionChanges(delta.inbox.slice(before)).filter((c) => c.id === sessionId)
       // The spawn persists exactly once → exactly one upsert, delivered once,
@@ -320,17 +320,17 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(e) kill commits a remove in the same transaction as the row tombstone', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
     const cursor = await cursorOf(registry)
     const delta = await deltaClient(registry)
     const before = delta.inbox.length
-    await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
       sessionId,
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     // Durable: the remove is in the log…
     const healed = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
     expect(
@@ -358,7 +358,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const store = await openTestStore(':memory:')
     const first = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(first, () => {})
-    const { sessionId } = await first.modules.sessions.createSession({
+    const { sessionId } = await first.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -386,9 +386,9 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(g) a reentrant ledger commit during a local refresh cannot reorder the delta stream (#247)', async () => {
     const registry = await makeRegistry()
-    const a = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w1' })
-    const b = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w2' })
-    await registry.modules.sessions.flushBroadcasts()
+    const a = await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w1' })
+    const b = await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w2' })
+    await registry.live.sessions.flushBroadcasts()
     const delta = await deltaClient(registry)
     const before = delta.inbox.length
     // A local refresh listener that commits AGAIN while it is told of a session
@@ -416,7 +416,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       }),
       innerRename,
     ])
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     await vi.waitFor(() => {
       const seqs = batches(delta.inbox.slice(before))
         .flatMap((m) => m.changes)
@@ -430,17 +430,17 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(i) enrollment and rename publish machine rows without recapturing sessions; revoke keeps the label', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    await registry.modules.sessions.flushBroadcasts()
-    const host = registry.modules.machines.hostMachine!.id
+    await registry.live.sessions.flushBroadcasts()
+    const host = registry.live.machines.hostMachine!.id
     let cursor = await cursorOf(registry)
     for (const name of ['adopting-host', 'renamed-host']) {
-      if (name === 'adopting-host') await registry.modules.machines.ensureHostMachine(name)
-      else await registry.modules.machines.renameMachine(host, name)
-      await registry.modules.sessions.flushBroadcasts()
+      if (name === 'adopting-host') await registry.live.machines.ensureHostMachine(name)
+      else await registry.live.machines.renameMachine(host, name)
+      await registry.live.sessions.flushBroadcasts()
       const delta = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
       expect(delta.changes.filter((row) => row.entity === 'session')).toEqual([])
       expect(delta.changes.filter((row) => row.entity === 'machine')).toEqual([
@@ -452,8 +452,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       ).toBe(name)
       cursor = delta.cursor
     }
-    await registry.modules.machines.revokeMachine(host)
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.machines.revokeMachine(host)
+    await registry.live.sessions.flushBroadcasts()
     expect((await registry.sessionStore.machines.getMachine(host))?.revokedAt).toEqual(
       expect.any(String),
     )
@@ -464,20 +464,20 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(j) a daemon disconnect writes nothing to the durable log: reconnecting is not synced (POD-6646)', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
     // The host daemon attaches under the id the session is already attributed to.
-    const host = registry.modules.machines.hostMachine!.id
+    const host = registry.live.machines.hostMachine!.id
     await registry.gateway.attachDaemon(host, () => {})
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const cursor = await cursorOf(registry)
     // The disconnect marks live/starting rows awaiting a rebind, server-side
     // only. Reconnecting is a condition every reader derives from the machine's
     // link (ADR 12 D1), so no session change reaches the synced log.
     registry.gateway.detachDaemon(host)
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const healed = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
     const flipped = healed.changes.filter(
       (c) => c.entity === 'session' && c.id === sessionId && c.op === 'upsert',
@@ -488,7 +488,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
   it('retires full-world session reconcile after boot while keeping every owning seam durable', async () => {
     const registry = await makeRegistry()
 
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -513,7 +513,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       cause: 'request',
     })
     await registry.clientGateway.routeClientFrame(clientId, { type: 'detach', sessionId })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
     const changes = await feedDelta(registry, 0, CHANGE_LOG_OBSERVER)
     // The size is a live reading (POD-6764): no session change carries it, and
@@ -527,31 +527,31 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     )
     expect(sized).toEqual([])
     expect(
-      await registry.modules.sessions.liveTopics.snapshot('session.terminalState', sessionId),
+      await registry.live.sessions.liveTopics.snapshot('session.terminalState', sessionId),
     ).toMatchObject({ geometry: { cols: 100, rows: 40 } })
   })
 
   it('emits ordered self-contained projection events for durable writes', async () => {
     const registry = await makeRegistry()
     const events: ProjectionEvent[] = []
-    const off = registry.modules.sessions.onSessionProjection((event) => events.push(event))
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const off = registry.live.sessions.onSessionProjection((event) => events.push(event))
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    const afterCreate = registry.modules.sessions.sessionsGeneration()
+    const afterCreate = registry.live.sessions.sessionsGeneration()
 
     // The report counts only from the machine the session runs on (POD-7682).
     await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-07-10T00:00:00.000Z', nativeSubagentCount: 0 },
     })
-    const afterPersist = registry.modules.sessions.sessionsGeneration()
+    const afterPersist = registry.live.sessions.sessionsGeneration()
 
     const clientId = attachTestClient(registry.clientGateway, () => {})
     await registry.clientGateway.routeClientFrame(clientId, { type: 'attach', sessionId })
-    await registry.modules.sessions.flushBroadcasts()
-    const afterAttach = registry.modules.sessions.sessionsGeneration()
+    await registry.live.sessions.flushBroadcasts()
+    const afterAttach = registry.live.sessions.sessionsGeneration()
     await registry.clientGateway.routeClientFrame(clientId, {
       type: 'viewState',
       visible: [sessionId],
@@ -563,29 +563,29 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       cols: 110,
       rows: 42,
     })
-    await registry.modules.sessions.flushBroadcasts()
-    const afterResize = registry.modules.sessions.sessionsGeneration()
+    await registry.live.sessions.flushBroadcasts()
+    const afterResize = registry.live.sessions.sessionsGeneration()
     const secondClientId = attachTestClient(registry.clientGateway, () => {})
     await registry.clientGateway.routeClientFrame(secondClientId, { type: 'attach', sessionId })
-    await registry.modules.sessions.flushBroadcasts()
-    const afterSecondAttach = registry.modules.sessions.sessionsGeneration()
+    await registry.live.sessions.flushBroadcasts()
+    const afterSecondAttach = registry.live.sessions.sessionsGeneration()
     await registry.clientGateway.routeClientFrame(secondClientId, {
       type: 'requestControl',
       sessionId,
     })
-    await registry.modules.sessions.flushBroadcasts()
-    const afterControl = registry.modules.sessions.sessionsGeneration()
+    await registry.live.sessions.flushBroadcasts()
+    const afterControl = registry.live.sessions.sessionsGeneration()
     // A no-op repeat must not fabricate work.
     const eventCountBeforeNoop = events.length
     await registry.clientGateway.routeClientFrame(secondClientId, {
       type: 'requestControl',
       sessionId,
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     expect(events).toHaveLength(eventCountBeforeNoop)
     await registry.clientGateway.routeClientFrame(secondClientId, { type: 'detach', sessionId })
-    await registry.modules.sessions.flushBroadcasts()
-    const afterDetach = registry.modules.sessions.sessionsGeneration()
+    await registry.live.sessions.flushBroadcasts()
+    const afterDetach = registry.live.sessions.sessionsGeneration()
     off()
 
     expect(afterCreate).toBeGreaterThan(0)
@@ -604,10 +604,10 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       expect(event.changes.every((change) => change.entity === 'session')).toBe(true)
       expect(event.ledgerCursor).toBe(event.changes.at(-1)?.seq)
     }
-    expect((await registry.modules.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
+    expect((await registry.live.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
       'generation',
     )
-    expect((await registry.modules.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
+    expect((await registry.live.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
       'revision',
     )
   })
@@ -616,7 +616,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const store = await openTestStore(':memory:')
     const first = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(first, () => {})
-    const { sessionId } = await first.modules.sessions.createSession({
+    const { sessionId } = await first.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -634,15 +634,15 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       rows: 37,
     })
     await first.clientGateway.routeClientFrame(clientId, { type: 'detach', sessionId })
-    await first.modules.sessions.flushBroadcasts()
-    const generationBeforeRestart = first.modules.sessions.sessionsGeneration()
+    await first.live.sessions.flushBroadcasts()
+    const generationBeforeRestart = first.live.sessions.sessionsGeneration()
     const cursorBeforeRestart = (await authoritySnapshot(first)).cursor
     await first.dispose()
 
     const second = await makeRegistry(store)
     // The generation starts over. Booting changes no session (its status is the
     // stored one, POD-6646), so the first change after the restart is the bind.
-    expect(second.modules.sessions.sessionsGeneration()).toBeLessThan(generationBeforeRestart)
+    expect(second.live.sessions.sessionsGeneration()).toBeLessThan(generationBeforeRestart)
     await attachHostDaemon(second, () => {})
     await second.gateway.routeDaemonFrame(second.sessionStore.hostMachine!.id, {
       type: 'bind',
@@ -652,8 +652,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       agentKind: 'shell',
       geometry: { cols: 80, rows: 24 },
     })
-    await second.modules.sessions.flushBroadcasts()
-    const generationAfterRestart = second.modules.sessions.sessionsGeneration()
+    await second.live.sessions.flushBroadcasts()
+    const generationAfterRestart = second.live.sessions.sessionsGeneration()
     expect(generationAfterRestart).toBeGreaterThan(0)
     const cursorAfterRecovery = (await authoritySnapshot(second)).cursor
     expect(cursorAfterRecovery).toBeGreaterThan(cursorBeforeRestart)
@@ -664,17 +664,17 @@ describe('session writes on the write-seam Ledger (#256)', () => {
           change.entity === 'session' && change.id === sessionId && change.op === 'upsert',
       ),
     ).toBe(true)
-    second.modules.sessions.broadcastSessions()
-    await second.modules.sessions.flushBroadcasts()
+    second.live.sessions.broadcastSessions()
+    await second.live.sessions.flushBroadcasts()
     expect(await feedDelta(second, cursorAfterRecovery, CHANGE_LOG_OBSERVER)).toMatchObject({
       kind: 'delta',
       cursor: cursorAfterRecovery,
       changes: [],
     })
-    expect((await second.modules.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
+    expect((await second.live.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
       'generation',
     )
-    expect((await second.modules.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
+    expect((await second.live.sessions.listSessions(undefined, 'rpc'))[0]).not.toHaveProperty(
       'revision',
     )
   })
@@ -682,12 +682,12 @@ describe('session writes on the write-seam Ledger (#256)', () => {
   it('publishes the final state when coalesced changes revert to identical bytes', async () => {
     const registry = await makeRegistry()
     const current = await deltaClient(registry)
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    await registry.modules.sessions.flushBroadcasts()
-    const originalSession = (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+    await registry.live.sessions.flushBroadcasts()
+    const originalSession = (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
       (session) => session.sessionId === sessionId,
     )
     expect(originalSession).toBeDefined()
@@ -703,7 +703,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       sessionId,
       name: original ?? '',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
     await vi.waitFor(() => {
       const projected = sessionChanges(current.inbox).filter(
@@ -718,7 +718,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('a burst of size reports appends no session change; the newest size is the live reading', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -729,11 +729,11 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       visible: [sessionId],
       focused: sessionId,
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const events: ProjectionEvent[] = []
-    const off = registry.modules.sessions.onSessionProjection((event) => events.push(event))
+    const off = registry.live.sessions.onSessionProjection((event) => events.push(event))
     const append = vi.spyOn(registry.sessionStore.sync, 'appendChanges')
     const frames: Promise<void>[] = []
     // A window drag: the daemon reports each size the pty passes through
@@ -752,12 +752,12 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
     expect(append).not.toHaveBeenCalled()
     expect(events).toEqual([])
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     // The size left the synced record (POD-6764): a drag is not a record change.
     expect(append).not.toHaveBeenCalled()
     expect(events).toEqual([])
     expect(
-      await registry.modules.sessions.liveTopics.snapshot('session.terminalState', sessionId),
+      await registry.live.sessions.liveTopics.snapshot('session.terminalState', sessionId),
     ).toMatchObject({ geometry: { cols: 299, rows: 239 } })
     append.mockRestore()
     off()
@@ -765,7 +765,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('admits only the owner to a session room, without counting duplicate tabs (POD-6283)', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -812,7 +812,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       token: 'denied',
     })
     expect(granteeMessages).toEqual([{ type: 'presenceRoomClosed', room, token: 'denied' }])
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     await registry.clientGateway.routeClientFrame(grantee, { type: 'attach', sessionId })
     expect(granteeMessages).toContainEqual({
       type: 'terminalOutcome',
@@ -823,20 +823,20 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('attach, resize, control and detach append no session change and reach the live topics (POD-6764)', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const events: ProjectionEvent[] = []
-    const off = registry.modules.sessions.onSessionProjection((event) => events.push(event))
+    const off = registry.live.sessions.onSessionProjection((event) => events.push(event))
     const append = vi.spyOn(registry.sessionStore.sync, 'appendChanges')
     const terminalState = () =>
-      registry.modules.sessions.liveTopics.snapshot('session.terminalState', sessionId)
+      registry.live.sessions.liveTopics.snapshot('session.terminalState', sessionId)
 
     const firstClient = attachTestClient(registry.clientGateway, () => {})
     await registry.clientGateway.routeClientFrame(firstClient, { type: 'attach', sessionId })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     expect(await terminalState()).toMatchObject({ controller: firstClient })
 
     await registry.clientGateway.routeClientFrame(firstClient, {
@@ -850,7 +850,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       geometry: { cols: 123, rows: 47 },
       cause: 'request',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     expect(await terminalState()).toMatchObject({ geometry: { cols: 123, rows: 47 } })
 
     const secondClient = attachTestClient(registry.clientGateway, () => {})
@@ -859,11 +859,11 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       type: 'requestControl',
       sessionId,
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     expect(await terminalState()).toMatchObject({ controller: secondClient })
 
     await registry.clientGateway.routeClientFrame(secondClient, { type: 'detach', sessionId })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     // Control reverts to the first connection.
     expect(await terminalState()).toMatchObject({ controller: firstClient })
 
@@ -881,7 +881,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       Array.from(
         { length: 588 },
         async (_, i) =>
-          (await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: `/w/` }))
+          (await registry.live.sessions.createSession({ agentKind: 'shell', cwd: `/w/` }))
             .sessionId,
       ),
     )
@@ -889,15 +889,15 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     for (const sessionId of sessionIds) {
       await registry.clientGateway.routeClientFrame(clientId, { type: 'attach', sessionId })
     }
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
     const events: ProjectionEvent[] = []
-    const off = registry.modules.sessions.onSessionProjection((event) => events.push(event))
+    const off = registry.live.sessions.onSessionProjection((event) => events.push(event))
     const append = vi.spyOn(registry.sessionStore.sync, 'appendChanges')
-    const detached = vi.spyOn(registry.modules.sessions, 'onClientDetached')
+    const detached = vi.spyOn(registry.live.sessions, 'onClientDetached')
     registry.clientGateway.detachClient(clientId)
     await detached.mock.results[0]?.value
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     // Who is attached and how many clients watch are live (the terminal state
     // topic and the presence room): a disconnect changes no record.
     expect(append).not.toHaveBeenCalled()
@@ -908,14 +908,14 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('rolls back live rename state when the durable append fails', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const cursor = await cursorOf(registry)
     const events: ProjectionEvent[] = []
-    registry.modules.sessions.onSessionProjection((event) => events.push(event))
+    registry.live.sessions.onSessionProjection((event) => events.push(event))
     const append = vi
       .spyOn(registry.sessionStore.sync, 'appendChanges')
       .mockImplementationOnce(() => {
@@ -939,8 +939,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     expect(await cursorOf(registry)).toBe(cursor)
     expect(events).toEqual([])
 
-    registry.modules.sessions.broadcastSessions()
-    await registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.broadcastSessions()
+    await registry.live.sessions.flushBroadcasts()
     expect(
       (await clientSessionViews(registry)).find((s) => s.sessionId === sessionId)?.name,
     ).toBeUndefined()
@@ -963,11 +963,11 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('rolls back live and SQLite snooze state when the durable append fails', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const cursor = await cursorOf(registry)
     const append = vi
       .spyOn(registry.sessionStore.sync, 'appendChanges')
@@ -987,7 +987,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     // async call passes vacuously, because the call returns a promise instead of
     // throwing [POD-3507].
     await expect(
-      registry.modules.sessions.setSnooze(registry.modules.sessions.serverWriter, {
+      registry.live.sessions.setSnooze(registry.live.sessions.serverWriter, {
         userId: firstAdminMemberId(),
         sessionId,
         until: '2999-07-20T12:00:00.000Z',
@@ -1003,8 +1003,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     expect(await cursorOf(registry)).toBe(cursor)
     expect(await registry.changeLedger.changesSince(cursor)).toEqual([])
 
-    registry.modules.sessions.broadcastSessions()
-    await registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.broadcastSessions()
+    await registry.live.sessions.flushBroadcasts()
     expect(
       (await clientSessionViews(registry)).find((s) => s.sessionId === sessionId)?.snoozedUntil,
     ).toBeUndefined()
@@ -1016,7 +1016,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
     // Same future deadline as the failed attempt, for the same reason: a lapsed
     // timed snooze is pruned on read and would produce no change to project.
-    await registry.modules.sessions.setSnooze(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.setSnooze(registry.live.sessions.serverWriter, {
       userId: firstAdminMemberId(),
       sessionId,
       until: '2999-07-20T12:00:00.000Z',
@@ -1036,12 +1036,12 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(exit fence) a kill emits no terminal fence: only the daemon reports a turn that had ended (POD-7757)', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
 
-    await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
       sessionId,
     })
 
@@ -1056,17 +1056,17 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   it('(k) a failed change append on kill leaves the session fully live (#247)', async () => {
     const registry = await makeRegistry()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const cursor = await cursorOf(registry)
     const spy = vi.spyOn(registry.sessionStore.sync, 'appendChanges').mockImplementationOnce(() => {
       throw new Error('append failed')
     })
     await expect(
-      registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, { sessionId }),
+      registry.live.sessions.killSession(registry.live.sessions.serverWriter, { sessionId }),
     ).rejects.toThrow('append failed')
     spy.mockRestore()
     // Memory truth survived: the session is still listed; the store rolled the
@@ -1077,12 +1077,12 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     ).toBe(true)
     expect(await registry.sessionStore.sessions.loadDeletedSessions()).toEqual([])
     // A subsequent broadcast is snapshot-only and appends NOTHING for the untouched entity.
-    registry.modules.sessions.broadcastSessions()
-    await registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.broadcastSessions()
+    await registry.live.sessions.flushBroadcasts()
     const healed = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
     expect(healed.changes.filter((c) => c.entity === 'session')).toEqual([])
     // And the kill still works once the append path recovers.
-    await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
       sessionId,
     })
     expect((await clientSessionViews(registry)).some((s) => s.sessionId === sessionId)).toBe(false)
@@ -1094,13 +1094,13 @@ describe('session writes on the write-seam Ledger (#256)', () => {
   // POD-797: deleted the session-derived issue append retry test with the wire path it exercised.
   it('replaying the whole durable log folds to the live session list', async () => {
     const registry = await makeRegistry()
-    const a = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w1' })
-    const b = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w2' })
+    const a = await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w1' })
+    const b = await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w2' })
     await nameSessionRow(registry, {
       sessionId: a.sessionId,
       name: 'kept',
     })
-    await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+    await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
       sessionId: b.sessionId,
     })
     const healed = await feedDelta(registry, 0, CHANGE_LOG_OBSERVER)
@@ -1110,7 +1110,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       if (c.op === 'upsert') folded.set(c.id, c.value)
       else folded.delete(c.id)
     }
-    const live = await registry.modules.sessions.listSessions(undefined, 'rpc')
+    const live = await registry.live.sessions.listSessions(undefined, 'rpc')
     expect([...folded.keys()].sort()).toEqual(live.map((s) => s.sessionId).sort())
     expect(folded.get(a.sessionId)).toEqual(live.find((s) => s.sessionId === a.sessionId))
   })
@@ -1130,14 +1130,14 @@ describe('session writes on the write-seam Ledger (#256)', () => {
   it('(i) listSessions and the broadcast payload come from the ONE wire mapper [POD-366]', async () => {
     const registry = await makeRegistry()
     const cursor = await cursorOf(registry)
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       spawnedBy: 'user',
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
-    const listed = (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const listed = (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(listed).toBeDefined()
@@ -1205,7 +1205,7 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
     // the FIRST SERVABLE SEQ: 1 on a log never written, `head + 1` on one pruned
     // to empty (POD-7593), so the `>= 1` check alone would hold without a
     // published floor. Seeding makes the floor a row the log really holds.
-    await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
+    await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
     const boot = await authoritySnapshot(registry)
     expect(boot.feedId).toBeTruthy()
     expect(boot.epoch).toBeTruthy()
@@ -1218,7 +1218,7 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
     // not see the identity change under it, or it would re-bootstrap forever.
     const registry = await makeRegistry()
     const boot = await authoritySnapshot(registry)
-    await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
+    await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
     const catchUp = await feedDelta(registry, boot.cursor, CHANGE_LOG_OBSERVER)
     expect(catchUp.feedId).toBe(boot.feedId)
     expect(catchUp.epoch).toBe(boot.epoch)
@@ -1227,7 +1227,7 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
 
   it('publishes minAvailableSeq consistently with what it will actually serve', async () => {
     const registry = await makeRegistry()
-    await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
+    await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
     const reply = await authoritySnapshot(registry)
     const horizon = reply.minAvailableSeq as number
     // Nothing has been pruned, so the whole log is servable and the horizon is
@@ -1243,7 +1243,7 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
     asked.inbox.length = 0
     baseline.inbox.length = 0
 
-    await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
+    await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
     await relayFeed(registry).flush()
 
     await vi.waitFor(() => {
@@ -1275,9 +1275,9 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
     withIdentity.inbox.length = 0
     legacy.inbox.length = 0
 
-    await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
+    await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
     await relayFeed(registry).flush()
-    await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
+    await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
     await relayFeed(registry).flush()
 
     const strip = (m: ServerMessage[]) => deltas(m).map((d) => ({ seq: d.seq, changes: d.changes }))

@@ -16,8 +16,8 @@ import { asSessionId, firstAdminMemberId, type IssueId, type SessionId } from '@
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { CONFIRMED_PER_SESSION } from './modules/message-feed/feed'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -58,7 +58,7 @@ async function settle(reg: SessionRegistry): Promise<void> {
   // The adapter answers from rows while delivery may still be running (POD-7808).
   await reg.sessionStore.effectsSettled()
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -100,7 +100,7 @@ async function fixture(
     worktreePath: '/repo/.worktrees/mail',
   })
   const start = async (cwd: string, issueId?: IssueId): Promise<SessionId> => {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd,
       ...(issueId ? { issueId } : {}),
@@ -198,7 +198,7 @@ const pin = (
 
 /** Plant a read per other session in front of the mail gate, which both doors call. */
 const plantPerSession = (f: Fixture): (() => void) => {
-  const gate = f.reg.modules.messageGate
+  const gate = f.reg.services.messageGate
   const original = gate.dispatch.bind(gate)
   const spy = vi.spyOn(gate, 'dispatch').mockImplementation(async (...args) => {
     for (const other of f.others) await f.store.sessions.getSession(other)

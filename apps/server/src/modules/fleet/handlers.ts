@@ -34,13 +34,12 @@ import type { ApiMachines } from '../../api-services'
 import { failureTextLogged, typedRefusal } from '../../client-error-diagnostics'
 import type { CommandPrincipal } from '../../command-principal'
 import { attributionOf, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { MachineDiscoveryResult } from '../../repo-discovery'
 import type { PreparedRepoAdd, RepoRegistry } from '../../repo-registry'
 import { normalizeRepoPath, type SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { Context } from '../../trpc'
-import { mods } from '../../trpc'
+import { liveBridge } from '../../trpc'
 import type { ScanReposResult } from '../checkouts/query'
 import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
@@ -113,12 +112,11 @@ export type FleetHandler<In, Out> = (args: FleetArgs<In>) => Out | Promise<Out>
 
 /**
  * What a fleet write ON THE SYNC WRITE ENTRY POINT runs with (POD-6417): the
- * principal the transport resolved, the gate's view of it, and the modules.
+ * principal the transport resolved, the gate's view of it, and the rows.
  * Never a request: the same handler serves `sync.submit` and the old routes'
  * adapters, inside the entry point's one unit of work.
  */
 export interface FleetWriteEnv {
-  readonly modules: RegistryModules
   /** The machines from rows (`ApiServices.machines`, POD-8188): the machine writes and their answer. */
   readonly machines: ApiMachines
   readonly principal: CommandPrincipal
@@ -511,7 +509,7 @@ export async function pairingJoinCommand(
     code,
     input?.podiumManaged ?? true,
     ctx.workspaceId,
-    await mods(ctx).updates.fleetDefaultChannel(),
+    await liveBridge(ctx).updates.fleetDefaultChannel(),
   )
 }
 
@@ -535,7 +533,7 @@ const requireRepoHost = async (
   action: string,
 ): Promise<void> => {
   // Its refusals are typed with their words (POD-7617); a fault stays a fault.
-  await mods(ctx).machines.requireCapability(machineId, HOST_REPOS, action)
+  await liveBridge(ctx).machines.requireCapability(machineId, HOST_REPOS, action)
 }
 
 // ---------------------------------------------------------------------------

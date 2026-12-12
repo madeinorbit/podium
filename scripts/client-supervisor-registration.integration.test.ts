@@ -98,7 +98,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
     expect(readFileSync(join(clientDir, 'machine.key'), 'utf8')).toBe(originalKey)
     connection.close()
 
-    const pairCode = await coordinator.registry.modules.machines.mintPairingCode({
+    const pairCode = await coordinator.registry.live.machines.mintPairingCode({
       podiumManaged: true,
       copyAgentCredentials: false,
       ownerUserId: await firstAdminMemberId(coordinator.registry.sessionStore),
@@ -202,7 +202,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
     expect(await connection.waitUntilConnected()).toBe(true)
     await observedReconnect
     expect(calls).toEqual([])
-    coordinator.registry.modules.machines.toMachine(originalId, {
+    coordinator.registry.live.machines.toMachine(originalId, {
       type: 'updateGrant',
       grantId: 'explicit-client-payload-update',
       issuedAt: Date.now(),
@@ -218,7 +218,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
       daemon: { status: 'stopped' },
     })
     expect(spawn).not.toHaveBeenCalled()
-    const rows = await coordinator.registry.modules.machines.listMachines()
+    const rows = await coordinator.registry.live.machines.listMachines()
     const clientRows = rows.filter((row) => row.id === originalId)
     expect(clientRows).toHaveLength(1)
     expect(clientRows[0]).toMatchObject({

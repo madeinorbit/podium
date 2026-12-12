@@ -133,7 +133,7 @@ describe('plugin jobs on the background worker', () => {
           payload: z.object({ n: z.number() }),
           maxItems: 1,
           run: async (ctx) => {
-            expect(ctx.modules).toBeUndefined()
+            expect(ctx.machine).toBeUndefined()
             expect(ctx.identity).toBeUndefined()
             runs.push({
               workspaceId: ctx.workspaceId,

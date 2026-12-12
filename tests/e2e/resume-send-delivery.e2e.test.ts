@@ -101,7 +101,7 @@ async function startWorld(prefix: string) {
   const srv = await startServer()
   // The transport fixture enrolls the host as a server only; agents need it
   // assigned to run them too.
-  await srv.registry.modules.machines.changeAssignment(
+  await srv.registry.live.machines.changeAssignment(
     asMachineId(hostMachineId()),
     { server: true, agentExecution: true },
     'resume-send-lane',
@@ -125,12 +125,12 @@ async function startWorld(prefix: string) {
     hooks: { port: 0, settingsDir: join(tmp, 'hooks') },
     agentRelay: { port: 0 },
   })
-  const sessions = srv.registry.modules.sessions
+  const sessions = srv.registry.live.sessions
   // Online is not enough: the inventory arrives after the connection, and a create before it
   // races the installed check.
   await waitFor(
     async () => {
-      const machine = (await srv.registry.modules.machines.listMachines()).find(
+      const machine = (await srv.registry.live.machines.listMachines()).find(
         (m) => m.id === hostMachineId(),
       )
       return (

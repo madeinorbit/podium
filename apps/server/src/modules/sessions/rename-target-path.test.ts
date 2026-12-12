@@ -12,7 +12,7 @@ import { isExposedOn, SESSION_STATE_COMMAND_TABLES, sessionStateCommand } from '
 import { asSessionId, MemberId, type UserId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type CommandPrincipal, firstAdminMemberId } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
@@ -35,7 +35,7 @@ async function stack() {
   await attachHostDaemon(reg, () => {})
   return {
     store,
-    sessions: reg.modules.sessions,
+    sessions: reg.live.sessions,
     services: reg.services,
     mutations: reg.services.mutations,
   }

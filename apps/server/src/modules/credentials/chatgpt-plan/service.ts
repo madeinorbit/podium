@@ -6,7 +6,7 @@
  *   serves it, an `api` process included (POD-8189): it is an api service
  *   (`ApiServices.chatgptSignIn`, built by {@link composeChatgptSignIn}). A machine's listener is
  *   the machine command `chatgpt.listen` (`listen-command.ts`), created with the attempt.
- * - THE KEEPER ({@link ChatgptPlanService}, `registry.modules.chatgptPlan`) issues and renews the
+ * - THE KEEPER ({@link ChatgptPlanService}, `registry.live.chatgptPlan`) issues and renews the
  *   plan's tokens for the machine process.
  */
 
@@ -190,7 +190,7 @@ export function composeChatgptSignIn(deps: {
   return new ChatgptSignInFlow(signIn, deps.store)
 }
 
-/** The plan's keeper, for the machine process (`registry.modules.chatgptPlan`). */
+/** The plan's keeper, for the machine process (`registry.live.chatgptPlan`). */
 export class ChatgptPlanService {
   constructor(readonly keeper: ChatgptPlanKeeper) {}
 }

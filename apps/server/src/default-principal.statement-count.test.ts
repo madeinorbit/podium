@@ -10,7 +10,7 @@
  */
 import { asUserId, type SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -51,7 +51,7 @@ async function fixture(size: number): Promise<Fixture> {
   await store.machines.setMachineOwner(reg.sessionStore.hostMachine!.id, OWNER)
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: `/w${i}`,
       ownerUserId: OWNER,
@@ -87,7 +87,7 @@ async function fixture(size: number): Promise<Fixture> {
 /** Let the frame's unawaited bus listeners and the coalesced broadcast finish. */
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -125,7 +125,7 @@ const pin: StatementPin<Fixture> = {
   },
   check: (refusal, f) => {
     expect(refusal).toBeUndefined()
-    expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(working)
+    expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(working)
     f.checkOwnerReads()
   },
   teardown: async (f) => {

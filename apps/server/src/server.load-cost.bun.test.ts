@@ -182,7 +182,7 @@ describe('the cost of a load on Postgres', () => {
     // The issue service's class is not exported: its prototype, from a loaded composition.
     const warmData = await server.hosts.data.acquire(EMPTY, 'request')
     const warmLive = await liveHost().acquire(EMPTY, 'client-socket')
-    const issuesPrototype = Object.getPrototypeOf(warmLive.workspace.registry.modules.issues) as {
+    const issuesPrototype = Object.getPrototypeOf(warmLive.workspace.registry.services.issues) as {
       recoverLegacyMembership(): Promise<void>
     }
     warmLive.release({ linger: false })

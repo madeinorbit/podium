@@ -96,7 +96,7 @@ describe('a daemon reattach storm', () => {
     while (handle.syncChild?.status().ready !== true) {
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
-    machineId = handle.registry.modules.machines.hostMachine!.id
+    machineId = handle.registry.live.machines.hostMachine!.id
     // A session can only be created on an ONLINE machine, so the host has to be
     // attached before the fixture exists. This sink is superseded by the storm's
     // first round, which is exactly the reattach shape under test.
@@ -106,7 +106,7 @@ describe('a daemon reattach storm', () => {
         { length: SESSIONS },
         async (_, i) =>
           (
-            await handle.registry.modules.sessions.createSession({
+            await handle.registry.live.sessions.createSession({
               agentKind: 'shell',
               cwd: `/repo/w${i}`,
               machineId,
@@ -114,7 +114,7 @@ describe('a daemon reattach storm', () => {
           ).sessionId,
       ),
     )
-    handle.registry.modules.sessions.flushBroadcasts()
+    handle.registry.live.sessions.flushBroadcasts()
   })
 
   afterAll(async () => {
@@ -181,7 +181,7 @@ describe('a daemon reattach storm', () => {
     // This fixture owns the in-process gateway, with worker threads suppressed.
     // Seed the consumer from the same scoped session query as the HTTP list;
     // real worker bootstrapping has its own socket/HTTP integration fixture.
-    for (const row of await handle.registry.modules.sessions.listSessions(undefined, 'rpc')) {
+    for (const row of await handle.registry.live.sessions.listSessions(undefined, 'rpc')) {
       sessions.set(row.sessionId, row)
     }
     return {
@@ -361,7 +361,7 @@ describe('a daemon reattach storm', () => {
           // served — a storm that never yields is a different (and unshipped) bug.
           await Promise.resolve()
         }
-        handle.registry.modules.sessions.flushBroadcasts()
+        handle.registry.live.sessions.flushBroadcasts()
 
         // AC 1: /health stayed responsive. Every probe issued mid-storm resolved,
         // and resolved with the real body — a 500 or an empty response would satisfy
@@ -422,7 +422,7 @@ describe('a daemon reattach storm', () => {
     // reconnect. That is the daemon plane's 10s sweep, and if the sink identity
     // were not checked the sweep's own reaping would leave the machine
     // permanently unroutable while its daemon sits happily connected.
-    const machines = handle.registry.modules.machines
+    const machines = handle.registry.live.machines
     const stale: ControlMessage[] = []
     const fresh: ControlMessage[] = []
     const staleSend = (msg: ControlMessage): void => void stale.push(msg)

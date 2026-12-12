@@ -224,14 +224,14 @@ export function runChecks(input: AuditInput): Finding[] {
         'Admit only through capability-checked hello; pre-hello attach can push a legacy world.',
     })
   }
-  const upgrade = input.read('apps/server/src/gateway/ws-server.ts')
+  const upgrade = input.read('apps/server/src/live/gateway/ws-server.ts')
   if (
     upgrade !== null &&
     !/pathname === '\/client'[\s\S]*getAll\('cap'\)\.includes\(CAP_SYNC_HTTP_V1\)/.test(upgrade)
   ) {
     findings.push({
       check: 'http-cap-required-at-attach',
-      where: 'apps/server/src/gateway/ws-server.ts',
+      where: 'apps/server/src/live/gateway/ws-server.ts',
       detail: 'The client WebSocket attach must refuse peers without the HTTP sync capability.',
     })
   }
@@ -410,7 +410,7 @@ export const PROBES: { name: string; input: AuditInput; expect: string }[] = (()
     {
       name: 'HTTP capability attach enforcement disappears',
       expect: 'http-cap-required-at-attach',
-      input: overlay({ 'apps/server/src/gateway/ws-server.ts': '// no capability check' }),
+      input: overlay({ 'apps/server/src/live/gateway/ws-server.ts': '// no capability check' }),
     },
     ...[
       "import '../store'",

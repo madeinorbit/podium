@@ -10,8 +10,8 @@ import {
   serveNative,
   type WsAuthOptions,
   type WsHandle,
-} from './gateway/ws-server'
-import { SessionRegistry } from './relay'
+} from './live/gateway/ws-server'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { nameSessionRow } from './test-support/session-name'
@@ -439,12 +439,12 @@ describe('/client WS auth gate', () => {
     })
     await registry.gateway.attachDaemon(store.hostMachine!.id, () => {})
     const sessionId = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/feed-only',
       })
     ).sessionId
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
 
     const client = await connectDeltaClient(url)
     await until(() => client.frames.some((raw) => JSON.parse(raw).type === 'welcome'))
@@ -452,7 +452,7 @@ describe('/client WS auth gate', () => {
       sessionId,
       name: 'feed-only-renamed',
     })
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
     // Long enough for a publication the request socket must not carry to have arrived.
     await new Promise((resolve) => setTimeout(resolve, 200))
 

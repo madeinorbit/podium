@@ -47,7 +47,7 @@ async function bindLive(o: Oracle, sessionId: SessionId, cwd: string): Promise<v
 }
 
 async function liveAgent(o: Oracle, cwd = '/p'): Promise<SessionId> {
-  const { sessionId } = await o.reg.modules.sessions.createSession({
+  const { sessionId } = await o.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd,
   })
@@ -57,31 +57,35 @@ async function liveAgent(o: Oracle, cwd = '/p'): Promise<SessionId> {
 
 /** An open question ask on the session, as its driver reports one. */
 async function openAsk(o: Oracle, sessionId: SessionId, id = `ask:${sessionId}`): Promise<string> {
-  await o.reg.modules.interactions.onInteractionResolved({
-    sessionId,
-    ev: {
-      ev: 'asked',
-      interaction: {
-        id,
-        sessionId,
-        kind: 'question',
-        payload: {
-          v: 1,
-          questions: [
-            {
-              question: 'Pick',
-              multiSelect: false,
-              previewLayout: false,
-              options: [{ label: 'One' }, { label: 'Two' }],
-            },
-          ],
+  await o.reg.services.interactions.onInteractionResolved(
+    {
+      sessionId,
+      ev: {
+        ev: 'asked',
+        interaction: {
+          id,
+          sessionId,
+          kind: 'question',
+          payload: {
+            v: 1,
+            questions: [
+              {
+                question: 'Pick',
+                multiSelect: false,
+                previewLayout: false,
+                options: [{ label: 'One' }, { label: 'Two' }],
+              },
+            ],
+          },
+          askedAt: new Date().toISOString(),
+          source: 'screen-classifier',
+          answerable: 'keystroke-emulated',
         },
-        askedAt: new Date().toISOString(),
-        source: 'screen-classifier',
-        answerable: 'keystroke-emulated',
       },
     },
-  })
+    // As the machine process reports it: with its delivery (POD-8167).
+    o.reg.live.answers,
+  )
   return id
 }
 
@@ -117,9 +121,9 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
     const o = await makeOracle()
     const sessionId = await liveAgent(o)
     const deliver = vi
-      .spyOn(o.reg.modules.sessions, 'answerAskUserQuestion')
+      .spyOn(o.reg.live.sessions, 'answerAskUserQuestion')
       .mockResolvedValue({ ok: true })
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     expect(
       await o.call.sessions.answerAskUserQuestion({
@@ -151,7 +155,7 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
   it("the driver's refusal comes back in the route's shape", async () => {
     const o = await makeOracle()
     const sessionId = await liveAgent(o)
-    vi.spyOn(o.reg.modules.sessions, 'answerAskUserQuestion').mockResolvedValue({
+    vi.spyOn(o.reg.live.sessions, 'answerAskUserQuestion').mockResolvedValue({
       ok: false,
       reason: 'no pending question',
     })
@@ -164,7 +168,7 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
     const o = await makeOracle()
     const sessionId = await liveAgent(o)
     const deliver = vi
-      .spyOn(o.reg.modules.sessions, 'answerAskUserQuestion')
+      .spyOn(o.reg.live.sessions, 'answerAskUserQuestion')
       .mockResolvedValue({ ok: true })
     const id = `eff_${randomUUID()}`
     const env = envelope(
@@ -193,12 +197,12 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
   it('no agent answers over the relay, directly or through the entry point', async () => {
     const o = await makeOracle()
     await twoIssues(o)
-    const caller = await o.reg.modules.sessions.createSession({
+    const caller = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
     const target = await liveAgent(o, '/r/.worktrees/a')
-    const deliver = vi.spyOn(o.reg.modules.sessions, 'answerAskUserQuestion')
+    const deliver = vi.spyOn(o.reg.live.sessions, 'answerAskUserQuestion')
 
     const direct = await o.relay({
       requestId: 'answer-direct',
@@ -230,11 +234,11 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
     const call = appRouter.createCaller({
       registry: o.reg,
       repos: {} as never,
-      
+
       capability: principal.capability,
       principal,
     })
-    const deliver = vi.spyOn(o.reg.modules.sessions, 'answerAskUserQuestion')
+    const deliver = vi.spyOn(o.reg.live.sessions, 'answerAskUserQuestion')
     const insert = vi.spyOn(o.store.effects, 'insert')
 
     const reply = await call.sync.submit(
@@ -265,7 +269,7 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
   it('a record whose unit rolls back never runs', async () => {
     const o = await makeOracle()
     const sessionId = await liveAgent(o)
-    const deliver = vi.spyOn(o.reg.modules.sessions, 'answerAskUserQuestion')
+    const deliver = vi.spyOn(o.reg.live.sessions, 'answerAskUserQuestion')
     await expect(
       o.store.transact(async () => {
         await o.store.effects.insert(
@@ -295,9 +299,9 @@ describe('interactions.answer is a session.answer record', () => {
     const sessionId = await liveAgent(o)
     const askId = await openAsk(o, sessionId)
     const answer = vi
-      .spyOn(o.reg.modules.interactions, 'answer')
+      .spyOn(o.reg.services.interactions, 'answer')
       .mockResolvedValue({ ok: true } as never)
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     expect(await o.call.interactions.answer({ id: askId, text: 'One' })).toMatchObject({ ok: true })
 
@@ -329,7 +333,7 @@ describe('interactions.answer is a session.answer record', () => {
     const asking = await liveAgent(o)
     const other = await liveAgent(o)
     const askId = await openAsk(o, asking)
-    const answer = vi.spyOn(o.reg.modules.interactions, 'answer')
+    const answer = vi.spyOn(o.reg.services.interactions, 'answer')
 
     const reply = await submit(
       o,
@@ -352,7 +356,7 @@ describe('interactions.answer is a session.answer record', () => {
 
 describe('session.answer recovery', () => {
   const recoverWith = async (o: Oracle, input: SessionAnswerInput, sessionId: SessionId) => {
-    const executor = o.reg.modules.effects?.executors.get(SESSION_ANSWER_KIND)
+    const executor = o.reg.live.effects?.executors.get(SESSION_ANSWER_KIND)
     if (executor?.recover === undefined) throw new Error('session.answer has no recover')
     const controller = new AbortController()
     return await executor.recover({

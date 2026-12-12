@@ -5,8 +5,8 @@
 import { asMachineId, asSessionId, asUserId, type UserId } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -61,7 +61,7 @@ const ownersAgent: CommandPrincipal = {
 }
 
 /** The owner's machine: custody and `use` are theirs alone. */
-const modules = {
+const services = {
   machines: {
     ownershipRows: () => [{ id: MACHINE, daemonAssigned: true, daemonAvailable: true }],
     grantsForMachine: () => [
@@ -69,18 +69,18 @@ const modules = {
       { grantee: OWNER, verb: 'manage', custody: true },
     ],
   },
-} as unknown as RegistryModules
+} as unknown as ApiServices
 
 const target = { kind: 'machine' as const, id: MACHINE }
 
 describe('who may clear (the person’s own settings, today’s permission)', () => {
   it('the person who may use the machine; anyone else, an admin and an agent are refused', async () => {
-    expect(await clearSignInsTarget(target, user(OWNER), { modules })).toBe(NO_TARGET)
+    expect(await clearSignInsTarget(target, user(OWNER), { services })).toBe(NO_TARGET)
     for (const principal of [user(COLLEAGUE), user(ADMIN, 'admin'), ownersAgent]) {
-      expect(await clearSignInsTarget(target, principal, { modules })).toBeUndefined()
+      expect(await clearSignInsTarget(target, principal, { services })).toBeUndefined()
     }
     expect(
-      await clearSignInsTarget({ kind: 'session', id: 's' }, user(OWNER), { modules }),
+      await clearSignInsTarget({ kind: 'session', id: 's' }, user(OWNER), { services }),
     ).toBeUndefined()
   })
 

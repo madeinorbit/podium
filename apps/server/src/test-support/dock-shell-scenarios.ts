@@ -14,14 +14,15 @@ import {
   type SessionId,
 } from '@podium/model'
 import { MutationLedger } from '@podium/sync'
+import type { ApiServices } from '../api-services'
 import { userCommandPrincipal } from '../command-principal'
 import { composedLedgerOf, composeWorkspaceLedger } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-kind'
 import { DockShellService, type ForWorktreeResult } from '../modules/shells/service'
 import { registerShellCommands } from '../modules/shells/sync-write'
 import { SyncWriteEntry } from '../modules/sync-write/entry'
 import { SyncWriteRegistry } from '../modules/sync-write/registry'
-import type { RegistryModules, SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { spanOpen } from '../store/executor/executor'
 import type { TransactionFault } from './effect-once'
@@ -36,7 +37,7 @@ const FAILED_LAUNCH = 'eff_dock-claim-failed'
 export type DockSeed = 'fresh' | 'failed-launch' | 'exited'
 
 type DockStore = Pick<SessionRegistry, 'sessionStore'>
-type DockEntry = DockStore & { modules: Pick<RegistryModules, 'syncWrite'> }
+type DockEntry = DockStore & { services: Pick<ApiServices, 'syncWrite'> }
 
 async function person(registry: DockStore) {
   const store = registry.sessionStore
@@ -131,7 +132,7 @@ export async function submitDockShell(
   mutationId: MutationId = asMutationId(randomUUID()),
   options: { machineId?: MachineId } = { machineId: DOCK_MACHINE },
 ): Promise<ForWorktreeResult> {
-  const reply = await registry.modules.syncWrite.submit(
+  const reply = await registry.services.syncWrite.submit(
     {
       mutationId,
       command: 'shells.forWorktree',
@@ -223,12 +224,12 @@ export async function composeDockClaimData(
       seq: await composition.ledger.cursor(),
     }),
   })
-  return { sessionStore: store, modules: { syncWrite }, liveModuleAccesses }
+  return { sessionStore: store, services: { syncWrite }, liveModuleAccesses }
 }
 
 /** Capture attempts as well as retained objects: even a session evicted before reply counts. */
 export function watchDockResidency(registry: SessionRegistry) {
-  const residency = registry.modules.sessions.residency
+  const residency = registry.live.sessions.residency
   const prior = residency.withSession
   const original = prior.bind(residency)
   const opened: SessionId[] = []
@@ -268,8 +269,8 @@ async function triggerDockClaim(registry: SessionRegistry) {
           'active',
         )) !== undefined,
       openedSessions: watch.opened,
-      residentSessions: [...registry.modules.sessions.sessions.keys()],
-      daemonLinks: registry.modules.machines.linkedHereIds(),
+      residentSessions: [...registry.live.sessions.sessions.keys()],
+      daemonLinks: registry.live.machines.linkedHereIds(),
     }
   } finally {
     watch.restore()

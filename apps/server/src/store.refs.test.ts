@@ -5,7 +5,7 @@
  */
 import { asIssueId, asMachineId, asRepoId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import type { SessionRegistry } from './relay'
+import type { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 

@@ -36,7 +36,7 @@
 import { asUserId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -65,7 +65,7 @@ const reader = asUserId('reader')
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -83,7 +83,7 @@ async function fixture(size: number): Promise<Fixture> {
     startNow: false,
   })
   const start = async (cwd: string, issueId?: IssueId): Promise<SessionId> => {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd,
       ...(issueId ? { issueId } : {}),
@@ -208,7 +208,7 @@ describe('grant reads per change, a running session on an issue: pinned at 5 and
             state: idle,
           } as never),
         async (f) =>
-          expect(f.reg.modules.sessions.sessions.get(f.sessionId)?.agentState?.phase).toBe('idle'),
+          expect(f.reg.live.sessions.sessions.get(f.sessionId)?.agentState?.phase).toBe('idle'),
       ),
       AGENT_STATE,
     )

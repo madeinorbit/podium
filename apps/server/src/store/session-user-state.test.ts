@@ -20,8 +20,8 @@ import {
 } from '@podium/model'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { ledgerFor } from '../ledger-composition'
+import { SessionRegistry } from '../live/relay'
 import { SessionUserState } from '../modules/sessions/session-user-state'
-import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { memberFacts } from '../store/fixtures/test-support'
 import { attachHostDaemon } from '../test-support/host-daemon'
@@ -199,7 +199,7 @@ describe('a parked session: no materialize (3)', () => {
   it('marks read, snoozes and unsnoozes by row: an owner read and a write each', async () => {
     const w = await world({ machine: true })
     const id = await w.seed()
-    const sessions = w.reg!.modules.sessions
+    const sessions = w.reg!.live.sessions
     expect(sessions.sessions.has(id)).toBe(false)
     const counted = await countStatements(w.a.store, async () => {
       await w.a.userState.markRead(w.a.writer, w.me, id)
@@ -248,10 +248,7 @@ describe('new output on M re-arms unread while A marks read (4)', () => {
     const w = await world({ machine: true })
     const id = await w.seed()
     await w.a.userState.markRead(w.a.writer, w.me, id)
-    await w.reg!.modules.sessions.userState.rearmUnreadForAll(
-      w.reg!.modules.sessions.serverWriter,
-      id,
-    )
+    await w.reg!.live.sessions.userState.rearmUnreadForAll(w.reg!.live.sessions.serverWriter, id)
     expect(await w.readAt(id)).toBeNull()
   })
 
@@ -262,10 +259,7 @@ describe('new output on M re-arms unread while A marks read (4)', () => {
       write: async (scope) =>
         await w.a.store.sessions.setLiveReadAt(scope, w.owner, id, '2026-12-10T08:00:00.000Z'),
     })
-    await w.reg!.modules.sessions.userState.rearmUnreadForAll(
-      w.reg!.modules.sessions.serverWriter,
-      id,
-    )
+    await w.reg!.live.sessions.userState.rearmUnreadForAll(w.reg!.live.sessions.serverWriter, id)
     await w.a.userState.markRead(w.a.writer, w.me, id)
     expect(await w.readAt(id)).toBe(NOW)
   })
@@ -280,10 +274,7 @@ describe('new output on M re-arms unread while A marks read (4)', () => {
       })
       await Promise.all([
         w.a.userState.markRead(w.a.writer, w.me, id),
-        w.reg!.modules.sessions.userState.rearmUnreadForAll(
-          w.reg!.modules.sessions.serverWriter,
-          id,
-        ),
+        w.reg!.live.sessions.userState.rearmUnreadForAll(w.reg!.live.sessions.serverWriter, id),
       ])
       // A after M: read now. M after A: unread. Never the old mark.
       expect([NOW, null]).toContain(await w.readAt(id))

@@ -190,13 +190,13 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'empty since POD-8264 removed the last guarded table; readonly, nothing writes it',
   ),
   nothing(
-    `${S}relay.ts`,
+    `${S}live/relay.ts`,
     'SessionRegistry.hydrateFaultForTests',
     'none: one function',
     'a test fault, read only under NODE_ENV=test',
   ),
   nothing(
-    `${S}gateway/daemon-socket.ts`,
+    `${S}live/gateway/daemon-socket.ts`,
     'daemonConnectionSeq',
     SEQ,
     'process-local daemon socket numbers; not an identity',
@@ -208,13 +208,13 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'when a malformed-frame warning was last logged; holds no data',
   ),
   nothing(
-    `${S}gateway/ws-server.ts`,
+    `${S}live/gateway/ws-server.ts`,
     'heldElsewhereOf',
     'a refusal Response, weakly',
     'the holder named in a refusal answer; goes with the answer',
   ),
   nothing(
-    `${S}gateway/ws-server.ts`,
+    `${S}live/gateway/ws-server.ts`,
     'refusalCodeOf',
     'a refusal Response, weakly',
     'the refusal code of an answer; goes with the answer',
@@ -1393,19 +1393,19 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
   ),
   // --- The socket plane: once per process ---
   nothing(
-    `${S}gateway/ws-server.ts`,
+    `${S}live/gateway/ws-server.ts`,
     'attachWebSockets aliveClients',
     'a socket, weakly',
     'heartbeat answers; goes with the socket',
   ),
   nothing(
-    `${S}gateway/ws-server.ts`,
+    `${S}live/gateway/ws-server.ts`,
     'attachWebSockets aliveDaemons',
     'a socket, weakly',
     'heartbeat answers; goes with the socket',
   ),
   nothing(
-    `${S}gateway/ws-server.ts`,
+    `${S}live/gateway/ws-server.ts`,
     'attachWebSockets admitting',
     'a socket',
     'sockets between upgrade and admission',

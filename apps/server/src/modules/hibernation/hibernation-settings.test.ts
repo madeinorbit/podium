@@ -16,7 +16,7 @@ import {
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { attachTestClient } from '../../test-support/client-transport'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -74,7 +74,7 @@ async function world(extraCaps: readonly string[] = []) {
     input: { agentKind?: 'claude-code' | 'shell'; issueId?: string; spawnedBy?: string } = {},
   ) => {
     const agentKind = input.agentKind ?? 'claude-code'
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind,
       cwd: '/r',
       ...(input.issueId ? { issueId: input.issueId as never } : {}),
@@ -97,8 +97,8 @@ async function world(extraCaps: readonly string[] = []) {
 type World = Awaited<ReturnType<typeof world>>
 
 const setPolicy = async (w: World, patch: Record<string, unknown>) => {
-  const current = await w.reg.modules.settings.getSettings()
-  await w.reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
+  const current = await w.reg.services.settings.getSettings()
+  await w.reg.services.settings.setSettingsFor(firstAdminMemberId(), {
     ...current,
     hibernation: { ...current.hibernation, ...patch },
   })
@@ -118,8 +118,8 @@ describe('the hibernation policy setting', () => {
       }),
     )
     const sent = w.settingFrames(HIBERNATION_SETTING_KEY).length
-    const current = await w.reg.modules.settings.getSettings()
-    await w.reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
+    const current = await w.reg.services.settings.getSettings()
+    await w.reg.services.settings.setSettingsFor(firstAdminMemberId(), {
       ...current,
       experimental: { ...current.experimental, workflows: !current.experimental?.workflows },
     } as never)
@@ -179,7 +179,7 @@ describe('the parking facts of a session', () => {
     })
     const id = await w.bound()
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('none'))
-    const sessions = w.reg.modules.sessions
+    const sessions = w.reg.live.sessions
     await sessionColumns(w.reg).setSessionIssueId(sessions.serverWriter, id, issue.id)
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
     await sessionColumns(w.reg).setSessionIssueId(sessions.serverWriter, id, null)
@@ -257,7 +257,7 @@ describe('the parking facts of a session', () => {
     let n = 0
     const commandWriter = () => writes.writes.sync(asMutationId(`m-facts-${++n}`))
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
-    const created = await w.reg.modules.automations.create(
+    const created = await w.reg.services.automations.create(
       commandWriter(),
       {
         name: 'Wake it',
@@ -272,14 +272,14 @@ describe('the parking facts of a session', () => {
     )
     await vi.waitFor(() => expect(w.factsOf(id)?.wakeAt).toEqual(expect.any(String)))
     const first = w.factsOf(id)?.wakeAt
-    await w.reg.modules.automations.update(
+    await w.reg.services.automations.update(
       commandWriter(),
       created.id,
       { cron: '0 5 * * *' } as never,
       principal,
     )
     await vi.waitFor(() => expect(w.factsOf(id)?.wakeAt).not.toBe(first))
-    await w.reg.modules.automations.remove(commandWriter(), created.id, principal)
+    await w.reg.services.automations.remove(commandWriter(), created.id, principal)
     await vi.waitFor(() => expect(w.factsOf(id)?.wakeAt).toBeNull())
   })
 

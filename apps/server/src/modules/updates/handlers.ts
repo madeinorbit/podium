@@ -400,8 +400,8 @@ export interface UpdateStartPorts {
 export function updateStartPortsOf(ctx: Context): UpdateStartPorts {
   const state = familyState(ctx)
   return {
-    updates: state.modules.updates,
-    operations: state.modules.operations,
+    updates: state.live.updates,
+    operations: state.live.operations,
     store: state.store,
     serverPlacement: serverPlacementOf(ctx),
     ...(ctx.serverInstallKind ? { serverInstallKind: ctx.serverInstallKind } : {}),
@@ -793,10 +793,10 @@ async function describeWaveDecision(
 /** The fleet read model used by the dialog and Settings. */
 export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
   const state = familyState(ctx)
-  const updates = state.modules.updates
+  const updates = state.live.updates
   const fleet = await fleetSnapshot(updates, serverPlacementOf(ctx))
   const preparation = ctx.updatePreparation?.()
-  const active = await state.modules.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP)
+  const active = await state.live.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP)
   // The queued version belongs to the same authority as the counts above: a dev
   // publication is not what a stable host is waiting its turn for (POD-2222).
   const hostChannel = await updates.operationChannel(serverPlacementOf(ctx))
@@ -825,7 +825,7 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
   const operationRow =
     active?.kind === UPDATE_OPERATION_KIND
       ? active
-      : (await state.modules.operations.engine.history(UPDATE_OPERATION_KIND, 1))[0]
+      : (await state.live.operations.engine.history(UPDATE_OPERATION_KIND, 1))[0]
   const operation = operationRow?.operation
   const failedStep = operation?.steps?.find((step) => step.state === 'failed')
   const failure = failedStep?.error ?? operation?.error

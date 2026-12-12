@@ -16,7 +16,7 @@ const ENTRY = 'workspace-composition.ts'
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm
 const DYNAMIC_IMPORT = /\bimport\(\s*['"](\.[^'"]+)['"]\s*\)/g
 
-const isLive = (name: string): boolean => name === 'relay.ts' || name.startsWith('live/')
+const isLive = (name: string): boolean => name.startsWith('live/')
 
 function resolveImport(from: string, spec: string): string | undefined {
   const base = resolve(dirname(from), spec)
@@ -75,7 +75,7 @@ describe('workspace-composition.ts', () => {
     const live = [...loadedFrom('live/live-composition.ts').keys()].map((file) =>
       relative(SRC, file),
     )
-    expect(live).toContain('relay.ts')
+    expect(live).toContain('live/relay.ts')
   })
 })
 

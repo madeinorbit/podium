@@ -75,9 +75,7 @@ async function goLive(o: Oracle, sessionId: SessionId): Promise<void> {
  * none: it is one stored `session.park` machine command ({@link parksOf}).
  */
 const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter(
-    (m) => m.type === 'kill' && m.sessionId === sessionId,
-  )
+  daemon.filter((m) => m.type === 'kill' && m.sessionId === sessionId)
 
 /** The session's park commands that have not ended (POD-7756). */
 const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
@@ -613,7 +611,7 @@ describe('oracle: composer drafts', () => {
       viewport: { cols: 80, rows: 24, dpr: 1 },
     })
 
-    await o.reg.modules.sessions.setSessionDraft({ sessionId, text: 'half typed' }, authorId)
+    await o.reg.live.sessions.setSessionDraft({ sessionId, text: 'half typed' }, authorId)
 
     const shape = expect.objectContaining({
       type: 'sessionDraftChanged',
@@ -630,7 +628,7 @@ describe('oracle: composer drafts', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
 
-    await o.reg.modules.sessions.setSessionDraft({ sessionId, text: 'still typing' })
+    await o.reg.live.sessions.setSessionDraft({ sessionId, text: 'still typing' })
     // Nothing hit SQLite yet — the write is coalesced behind the debounce.
     expect((await o.store.sessions.loadDrafts())[sessionId]).toBeUndefined()
     await waitFor(
@@ -638,7 +636,7 @@ describe('oracle: composer drafts', () => {
       'the debounced draft write to land',
     )
 
-    await o.reg.modules.sessions.setSessionDraft({ sessionId, text: '' })
+    await o.reg.live.sessions.setSessionDraft({ sessionId, text: '' })
     // A cleared composer flushes synchronously: a stale draft must never outlive
     // the message that was sent, even across an immediate restart.
     expect((await o.store.sessions.loadDrafts())[sessionId]).toBeUndefined()
@@ -648,7 +646,7 @@ describe('oracle: composer drafts', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
-    const svc = o.reg.modules.sessions
+    const svc = o.reg.live.sessions
 
     await svc.setSessionDraft({ sessionId, text: 'a' })
     await waitFor(
@@ -709,12 +707,12 @@ describe('oracle: denied frames never restore a parked session', () => {
     await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
-    o.reg.modules.sessions.residency.sweep()
-    expect(o.reg.modules.sessions.sessions.has(sessionId)).toBe(false)
+    o.reg.live.sessions.residency.sweep()
+    expect(o.reg.live.sessions.sessions.has(sessionId)).toBe(false)
     const member = await connect(o, 'mem_parked_stranger', 'member')
     member.frames.length = 0
-    const acquire = vi.spyOn(o.reg.modules.sessions.residency, 'acquire')
-    const replay = vi.spyOn(o.reg.modules.sessions.repository, 'ensureTranscript')
+    const acquire = vi.spyOn(o.reg.live.sessions.residency, 'acquire')
+    const replay = vi.spyOn(o.reg.live.sessions.repository, 'ensureTranscript')
     try {
       for (const frame of [
         { type: 'attach', sessionId },
@@ -727,7 +725,7 @@ describe('oracle: denied frames never restore a parked session', () => {
       await echoBarrier(o, member)
       expect(acquire).not.toHaveBeenCalled()
       expect(replay).not.toHaveBeenCalled()
-      expect(o.reg.modules.sessions.sessions.has(sessionId)).toBe(false)
+      expect(o.reg.live.sessions.sessions.has(sessionId)).toBe(false)
       // `/client` carries no saved data (POD-7769): the echo is the only frame.
       expect(member.frames).toEqual([
         { type: 'terminalOutcome', sessionId, outcome: 'unauthorized' },
@@ -761,7 +759,7 @@ describe("oracle: a draft is its session owner's (POD-7561)", () => {
       () => draftFrames(owner.frames, sessionId).length > 0,
       "the owner's draft edit to be confirmed",
     )
-    const rev = await o.reg.modules.sessions.draftRevision(sessionId)
+    const rev = await o.reg.live.sessions.draftRevision(sessionId)
     expect(rev).toBe(1)
     return { o, sessionId, owner, stranger, rev: rev ?? 0 }
   }
@@ -786,7 +784,7 @@ describe("oracle: a draft is its session owner's (POD-7561)", () => {
     }
     await echoBarrier(w.o, w.stranger)
 
-    expect(await w.o.reg.modules.sessions.draftRevision(w.sessionId)).toBe(w.rev)
+    expect(await w.o.reg.live.sessions.draftRevision(w.sessionId)).toBe(w.rev)
     expect(draftFrames(w.stranger.frames, w.sessionId)).toEqual([])
     expect(draftFrames(w.owner.frames, w.sessionId)).toEqual([])
 
@@ -851,7 +849,7 @@ describe("oracle: a draft is its session owner's (POD-7561)", () => {
         draftFrames(device.frames, w.sessionId).some((m) => (m as { text: string }).text === ''),
       "the owner's clear to reach their other device",
     )
-    expect(await w.o.reg.modules.sessions.draftRevision(w.sessionId)).toBe(w.rev + 2)
+    expect(await w.o.reg.live.sessions.draftRevision(w.sessionId)).toBe(w.rev + 2)
     expect(draftFrames(device.frames, w.sessionId).slice(1)).toEqual([
       expect.objectContaining({ text: 'the owner finished the sentence', rev: w.rev + 1 }),
       expect.objectContaining({ text: '', rev: w.rev + 2 }),
@@ -931,7 +929,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
 
-    const reopened = await o.reg.modules.issueSessionLifecycle.resumeSession({
+    const reopened = await o.reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/p',
       resume: RESUME,
@@ -942,7 +940,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
     expect(reopened.sessionId).toBe(sessionId)
     await runStarted(o.reg, sessionId)
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
     ).toEqual([sessionId])
     expect((await o.store.sessions.loadSessions()).map((r) => r.id)).toEqual([sessionId])
     expect((await o.meta(sessionId)).status).toBe('starting')

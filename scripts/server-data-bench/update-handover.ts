@@ -99,8 +99,8 @@ const now = () => performance.now()
 async function reattachProbe(arm: string, root: string): Promise<void> {
   await import(join(arm, 'test-hermetic-env.ts'))
   const mod = async <T>(path: string): Promise<T> => (await import(join(arm, path))) as T
-  const { SessionRegistry } = await mod<typeof import('../../apps/server/src/relay')>(
-    'apps/server/src/relay.ts',
+  const { SessionRegistry } = await mod<typeof import('../../apps/server/src/live/relay')>(
+    'apps/server/src/live/relay.ts',
   )
   const { openTestStore } = await mod<
     typeof import('../../apps/server/src/test-support/open-test-store')
@@ -161,7 +161,7 @@ async function reattachProbe(arm: string, root: string): Promise<void> {
     for (const machineId of machineIds) {
       const ids: string[] = []
       for (let n = 0; n < SESSIONS_PER_MACHINE; n++) {
-        const { sessionId } = await first.modules.sessions.createSession({
+        const { sessionId } = await first.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: `/bench/${n}`,
           credentialId: record.id,

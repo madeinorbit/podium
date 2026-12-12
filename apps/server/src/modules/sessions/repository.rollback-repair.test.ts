@@ -12,7 +12,7 @@
  */
 import type { SessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { followed } from '../../test-support/followed-fields'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -30,7 +30,7 @@ async function fixture() {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg)
-  const sessions = reg.modules.sessions
+  const sessions = reg.live.sessions
   const { sessionId } = await sessions.createSession({ agentKind: 'shell', cwd: '/x' })
   // The fixture daemon ends the first run, so the session is parked: made resident here, as
   // the person's rename did before it became a row statement (POD-8186).

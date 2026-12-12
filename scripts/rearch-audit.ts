@@ -1058,11 +1058,12 @@ export const CHECKS: AuditCheck[] = [
         // veto rather than a new option: `router.ts` is named directly and every
         // other scanned file must be a family's `trpc.ts`.
         skip: (file) => file !== 'apps/server/src/router.ts' && !file.endsWith('/trpc.ts'),
-        // `mods(ctx)` is only sugar: trpc.ts returns `ctx.modules ??
-        // ctx.registry.modules`. Keying on the helper NAME alone would miss the
-        // same reach-through spelled longhand — and would read a codemod that
-        // inlines the helper as 100+ deletions.
-        pattern: /\bmods\(|\bsessionStore\b|\bctx\.registry\.modules\b|\bctx\.modules\b/,
+        // `liveBridge(ctx)` (once `mods(ctx)`) is only sugar: trpc.ts returns
+        // `ctx.live ?? ctx.registry.live`. Keying on the helper NAME alone would
+        // miss the same reach-through spelled longhand — and would read a codemod
+        // that inlines the helper as 100+ deletions.
+        pattern:
+          /\bmods\(|\bliveBridge\(|\bsessionStore\b|\bctx\.registry\.(?:modules|live)\b|\bctx\.(?:modules|live)\b/,
       }),
   },
 
@@ -1469,7 +1470,7 @@ export const CHECKS: AuditCheck[] = [
     unit: 'definite-assignment forward ref (`let x!: T`) broken by a thunk',
     collect: (ctx) =>
       grep(ctx, {
-        roots: ['apps/server/src/relay.ts', 'apps/server/src/server.ts'],
+        roots: ['apps/server/src/live/relay.ts', 'apps/server/src/server.ts'],
         pattern: /^\s*let \w+!:/,
       }),
   },

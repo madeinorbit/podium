@@ -17,8 +17,8 @@
 import type { EffectRecordWire, MachineId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { FamilyState } from '../derived-family'
@@ -67,7 +67,7 @@ export interface CommandRecordReply {
 
 export interface CommandRecordReadDeps {
   readonly store: SessionStore
-  readonly modules: () => RegistryModules
+  readonly services: () => ApiServices
   /** How each kind publishes its input on the record a caller reads. */
   readonly published: EffectPublication
   /** Who may read a record of an effect kind: its request half (POD-8161). */
@@ -112,7 +112,7 @@ const allowed = async (
       effectKinds: deps.effectKinds,
       kindContext: deps.kindContext,
       store: deps.store,
-      modules: deps.modules,
+      services: deps.services,
       ...(deps.kinds ? { kinds: deps.kinds } : {}),
     },
     row,

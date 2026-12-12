@@ -3,8 +3,11 @@ import type { IssueProjection, SessionId } from '@podium/model'
 import { firstAdminMemberId, isMachinePathWithinRoot } from '@podium/model'
 import { buildAssistantMessages, parseAssistantJson } from '../../../issueAssistant'
 import { resolveGitMachine } from '../../git/read'
-import { complete } from '../../inference/complete'
+import { type CompleteInput, type CompleteResult, complete } from '../../inference/complete'
 import type { IssueStore } from './core'
+
+/** Podium's own model call, as the machine process makes it (credential management §9). */
+export type ModelCall = (input: CompleteInput) => Promise<CompleteResult>
 
 const log = createLogger('server:issues')
 
@@ -55,7 +58,7 @@ export class IssueAssistantDigestModule {
 
   /** A member session did something. Debounce a digest refresh for the issue that
    *  owns its worktree — 120s after the LAST activity, not once per event. */
-  async onSessionActivity(sessionId: SessionId): Promise<void> {
+  async onSessionActivity(sessionId: SessionId, modelCall?: ModelCall): Promise<void> {
     if (!(await this.store.d.getSettings()).issues?.assistantEnabled) return
     const sess = await this.store.d.sessionById(sessionId)
     if (!sess) return
@@ -74,12 +77,16 @@ export class IssueAssistantDigestModule {
       row.id,
       setTimeout(() => {
         this.assistantTimers.delete(row.id)
-        void this.refreshAssistant(row.id).catch(() => {})
+        void this.refreshAssistant(row.id, modelCall).catch(() => {})
       }, 120_000),
     )
   }
 
-  async refreshAssistant(id: string): Promise<IssueProjection> {
+  /**
+   * `modelCall` is the machine process's (its credential keeper and machine transport,
+   * POD-8167); absent, the call runs over HTTP credentials only, on this store.
+   */
+  async refreshAssistant(id: string, modelCall?: ModelCall): Promise<IssueProjection> {
     // `let`, because this draft does NOT survive the awaits below — the status/log
     // probes and the LLM completion — and is re-cut after them (POD-3375).
     let row = await this.store.draftOrThrow(id)
@@ -141,9 +148,7 @@ export class IssueAssistantDigestModule {
         messages: buildAssistantMessages(ctx),
         actingUserId: actor,
       }
-      const resp = this.store.d.complete
-        ? await this.store.d.complete(input)
-        : await complete({ store }, input)
+      const resp = modelCall ? await modelCall(input) : await complete({ store }, input)
       result = parseAssistantJson(resp.text)
     } catch (err) {
       // A refused server-AI call must not vanish (POD-4805): one warn line

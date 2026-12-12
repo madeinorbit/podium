@@ -6,8 +6,8 @@
 import { type SessionId, subscriptionRowId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { type LocalRefreshChange, localRefreshOf } from './modules/local-refresh'
-import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
@@ -31,15 +31,15 @@ async function heldIssueMail() {
   registries.push(reg)
   const daemon: ControlMessage[] = []
   await attachHostDaemon(reg, (message) => daemon.push(message), { repos: ['/repo'] })
-  const issue = await reg.modules.issues.crud.create(
-    reg.modules.issues.reports.store.serverWriter,
+  const issue = await reg.services.issues.crud.create(
+    reg.services.issues.reports.store.serverWriter,
     {
       repoPath: '/repo',
       title: 'Mail target',
       startNow: false,
     },
   )
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: WORKTREE,
   })
@@ -51,8 +51,8 @@ async function heldIssueMail() {
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
-  const sent = await reg.modules.messages.send(
-    reg.modules.sessions.serverWriter,
+  const sent = await reg.services.messages.send(
+    reg.live.sessions.serverWriter,
     { kind: 'operator' },
     { to: { kind: 'issue', id: issue.id }, body: 'held until the issue owns the worktree' },
   )
@@ -69,13 +69,13 @@ async function heldIssueMail() {
   })
   offs.push(off)
   const examined: string[][] = []
-  const recompute = reg.modules.messages.onIssuesEligibilityChanged.bind(reg.modules.messages)
-  vi.spyOn(reg.modules.messages, 'onIssuesEligibilityChanged').mockImplementation(async (ids) => {
+  const recompute = reg.services.messages.onIssuesEligibilityChanged.bind(reg.services.messages)
+  vi.spyOn(reg.services.messages, 'onIssuesEligibilityChanged').mockImplementation(async (ids) => {
     examined.push([...ids])
     await recompute(ids)
   })
 
-  await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
+  await reg.services.issues.crud.update(reg.services.issues.reports.store.serverWriter, issue.id, {
     worktreePath: WORKTREE,
   })
   return { reg, daemon, sessionId, sent, issue, seen, examined }
@@ -105,22 +105,22 @@ describe('a subscription change reaches mail eligibility (POD-7974)', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     registries.push(reg)
     await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const issue = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       { repoPath: '/repo', title: 'Subscribed task', startNow: false },
     )
     const heard: string[][] = []
-    const recompute = reg.modules.messages.onSubscriptionsEligibilityChanged.bind(
-      reg.modules.messages,
+    const recompute = reg.services.messages.onSubscriptionsEligibilityChanged.bind(
+      reg.services.messages,
     )
-    vi.spyOn(reg.modules.messages, 'onSubscriptionsEligibilityChanged').mockImplementation(
+    vi.spyOn(reg.services.messages, 'onSubscriptionsEligibilityChanged').mockImplementation(
       async (ids) => {
         heard.push([...ids])
         await recompute(ids)
       },
     )
-    const sub = await reg.modules.issues.attention.subscriptionAdd(
-      reg.modules.issues.reports.store.serverWriter,
+    const sub = await reg.services.issues.attention.subscriptionAdd(
+      reg.services.issues.reports.store.serverWriter,
       {
         subscriberKind: 'session',
         subscriberId: 'subscriber',

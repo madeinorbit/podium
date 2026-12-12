@@ -94,7 +94,7 @@ const STATUS_OF: Readonly<Record<HarnessInstallAction, AnyCommandStatus>> = {
 export async function harnessCommandTarget(
   target: EffectTarget,
   principal: CommandPrincipal,
-  context: Pick<CommandRequestContext, 'modules'>,
+  context: Pick<CommandRequestContext, 'services'>,
 ): Promise<SyncWriteTarget> {
   if (target.kind !== 'machine' || principal.kind === 'system') return undefined
   if (onBehalfOfUser(principal) === null) {
@@ -103,7 +103,7 @@ export async function harnessCommandTarget(
       message: 'no-accountable-member: no member is accountable for this ask.',
     })
   }
-  const ownership = await ownershipSnapshotFromMachines(context.modules.machines)
+  const ownership = await ownershipSnapshotFromMachines(context.services.machines)
   const failure = checkMachineVerb(principal, asMachineId(target.id), ownership, 'manage')
   if (failure === 'absent') return undefined
   if (failure !== undefined) {

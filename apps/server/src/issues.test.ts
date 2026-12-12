@@ -31,7 +31,7 @@ import {
 import { formatIssueRef } from '@podium/protocol'
 import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { repoOpCommand } from '../../daemon/src/repo-op'
 import { systemPrincipal, userCommandPrincipal } from './command-principal'
 import { sessionsForIssue } from './issue-util'
@@ -40,7 +40,7 @@ import { MODEL_CATALOG_VERSION } from './model-catalog'
 import { complete } from './modules/inference/complete'
 import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { type IssueDeps, IssueService } from './modules/issues/service'
-import { IssueAssistantDigestModule } from './modules/issues/service/assistant'
+import { IssueAssistantDigestModule, type ModelCall } from './modules/issues/service/assistant'
 import { ARTIFACT_READ_CAP_BYTES } from './modules/issues/service/crud'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { worktreePartition } from './modules/issues/worktree-partition'
@@ -3250,9 +3250,15 @@ describe('IssueService derived status (P1)', () => {
 })
 
 describe('IssueService assistant', () => {
+  /** The machine process's model call, passed to each assistant run (POD-8167). */
+  let modelCall: ModelCall | undefined
+  // A test that sets no model call runs the server's own `complete`, as one with no deps did.
+  beforeEach(() => {
+    modelCall = undefined
+  })
   async function harnessWithLlm(json: string) {
     const { deps } = await harness([])
-    deps.complete = async () => ({
+    modelCall = async () => ({
       text: json,
       toolCalls: [],
       servedBy: 'cred_fake' as never,
@@ -3321,13 +3327,13 @@ describe('IssueService assistant', () => {
       .mockResolvedValue(owner)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await svc.gitWorkflow.onSessionActivity(session.sessionId)
+      await svc.gitWorkflow.onSessionActivity(session.sessionId, modelCall)
 
       expect(candidates).toHaveBeenCalledExactlyOnceWith([session.cwd])
       await vi.advanceTimersByTimeAsync(119_999)
       expect(refresh).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
-      expect(refresh).toHaveBeenCalledExactlyOnceWith(owner.id)
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(owner.id, modelCall)
     } finally {
       vi.clearAllTimers()
       vi.useRealTimers()
@@ -3350,7 +3356,7 @@ describe('IssueService assistant', () => {
       branch: 'issue/1-x',
       stage: 'planning',
     })
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     // Activity notes are the panel state record now, not part of the slim record.
     const issues = svc.reports.store.deps.store.issues
     expect((await issues.panel.state(c.id))?.text).toBe('making progress')
@@ -3371,7 +3377,7 @@ describe('IssueService assistant', () => {
     deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
     vi.mocked(deps.readRepo).mockClear()
 
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
 
     expect(deps.resolveMachine).not.toHaveBeenCalled()
     expect(vi.mocked(deps.readRepo).mock.calls).toEqual([
@@ -3394,9 +3400,9 @@ describe('IssueService assistant', () => {
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
     deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
     vi.mocked(deps.readRepo).mockClear()
-    const complete = vi.spyOn(deps, 'complete')
+    const complete = vi.fn<ModelCall>(async (input) => await modelCall!(input))
 
-    const result = await svc.gitWorkflow.refreshAssistant(c.id)
+    const result = await svc.gitWorkflow.refreshAssistant(c.id, complete)
 
     expect(result.id).toBe(c.id)
     expect(complete).not.toHaveBeenCalled()
@@ -3410,7 +3416,7 @@ describe('IssueService assistant', () => {
     const refusal =
       "codex 400: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."
     const { deps } = await harness([])
-    deps.complete = async () => {
+    modelCall = async () => {
       throw new Error(refusal)
     }
     deps.readRepo = vi.fn(async (op: string) => ({
@@ -3443,7 +3449,7 @@ describe('IssueService assistant', () => {
     try {
       // Still non-throwing for callers; the issue keeps its prior (empty) state
       // and the error is NOT written as an issue field.
-      const wire = await svc.gitWorkflow.refreshAssistant(c.id)
+      const wire = await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
       expect(wire.activityNotes).toBeUndefined()
       expect(wire.suggestedStage).toBeUndefined()
       // One warn line carrying the backend's error text.
@@ -3491,7 +3497,7 @@ describe('IssueService assistant', () => {
       'no credential is chosen for the background role — pick one in Settings → Credentials'
     const logs = captureLogs()
     try {
-      const wire = await svc.gitWorkflow.refreshAssistant(c.id)
+      const wire = await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
       expect(wire.activityNotes).toBeUndefined()
       const warns = logs.at('warn')
       expect(warns.map((r) => r.msg)).toContain('background LLM call failed')
@@ -3526,7 +3532,7 @@ describe('IssueService assistant', () => {
         }),
       )
     }) as typeof fetch
-    deps.complete = async (input) => await complete({ store, fetch: fakeFetch }, input)
+    modelCall = async (input) => await complete({ store, fetch: fakeFetch }, input)
     deps.readRepo = vi.fn(async () => ({ ok: true, output: '' })) as never
     deps.getSettings = async () =>
       normalizeSettings({
@@ -3578,12 +3584,12 @@ describe('IssueService assistant', () => {
     // so the digest's outcome is read there (as the test above does).
     const notes = async () => (await store.issues.panel.state(c.id))?.text
     await upgradeWith(other, 'sk-FAKE-other-member-key')
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     expect(await notes()).toBeUndefined()
     expect(received).toEqual([])
 
     await upgradeWith(await firstAdminMemberId(store), 'sk-FAKE-admin-managed-key')
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     expect(await notes()).toBe('imported key answered')
     expect(received).toEqual(['Bearer sk-FAKE-admin-managed-key'])
   })
@@ -3602,7 +3608,7 @@ describe('IssueService assistant', () => {
       branch: 'issue/1-x',
       stage: 'planning',
     })
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     const moved = await svc.crud.applySuggestion(svc.reports.store.serverWriter, c.id)
     expect(moved.stage).toBe('in_progress')
     expect(moved.suggestedStage).toBeUndefined()
@@ -3650,7 +3656,7 @@ describe('IssueService assistant', () => {
     // A REAL dependency edge on the same issue — the thing this field is not.
     await svc.hierarchy.addDep(svc.reports.store.serverWriter, c.id, blocker.id, 'blocked-by')
 
-    const wire = await svc.gitWorkflow.refreshAssistant(c.id)
+    const wire = await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
 
     // The note survives as written: a slash-bearing branch name and a bare
     // English phrase, in order, neither of which is an issue id.
@@ -3684,7 +3690,7 @@ describe('IssueService assistant', () => {
       branch: 'issue/1-x',
       stage: 'planning',
     })
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     const d = await svc.crud.dismissSuggestion(svc.reports.store.serverWriter, c.id)
     expect(d.stage).toBe('planning')
     expect(d.suggestedStage).toBeUndefined()

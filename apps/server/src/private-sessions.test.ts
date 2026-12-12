@@ -42,7 +42,7 @@ beforeAll(async () => {
   // Without it, the machine gate alone would refuse Alice on most drive paths
   // and these tests could not tell that the SESSION gate holds: a `use` grant
   // never gives access to another person's sessions.
-  await f.handle.registry.modules.machines.shareMachine(f.machines.bob, MEMBERS.alice.id, 'use', {
+  await f.handle.registry.live.machines.shareMachine(f.machines.bob, MEMBERS.alice.id, 'use', {
     actor: MEMBERS.bob.id,
     onBehalfOf: MEMBERS.bob.id,
   })
@@ -51,7 +51,7 @@ afterAll(async () => {
   await f?.close()
 })
 
-const sessions = () => f.handle.registry.modules.sessions
+const sessions = () => f.handle.registry.live.sessions
 // The tRPC client is typed per procedure; these tests address many of them by
 // the same shape, so they go through one loosely typed handle.
 // biome-ignore lint/suspicious/noExplicitAny: see above
@@ -366,7 +366,7 @@ describe('MU-07: an agent acting for Alice cannot read, send to or drive Bob’s
     // A use grant permits Bob to run on Alice's machine, never Alice to read
     // Bob's session. Same-machine fetch returns the cwd without daemon RPCs,
     // so this exercises the real read without a mocked export or a timeout.
-    await f.handle.registry.modules.machines.shareMachine(f.machines.alice, MEMBERS.bob.id, 'use', {
+    await f.handle.registry.live.machines.shareMachine(f.machines.alice, MEMBERS.bob.id, 'use', {
       actor: MEMBERS.alice.id,
       onBehalfOf: MEMBERS.alice.id,
     })

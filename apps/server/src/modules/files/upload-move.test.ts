@@ -140,7 +140,7 @@ async function fixture(given?: SessionStore, storage = new MemoryBlobStorage()) 
       workspaceId: store.workspaceId,
       store,
       database: store.database,
-      modules: undefined,
+      machine: undefined,
       machineQueries: undefined,
       identity: undefined,
       payload: undefined,

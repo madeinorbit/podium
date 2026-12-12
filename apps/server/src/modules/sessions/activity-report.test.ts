@@ -13,7 +13,7 @@ import type { SessionId } from '@podium/model'
 import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon, releaseInProcessLinks } from '../../test-support/host-daemon'
 import {
   reportBatchToServer,
@@ -42,7 +42,7 @@ async function shell(
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg, toDaemon)
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind, cwd: '/a' })
+  const { sessionId } = await reg.live.sessions.createSession({ agentKind, cwd: '/a' })
   const machineId = reg.sessionStore.hostMachine!.id
   await reg.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
@@ -61,10 +61,10 @@ async function shell(
     body: Omit<MachineReportBody<'sessionActivity'>, 'sessionId' | 'observedAt'>,
     observedAt = new Date(++stamp).toISOString(),
   ) => reportToServer(reg, machineId, 'sessionActivity', { sessionId, ...body, observedAt })
-  const session = () => reg.modules.sessions.sessions.get(sessionId as SessionId)!
+  const session = () => reg.live.sessions.sessions.get(sessionId as SessionId)!
   const row = async () => (await store.sessions.loadSessions()).find((r) => r.id === sessionId)!
   const reading = async () =>
-    await reg.modules.savedReadings!.readSavedReading('session.activity', sessionId as SessionId)
+    await reg.live.savedReadings!.readSavedReading('session.activity', sessionId as SessionId)
   return { reg, store, sessionId, machineId, report, session, row, reading }
 }
 
@@ -121,10 +121,7 @@ describe('the sessionActivity report on the server', () => {
     registries.push(reg2)
     await attachHostDaemon(reg2, (message) => answers.push(message))
     expect(
-      await reg2.modules.savedReadings!.readSavedReading(
-        'session.activity',
-        s.sessionId as SessionId,
-      ),
+      await reg2.live.savedReadings!.readSavedReading('session.activity', s.sessionId as SessionId),
     ).toMatchObject({ value: { busy: true }, observedAt: at(2) })
     await reg2.gateway.routeDaemonFrame(s.machineId, {
       type: 'machineReportsState',
@@ -268,7 +265,7 @@ describe('the sessionActivity report on the server', () => {
     await releaseInProcessLinks(s.store)
     const reg2 = await SessionRegistry.create(s.store, undefined, { instanceId: 'default' })
     registries.push(reg2)
-    const known = await reg2.modules.savedReadings!.readSavedReading(
+    const known = await reg2.live.savedReadings!.readSavedReading(
       'session.activity',
       s.sessionId as SessionId,
     )
@@ -288,11 +285,11 @@ describe('the sessionActivity report on the server', () => {
     registries.push(reg)
     await attachHostDaemon(reg, () => {})
     const machineId = reg.sessionStore.hostMachine!.id
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     // The offer is a row write (POD-8156); the resident copy is what the reports below act on.
     await sessions.residency.ensure(sessionId, 'test fixture')
     await sessionColumns(reg).setOffer(sessions.serverWriter, {
@@ -359,24 +356,24 @@ describe('the sessionActivity report on the server', () => {
     registries.push(reg)
     await attachHostDaemon(reg, () => {})
     const machineId = reg.sessionStore.hostMachine!.id
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await reg.modules.sessions.residency.ensure(sessionId, 'test fixture')
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.residency.ensure(sessionId, 'test fixture')
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
       sessionId,
       message: 'Ready to merge',
       actions: [],
     })
-    const createdAt = reg.modules.sessions.sessions.get(sessionId)!.offer!.createdAt
+    const createdAt = reg.live.sessions.sessions.get(sessionId)!.offer!.createdAt
     const later = (ms: number) => new Date(Date.parse(createdAt) + ms).toISOString()
     // The agent state got ahead of the input that opened the turn.
     await reportToServer(reg, machineId, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: later(2_000), nativeSubagentCount: 0 },
     })
-    expect(reg.modules.sessions.sessions.get(sessionId)!.offer).toBeDefined()
+    expect(reg.live.sessions.sessions.get(sessionId)!.offer).toBeDefined()
     await reportToServer(reg, machineId, 'sessionActivity', {
       sessionId,
       active: true,
@@ -389,7 +386,7 @@ describe('the sessionActivity report on the server', () => {
       personSubmittedAt: null,
       observedAt: later(1_000),
     })
-    expect(reg.modules.sessions.sessions.get(sessionId)!.offer).toBeUndefined()
+    expect(reg.live.sessions.sessions.get(sessionId)!.offer).toBeUndefined()
     await vi.waitFor(async () =>
       expect(await store.sessions.offerCreatedAt(sessionId)).toBe(person ? undefined : createdAt),
     )
@@ -467,7 +464,7 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
 
   it('(5, 11) a person submits into an active session: the next report hides the offer, the working turn keeps it hidden', async () => {
     const s = await shell(undefined, 'claude-code')
-    const sessions = s.reg.modules.sessions
+    const sessions = s.reg.live.sessions
     await sessionColumns(s.reg).setOffer(sessions.serverWriter, {
       sessionId: s.sessionId,
       message: 'Ready to merge',
@@ -499,7 +496,7 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
 
   it('(5) R2 takes a person submit: the activity after a working state retires the offer row', async () => {
     const s = await shell(undefined, 'claude-code')
-    const sessions = s.reg.modules.sessions
+    const sessions = s.reg.live.sessions
     await sessionColumns(s.reg).setOffer(sessions.serverWriter, {
       sessionId: s.sessionId,
       message: 'Ready to merge',
@@ -541,15 +538,15 @@ describe('the record is written on events that matter (POD-8055)', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     registries.push(reg)
     await attachHostDaemon(reg)
-    const writer = reg.modules.issues.reports.store.serverWriter
-    const issue = await reg.modules.issues.crud.create(writer, {
+    const writer = reg.services.issues.reports.store.serverWriter
+    const issue = await reg.services.issues.crud.create(writer, {
       repoPath: '/r',
       title: 'Activity',
       startNow: false,
     })
     const ids: SessionId[] = []
     for (let i = 0; i < count; i++) {
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/r',
         issueId: issue.id,
@@ -608,10 +605,10 @@ describe('the record is written on events that matter (POD-8055)', () => {
           })
         else {
           // Rows only: this process's copy follows the row a moment later.
-          await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+          await reg.live.issueSessionLifecycle.stopSession({ sessionId })
           await vi.waitFor(() =>
             expect(['starting', 'live']).not.toContain(
-              reg.modules.sessions.sessions.get(sessionId)?.status,
+              reg.live.sessions.sessions.get(sessionId)?.status,
             ),
           )
         }
@@ -619,12 +616,12 @@ describe('the record is written on events that matter (POD-8055)', () => {
       },
       record,
       read: async (at?: string) => {
-        await reg.modules.issues.crud.markIssueRead(writer, issue.id, at)
-        readAt = (await reg.modules.issues.reports.store.issueOverlay(issue.id)).readAt ?? null
+        await reg.services.issues.crud.markIssueRead(writer, issue.id, at)
+        readAt = (await reg.services.issues.reports.store.issueOverlay(issue.id)).readAt ?? null
       },
       /** Unread by the server's `computeUnread` and by the client app's rule, which agree. */
       unread: async () => {
-        const server = await reg.modules.issues.reports.unreadFor(issue.id)
+        const server = await reg.services.issues.reports.unreadFor(issue.id)
         const row = (await store.issues.getIssue(issue.id))!
         const sessions = await Promise.all(ids.map(record))
         const client = subtreeUnread({ readAt, updatedAt: row.updatedAt, sessions })
@@ -689,7 +686,7 @@ describe('the record is written on events that matter (POD-8055)', () => {
       await w.stop(id, how)
       expect((await w.record(id)).lastActiveAt).toBe(start)
       expect(await w.unread()).toBe(false)
-      w.reg.modules.sessions.residency.sweep()
+      w.reg.live.sessions.residency.sweep()
       await w.activity(id, t(20 * MIN))
       const row = await w.record(id)
       expect(row.status === 'hibernated' || row.status === 'exited').toBe(true)
@@ -790,7 +787,7 @@ describe('the record is written on events that matter (POD-8055)', () => {
     // Same machine, older observation: the saved value is newer, nothing moves.
     await w.activity(id, t(30 * MIN), t(10 * MIN))
     expect((await w.record(id)).lastActiveAt).toBe(t(20 * MIN))
-    await w.reg.modules.sessions.killSession(w.reg.modules.sessions.serverWriter, {
+    await w.reg.live.sessions.killSession(w.reg.live.sessions.serverWriter, {
       sessionId: id,
     })
     expect(

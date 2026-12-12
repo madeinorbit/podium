@@ -19,7 +19,7 @@ import {
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { probeStatements } from '../../store/executor/statement-probe'
 import type { SessionRow } from '../../store/types'
@@ -181,7 +181,7 @@ async function backfillTheOldWay(w: World) {
   vi.spyOn(sessions, 'sessionsWithoutRef').mockImplementation(async () =>
     [...(await everyRow())].sort(oldOrder),
   )
-  await w.reg.modules.sessions.repository.backfillBirthRefs()
+  await w.reg.live.sessions.repository.backfillBirthRefs()
   vi.restoreAllMocks()
 }
 
@@ -189,7 +189,7 @@ async function backfillTheOldWay(w: World) {
  *  (the same settle as `parked-write.statement-count.test.ts`). */
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -214,7 +214,7 @@ describe('boot ref backfill (POD-6222)', () => {
     const after = await world(60)
     await backfillTheOldWay(before)
     expect(await after.store.repos.prefixedPlaces()).not.toBe('everywhere')
-    await after.reg.modules.sessions.repository.backfillBirthRefs()
+    await after.reg.live.sessions.repository.backfillBirthRefs()
     const expected = await refs(before.store, before.ids)
     expect(await refs(after.store, after.ids)).toEqual(expected)
     // Not vacuous: every kind got what it should, drafts in created_at order.
@@ -242,7 +242,7 @@ describe('boot ref backfill (POD-6222)', () => {
     const after = await world(30, orphans)
     await backfillTheOldWay(before)
     expect(await after.store.repos.prefixedPlaces()).toBe('everywhere')
-    await after.reg.modules.sessions.repository.backfillBirthRefs()
+    await after.reg.live.sessions.repository.backfillBirthRefs()
     const expected = await refs(before.store, before.ids)
     expect(await refs(after.store, after.ids)).toEqual(expected)
     expect(expected['s-0004']).toMatch(/^-:-:\d+$/)
@@ -257,7 +257,7 @@ describe('boot ref backfill (POD-6222)', () => {
     name,
     setup: async (size) => {
       const w = await world(size)
-      await w.reg.modules.sessions.repository.backfillBirthRefs()
+      await w.reg.live.sessions.repository.backfillBirthRefs()
       await settle(w.reg)
       return w
     },
@@ -270,7 +270,7 @@ describe('boot ref backfill (POD-6222)', () => {
     const counts = await expectConstantStatements(
       {
         ...secondBoot('backfillBirthRefs (second boot)', (w) =>
-          w.reg.modules.sessions.repository.backfillBirthRefs(),
+          w.reg.live.sessions.repository.backfillBirthRefs(),
         ),
         check: (rows) => expect(rows, 'rows the second boot read').toBe(0),
       },

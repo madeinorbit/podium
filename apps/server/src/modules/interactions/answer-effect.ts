@@ -3,10 +3,10 @@ import { asIssueId, type EffectTarget, type SessionId } from '@podium/model'
 import type { InteractionAnswer } from '@podium/protocol'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { UsersRepository } from '../../store/users'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
 import { WRITER_NO_LONGER_ALLOWED, writerPrincipalNow, writingAgentOf } from '../effects/writer'
 import type { IssueCaller } from '../issues/command-ctx'
 import { issueRegistry } from '../issues/registry'
@@ -76,8 +76,7 @@ export type DeliverMenuText = (input: {
   principal: InboxPrincipalReference
 }) => Promise<{ ok: true; choices: unknown; note?: string } | { ok: false; message: string }>
 
-export interface SessionAnswerEffectDeps {
-  modules(): RegistryModules
+export interface SessionAnswerEffectDeps extends EffectRun {
   /** The workspace's rows: the writer's reach is checked again on them before the run. */
   store: SessionGateStore
   /** The writer's account as it is now. */
@@ -204,16 +203,16 @@ export const sessionAnswerKind = defineEffectKind<SessionAnswerInput>({
 })
 
 export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('session answer: no effects module')
+  const effects = deps.live().effects
 
   const run = async (ctx: EffectRunContext<SessionAnswerInput>): Promise<EffectOutcome> => {
-    const modules = deps.modules()
+    const { services } = deps
+    const live = deps.live()
     const { record, input } = ctx
-    const writer = await writerPrincipalNow(modules, deps.users, record)
+    const writer = await writerPrincipalNow(live, deps.users, record)
     const allowed =
       writer &&
-      (await answerTarget({ store: deps.store, issues: modules.issues }, record.target, writer))
+      (await answerTarget({ store: deps.store, issues: services.issues }, record.target, writer))
     if (writer === undefined || allowed === undefined || writer.kind === 'system') {
       return failed('unauthorized', WRITER_NO_LONGER_ALLOWED)
     }
@@ -221,7 +220,7 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
     // An answer to the session's process waits for no move (POD-8072): refused while one is open.
     if (
       (input.via === 'menu' || input.via === 'tool') &&
-      (await modules.sessions.sessionById(sessionId))?.handoffTargetMachineId
+      (await live.sessions.sessionById(sessionId))?.handoffTargetMachineId
     ) {
       return failed(
         'handoff-open',
@@ -230,9 +229,9 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
     }
     switch (input.via) {
       case 'menu': {
-        const outcome = await modules.sessions.answerAskUserQuestion({
+        const outcome = await live.sessions.answerAskUserQuestion({
           // The record's run, after its commit: the server's own.
-          writer: modules.sessions.serverWriter,
+          writer: live.sessions.serverWriter,
           sessionId,
           ...(input.interactionId !== undefined ? { interactionId: input.interactionId } : {}),
           ...(input.choices !== undefined ? { choices: input.choices as AnswerChoice[] } : {}),
@@ -244,17 +243,21 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           : failed('not-delivered', outcome.reason ?? 'the answer was not delivered', outcome)
       }
       case 'interaction': {
-        const asked = await modules.interactions.answer({
-          id: input.interactionId,
-          ...(input.text !== undefined ? { text: input.text } : {}),
-          ...(input.answer !== undefined
-            ? { answer: input.answer as unknown as InteractionAnswer }
-            : {}),
-          answeredBy: 'human',
-          // The delivery's own principal, as the route always passed it; WHO
-          // answered is the record's writer.
-          principal: SYSTEM_INBOX_PRINCIPAL,
-        })
+        const asked = await services.interactions.answer(
+          {
+            id: input.interactionId,
+            ...(input.text !== undefined ? { text: input.text } : {}),
+            ...(input.answer !== undefined
+              ? { answer: input.answer as unknown as InteractionAnswer }
+              : {}),
+            answeredBy: 'human',
+            // The delivery's own principal, as the route always passed it; WHO
+            // answered is the record's writer.
+            principal: SYSTEM_INBOX_PRINCIPAL,
+          },
+          // Typed into the resident session where the driver does not apply it (POD-8167).
+          live.answers,
+        )
         // ORDERED, NOT CONFIRMED (POD-8064): the driver applies it as a machine command. Wait for
         // its end through the question's row, at most ANSWER_ORDER_WAIT_MS, and answer the row's
         // state; nothing here holds the command.
@@ -272,8 +275,9 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
         const caller = issueCaller(writer)
         if (caller === undefined) return failed('unauthorized', WRITER_NO_LONGER_ALLOWED)
         try {
-          const result = await modules.issueCommands
-            .forEffectRun()
+          // The tray's answer is typed into the asking session: this process's (POD-8167).
+          const result = await services.issueCommands
+            .forEffectRun({ answerSessionQuestion: live.answers.answerSessionQuestion })
             .run(caller, 'answerQuestion', issueRegistry.defs.answerQuestion, {
               id: asIssueId(record.target.id),
               answer: input.text,
@@ -290,7 +294,7 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           answer: input.text,
           principal:
             (agent !== undefined
-              ? await modules.sessions.inboxPrincipalForSession(agent)
+              ? await live.sessions.inboxPrincipalForSession(agent)
               : undefined) ?? inboxPrincipalFromCommand(writer),
         })
         return outcome.ok
@@ -301,10 +305,10 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
   }
 
   const recover = async (ctx: EffectRunContext<SessionAnswerInput>): Promise<EffectOutcome> => {
-    const modules = deps.modules()
+    const { services } = deps
     const { input, record } = ctx
     if (input.via === 'interaction') {
-      const row = await modules.interactions.get(input.interactionId)
+      const row = await services.interactions.get(input.interactionId)
       if (row?.status === 'asked') {
         return failed(
           'interrupted',
@@ -321,7 +325,7 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
       return LOST_TRACK
     }
     if (input.via === 'issue') {
-      const issue = await modules.issues.reports.getMeta(record.target.id)
+      const issue = await services.issues.reports.getMeta(record.target.id)
       return issue !== undefined && issue !== null && !issue.needsHuman
         ? { status: 'succeeded', result: { issue } }
         : LOST_TRACK

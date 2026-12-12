@@ -50,14 +50,14 @@ export function defineFinishLandingJob(registry: JobKinds = jobKinds) {
     retry: { limit: 10, baseMs: 5_000, maxMs: 10 * 60_000 },
     run: async (ctx) => {
       const store = ctx.store
-      const modules = ctx.modules
-      if (store === undefined || modules === undefined) {
+      const machine = ctx.machine
+      if (store === undefined || machine === undefined) {
         throw new Error(`${ctx.kind} needs its workspace's composition`)
       }
       const row = await store.issues.getIssue(asIssueId(ctx.key))
       if (row && awaitsLandingClose(row)) {
         // Idempotent: a row already stamped keeps its stamp; one already closed is not closed again.
-        await modules.issues.gitWorkflow.finishLanding(row.id, row.landedSha ?? undefined)
+        await machine.services.issues.gitWorkflow.finishLanding(row.id, row.landedSha ?? undefined)
       }
       return await ctx.commit(async () => undefined, 'done')
     },

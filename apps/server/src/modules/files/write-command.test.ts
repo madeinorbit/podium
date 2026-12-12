@@ -13,7 +13,7 @@ import { commandReasonText, fileWriteStatus } from '@podium/protocol/command-sta
 import { FILE_WRITE_MAX_BYTES } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
@@ -64,7 +64,7 @@ async function makeRegistry(opts: { daemon?: boolean } = {}) {
 type Reg = Awaited<ReturnType<typeof makeRegistry>>
 
 const submitAs = async (r: Reg, user: UserId, command: string, input: unknown) =>
-  await r.reg.modules.syncWrite.submit(
+  await r.reg.services.syncWrite.submit(
     { mutationId: asMutationId(mintDeviceId('mut_')), command, version: 1, input },
     userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'admin'),
     'trpc',

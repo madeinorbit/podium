@@ -122,7 +122,7 @@ describe('S4 server consumers', () => {
       title: 'Source refs',
       startNow: false,
     })
-    const sessions = o.reg.modules.sessions
+    const sessions = o.reg.live.sessions
     const parent = await sessions.createSession({
       agentKind: 'shell',
       cwd: '/source',
@@ -134,7 +134,7 @@ describe('S4 server consumers', () => {
       issueId: issue.id,
       spawnedBy: `session:${parent.sessionId}`,
     })
-    const toolkit = o.reg.modules.readToolkit
+    const toolkit = o.reg.services.readToolkit
     const sourceRef = `SRC-${issue.seq}-B`
     const byId = sessions.sessionById.bind(sessions)
     const byIds = sessions.sessionsById.bind(sessions)
@@ -168,7 +168,7 @@ describe('S4 server consumers', () => {
     expect(
       (await o.reg.changeLedger.changesSince(cursor))?.filter((c) => c.entity === 'session'),
     ).toEqual([])
-    await o.reg.modules.machines.renameMachine(machineId, 'Source machine')
+    await o.reg.live.machines.renameMachine(machineId, 'Source machine')
     expect((await toolkit.status(parent.sessionId, 'operator')).machine).toBe('Source machine')
   })
 })

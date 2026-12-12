@@ -9,7 +9,7 @@ import { clientSessionViews } from '../../test-support/session-views'
 import { firstAdminMemberId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { settleLocalRefresh } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -72,25 +72,25 @@ async function meta(reg: SessionRegistry, sessionId: SessionId) {
 describe('archive parks the session process [POD-108]', () => {
   it('archiving a live resumable session hibernates it and orders its park', async () => {
     const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
-    await reg.modules.sessions.markSessionRead(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.markSessionRead(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     )
     expect((await meta(reg, sessionId))?.status).toBe('live')
 
     // POD-7843: the local feed only rechecks attribution this process actually holds.
-    await reg.modules.issues.gitWorkflow.projectSessionGitActivity(sessionId, {
+    await reg.services.issues.gitWorkflow.projectSessionGitActivity(sessionId, {
       touched: ['README.md'],
     })
-    const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')
-    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
+    const gitCleanup = vi.spyOn(reg.services.issues.gitWorkflow, 'onSessionRemovedOrArchived')
+    await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
@@ -111,24 +111,19 @@ describe('archive parks the session process [POD-108]', () => {
     expect(m?.unread).toBe(false)
     // One park command, and no stop request or kill frame on the link.
     expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
-    expect(
-      daemon.some(
-        (c) =>
-          c.type === 'kill' && c.sessionId === sessionId,
-      ),
-    ).toBe(false)
+    expect(daemon.some((c) => c.type === 'kill' && c.sessionId === sessionId)).toBe(false)
   })
 
   it('archiving a live session without a resume ref marks it exited', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r', { resume: false })
 
-    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
@@ -139,17 +134,17 @@ describe('archive parks the session process [POD-108]', () => {
 
   it('archiving an already-parked session orders no second park', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
-    const r = await reg.modules.sessions.hibernateSession({ sessionId })
+    const r = await reg.live.sessions.hibernateSession({ sessionId })
     expect(r.ok).toBe(true)
     expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
 
-    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
@@ -160,19 +155,19 @@ describe('archive parks the session process [POD-108]', () => {
 
   it('unarchiving does not resurrect the process', async () => {
     const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
-    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
     const spawnsBefore = daemon.filter((c) => c.type === 'spawn').length
 
-    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
       sessionId,
       archived: false,
     })
@@ -185,19 +180,19 @@ describe('archive parks the session process [POD-108]', () => {
 
   it('refuses to resurrect an archived session even when its resume ref survives', async () => {
     const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
-    await sessionColumns(reg).setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
     const spawnsBefore = daemon.filter((c) => c.type === 'spawn').length
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
       ok: false,
       reason: 'session is archived',
     })
@@ -207,7 +202,7 @@ describe('archive parks the session process [POD-108]', () => {
 
   it('attachDaemon parks legacy archived-but-live rows instead of reattaching', async () => {
     const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
@@ -215,7 +210,7 @@ describe('archive parks the session process [POD-108]', () => {
     await bindLive(reg, sessionId, '/r')
     // Simulate a row archived before archive learned to kill: the flag is set
     // but the status is still live (17 such rows existed on the origin host).
-    const internals = reg.modules.sessions as unknown as {
+    const internals = reg.live.sessions as unknown as {
       sessions: Map<string, { archived: boolean }>
     }
     const row = internals.sessions.get(sessionId)
@@ -238,17 +233,17 @@ describe('archive parks the session process [POD-108]', () => {
 
   it('permanent removal clears issue-owned session attribution', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
-    await reg.modules.issues.gitWorkflow.projectSessionGitActivity(sessionId, {
+    await reg.services.issues.gitWorkflow.projectSessionGitActivity(sessionId, {
       touched: ['README.md'],
     })
-    const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')
+    const gitCleanup = vi.spyOn(reg.services.issues.gitWorkflow, 'onSessionRemovedOrArchived')
 
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId })
     await settleLocalRefresh(reg.sessionStore)
 
     // POD-7292: await the cleanup itself, including a notification still in transit.
@@ -261,11 +256,11 @@ describe('archive parks the session process [POD-108]', () => {
 
 it('a kill answers after its commit: the tombstone, its saved exit and one session.remove (POD-8066)', async () => {
   const { reg, daemon } = await makeRegistry()
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/r' })
+  const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/r' })
   await runStarted(reg, sessionId)
   const sentBefore = daemon.length
   await reg.sessionStore.transact(() =>
-    reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId }),
+    reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId }),
   )
   expect(
     (await reg.sessionStore.sessions.loadDeletedSessions()).some((row) => row.id === sessionId),

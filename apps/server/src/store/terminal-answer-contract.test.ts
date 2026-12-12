@@ -15,11 +15,11 @@ import { terminalProfileFor } from '../../../daemon/src/runtime/registry'
 import { driverSlotsOver } from '../../../daemon/src/session/driver-slots.js'
 import { SessionRegistry as DaemonSessionRegistry } from '../../../daemon/src/session/registry.js'
 import { userCommandPrincipal } from '../command-principal'
+import { SessionRegistry } from '../live/relay'
+import { sessionCommandCtx } from '../live/session-command-ctx'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
-import { sessionCommandCtx } from '../modules/sessions/command-ctx'
 import { dispatchSessionCommand } from '../modules/sessions/command-plane'
 import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
-import { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { attachCommandDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
@@ -125,7 +125,7 @@ describe('production terminal answer identity', () => {
           } as never)
         })
       })
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/project',
       })
@@ -186,11 +186,11 @@ describe('production terminal answer identity', () => {
       const observe = async (id: string) => {
         runtime.observe({ type: 'terminalObservation', observation: observation(id) })
         await ingress
-        await registry.modules.sessions.runtimeEventGate.replayBoardProjection()
+        await registry.live.sessions.runtimeEventGate.replayBoardProjection()
       }
       await observe('first')
       const first = (await handle.interactions())[0]!
-      const open = await registry.modules.interactions.listOpen(sessionId)
+      const open = await registry.services.interactions.listOpen(sessionId)
       expect(open).toHaveLength(1)
       expect(open[0]).toMatchObject({
         id: first.id,
@@ -202,13 +202,13 @@ describe('production terminal answer identity', () => {
           f.type === 'runtimeEvent' && f.event.t === 'interaction' && f.event.ev.ev === 'asked',
       )!
       await registry.gateway.routeDaemonFrame(store.hostMachine!.id, askFrame)
-      expect(await registry.modules.interactions.listOpen(sessionId)).toHaveLength(1)
+      expect(await registry.services.interactions.listOpen(sessionId)).toHaveLength(1)
       const principal = userCommandPrincipal(
         SELF_HOSTED_WORKSPACE_ID,
         firstAdminMemberId(),
         'admin',
       )
-      const ctx = await sessionCommandCtx(registry.modules, principal.capability)
+      const ctx = await sessionCommandCtx(registry, principal.capability)
       expect(
         await dispatchSessionCommand(ctx, 'answerAskUserQuestion', {
           sessionId,
@@ -219,8 +219,8 @@ describe('production terminal answer identity', () => {
       await answerEnded(first.id)
       await ingress
       expect(writes).toEqual(['1', '\r'])
-      expect(await registry.modules.interactions.listOpen(sessionId)).toEqual([])
-      const settled = (await registry.modules.interactions.listForSession(sessionId)).find(
+      expect(await registry.services.interactions.listOpen(sessionId)).toEqual([])
+      const settled = (await registry.services.interactions.listForSession(sessionId)).find(
         (row) => row.id === first.id,
       )
       expect(settled).toMatchObject({
@@ -242,7 +242,7 @@ describe('production terminal answer identity', () => {
       await observe('second')
       const second = (await handle.interactions())[0]!
       await observe('third')
-      expect(await registry.modules.interactions.listOpen(sessionId)).toHaveLength(1)
+      expect(await registry.services.interactions.listOpen(sessionId)).toHaveLength(1)
       expect(
         await dispatchSessionCommand(ctx, 'answerAskUserQuestion', {
           sessionId,
@@ -260,9 +260,9 @@ describe('production terminal answer identity', () => {
 
       const result = await deliverAnswerToSession(
         {
-          getSession: (id) => registry.modules.sessions.sessionById(id),
-          sessions: registry.modules.sessions,
-          messages: registry.modules.messages,
+          getSession: (id) => registry.live.sessions.sessionById(id),
+          sessions: registry.live.sessions,
+          messages: registry.services.messages,
           writer: messageTestWriter(),
           transcripts: {
             read: async () => {
@@ -305,13 +305,13 @@ describe('production terminal answer identity', () => {
       runtime.observe({ type: 'terminalObservation', observation: enrichedObservation })
       await Promise.resolve()
       await ingress
-      await registry.modules.sessions.runtimeEventGate.replayBoardProjection()
+      await registry.live.sessions.runtimeEventGate.replayBoardProjection()
       const enriched = (await handle.interactions())[0]!
       expect(enriched).toMatchObject({
         kind: 'question',
         payload: { questions: [{ multiSelect: true }] },
       })
-      expect(await registry.modules.interactions.listOpen(sessionId)).toMatchObject([
+      expect(await registry.services.interactions.listOpen(sessionId)).toMatchObject([
         { id: enriched.id, payload: enriched.payload },
       ])
       expect(

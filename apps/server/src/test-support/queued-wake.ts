@@ -1,8 +1,8 @@
 /** Shared saved-wake fixture, including the trigger run by real Core processes (POD-7919). */
 import { asSessionId, asThreadId, asUserId, type MachineId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import { type SessionInboxDeps, SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
-import type { SessionRegistry } from '../relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedMessage } from './seed-message'
 import { seedSessionRow } from './session-row-seed'
@@ -14,7 +14,7 @@ export const QUEUED_WAKE_SCENARIO = 'inbox.queued-wake'
 
 /** The inbox keeps the store behind its ports; tests reach the actual production port. */
 export function queuedWakeDeps(registry: SessionRegistry): SessionInboxDeps {
-  return (registry.modules.sessions.inbox as unknown as { deps: SessionInboxDeps }).deps
+  return (registry.live.sessions.inbox as unknown as { deps: SessionInboxDeps }).deps
 }
 
 export async function seedQueuedWake(registry: SessionRegistry, machineId: MachineId) {
@@ -76,7 +76,7 @@ export async function seedQueuedWake(registry: SessionRegistry, machineId: Machi
 export async function queueWake(registry: SessionRegistry): Promise<void> {
   const composition = composedLedgerOf(registry.sessionStore)
   if (!composition) throw new Error('the queued-wake fixture needs a writer')
-  const answer = await registry.modules.sessions.queueText({
+  const answer = await registry.live.sessions.queueText({
     writer: composition.writes.system('messages.delivery'),
     sessionId: QUEUED_WAKE_SESSION,
     text: QUEUED_WAKE_TEXT,

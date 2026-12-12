@@ -5,7 +5,7 @@ import { asSessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
@@ -367,7 +367,7 @@ it('ignores a deleted feature headless session in daemon inventory and refuses i
       }),
     ).resolves.toBe('not-yours')
     expect(await store.sessions.loadSession(RETIRED)).toBeUndefined()
-    expect(reg.modules.sessions.sessions.has(RETIRED)).toBe(false)
+    expect(reg.live.sessions.sessions.has(RETIRED)).toBe(false)
     expect(sent.some((frame) => frame.type === 'reattach' && frame.sessionId === RETIRED)).toBe(
       false,
     )

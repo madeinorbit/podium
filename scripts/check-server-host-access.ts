@@ -109,7 +109,7 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Completes host setup: grants the unowned installation machine to its first admin.',
   },
   {
-    path: 'relay.ts',
+    path: 'live/relay.ts',
     reason: 'Injects installation identity into machine, update and server-move services.',
   },
   {

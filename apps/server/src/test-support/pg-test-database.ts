@@ -25,7 +25,7 @@
  *
  * THE CLIENT. Bun's built-in Postgres client (`Bun.SQL`), so the harness adds no
  * dependency. It is reached through `globalThis` with a narrow structural type, the
- * way `gateway/ws-server.ts` reaches `Bun.serve`, because this package compiles
+ * way `live/gateway/ws-server.ts` reaches `Bun.serve`, because this package compiles
  * against Node's types only. The store's own driver (POD-6979) brings postgres.js.
  */
 

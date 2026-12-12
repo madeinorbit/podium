@@ -10,17 +10,23 @@
  *
  * WIRING, PER ROLE. `composeApiServices` builds every service on the forwarders of
  * {@link openPorts}. In a process with the `machine` role the live composition binds each group
- * to today's live implementation (`relay.ts`, where it built the service before). In a process
- * without it nothing binds them: an open port called there throws {@link MachineRoleRequired}
+ * to today's live implementation (`live/relay.ts`). In a process without it nothing binds them:
+ * an open port called there throws {@link MachineRoleRequired}
  * (HTTP 503 `machine_role_required`) with the port's name, never a default value, never "not
  * running", never `undefined`.
  */
-import type { UpdateChannel, WorkspaceId } from '@podium/model'
+import type { WorkspaceId } from '@podium/model'
 import { MachineRoleRequired } from './machine-role-required'
-import type { InteractionServiceDeps } from './modules/interactions/service'
-import type { IssueCommandDeps } from './modules/issues/command-ctx'
-import type { IssueDeps } from './modules/issues/service/types'
-import type { RegistryModules } from './relay'
+import type { ConcertmasterService } from './modules/concertmaster/service'
+import type { ChatgptPlanService } from './modules/credentials/chatgpt-plan/service'
+import type { CredentialHealth } from './modules/credentials/health'
+import type { NativeLoginService } from './modules/credentials/native-login'
+import type { MachineQueryService } from './modules/machine-queries'
+import type { LoginPropagationService } from './modules/machines/login-propagation'
+import type { MachinesService } from './modules/machines/service'
+import type { OperationsModule } from './modules/operations'
+import type { SessionLifecycle } from './modules/sessions/lifecycle'
+import type { UpdatesService } from './modules/updates/service'
 
 /** The tasks that resolve a port (design POD-8105, section 8.1), and the owners outside it. */
 export type ApiPortOwner =
@@ -107,72 +113,55 @@ export function openPorts<P extends PortGroup<P>>(
 // a group (or its rows) in one diff, and the machine process binds a group to one object.
 // ---------------------------------------------------------------------------
 
-/** What a start reads of the machine process. A start itself is a `session.launch` record. */
-export interface SessionRunPorts {
-  /** The repository a machine already has at `repoPath` (the workspace service). */
-  readonly findRepoOnMachine: NonNullable<IssueDeps['findRepoOnMachine']>
-}
-
-/** Answering an agent's question: the keystrokes or the driver's reply, on the live session. */
-export interface AnswerPorts {
-  /** Deliver a person's answer to the agent (transcript menu, else typed text). */
-  readonly deliver: InteractionServiceDeps['deliver']
-  /** A menu the agent's CLI drew itself (no question in the transcript). */
-  readonly deliverNativeMenu: NonNullable<InteractionServiceDeps['deliverNativeMenu']>
-  /** Whether a runtime binding owns the ask (the resident session's bound driver). */
-  readonly contractRouted: NonNullable<InteractionServiceDeps['contractRouted']>
-  /** The tray's answer to an issue member's question (`issues.answer`). */
-  readonly answerSessionQuestion: NonNullable<IssueCommandDeps['answerSessionQuestion']>
-}
-
-/** Podium's own model calls (the issue assistant): through the credential keeper. */
-export interface ModelCallPorts {
-  readonly complete: NonNullable<IssueDeps['complete']>
-}
-
-/** The process's update targets (`ChannelTargets`, POD-8192), in the machine process's memory. */
-export interface UpdateTargetPorts {
-  refreshTarget(channel: UpdateChannel): Promise<unknown>
-}
-
-/** The effect kinds this workspace serves: registered by the live composition. */
 /**
- * The registry itself, for the sync families that still read its services
- * (`SyncFamilyState.modules`): the sync twin of the tRPC context's live bridge
- * (`familyState(ctx).modules`). Each family that reads it names its owner in `API_SURFACE`.
+ * THE LIVE SERVICES A REQUEST STILL REACHES (POD-8167): what the families that still read the
+ * machine process's live part read of it, through the live bridge (`familyState(ctx).live` on
+ * tRPC, `SyncFamilyState.live` in a sync family, a plain handler's `source.live`). Each family
+ * that reads it names its owner in `API_SURFACE`; POD-8190 deletes it.
+ *
+ * Declared here, outside `live/`, so a file a request reaches names no live file. The machine
+ * process's `LiveServices` (`live/live-services.ts`) extends it.
  */
-export interface RegistryPorts {
-  modules(): RegistryModules
+export interface LiveBridgeServices {
+  /** The fleet's update state, as the daemons report it. */
+  readonly updates: UpdatesService
+  /** Durable long-running operations (POD-2097): the engine, its timers and its kinds. */
+  readonly operations: OperationsModule
+  /** The machines' links half: who is linked here, what each daemon supports, the frames. */
+  readonly machines: MachinesService
+  /** Asking a machine over this process's links (POD-8022). */
+  readonly machineQueries: MachineQueryService
+  /** The resident sessions, their terminals and their daemon lifecycle. */
+  readonly sessions: SessionLifecycle
+  /** What a rejected, expiring, renewed or removed credential does to its live sessions. */
+  readonly credentialHealth: CredentialHealth
+  /** Sign in with ChatGPT and the keeper of those sign-ins (§11). */
+  readonly chatgptPlan: ChatgptPlanService
+  /** The native logins of each machine's agents, as their daemons report them. */
+  readonly nativeLogin: NativeLoginService
+  /** A login copied to the machines that hold it, over their links. */
+  readonly loginPropagation: LoginPropagationService
+  /** Concertmaster sessions as their resident sessions drive them (POD-7211). */
+  readonly concertmaster: ConcertmasterService
+}
+
+/**
+ * The live bridge, for the families that still read live services (see
+ * {@link LiveBridgeServices}): `machine_role_required` in a process without the machine role.
+ */
+export interface LiveBridgePorts {
+  live(): LiveBridgeServices
 }
 
 /** Every port group of a workspace's api services. */
 export interface ApiPortGroups {
-  readonly registry: OpenPorts<RegistryPorts>
-  readonly sessionRuns: OpenPorts<SessionRunPorts>
-  readonly answers: OpenPorts<AnswerPorts>
-  readonly modelCalls: OpenPorts<ModelCallPorts>
-  readonly updateTarget: OpenPorts<UpdateTargetPorts>
+  readonly liveBridge: OpenPorts<LiveBridgePorts>
 }
 
 /** Open every port group of `workspaceId`'s api services. */
 export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
   return {
-    sessionRuns: openPorts<SessionRunPorts>('sessionRuns', workspaceId, {
-      findRepoOnMachine: true,
-    }),
-    answers: openPorts<AnswerPorts>('answers', workspaceId, {
-      deliver: true,
-      deliverNativeMenu: true,
-      contractRouted: true,
-      answerSessionQuestion: true,
-    }),
-    modelCalls: openPorts<ModelCallPorts>('modelCalls', workspaceId, { complete: true }),
-    updateTarget: openPorts<UpdateTargetPorts>('updateTarget', workspaceId, {
-      refreshTarget: true,
-    }),
-    registry: openPorts<RegistryPorts>('registry', workspaceId, {
-      modules: true,
-    }),
+    liveBridge: openPorts<LiveBridgePorts>('liveBridge', workspaceId, { live: true }),
   }
 }
 
@@ -195,59 +184,10 @@ const row = (
  */
 export const API_PORTS: readonly ApiPortRow[] = [
   row(
-    'sessionRuns',
-    'findRepoOnMachine',
-    'POD-8167',
-    'the workspace service: where a machine already has the repository. Reached only from the issue start and resume runs in the machine process since POD-8161 (issues)',
-    'a machine query, or the repository row (POD-8191)',
-  ),
-  row(
-    'answers',
-    'deliver',
-    'POD-8167',
-    "the resident session: the answer typed into its terminal (interactions). Reached only from the `session.answer` record's run in the machine process: no api request calls it (POD-8408 checked)",
-    "the machine process's own live services",
-  ),
-  row(
-    'answers',
-    'deliverNativeMenu',
-    'POD-8167',
-    "the resident session: a menu its CLI drew (interactions). Reached only from the `session.answer` record's run in the machine process: no api request calls it (POD-8408 checked)",
-    "the machine process's own live services",
-  ),
-  row(
-    'answers',
-    'contractRouted',
-    'POD-8167',
-    "the resident session: whether its driver is bound, a fact of the live binding with no column (interactions). Reached only from the machine process: the `session.answer` record's run and the state reaction on its bus; no api request calls it (POD-8408 checked)",
-    "the machine process's own live services",
-  ),
-  row(
-    'answers',
-    'answerSessionQuestion',
-    'POD-8167',
-    "the resident session and its inbox: the tray's answer (issueCommands). Reached only from the `session.answer` record's run (`via: 'issue'`) in the machine process: no api request calls it (POD-8408 checked)",
-    "the machine process's own live services",
-  ),
-  row(
-    'modelCalls',
-    'complete',
-    'POD-8167',
-    "the credential keeper: Podium's own model call (issues: the assistant). Reached only from the assistant's digest in the machine process: no api request calls it (POD-8408 checked)",
-    'a model call through a credential row',
-  ),
-  row(
-    'updateTarget',
-    'refreshTarget',
-    'POD-8160',
-    "the update targets in memory: the fleet channel's refresh (`setup.setChannel`). Self-hosted only (operator option c): a hosted server saves its workspace's channel and refreshes nothing (POD-8408)",
-    'stays: the self-hosted server that runs updates is one process, and holds both ends',
-  ),
-  row(
-    'registry',
-    'modules',
+    'liveBridge',
+    'live',
     'POD-8190',
-    "the registry's services, for a sync family that still reads them (the sync twin of the tRPC live bridge; each family's owner is its API_SURFACE row)",
+    "the machine process's live services (`LiveBridgeServices`), for a family that still reads them: the sync families, the plain handlers and the tRPC live bridge (each family's owner is its API_SURFACE row)",
     'the family reads ApiServices',
   ),
 ]

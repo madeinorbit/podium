@@ -50,11 +50,11 @@ function openSnapshot(path: string): SqlDatabase {
  */
 async function realEffectExecutors(): Promise<EffectExecutorRegistry> {
   const { openTestStore } = await import('../src/test-support/open-test-store')
-  const { SessionRegistry } = await import('../src/relay')
+  const { SessionRegistry } = await import('../src/live/relay')
   const dir = mkdtempSync(join(tmpdir(), 'record-builders-executors-'))
   const store = await openTestStore(join(dir, 'podium.db'))
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  const executors = reg.modules.effects?.executors
+  const executors = reg.live.effects?.executors
   await reg.dispose()
   await store.close()
   rmSync(dir, { recursive: true, force: true })

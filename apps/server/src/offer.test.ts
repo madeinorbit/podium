@@ -5,7 +5,7 @@ import { asSessionId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { CHANGE_LOG_OBSERVER } from '@podium/sync'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
@@ -54,7 +54,7 @@ async function personTyped(reg: SessionRegistry, sessionId: string, atIso: strin
 }
 
 async function metaOffer(reg: SessionRegistry, sessionId: string) {
-  return (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+  return (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
     (s) => s.sessionId === sessionId,
   )?.offer
 }
@@ -74,20 +74,20 @@ describe('agent action offer', () => {
   it('setOffer surfaces on session meta with a createdAt; a second offer replaces it', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
 
     expect(await metaOffer(reg, sessionId)).toBeUndefined()
 
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, { sessionId, ...OFFER })
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, { sessionId, ...OFFER })
     const surfaced = await metaOffer(reg, sessionId)
     expect(surfaced?.message).toBe(OFFER.message)
     expect(surfaced?.actions).toEqual(OFFER.actions)
     expect(typeof surfaced?.createdAt).toBe('string')
 
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
       sessionId,
       message: 'Ready to land',
       actions: [],
@@ -103,12 +103,12 @@ describe('agent action offer', () => {
       instanceId: 'default',
     })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
     const artifacts = ['e2e/header-after.png', 'docs/proposal.md']
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
       sessionId,
       ...OFFER,
       artifacts,
@@ -122,7 +122,7 @@ describe('agent action offer', () => {
     expect((await metaOffer(reg2, sessionId))?.artifacts).toEqual(artifacts)
 
     // A replacing offer WITHOUT artifacts drops them (no sticky column).
-    await sessionColumns(reg2).setOffer(reg2.modules.sessions.serverWriter, {
+    await sessionColumns(reg2).setOffer(reg2.live.sessions.serverWriter, {
       sessionId,
       ...OFFER,
     })
@@ -139,12 +139,12 @@ describe('agent action offer', () => {
   it('clearOffer removes it', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, { sessionId, ...OFFER })
-    await reg.modules.sessions.clearOffer(reg.modules.sessions.serverWriter, sessionId)
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, { sessionId, ...OFFER })
+    await reg.live.sessions.clearOffer(reg.live.sessions.serverWriter, sessionId)
     expect(await metaOffer(reg, sessionId)).toBeUndefined()
   })
 
@@ -159,7 +159,7 @@ describe('agent action offer', () => {
   it('dismissOffer clears the offer it names, and leaves one that replaced it', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -168,7 +168,7 @@ describe('agent action offer', () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-08-12T10:00:00.000Z'))
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId,
         ...OFFER,
       })
@@ -177,7 +177,7 @@ describe('agent action offer', () => {
       // A stamp nobody posted is not a licence to clear whatever is standing.
       expect(
         await sessionColumns(reg).dismissOffer(
-          reg.modules.sessions.serverWriter,
+          reg.live.sessions.serverWriter,
           sessionId,
           '1999-01-01T00:00:00.000Z',
         ),
@@ -185,7 +185,7 @@ describe('agent action offer', () => {
       expect((await metaOffer(reg, sessionId))?.createdAt).toBe(first)
 
       vi.setSystemTime(new Date('2026-08-12T10:00:05.000Z'))
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId,
         message: 'Ready to land',
         actions: [],
@@ -195,25 +195,17 @@ describe('agent action offer', () => {
 
       // The click aimed at the FIRST offer arrives late; the second survives it.
       expect(
-        await sessionColumns(reg).dismissOffer(reg.modules.sessions.serverWriter, sessionId, first),
+        await sessionColumns(reg).dismissOffer(reg.live.sessions.serverWriter, sessionId, first),
       ).toBe(false)
       expect((await metaOffer(reg, sessionId))?.message).toBe('Ready to land')
 
       expect(
-        await sessionColumns(reg).dismissOffer(
-          reg.modules.sessions.serverWriter,
-          sessionId,
-          second,
-        ),
+        await sessionColumns(reg).dismissOffer(reg.live.sessions.serverWriter, sessionId, second),
       ).toBe(true)
       expect(await metaOffer(reg, sessionId)).toBeUndefined()
       // Dismissing nothing is a no-op, not a throw.
       expect(
-        await sessionColumns(reg).dismissOffer(
-          reg.modules.sessions.serverWriter,
-          sessionId,
-          second,
-        ),
+        await sessionColumns(reg).dismissOffer(reg.live.sessions.serverWriter, sessionId, second),
       ).toBe(false)
     } finally {
       vi.useRealTimers()
@@ -248,7 +240,7 @@ describe('agent action offer', () => {
     it('dismisses the offer of a session the server does not hold in memory', async () => {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       const gone = asSessionId('dismiss-me-not-in-memory')
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId: gone,
         ...OFFER,
       })
@@ -259,7 +251,7 @@ describe('agent action offer', () => {
       // have passed against the defect just as happily.
       expect(
         await sessionColumns(reg).dismissOffer(
-          reg.modules.sessions.serverWriter,
+          reg.live.sessions.serverWriter,
           gone,
           stamp as string,
         ),
@@ -276,14 +268,14 @@ describe('agent action offer', () => {
     it('refuses a stamp that does not name the standing offer, durably too', async () => {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       const gone = asSessionId('refuse-me-not-in-memory')
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId: gone,
         ...OFFER,
       })
 
       expect(
         await sessionColumns(reg).dismissOffer(
-          reg.modules.sessions.serverWriter,
+          reg.live.sessions.serverWriter,
           gone,
           '1999-01-01T00:00:00.000Z',
         ),
@@ -307,7 +299,7 @@ describe('agent action offer', () => {
       const gone = asSessionId('never-had-an-offer-at-all')
       const deleted = vi.spyOn(reg.sessionStore.sessions, 'clearOffer')
 
-      await reg.modules.sessions.clearOffer(reg.modules.sessions.serverWriter, gone)
+      await reg.live.sessions.clearOffer(reg.live.sessions.serverWriter, gone)
 
       expect(deleted).not.toHaveBeenCalled()
       deleted.mockRestore()
@@ -336,18 +328,18 @@ describe('agent action offer', () => {
     async function seeded() {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
       })
       // The machine's clear acts on the resident copy; the offer is a row write the follower
       // installs into it (POD-8156).
-      await reg.modules.sessions.residency.ensure(asSessionId(sessionId), 'test fixture')
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await reg.live.sessions.residency.ensure(asSessionId(sessionId), 'test fixture')
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId,
         ...OFFER,
       })
-      reg.modules.sessions.flushBroadcasts()
+      reg.live.sessions.flushBroadcasts()
       return { reg, sessionId, cursor: await reg.changeLedger.cursor() }
     }
 
@@ -356,11 +348,8 @@ describe('agent action offer', () => {
       // The hot path must not pay the durable stamp read: memory answered, so
       // the row is never consulted. Every frequent caller lands here.
       const stampRead = vi.spyOn(reg.sessionStore.sessions, 'offerCreatedAt')
-      await reg.modules.sessions.clearOffer(
-        reg.modules.sessions.serverWriter,
-        asSessionId(sessionId),
-      )
-      reg.modules.sessions.flushBroadcasts()
+      await reg.live.sessions.clearOffer(reg.live.sessions.serverWriter, asSessionId(sessionId))
+      reg.live.sessions.flushBroadcasts()
       expect(stampRead).not.toHaveBeenCalled()
       stampRead.mockRestore()
 
@@ -378,17 +367,14 @@ describe('agent action offer', () => {
      */
     it('republishes when only the durable row still holds the offer', async () => {
       const { reg, sessionId, cursor } = await seeded()
-      const live = (reg as any).modules.sessions.sessions.get(sessionId)
+      const live = (reg as any).live.sessions.sessions.get(sessionId)
       expect(live.clearOffer()).toBe(true) // memory only — the row survives
       expect(await reg.sessionStore.sessions.offerCreatedAt(asSessionId(sessionId))).toBeTypeOf(
         'string',
       )
 
-      await reg.modules.sessions.clearOffer(
-        reg.modules.sessions.serverWriter,
-        asSessionId(sessionId),
-      )
-      reg.modules.sessions.flushBroadcasts()
+      await reg.live.sessions.clearOffer(reg.live.sessions.serverWriter, asSessionId(sessionId))
+      reg.live.sessions.flushBroadcasts()
 
       expect(await reg.sessionStore.sessions.offerCreatedAt(asSessionId(sessionId))).toBeUndefined()
       const changes = await sessionChangesSince(reg, cursor)
@@ -412,11 +398,11 @@ describe('agent action offer', () => {
         instanceId: 'default',
       })
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
       })
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId,
         ...OFFER,
       })
@@ -435,11 +421,8 @@ describe('agent action offer', () => {
         'string',
       )
 
-      await reg2.modules.sessions.clearOffer(
-        reg2.modules.sessions.serverWriter,
-        asSessionId(sessionId),
-      )
-      reg2.modules.sessions.flushBroadcasts()
+      await reg2.live.sessions.clearOffer(reg2.live.sessions.serverWriter, asSessionId(sessionId))
+      reg2.live.sessions.flushBroadcasts()
       expect(
         await reg2.sessionStore.sessions.offerCreatedAt(asSessionId(sessionId)),
       ).toBeUndefined()
@@ -452,19 +435,16 @@ describe('agent action offer', () => {
     it('clearing when there is no offer writes nothing and says nothing', async () => {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
       })
-      reg.modules.sessions.flushBroadcasts()
+      reg.live.sessions.flushBroadcasts()
       const cursor = await reg.changeLedger.cursor()
       const deleted = vi.spyOn(reg.sessionStore.sessions, 'clearOffer')
 
-      await reg.modules.sessions.clearOffer(
-        reg.modules.sessions.serverWriter,
-        asSessionId(sessionId),
-      )
-      reg.modules.sessions.flushBroadcasts()
+      await reg.live.sessions.clearOffer(reg.live.sessions.serverWriter, asSessionId(sessionId))
+      reg.live.sessions.flushBroadcasts()
       expect(deleted).not.toHaveBeenCalled()
       expect(await sessionChangesSince(reg, cursor)).toEqual([])
       deleted.mockRestore()
@@ -479,20 +459,20 @@ describe('agent action offer', () => {
      */
     it('a non-resident session is durable-only, on both set and clear', async () => {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-      reg.modules.sessions.flushBroadcasts()
+      reg.live.sessions.flushBroadcasts()
       const cursor = await reg.changeLedger.cursor()
       const gone = asSessionId('a-session-not-in-memory')
 
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId: gone,
         ...OFFER,
       })
-      reg.modules.sessions.flushBroadcasts()
+      reg.live.sessions.flushBroadcasts()
       expect(await reg.sessionStore.sessions.offerCreatedAt(gone)).toBeTypeOf('string')
       expect(await sessionChangesSince(reg, cursor)).toEqual([])
 
-      await reg.modules.sessions.clearOffer(reg.modules.sessions.serverWriter, gone)
-      reg.modules.sessions.flushBroadcasts()
+      await reg.live.sessions.clearOffer(reg.live.sessions.serverWriter, gone)
+      reg.live.sessions.flushBroadcasts()
       expect(await reg.sessionStore.sessions.offerCreatedAt(gone)).toBeUndefined()
       expect(await sessionChangesSince(reg, cursor)).toEqual([])
     })
@@ -505,11 +485,11 @@ describe('agent action offer', () => {
       instanceId: 'default',
     })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, { sessionId, ...OFFER })
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, { sessionId, ...OFFER })
     await reg.dispose()
 
     const reg2 = await SessionRegistry.create(await openTestStore(file), undefined, {
@@ -528,11 +508,11 @@ describe('agent action offer', () => {
       instanceId: 'default',
     })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, { sessionId, ...OFFER })
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, { sessionId, ...OFFER })
     const createdAt = (await metaOffer(reg, sessionId))?.createdAt as string
     await reg.dispose()
 
@@ -561,13 +541,13 @@ describe('agent action offer', () => {
     await attachHostDaemon(reg, () => {})
     // A session with no live daemon parks the send into the durable queue, which
     // is the clear-on-turn path a button click also rides through.
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, { sessionId, ...OFFER })
-    await reg.modules.sessions.queueText({
-      writer: reg.modules.sessions.serverWriter,
+    await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, { sessionId, ...OFFER })
+    await reg.live.sessions.queueText({
+      writer: reg.live.sessions.serverWriter,
       sessionId,
       text: 'do the thing',
     })
@@ -594,11 +574,11 @@ describe('agent action offer', () => {
     async function seed() {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
       })
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId,
         ...OFFER,
       })
@@ -662,7 +642,7 @@ describe('agent action offer', () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       try {
         vi.setSystemTime(Date.parse(createdAt) + 90_000)
-        await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+        await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
           sessionId,
           ...OFFER,
         })
@@ -694,8 +674,8 @@ describe('agent action offer', () => {
     async function seed(agentKind: 'claude-code' | 'codex') {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({ agentKind, cwd: '/p' })
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      const { sessionId } = await reg.live.sessions.createSession({ agentKind, cwd: '/p' })
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId,
         ...OFFER,
       })
@@ -736,8 +716,8 @@ describe('agent action offer', () => {
     // not consume the offer on its own way in either [POD-118].
     it('a mail delivery neither clears the offer nor counts as input evidence', async () => {
       const { reg, sessionId, report, turnOpened } = await seed('codex')
-      await reg.modules.sessions.sendText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.sendText({
+        writer: reg.live.sessions.serverWriter,
         sessionId: asSessionId(sessionId),
         text: 'a message from another agent',
         inputOrigin: 'mail',
@@ -749,8 +729,8 @@ describe('agent action offer', () => {
 
     it('a chat send still clears it on the way in', async () => {
       const { reg, sessionId } = await seed('codex')
-      await reg.modules.sessions.sendText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.sendText({
+        writer: reg.live.sessions.serverWriter,
         sessionId: asSessionId(sessionId),
         text: 'carry on',
       })
@@ -788,11 +768,11 @@ describe('offer retirement across awaited owner notification', () => {
     try {
       vi.setSystemTime(new Date('2026-09-07T12:00:00.000Z'))
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/p',
       })
-      await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+      await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
         sessionId,
         ...OFFER,
       })
@@ -802,10 +782,10 @@ describe('offer retirement across awaited owner notification', () => {
       vi.setSystemTime(new Date('2026-09-07T12:01:00.000Z'))
       await personTyped(reg, sessionId, '2026-09-07T12:01:00.000Z')
       expect(
-        (await reg.modules.savedReadings!.readSavedReading('session.activity', sessionId))?.value
+        (await reg.live.savedReadings!.readSavedReading('session.activity', sessionId))?.value
           .lastHumanInputAt,
       ).toBe('2026-09-07T12:01:00.000Z')
-      vi.spyOn(reg.modules.sessions.inbox, 'stateChanged').mockImplementationOnce(async () => {
+      vi.spyOn(reg.live.sessions.inbox, 'stateChanged').mockImplementationOnce(async () => {
         entered()
         await released
       })
@@ -818,7 +798,7 @@ describe('offer retirement across awaited owner notification', () => {
         vi.setSystemTime(new Date('2026-09-07T12:00:30.000Z'))
         // Both offers precede the event and input timestamps. Only identity,
         // not the existing event-time guard, can distinguish the replacement.
-        await sessionColumns(reg).setOffer(reg.modules.sessions.serverWriter, {
+        await sessionColumns(reg).setOffer(reg.live.sessions.serverWriter, {
           sessionId,
           message: 'Replacement must survive',
           actions: [],

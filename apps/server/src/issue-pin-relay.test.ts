@@ -10,7 +10,7 @@ import {
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 
@@ -66,7 +66,7 @@ describe('issue pins from an agent, over the relay (POD-6692)', () => {
     issueId = issue.id
     issueSeq = issue.seq
     sessionId = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/r/.worktrees/issue-1',
         agentKind: 'shell',
       })

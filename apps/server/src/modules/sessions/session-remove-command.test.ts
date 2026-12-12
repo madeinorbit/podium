@@ -30,7 +30,7 @@ import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/dae
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { composeWorkspaceLedger, type LedgerComposition, ledgerFor } from '../../ledger-composition'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { captureLogs } from '../../test-support/capture-logs'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -649,7 +649,7 @@ describe('deleted by an api process; the machine process follows (2, A)', () => 
     registries.push(reg)
     const frames: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => frames.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/remove',
     })
@@ -662,7 +662,7 @@ describe('deleted by an api process; the machine process follows (2, A)', () => 
       geometry: { cols: 80, rows: 24 },
     })
     const id = sessionId as SessionId
-    const resident = () => reg.modules.sessions.sessions.get(id)
+    const resident = () => reg.live.sessions.sessions.get(id)
     await until(() => resident() !== undefined, 3_000, 'the session is resident')
 
     await new SessionKill({

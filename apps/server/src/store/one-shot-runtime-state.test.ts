@@ -26,7 +26,7 @@ import {
   testSessionTerms,
   testTurnPosturePort,
 } from '../../../../packages/harness/src/driver/testing/index.js'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { attachTestClient } from '../test-support/client-transport'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
@@ -58,7 +58,7 @@ async function fixture() {
   const clientId = attachTestClient(registry.clientGateway, (frame) => {
     clients.push(frame)
   })
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/fixture',
     ownerUserId: firstAdminMemberId(),
@@ -74,7 +74,7 @@ async function fixture() {
     geometry: { cols: 80, rows: 24 },
     driverId: 'headless',
   })
-  await registry.modules.sessions.flushBroadcasts()
+  await registry.live.sessions.flushBroadcasts()
   await registry.clientGateway.routeClientFrame(clientId, {
     type: 'hello',
     caps: ['sync.http.v1'],
@@ -191,13 +191,13 @@ async function fixture() {
         await registry.gateway.routeDaemonFrame(machineId, frame)
       }
     }
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     // The app's socket has every row the log holds now (POD-7769: the feed follows the log).
     await relayFeed(registry).flush()
   }
   const localState = () => handle.state()
   const projectedState = async () =>
-    (await registry.modules.sessions.sessionById(sessionId))?.agentState
+    (await registry.live.sessions.sessionById(sessionId))?.agentState
   const publishedStates = () =>
     clients.flatMap((frame) =>
       frame.type === 'feedDelta'

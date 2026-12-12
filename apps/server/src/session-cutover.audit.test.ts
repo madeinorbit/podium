@@ -50,9 +50,9 @@ import type { MachineGrant } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentCommandPrincipal, CommandPrincipal } from './command-principal'
+import { machineSessionPorts, sessionCommandServices } from './live/session-command-ctx'
 import type { MachineOwnershipIndex, MachineOwnershipRow } from './machine-access'
 import { ownershipSnapshotFromMachines } from './machine-access'
-import { machineSessionPorts, sessionCommandServices } from './modules/sessions/command-ctx'
 import {
   dispatchSessionCommand,
   SessionCommandCtx,
@@ -211,9 +211,10 @@ async function ctxFor(
   principal: CommandPrincipal,
   opts: { ownership?: MachineOwnershipIndex; visibility?: SessionVisibility } = {},
 ): Promise<SessionCommandCtx> {
-  const modules = o.reg.modules
+  // The api services, with the resident sessions of this process's live services.
+  const modules = { ...o.reg.services, sessions: o.reg.live.sessions }
   const deps: SessionCommandDeps = {
-    ...machineSessionPorts(modules),
+    ...machineSessionPorts(o.reg),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
     claimUploads: async (issueId, input) =>
       await modules.issues.crud.panelChatUploadsClaim(
@@ -267,7 +268,7 @@ async function ctxFor(
     ownership: opts.ownership ?? (await ownershipSnapshotFromMachines(modules.machines)),
     mutations: modules.mutations,
   }
-  return new SessionCommandCtx(deps, principal, undefined, sessionCommandServices(modules))
+  return new SessionCommandCtx(deps, principal, undefined, sessionCommandServices(o.reg))
 }
 
 // ---------------------------------------------------------------------------
@@ -350,7 +351,7 @@ describe('AC2 · framework idempotency is the single implementation', () => {
     // re-added as a delegating method would be one edit from a second per-proc
     // wrapper, and an `in` check alone would miss a prototype method.
     const o = await makeOracle()
-    const svc = o.reg.modules.sessions as unknown as Record<string, unknown>
+    const svc = o.reg.live.sessions as unknown as Record<string, unknown>
     expect('withMutation' in svc).toBe(false)
     expect(Object.getOwnPropertyNames(Object.getPrototypeOf(svc))).not.toContain('withMutation')
     // …and the instrument can say yes: a name the service DOES have is found the
@@ -371,7 +372,7 @@ describe('AC2 · framework idempotency is the single implementation', () => {
     expect((await o.meta(sessionId)).name).toBe('typed later')
 
     // COMMAND PLANE. Two identical creates under one id produce ONE session.
-    const before = (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).length
+    const before = (await o.reg.live.sessions.listSessions(undefined, 'rpc')).length
     const first = await o.call.sessions.create({
       agentKind: 'shell',
       cwd: '/dup',
@@ -383,7 +384,7 @@ describe('AC2 · framework idempotency is the single implementation', () => {
       mutationId: 'dup-2',
     })
     expect(replay.sessionId).toBe(first.sessionId)
-    expect((await o.reg.modules.sessions.listSessions(undefined, 'rpc')).length).toBe(before + 1)
+    expect((await o.reg.live.sessions.listSessions(undefined, 'rpc')).length).toBe(before + 1)
 
     // The receipt is durable, under the command's dotted name, for both.
     expect(
@@ -416,7 +417,7 @@ describe('AC2 · framework idempotency is the single implementation', () => {
     await o.call.sessions.rename({ sessionId, name: 'original' })
 
     // Plant the router's actor-scoped key; the wire mutation id stays unchanged.
-    await o.reg.modules.mutations.once(
+    await o.reg.services.mutations.once(
       scopedMutationId(o.principal, asMutationId('planted')),
       'sessions.rename',
       () => null,
@@ -434,12 +435,12 @@ describe('AC2 · framework idempotency is the single implementation', () => {
     const presence = new SessionStateRegistry(
       {
         ...sessionColumnDeps(o.reg.services),
-        state: o.reg.modules.sessions.state,
-        userState: o.reg.modules.sessions.userState,
+        state: o.reg.live.sessions.state,
+        userState: o.reg.live.sessions.userState,
 
-        mutations: o.reg.modules.mutations,
+        mutations: o.reg.services.mutations,
       },
-      o.reg.modules.sessions.serverWriter,
+      o.reg.live.sessions.serverWriter,
     )
     const owner = soleHumanSessionStatePrincipal(OPERATOR)
     const write = { sessionId, archived: true, mutationId: 'revoke-1' }
@@ -696,7 +697,7 @@ describe('AC5 · attribution is a pair and comes from the transport', () => {
     // A HUMAN acting directly writes a user-sourced name…
     const named = await renameOnTargetPath(
       deps,
-      o.reg.modules.sessions.serverWriter,
+      o.reg.live.sessions.serverWriter,
       { sessionId, name: 'human choice' },
       human(await firstAdminMemberId(o.store)),
     )
@@ -709,7 +710,7 @@ describe('AC5 · attribution is a pair and comes from the transport', () => {
     // payload's own `humanDirect` / `actor` claims are not even representable.
     const result = await renameOnTargetPath(
       deps,
-      o.reg.modules.sessions.serverWriter,
+      o.reg.live.sessions.serverWriter,
       {
         sessionId,
         name: 'agent choice',
@@ -739,7 +740,7 @@ describe('AC5 · attribution is a pair and comes from the transport', () => {
 
     // And the value that IS written comes from the principal: an agent's create
     // stamps that agent, a human's stamps `user`.
-    const agentSession = await o.reg.modules.sessions.createSession({
+    const agentSession = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
@@ -852,7 +853,7 @@ describe('AC6 · the machine `use` gate is on the only remaining path', () => {
       machineId: asMachineId('box'),
       offlineMachines: [{ id: asMachineId('box'), name: 'The Box' }],
     })
-    const target = await o.reg.modules.sessions.createSession({
+    const target = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
       machineId: asMachineId('box'),
@@ -906,7 +907,7 @@ describe('AC6 · the machine `use` gate is on the only remaining path', () => {
     const o = await makeOracle()
     // A session on the host this server runs on, exactly as a single-machine
     // install produces it (no explicit placement).
-    const target = await o.reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
+    const target = await o.reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
     expect((await o.meta(target.sessionId)).machineId).toBe(o.store.hostMachine!.id)
     // A colleague authenticated to this instance: not the installer, no grant.
     const ctx = await ctxFor(o, human(COLLEAGUE), { ownership: ownershipTable(new Map()) })
@@ -984,7 +985,7 @@ describe('AC7 · the command surface is not an existence oracle', () => {
     TARGETED.map((row) => [row.key, row] as const),
   )('%s answers an INVISIBLE session exactly as it answers a nonexistent one', async (_key, row) => {
     const o = await makeOracle()
-    const live = await o.reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
+    const live = await o.reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
 
     // Nonexistent: an id nothing ever created.
     const ghostCtx = await ctxFor(o, human(await firstAdminMemberId(o.store)))
@@ -1007,7 +1008,7 @@ describe('AC7 · the command surface is not an existence oracle', () => {
     // Without this, every case above would pass if `dispatchSessionCommand` threw
     // the same thing for all inputs, or if `settle` swallowed everything.
     const o = await makeOracle()
-    const live = await o.reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
+    const live = await o.reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
     const visible = await settle(async () =>
       dispatchSessionCommand(
         await ctxFor(o, human(await firstAdminMemberId(o.store))),
@@ -1069,8 +1070,8 @@ describe('AC7 · the command surface is not an existence oracle', () => {
     // the substrate ever rewords its dead letter, this goes red instead of the two
     // silently diverging.
     const o = await makeOracle()
-    const direct = await o.reg.modules.messages.send(
-      o.reg.modules.sessions.serverWriter,
+    const direct = await o.reg.services.messages.send(
+      o.reg.live.sessions.serverWriter,
       { kind: 'operator' },
       {
         to: { kind: 'session', id: GHOST },
@@ -1104,12 +1105,12 @@ describe('AC7 · the command surface is not an existence oracle', () => {
     const presence = new SessionStateRegistry(
       {
         ...sessionColumnDeps(o.reg.services),
-        state: o.reg.modules.sessions.state,
-        userState: o.reg.modules.sessions.userState,
+        state: o.reg.live.sessions.state,
+        userState: o.reg.live.sessions.userState,
 
-        mutations: o.reg.modules.mutations,
+        mutations: o.reg.services.mutations,
       },
-      o.reg.modules.sessions.serverWriter,
+      o.reg.live.sessions.serverWriter,
     )
     const ghost = await presence.execute(
       'sessions.rename',

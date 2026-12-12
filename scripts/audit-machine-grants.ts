@@ -104,7 +104,7 @@ export const SOLE_OWNER_ALLOWLIST: ReadonlySet<string> = new Set([
   'apps/server/src/machine-access.ts',
   // `ensureHostMachine` — provisioned at boot with no principal in scope.
   'apps/server/src/modules/machines/service.ts',
-  'apps/server/src/relay.ts',
+  'apps/server/src/live/relay.ts',
 ])
 
 const SCANNED_DIRS = ['apps', 'packages', 'scripts'] as const

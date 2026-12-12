@@ -7,8 +7,8 @@ import {
   type NativeServer,
   serveNative,
   type WsHandle,
-} from './gateway/ws-server'
-import { SessionRegistry } from './relay'
+} from './live/gateway/ws-server'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { bindToRegistry, registryHosts } from './test-support/ws-binding'

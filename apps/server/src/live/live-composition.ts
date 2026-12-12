@@ -50,13 +50,14 @@ import { registerMachineHousekeeping } from '../modules/housekeeping/machine-wor
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
 import { serverMoveCommitEvidenceHook } from '../modules/server-transfer/operation'
 import { openPluginHooks } from '../plugin-workspace-hooks'
-import { SessionRegistry } from '../relay'
 import type { ServerProcess } from '../server-process-context'
 import { type PersistStep, runPersistenceSteps } from '../shutdown'
 import type { DataComposition } from '../workspace-composition'
 import type { DrainReason } from '../workspace-host'
 import { runInWorkspaceLog } from '../workspace-log-context'
 import { countLiveConstruction } from './live-census'
+import type { LiveServices } from './live-services'
+import { SessionRegistry } from './relay'
 
 // The server's own namespace: these lines were the composition root's before they moved here.
 const log = createLogger('server:http')
@@ -65,6 +66,12 @@ export interface LiveComposition {
   readonly id: WorkspaceId
   /** The data composition this one is built on. Held (a `'live'` hold), not extended. */
   readonly data: DataComposition
+  /**
+   * THE WORKSPACE'S LIVE SERVICES (POD-8167): what this process holds of it besides its data
+   * composition. The request services are `data.services`.
+   */
+  readonly live: LiveServices
+  /** Their builder: its recovery, its steward tick and its dispose (the close below). */
   readonly registry: SessionRegistry
   /**
    * THE WORKSPACE'S SOCKETS IN THIS PROCESS (POD-8102): its client and daemon sockets, their
@@ -255,11 +262,11 @@ async function composeOnRegistry(
   }
   // The housekeeping jobs' adapters onto this workspace's machine links (not a route).
   registerMachineHousekeeping(store, {
-    modules: registry.modules,
+    machine: { workspaceId: api.id, services: api.services, live: registry.live },
     ...(process.hostMachine ? { localMachineId: process.hostMachine.id } : {}),
     stewardTick: async () => await registry.runStewardTick(),
     connectScan: async (machineId, signal) =>
-      await connectScanThroughEffect(registry.modules, machineId, signal),
+      await connectScanThroughEffect(api.services.effects, machineId, signal),
   })
   // A share of the process's queued client bytes; the self-hosted workspace keeps the whole.
   const sockets = new WorkspaceSockets(
@@ -279,13 +286,13 @@ async function composeOnRegistry(
     // The loops first (design 3.5): an effect run told now that its process stops answers
     // `running` and is recovered by the next holder, instead of failing on the links the
     // detach below ends. The registry's dispose waits for the runs to settle.
-    ['effects.signalStop', () => registry.modules.effects?.runner.signalStop()],
+    ['effects.signalStop', () => registry.live.effects.runner.signalStop()],
     // A timer pass keeps its original executor context: stop and join it before the store goes.
     ['identityListening.stop', () => identityListening?.stop()],
     // An armed operation deadline that outlives the composition would wake into a released
     // store and try to persist a stall against it (POD-2097). Operations are durable: the
     // successor adopts the operation and re-derives it from reality.
-    ['operations.stopTimers', () => registry.modules.operations.engine.stop()],
+    ['operations.stopTimers', () => registry.live.operations.engine.stop()],
     // The detach work of every daemon link still open runs now, with the sockets still open
     // (design 3.6 step 3): its close handler finds a closed composition later.
     ['daemonLinks.detach', () => registry.detachOpenDaemonLinks()],
@@ -299,8 +306,9 @@ async function composeOnRegistry(
     endPlugins = openPluginHooks(options.plugins, api.id, (plugin) =>
       plugin.onMachineWorkspace?.({
         id: api.id,
-        modules: registry.modules,
-        bus: registry.bus,
+        services: api.services,
+        live: registry.live,
+        bus: registry.live.bus,
       }),
     )
   } catch (error) {
@@ -311,6 +319,7 @@ async function composeOnRegistry(
   return {
     id: api.id,
     data: api,
+    live: registry.live,
     registry,
     sockets,
     endSockets: (reason) => sockets.endSockets(reason),

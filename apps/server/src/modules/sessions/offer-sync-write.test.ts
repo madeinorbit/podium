@@ -43,7 +43,7 @@ async function relay(
 }
 
 async function agent(o: Oracle): Promise<SessionId> {
-  return (await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' }))
+  return (await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' }))
     .sessionId
 }
 
@@ -56,7 +56,7 @@ describe('offer.set and offer.clear on the entry point', () => {
   it('both are registered sync writes', async () => {
     const o = await makeOracle()
     for (const name of ['offer.set', 'offer.clear']) {
-      expect(o.reg.modules.syncWrite.registry.names()).toContain(name)
+      expect(o.reg.services.syncWrite.registry.names()).toContain(name)
     }
   })
 
@@ -71,7 +71,7 @@ describe('offer.set and offer.clear on the entry point', () => {
     const rows = await rowsOf(o, 'mut_offer_set')
     expect(rows.map((row) => [row.entity, row.entityId])).toContainEqual(['session', sessionId])
     expect(reply.receipt.seq).toBeGreaterThanOrEqual(Math.max(...rows.map((row) => row.seq)))
-    expect((await o.reg.modules.sessions.sessionById(sessionId))?.offer).toMatchObject({
+    expect((await o.reg.live.sessions.sessionById(sessionId))?.offer).toMatchObject({
       message: 'Retry backoff is ready',
     })
 
@@ -89,7 +89,7 @@ describe('offer.set and offer.clear on the entry point', () => {
   it("an older CLI's offer.<proc> arm is a thin adapter onto the entry point", async () => {
     const o = await makeOracle()
     const sessionId = await agent(o)
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const set = await relay(o, sessionId, 'r-legacy-set', 'offer', 'set', OFFER)
     expect(set).toMatchObject({ ok: true, result: { ok: true } })
     const clear = await relay(o, sessionId, 'r-legacy-clear', 'offer', 'clear', {})
@@ -98,7 +98,7 @@ describe('offer.set and offer.clear on the entry point', () => {
       ['offer.set', 'relay'],
       ['offer.clear', 'relay'],
     ])
-    expect((await o.reg.modules.sessions.sessionById(sessionId))?.offer).toBeUndefined()
+    expect((await o.reg.live.sessions.sessionById(sessionId))?.offer).toBeUndefined()
   })
 
   it('a bad offer is refused in the sentence the relay always answered, and nothing is written', async () => {

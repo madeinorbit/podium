@@ -71,7 +71,7 @@ async function setup(files: Record<string, string> = {}) {
       Object.entries(files).map(([rel, text]) => [`${WORKTREE}/${rel}`, Buffer.from(text)]),
     ),
   )
-  ;(o.reg.modules.issueArtifacts as unknown as { rpc: ArtifactRpc }).rpc = rpc
+  ;(o.reg.services.issueArtifacts as unknown as { rpc: ArtifactRpc }).rpc = rpc
   const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
     repoPath: '/r',
     title: 'art',
@@ -91,14 +91,14 @@ const recordsOf = async (o: Oracle, kind: string, id: IssueId) =>
   (await o.store.effects.newestOnTarget(kind, { kind: 'issue', id }, 'succeeded')) ?? undefined
 
 const stored = async (o: Oracle, id: IssueId, artifactId: ArtifactId, file: string) => {
-  const found = await o.reg.modules.issueArtifacts.readStream(id, artifactId, file)
+  const found = await o.reg.services.issueArtifacts.readStream(id, artifactId, file)
   return found ? await new Response(found.body).text() : null
 }
 
 describe('artifact-add as an issue.artifactAdd record', () => {
   it('the old route creates the record, copies the bytes, and answers the issue', async () => {
     const { o, issueId } = await setup({ 'shots/a.png': 'PNG-1' })
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const answer = await o.call.issues.panelApply({
       id: issueId,
@@ -175,7 +175,7 @@ describe('artifact-add as an issue.artifactAdd record', () => {
     await o.call.issues.panelApply({ id: issueId, op: 'artifact-add', path: 'a.png' })
     const record = await recordsOf(o, ISSUE_ARTIFACT_EFFECT_KIND.add, issueId)
     const reads = rpc.reads
-    const executor = o.reg.modules.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
+    const executor = o.reg.live.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
 
     const again = await executor?.run({
       record: { ...record, status: 'running' },
@@ -196,7 +196,7 @@ describe('artifact-add with no daemon to read the source', () => {
     await s.o.reg.issues.crud.update(s.o.reg.issues.reports.store.serverWriter, s.issueId, {
       machineId: OFFLINE,
     })
-    const entry = vi.spyOn(s.o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(s.o.reg.services.syncWrite, 'submitDetailed')
     const pull = vi.spyOn(s.o.reg.issues.crud, 'panelArtifactAdd')
     const nothingWritten = async () => {
       expect(entry).not.toHaveBeenCalled()
@@ -263,7 +263,7 @@ describe('recovering an artifact record the server lost mid-run', () => {
 
   it('a snapshot staged but not committed is committed on recovery', async () => {
     const { o, issueId } = await setup({ 'a.png': 'one' })
-    const executor = o.reg.modules.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
+    const executor = o.reg.live.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
     // Stop the record before its own run: the runner picks it up after commit.
     // Held until the oracle stops, then left `running`, as a lost run is.
     vi.spyOn(executor as NonNullable<typeof executor>, 'run').mockImplementation(
@@ -290,7 +290,7 @@ describe('recovering an artifact record the server lost mid-run', () => {
 
   it('nothing staged: failed as interrupted, the partial copy removed, nothing added', async () => {
     const { o, issueId } = await setup({ 'a.png': 'one' })
-    const executor = o.reg.modules.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
+    const executor = o.reg.live.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
     const id = 'eff_lost'
     const plan = await o.reg.issues.crud.planArtifactAdd(issueId, { path: 'a.png' })
     await o.reg.issues.crud.snapshotArtifact(plan, artifactIdOfEffect(id))
@@ -320,7 +320,7 @@ describe('a CLI upload published by an issue.artifactPublish record', () => {
 
   it('the byte packets stage privately; the commit publishes through a record', async () => {
     const { o, issueId } = await setup()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     await send(o, issueId, {
       action: 'begin',
       uploadId,
@@ -362,7 +362,7 @@ describe('a CLI upload published by an issue.artifactPublish record', () => {
 
   it('an abort drops the staged upload without a write; its commit then finds nothing', async () => {
     const { o, issueId } = await setup()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     await send(o, issueId, {
       action: 'begin',
       uploadId,

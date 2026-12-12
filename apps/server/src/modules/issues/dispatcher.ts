@@ -116,10 +116,15 @@ export class IssueCommandDispatcher {
    * This dispatcher for an effect record's run (POD-6603): the commands that
    * act on machines inline ({@link withoutEffects}), writing as the issue
    * service's own work after the record committed (`effectRunWriter`, the
-   * `issues.server` origin) when the caller brings no writer.
+   * `issues.server` origin) when the caller brings no writer. The run is the
+   * machine process's: it hands over what its live services do for a command
+   * (the tray answer's delivery, the assistant's model call; POD-8167).
    */
-  forEffectRun(): IssueCommandDispatcher {
-    const { workEffects: _workEffects, ...deps } = this.deps
+  forEffectRun(
+    live: Pick<IssueCommandDeps, 'answerSessionQuestion' | 'complete'> = {},
+  ): IssueCommandDispatcher {
+    const { workEffects: _workEffects, ...rest } = this.deps
+    const deps = { ...rest, ...live }
     const writer = this.deps.effectRunWriter
     if (writer === undefined) return new IssueCommandDispatcher(deps)
     return new IssueCommandDispatcher({ ...deps, directWriter: writer })

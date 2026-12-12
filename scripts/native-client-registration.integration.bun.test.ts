@@ -97,12 +97,12 @@ it.skipIf(!enabled)(
       const beforeKey = sha(join(state, 'machine.key'))
       // Seed an explicitly unmanaged enrollment, then revoke it. The actual page's
       // current admin login, not a background machine credential, must restore it.
-      const code = await coordinator.registry.modules.machines.mintPairingCode({
+      const code = await coordinator.registry.live.machines.mintPairingCode({
         ownerUserId: admin,
         podiumManaged: false,
       })
       expect(
-        await coordinator.registry.modules.machines.authenticateDaemon({
+        await coordinator.registry.live.machines.authenticateDaemon({
           type: 'pair',
           machineId: asMachineId(identity.machineId),
           publicKey: identity.publicKey,
@@ -111,7 +111,7 @@ it.skipIf(!enabled)(
           assignment: { server: false, agentExecution: false },
         }),
       ).toMatchObject({ ok: true })
-      await coordinator.registry.modules.machines.revokeMachine(asMachineId(identity.machineId))
+      await coordinator.registry.live.machines.revokeMachine(asMachineId(identity.machineId))
       const entry = join(root, 'probe.ts')
       writeFileSync(
         entry,

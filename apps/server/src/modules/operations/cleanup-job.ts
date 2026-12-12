@@ -19,11 +19,11 @@ export function defineOperationCleanupJob(registry: JobKinds = jobKinds) {
     // where the machine's services go).
     needsMachineLink: { removedBy: 'POD-7710' },
     run: async (ctx) => {
-      const { store, modules } = ctx
-      if (store === undefined || modules === undefined) {
+      const { store, machine } = ctx
+      if (store === undefined || machine === undefined) {
         throw new Error(`${ctx.kind} needs its workspace's composition`)
       }
-      await modules.operations.engine.retryPendingCleanup()
+      await machine.live.operations.engine.retryPendingCleanup()
       const pending = await store.operations.pendingCleanup()
       return pending.length > 0 ? { again: { delayMs: OPERATION_CLEANUP_RETRY_MS } } : 'done'
     },

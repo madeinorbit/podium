@@ -15,7 +15,7 @@ import {
 import { HARNESS_COMMAND_KINDS, type HarnessInstallAction } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { grantMachineUse } from '../../test-support/host-daemon'
@@ -63,7 +63,7 @@ const submitAs = async (
   input: unknown,
   role: 'admin' | 'member' = 'admin',
 ) =>
-  await r.reg.modules.syncWrite.submit(
+  await r.reg.services.syncWrite.submit(
     { mutationId: asMutationId(mintDeviceId('mut_')), command, version: 1, input },
     userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, role),
     'trpc',

@@ -1,4 +1,3 @@
-import { selfHostedQueriesOver } from './test-support/self-hosted-queries'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +9,8 @@ import { DRIZZLE_MIGRATIONS } from './migrations/drizzle-manifest.generated'
 import { OperationStore } from './modules/operations/store'
 import { TransferJournal } from './modules/server-transfer/journal'
 import type { TransferRecord } from './modules/server-transfer/types'
-import { startServer, type ServerHandle } from './server'
+import { type ServerHandle, startServer } from './server'
+import { selfHostedQueriesOver } from './test-support/self-hosted-queries'
 
 const priorStateDir = process.env.PODIUM_STATE_DIR!
 const finalTransferId = '00000000-0000-4000-8000-000000000002'
@@ -154,11 +154,11 @@ describe('target server deferred move adoption', () => {
     const origin = `http://127.0.0.1:${handle.port}`
     expect(await (await fetch(`${origin}/health`)).text()).toBe('ok')
     expect((await fetch(`${origin}/readiness`)).status).toBe(503)
-    expect((await handle.registry.modules.operations.engine.get(operation.id))?.operation?.updatedAt).toBe(
-      10,
-    )
+    expect(
+      (await handle.registry.live.operations.engine.get(operation.id))?.operation?.updatedAt,
+    ).toBe(10)
 
-    const engine = handle.registry.modules.operations.engine
+    const engine = handle.registry.live.operations.engine
     const resume = engine.resumeDeferredAdoption.bind(engine)
     let attempts = 0
     engine.resumeDeferredAdoption = async (...args: Parameters<typeof resume>) => {
@@ -174,7 +174,9 @@ describe('target server deferred move adoption', () => {
     )
     expect(await readiness.json()).toMatchObject({ dataPlane: 'available' })
     expect(attempts).toBeGreaterThanOrEqual(2)
-    expect((await handle.registry.modules.operations.engine.get(operation.id))?.operation).toMatchObject({
+    expect(
+      (await handle.registry.live.operations.engine.get(operation.id))?.operation,
+    ).toMatchObject({
       state: 'done',
       details: { handoff: { role: 'completed-on-target' } },
     })
@@ -187,7 +189,7 @@ describe('target server deferred move adoption', () => {
     const response = await fetch(`http://127.0.0.1:${handle.port}/readiness`)
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ dataPlane: 'available' })
-    expect((await handle.registry.modules.operations.engine.get(operation.id))?.state).toBe('done')
+    expect((await handle.registry.live.operations.engine.get(operation.id))?.state).toBe('done')
   })
 })
 
@@ -270,7 +272,7 @@ describe('source server deferred move adoption', () => {
       new TransferJournal(join(root, '.server-transfer')).begin(record)
 
       handle = await startServer({ port: 0 })
-      const engine = handle.registry.modules.operations.engine
+      const engine = handle.registry.live.operations.engine
       const deferred = (await engine.get(operation.id))?.operation
       expect(engine.isAdoptionDeferred(operation.id)).toBe(true)
       expect(deferred?.updatedAt).toBe(10)
@@ -279,11 +281,10 @@ describe('source server deferred move adoption', () => {
       const response = await fetch('http://127.0.0.1:' + handle.port + '/version')
       expect(response.status).toBe(200)
 
-      await handle.registry.modules.machines.attach(asMachineId('target-1'), () => {})
+      await handle.registry.live.machines.attach(asMachineId('target-1'), () => {})
       const resumed = await eventually(
         async () => (await engine.get(operation.id))?.operation,
-        (current) =>
-          (current?.steps?.find((step) => step.id === 'stage')?.attempts ?? 0) > 1,
+        (current) => (current?.steps?.find((step) => step.id === 'stage')?.attempts ?? 0) > 1,
       )
       expect(engine.isAdoptionDeferred(operation.id)).toBe(false)
       expect(resumed?.id).toBe(operation.id)

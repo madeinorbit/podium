@@ -17,6 +17,7 @@ import { asMutationId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sessionCommandCtx } from '../../live/session-command-ctx'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
@@ -25,7 +26,6 @@ import { reportToServer } from '../../test-support/machine-reports'
 import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { envelope, expectAppliedOnPath, rowsOf, submit } from '../sync-write/outbox-test-support'
-import { sessionCommandCtx } from './command-ctx'
 import { dispatchSessionCommand } from './command-plane'
 import { disposeOracles, makeOracle, type Oracle } from './oracle-support'
 
@@ -78,7 +78,7 @@ async function errored(o: Oracle, sessionId: SessionId): Promise<void> {
 
 /** An agent session, live and errored: a `continue` has something to retry. */
 async function erroredAgent(o: Oracle, cwd = '/p'): Promise<SessionId> {
-  const { sessionId } = await o.reg.modules.sessions.createSession({
+  const { sessionId } = await o.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd,
   })
@@ -150,7 +150,7 @@ describe('sessions.continue is on the sync write entry point', () => {
     const o = await makeOracle()
     const sessionId = await erroredAgent(o)
 
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: true })
 
@@ -168,12 +168,12 @@ describe('sessions.continue is on the sync write entry point', () => {
   it('the relay arm goes through the entry point as the calling agent', async () => {
     const o = await makeOracle()
     await twoIssues(o)
-    const caller = await o.reg.modules.sessions.createSession({
+    const caller = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
     const target = await erroredAgent(o, '/r/.worktrees/a')
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const reply = await o.relay({
       requestId: 'continue-sibling',
@@ -195,7 +195,7 @@ describe('sessions.continue is on the sync write entry point', () => {
   it('a session outside the agent scope is refused before the handler; --outside-scope confirms it', async () => {
     const o = await makeOracle()
     await twoIssues(o)
-    const caller = await o.reg.modules.sessions.createSession({
+    const caller = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
@@ -241,7 +241,7 @@ describe('sessions.continue is on the sync write entry point', () => {
 
   it("a shell's keystroke waits for the commit: a rollback types nothing, a commit types once", async () => {
     const o = await makeOracle()
-    const { sessionId } = await o.reg.modules.sessions.createSession({
+    const { sessionId } = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
@@ -249,7 +249,7 @@ describe('sessions.continue is on the sync write entry point', () => {
     await errored(o, sessionId)
     const plane = async () =>
       await dispatchSessionCommand(
-        await sessionCommandCtx(o.reg.modules, OPERATOR, false, 'trpc'),
+        await sessionCommandCtx(o.reg, OPERATOR, false, 'trpc'),
         'continue',
         { sessionId },
       )
@@ -278,7 +278,7 @@ describe('the relay chat sends are on the sync write entry point (POD-6591)', ()
   /** An agent in issue A, and a shell to send to in issue A or B. */
   async function caller(o: Oracle) {
     const issues = await twoIssues(o)
-    const { sessionId } = await o.reg.modules.sessions.createSession({
+    const { sessionId } = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
@@ -286,7 +286,7 @@ describe('the relay chat sends are on the sync write entry point (POD-6591)', ()
   }
 
   async function shellIn(o: Oracle, cwd: string): Promise<SessionId> {
-    return (await o.reg.modules.sessions.createSession({ agentKind: 'shell', cwd })).sessionId
+    return (await o.reg.live.sessions.createSession({ agentKind: 'shell', cwd })).sessionId
   }
 
   for (const proc of ['sendText', 'resumeAndSend'] as const) {
@@ -295,11 +295,11 @@ describe('the relay chat sends are on the sync write entry point (POD-6591)', ()
       const { caller: agent } = await caller(o)
       const principal = await permissiveFixturePrincipalAsync(
         SELF_HOSTED_WORKSPACE_ID,
-        await o.reg.modules.sessions.capabilityForSession(agent),
+        await o.reg.live.sessions.capabilityForSession(agent),
         { parentSessionOf: async () => undefined },
       )
       const target = await shellIn(o, '/r/.worktrees/a')
-      const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+      const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
       const id =
         proc === 'sendText'
           ? 'msg_00000000-0000-4000-8000-000000006591'
@@ -324,7 +324,7 @@ describe('the relay chat sends are on the sync write entry point (POD-6591)', ()
       ).toBeDefined()
       expect(await o.store.messages.getMessage(id)).not.toBeNull()
 
-      const mailSend = vi.spyOn(o.reg.modules.messageGate, 'dispatch')
+      const mailSend = vi.spyOn(o.reg.services.messageGate, 'dispatch')
       expect(await send(`${proc}-2`)).toMatchObject({ ok: true, result: { ok: true } })
       const replay = (await submitted.mock.results.at(-1)?.value) as {
         reply: { outcome: string; replayed?: boolean }
@@ -339,11 +339,11 @@ describe('the relay chat sends are on the sync write entry point (POD-6591)', ()
     const { caller: agent, b } = await caller(o)
     const principal = await permissiveFixturePrincipalAsync(
       SELF_HOSTED_WORKSPACE_ID,
-      await o.reg.modules.sessions.capabilityForSession(agent),
+      await o.reg.live.sessions.capabilityForSession(agent),
       { parentSessionOf: async () => undefined },
     )
     const outside = await shellIn(o, '/r/.worktrees/b')
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const id = 'msg_00000000-0000-4000-8000-000000006593'
     const send = async (requestId: string, outsideScope?: true) =>
       await o.relay({
@@ -419,7 +419,7 @@ describe('sessions.setIssueId is on sync.submit only', () => {
       title: 't',
       startNow: false,
     })
-    const { sessionId } = await o.reg.modules.sessions.createSession({
+    const { sessionId } = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/scratch',
     })
@@ -464,24 +464,21 @@ describe('the lifecycle routes act only through the path', () => {
     const o = await makeOracle()
     const sessionId = await liveAgent(o)
     const machineId = o.reg.sessionStore.hostMachine!.id
-    const stopSession = vi.spyOn(o.reg.modules.issueSessionLifecycle, 'stopSession')
+    const stopSession = vi.spyOn(o.reg.live.issueSessionLifecycle, 'stopSession')
     o.reg.gateway.detachDaemon(machineId)
 
     expect(await o.call.sessions.stop({ sessionId })).toMatchObject({ ok: true, pending: true })
     expect(stopSession).not.toHaveBeenCalled()
-    const state = await o.reg.modules.sessions.desiredStateOf(sessionId)
+    const state = await o.reg.live.sessions.desiredStateOf(sessionId)
     expect(state?.lifecycle).toMatchObject({ desired: 'stopped' })
     expect(state?.lifecycle.observedRevision).toBeLessThan(state?.lifecycle.revision ?? 0)
 
-    await o.reg.gateway.attachDaemon(
-      machineId,
-      (msg: ControlMessage) => {
-        o.daemon.push(msg)
-      },
-    )
+    await o.reg.gateway.attachDaemon(machineId, (msg: ControlMessage) => {
+      o.daemon.push(msg)
+    })
     await vi.waitFor(() => expect(stopSession).toHaveBeenCalledTimes(1))
     await vi.waitFor(async () => {
-      const after = await o.reg.modules.sessions.desiredStateOf(sessionId)
+      const after = await o.reg.live.sessions.desiredStateOf(sessionId)
       expect(after?.lifecycle.observedRevision).toBe(after?.lifecycle.revision)
     })
     expect(stopSession).toHaveBeenCalledTimes(1)
@@ -490,7 +487,7 @@ describe('the lifecycle routes act only through the path', () => {
   it('a resume of a running session is answered from the record, with no service call', async () => {
     const o = await makeOracle()
     const sessionId = await liveAgent(o)
-    const resurrectSession = vi.spyOn(o.reg.modules.issueSessionLifecycle, 'resurrectSession')
+    const resurrectSession = vi.spyOn(o.reg.live.issueSessionLifecycle, 'resurrectSession')
 
     expect(await o.call.sessions.resurrect({ sessionId })).toEqual({ ok: true })
     expect(resurrectSession).not.toHaveBeenCalled()
@@ -499,12 +496,12 @@ describe('the lifecycle routes act only through the path', () => {
   it('kill removes the record through the path and never calls killSession from the route', async () => {
     const o = await makeOracle()
     const sessionId = await liveAgent(o)
-    const removes = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const removes = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     await expect(o.call.sessions.kill({ sessionId })).resolves.toBeUndefined()
 
     expect(removes.mock.calls.map(([env]) => env.command)).toContain('records.session.remove')
-    expect(await o.reg.modules.sessions.desiredStateOf(sessionId)).toBeUndefined()
+    expect(await o.reg.live.sessions.desiredStateOf(sessionId)).toBeUndefined()
   })
 })
 
@@ -513,13 +510,13 @@ describe('create and interrupt never act from inside the request', () => {
     // Whether a machine is online is not asked in the request (POD-8161): the record waits.
     const o = await makeOracle()
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
-    const createSession = vi.spyOn(o.reg.modules.sessions, 'createSession')
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const createSession = vi.spyOn(o.reg.live.sessions, 'createSession')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     void o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' }).catch(() => undefined)
     await vi.waitFor(() => expect(submitted).toHaveBeenCalled())
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(createSession).not.toHaveBeenCalled()
   })
 
@@ -527,7 +524,7 @@ describe('create and interrupt never act from inside the request', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await bindLive(o, sessionId, 'claude-code', '/p')
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     await o.call.sessions.interrupt({ sessionId: asSessionId(sessionId.slice(0, 8)) })
 
@@ -564,7 +561,7 @@ describe('configure and resume act through effect records', () => {
       }))
 
     // The route, by a prefix: one record and one command for the full id.
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     expect(
       await o.call.sessions.configure({
         sessionId: asSessionId(sessionId.slice(0, 8)),
@@ -608,8 +605,8 @@ describe('configure and resume act through effect records', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await bindLive(o, sessionId, 'claude-code', '/p')
-    const resumeSession = vi.spyOn(o.reg.modules.issueSessionLifecycle, 'resumeSession')
-    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const resumeSession = vi.spyOn(o.reg.live.issueSessionLifecycle, 'resumeSession')
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const input = {
       agentKind: 'claude-code' as const,
       cwd: '/p',
@@ -633,7 +630,7 @@ describe('configure and resume act through effect records', () => {
 
   it('resume: a rollback spawns nothing', async () => {
     const o = await makeOracle()
-    const resumeSession = vi.spyOn(o.reg.modules.issueSessionLifecycle, 'resumeSession')
+    const resumeSession = vi.spyOn(o.reg.live.issueSessionLifecycle, 'resumeSession')
 
     await expect(
       o.store.transact(async () => {

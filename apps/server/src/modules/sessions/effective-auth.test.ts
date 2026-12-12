@@ -8,7 +8,7 @@ import { asCredentialId, asMachineId, asUserId, type SessionId } from '@podium/m
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportHandshake, reportToServer } from '../../test-support/machine-reports'
@@ -56,7 +56,7 @@ async function fixture(chosen: ChosenCredential | null = null) {
       }),
     )
   }
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/a' })
+  const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/a' })
   await reg.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
     sessionId,
@@ -68,8 +68,8 @@ async function fixture(chosen: ChosenCredential | null = null) {
   // A delayed reading remains true when the session exited before it arrived. All judgement
   // cases also prove loads:any applies to an unloaded session without keeping it resident.
   await reg.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
-  reg.modules.sessions.residency.sweep()
-  expect(reg.modules.sessions.sessions.has(sessionId as SessionId)).toBe(false)
+  reg.live.sessions.residency.sweep()
+  expect(reg.live.sessions.sessions.has(sessionId as SessionId)).toBe(false)
   if (chosen) {
     const row = (await store.sessions.getSession(sessionId))!
     await seedRows(store, () =>
@@ -92,7 +92,7 @@ async function judgeReportedAuth(report: SessionAuthReport, chosen: ChosenCreden
     }),
   ).toBeUndefined()
   const row = (await f.store.sessions.getSession(f.sessionId))!
-  expect(f.reg.modules.sessions.sessions.has(f.sessionId as SessionId)).toBe(false)
+  expect(f.reg.live.sessions.sessions.has(f.sessionId as SessionId)).toBe(false)
   expect(row.status).toBe('exited')
   return {
     effectiveAuth: row.effectiveAuth,

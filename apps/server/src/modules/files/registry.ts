@@ -30,8 +30,8 @@ import {
 } from '@podium/commands'
 import type { MachineId, SessionId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import type { ApiServices } from '../../api-services'
 import type { PrivateResourceAccess } from '../../private-resources'
-import type { RegistryModules } from '../../relay'
 import type { RepoRegistry } from '../../repo-registry'
 import { isAllowedRoot } from '../../root-allowlist'
 import { resolveFileRootMachine } from './root-machine'
@@ -39,7 +39,7 @@ import { resolveFileRootMachine } from './root-machine'
 /** Exactly what the file family reaches, named. Nothing else is reachable from a
  *  handler here — in particular no capability and no registry. */
 export interface FileState {
-  readonly artifacts: RegistryModules['issueArtifacts']
+  readonly artifacts: ApiServices['issueArtifacts']
   readonly repos: RepoRegistry
   /** The caller's private-class decisions (POD-6284): whose session, which machine. */
   readonly access: PrivateResourceAccess

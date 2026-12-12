@@ -28,7 +28,7 @@ import {
 import { vi } from 'vitest'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { ControlSend, DaemonControlPeer } from '../gateway/daemon-ports'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { SessionStore } from '../store'
 import { TEST_DAEMON_DATABASE_ID } from './machine-reports'
 import { runningSessionRuns } from './session-run'
@@ -63,7 +63,7 @@ export async function holdInProcessLink(
   machineId: MachineId,
 ): Promise<void> {
   const links = registry.sessionStore.machineLinks
-  const machines = registry.modules.machines
+  const machines = registry.live.machines
   if (!releasesRows.has(registry)) {
     releasesRows.add(registry)
     machines.onLinkEnded((id) => {

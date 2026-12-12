@@ -6,7 +6,7 @@
  * hands the resolved machine principal and the parsed frame to the daemon frame router
  * (`live/gateway/daemon-mux.ts`)
  * and stops. Before this extraction the equivalent code called
- * `registry.modules.sessions.attachDaemon/onDaemonMessageFrom/detachDaemon`,
+ * `registry.live.sessions.attachDaemon/onDaemonMessageFrom/detachDaemon`,
  * which made one feature the multiplexer for every other feature's traffic.
  *
  * THE PRINCIPAL IS AN OBJECT ON THIS PATH, and that is the point: `principal`
@@ -50,25 +50,25 @@ import {
   encodeDaemonMessage,
   parseDaemonMessage,
 } from '@podium/protocol/daemon'
-import { DEPLOYMENT, perf } from '../modules/perf/registry'
-import type { SessionRegistry } from '../relay'
-import type { DaemonLink } from './daemon-link-kind'
-import type { DaemonControlTransport } from './daemon-ports'
+import type { DaemonLink } from '../../gateway/daemon-link-kind'
+import type { DaemonControlTransport } from '../../gateway/daemon-ports'
 import {
   createDaemonAcceptor,
   createMachineSupervisorAcceptor,
   prepareDaemonFrame,
   receiveDaemonFrame,
   recordHelloBuild,
-} from './peer-handshake'
-import { DAEMON_PLANE_LIVENESS } from './plane-liveness'
+} from '../../gateway/peer-handshake'
+import { DAEMON_PLANE_LIVENESS } from '../../gateway/plane-liveness'
 import {
   frameEnvelopeType,
   type GatewaySocket,
   safeSendEncoded,
   warnDroppedFrame,
   warnDroppedSecretFrame,
-} from './ws-send'
+} from '../../gateway/ws-send'
+import { DEPLOYMENT, perf } from '../../modules/perf/registry'
+import type { SessionRegistry } from '../relay'
 
 const log = createLogger('server:gateway:daemon')
 
@@ -169,7 +169,7 @@ export function wireDaemonSocket(
 ): void {
   // The AUTHENTICATED principal for this socket. Typed as the principal object,
   // not a machine id, so nothing on this path can substitute a payload value.
-  const credentialCurrent = registry.modules.machines.credentialFence()
+  const credentialCurrent = registry.live.machines.credentialFence()
   let unregisterCredential: (() => void) | undefined
   let principal: MachinePrincipal | undefined
   // The send fn registered for THIS socket — the identity `close` detaches against.
@@ -196,7 +196,7 @@ export function wireDaemonSocket(
   // resolution, the ORDER enforcement and the strategy selection; this socket
   // supplies the transport facts and does what the step says.
   const preparedAcceptor = createDaemonAcceptor({
-    machines: registry.modules.machines,
+    machines: registry.live.machines,
     connectionId: `daemon-${nextDaemonConnectionId()}`,
     verifyOnly: recoveryTransportOnly(registry),
   })
@@ -290,7 +290,7 @@ export function wireDaemonSocket(
         ws.terminate()
         return
       }
-      unregisterCredential = registry.modules.machines.registerCredentialConnection(
+      unregisterCredential = registry.live.machines.registerCredentialConnection(
         outcome.principal.machine,
         () => {
           failed = true
@@ -319,7 +319,7 @@ export function wireDaemonSocket(
         DEPLOYMENT,
       )
       if (!recoveryTransportOnly(registry) && outcome.build) {
-        await registry.modules.machines.recordLegacyBuild(
+        await registry.live.machines.recordLegacyBuild(
           outcome.machineId,
           outcome.build,
           outcome.offeredCaps,
@@ -383,8 +383,8 @@ export function wireDaemonSocket(
         },
       }
       if (recoveryTransportOnly(registry)) {
-        await registry.modules.machines.attach(principal.machine, send, [...acceptedCaps])
-        await registry.modules.machines.flushQueued(principal.machine)
+        await registry.live.machines.attach(principal.machine, send, [...acceptedCaps])
+        await registry.live.machines.flushQueued(principal.machine)
       } else {
         await registry.gateway.attachDaemon(principal, transport, [...acceptedCaps])
       }
@@ -402,7 +402,7 @@ export function wireDaemonSocket(
         // from the registry, so a third propagatable harness is picked up
         // with no second edit here.
         for (const agentKind of CREDENTIAL_PROPAGATION_HARNESSES) {
-          await registry.modules.loginPropagation.trigger({
+          await registry.live.loginPropagation.trigger({
             targetMachineId: outcome.principal.machine,
             agentKind,
             force: true,
@@ -498,7 +498,7 @@ export function wireDaemonSocket(
     // Pass THIS socket's send fn: if the daemon already reconnected, the registry
     // holds the new socket and this close must not evict it.
     if (principal && send) {
-      if (recoveryTransportOnly(registry)) registry.modules.machines.detach(principal.machine, send)
+      if (recoveryTransportOnly(registry)) registry.live.machines.detach(principal.machine, send)
       else if (transport) registry.gateway.detachDaemon(principal, transport)
     }
   }
@@ -508,12 +508,12 @@ export function wireDaemonSocket(
 
 /** Parent-owned machine presence and update plane. */
 export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry): void {
-  const credentialCurrent = registry.modules.machines.credentialFence()
+  const credentialCurrent = registry.live.machines.credentialFence()
   let unregisterCredential: (() => void) | undefined
   let principal: MachinePrincipal | undefined
   let send: ((message: MachineSupervisorControlMessage) => void) | undefined
   const acceptor = createMachineSupervisorAcceptor({
-    machines: registry.modules.machines,
+    machines: registry.live.machines,
     connectionId: 'machine-' + nextDaemonConnectionId(),
   })
   const sendEncoded = (message: unknown): void =>
@@ -570,7 +570,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       // refusal is temporary by design — the successor may still abort, and the
       // predecessor has to be dialling when it does. A close is what every
       // dialer, including one built before this fence existed, already retries.
-      const machines = registry.modules.machines
+      const machines = registry.live.machines
       if (machines.supervisorSuperseded(outcome.machineId, outcome.build ?? {})) {
         log.warn('refused a superseded supervisor hello', {
           machine: outcome.machineId,
@@ -586,7 +586,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
         ws.terminate()
         return
       }
-      unregisterCredential = registry.modules.machines.registerCredentialConnection(
+      unregisterCredential = registry.live.machines.registerCredentialConnection(
         outcome.principal.machine,
         () => {
           failed = true
@@ -596,7 +596,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       principal = outcome.principal
       sendEncoded(outcome.reply)
       send = sendEncoded
-      const attaching = registry.modules.machines.attachSupervisor(
+      const attaching = registry.live.machines.attachSupervisor(
         outcome.machineId,
         send,
         outcome.build ?? {},
@@ -647,7 +647,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
     // refused again while the successor holds the slot, admitted once it is
     // gone. Terminated rather than closed politely for the same reason the
     // superseded hello is: this sender must not go on speaking meanwhile.
-    if (!send || !registry.modules.machines.supervisorHolds(principal.machine, send)) {
+    if (!send || !registry.live.machines.supervisorHolds(principal.machine, send)) {
       log.warn('closed a supervisor socket that no longer holds the machine slot', {
         machine: principal.machine,
       })
@@ -657,17 +657,17 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
     try {
       const message = MachineSupervisorMessage.parse(JSON.parse(outcome.raw))
       if (message.type === 'updateSpaceResult') {
-        registry.modules.machines.recordUpdateSpaceResult(principal.machine, message)
+        registry.live.machines.recordUpdateSpaceResult(principal.machine, message)
       } else if (message.type === 'machineReport') {
-        await registry.modules.machines.recordSupervisorReport(
+        await registry.live.machines.recordSupervisorReport(
           principal.machine,
           { ...message.services, ...(message.topology ? { topology: message.topology } : {}) },
           new Date().toISOString(),
         )
       } else {
-        await registry.modules.updates.onStatus(principal.machine, message)
+        await registry.live.updates.onStatus(principal.machine, message)
         if (!recoveryTransportOnly(registry))
-          await registry.modules.updateFleetBridge?.onFleetChanged()
+          await registry.live.updateFleetBridge?.onFleetChanged()
       }
     } catch (error) {
       warnDroppedFrame('machine', error)
@@ -716,7 +716,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       // AWAITED: detachSupervisor is async, and a promise in this condition is
       // always truthy -- the disconnect would be announced for a socket that was
       // already replaced, which is exactly what the comment below rules out.
-      if (await registry.modules.machines.detachSupervisor(principal.machine, send)) {
+      if (await registry.live.machines.detachSupervisor(principal.machine, send)) {
         // A replaced socket closing is not a new lifecycle transition.
         if (!recoveryTransportOnly(registry))
           registry.bus.emit('machine.disconnected', { machineId: principal.machine })

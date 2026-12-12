@@ -24,7 +24,7 @@ import type { SessionRunCommandBody } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
@@ -111,7 +111,7 @@ type Reg = Awaited<ReturnType<typeof makeRegistry>>
 
 /** A person's new session pinned to the target, as the request asks for it. */
 async function startOnTarget(r: Reg, cwd = `${SOURCE_REPO}/apps/web`) {
-  const started = await r.reg.modules.sessions.createSession({
+  const started = await r.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd,
     machineId: TARGET,
@@ -124,7 +124,7 @@ async function startOnTarget(r: Reg, cwd = `${SOURCE_REPO}/apps/web`) {
 
 /** Where the request's start plans the session on the target, from rows only. */
 const planOnTarget = async (r: Reg, cwd: string) =>
-  await r.reg.modules.sessions.workspace.prepareTarget({ cwd, machineId: TARGET })
+  await r.reg.live.sessions.workspace.prepareTarget({ cwd, machineId: TARGET })
 
 const clonesOn = async (store: SessionStore, machineId: MachineId = TARGET) =>
   await store.machineCommands.openOfKind(machineId, REPO_CLONE_KIND)
@@ -403,16 +403,16 @@ describe('the stored origins (POD-8115 design 6)', () => {
 describe('6 and stop: the person ends the wait', () => {
   it('a delete while the clone waits cancels it; a delete while it runs leaves it to register', async () => {
     const r = await makeRegistry()
-    const writer = r.reg.modules.sessions.serverWriter
+    const writer = r.reg.live.sessions.serverWriter
     const waits = await startOnTarget(r)
     const [waitingClone] = await clonesOn(r.store)
-    await r.reg.modules.sessions.killSession(writer, { sessionId: waits.sessionId })
+    await r.reg.live.sessions.killSession(writer, { sessionId: waits.sessionId })
     expect((await getMachineCommand(r.store, waitingClone!.id))?.state).toBe('cancelled')
 
     const runs = await startOnTarget(r)
     const [runningClone] = await clonesOn(r.store)
     await markHandedOver(r.store, runningClone!.id)
-    await r.reg.modules.sessions.killSession(writer, { sessionId: runs.sessionId })
+    await r.reg.live.sessions.killSession(writer, { sessionId: runs.sessionId })
     expect((await getMachineCommand(r.store, runningClone!.id))?.state).toBe('waiting')
     const folder = managedFolderOf(r.source)
     await endCommandAsMachine(r.store, runningClone!.id, clonedTo(folder))

@@ -7,7 +7,7 @@ import { runIssueCli } from '../../cli/src/issue-cli'
 import { createAgentRelayHub, startAgentRelayServer } from '../../daemon/src/agent-relay'
 import { firstAdminMemberId } from './command-principal'
 import { IssueToolProvider } from './issue-mcp'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { seedAgentSessions } from './test-support/agent-session-rows'
@@ -195,19 +195,16 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
       const hub = createAgentRelayHub((msg: DaemonMessage) =>
         registry.gateway.routeDaemonFrame(machineId, msg),
       )
-      await registry.gateway.attachDaemon(
-        machineId,
-        (msg: ControlMessage) => {
-          if (msg.type === 'agentRelayResult') hub.onResult(msg)
-        },
-      )
+      await registry.gateway.attachDaemon(machineId, (msg: ControlMessage) => {
+        if (msg.type === 'agentRelayResult') hub.onResult(msg)
+      })
       // The link's `machine_links` row, which a server writes on attach (POD-8162).
       await holdInProcessLink(registry, asMachineId(machineId))
       await registry.issues.crud.update(registry.issues.reports.store.serverWriter, f.root.id, {
         worktreePath: '/wt/lifecycle-root',
       })
       const sessionId = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           cwd: '/wt/lifecycle-root',
           agentKind: 'shell',
         })

@@ -3,11 +3,11 @@ import { probeGitState } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
 import { gitProbeTargetFromWire } from '@podium/protocol/daemon'
 import { vi } from 'vitest'
+import type { SessionRegistry } from '../live/relay'
 import type { GitReader } from '../modules/git/read'
-import type { SessionRegistry } from '../relay'
 
 export function mockGitReadQueries(registry: SessionRegistry, read: GitReader) {
-  const queries = registry.modules.machineQueries
+  const queries = registry.live.machineQueries
   const ask = queries.ask.bind(queries)
   return vi.spyOn(queries, 'ask').mockImplementation((async (kind, machineId, request, options) => {
     if (kind.kind === K.gitRead.kind) {

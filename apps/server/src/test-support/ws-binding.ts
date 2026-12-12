@@ -7,7 +7,7 @@
 
 import type { WorkspaceId } from '@podium/model'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
-import type { SocketHosts, WsWorkspaceBinding } from '../gateway/ws-server'
+import type { SocketHosts, WsWorkspaceBinding } from '../live/gateway/ws-server'
 import type { LiveComposition } from '../live/live-composition'
 import type { DataComposition } from '../workspace-composition'
 import { HostRefusal, type WorkspaceHold } from '../workspace-host'

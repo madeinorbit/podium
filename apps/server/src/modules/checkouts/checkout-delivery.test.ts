@@ -105,7 +105,7 @@ async function fixture(opts: { checkouts?: boolean } = {}): Promise<Oracle> {
   await grant(o, SEER, 'see')
   if (opts.checkouts) {
     await o.store.repos.addRepo(ROOT, MACHINE)
-    await o.reg.modules.checkouts.applyReport(MACHINE, {
+    await o.reg.live.checkouts.applyReport(MACHINE, {
       path: ROOT,
       kind: 'repository',
       branch: 'main',
@@ -175,7 +175,7 @@ it('a MANAGE-only member receives the root, and its removal, but never the workt
 
   const registered = await authority.cursor()
   await o.store.repos.addRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.applyReport(MACHINE, {
+  await o.reg.live.checkouts.applyReport(MACHINE, {
     path: ROOT,
     kind: 'repository',
     branch: 'main',
@@ -190,7 +190,7 @@ it('a MANAGE-only member receives the root, and its removal, but never the workt
 
   const unregistered = await authority.cursor()
   await o.store.repos.removeRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.registrationsChanged(MACHINE)
+  await o.reg.live.checkouts.registrationsChanged(MACHINE)
   expect(await received(o, unregistered, USER)).toEqual(
     [`remove ${worktree}`, `remove ${root}`].sort(),
   )
@@ -207,13 +207,13 @@ it('registering a removed root again brings it back to its readers', async () =>
   const o = await fixture()
   const authority = o.reg.changeLedger.authority
   await o.store.repos.addRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.registrationsChanged(MACHINE)
+  await o.reg.live.checkouts.registrationsChanged(MACHINE)
   await o.store.repos.removeRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.registrationsChanged(MACHINE)
+  await o.reg.live.checkouts.registrationsChanged(MACHINE)
 
   const again = await authority.cursor()
   await o.store.repos.addRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.registrationsChanged(MACHINE)
+  await o.reg.live.checkouts.registrationsChanged(MACHINE)
   expect(await received(o, again, MANAGER)).toEqual([`upsert ${root}`])
   expect((await o.store.checkouts.ofMachine(MACHINE)).map((row) => row.path)).toEqual([ROOT])
 })
@@ -243,7 +243,7 @@ it('a SEE-only member never receives a checkout id', async () => {
   const o = await fixture()
   const cursor = await o.reg.changeLedger.authority.cursor()
   await o.store.repos.addRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.applyReport(MACHINE, {
+  await o.reg.live.checkouts.applyReport(MACHINE, {
     path: ROOT,
     kind: 'repository',
     branch: 'main',
@@ -253,7 +253,7 @@ it('a SEE-only member never receives a checkout id', async () => {
   await o.store.machines.renameMachine(MACHINE, 'renamed')
   await grant(o, SEER, 'see')
   await o.store.repos.removeRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.registrationsChanged(MACHINE)
+  await o.reg.live.checkouts.registrationsChanged(MACHINE)
   expect(await idsTold(o, cursor, SEER)).toEqual([])
   expect(await idsTold(o, cursor, STRANGER)).toEqual([])
 })
@@ -265,7 +265,7 @@ it('a member offline during the shrink still receives the evicts when they catch
   await o.store.grants.remove('machine', MACHINE, BOTH, 'use')
   // The server keeps working meanwhile: rescans and publishes that append
   // nothing to this member's access row.
-  await o.reg.modules.checkouts.applyReport(MACHINE, {
+  await o.reg.live.checkouts.applyReport(MACHINE, {
     path: ROOT,
     kind: 'repository',
     branch: 'main',
@@ -312,7 +312,7 @@ it('a lost checkout that is gone is still evicted to the member who lost it', as
   // The repo is unregistered while the device is away: the removals go to the
   // readers it has now, which no longer include this member.
   await o.store.repos.removeRepo(ROOT, MACHINE)
-  await o.reg.modules.checkouts.registrationsChanged(MACHINE)
+  await o.reg.live.checkouts.registrationsChanged(MACHINE)
   await o.store.machines.touchMachine(MACHINE, 'renamed-host')
   expect(await received(o, away, USER)).toEqual([`evict ${root}`, `evict ${worktree}`].sort())
 })

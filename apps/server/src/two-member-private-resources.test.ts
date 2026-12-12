@@ -388,7 +388,7 @@ describe('mail and inbox reads return only the caller’s own mail', () => {
   /** Bob's agent asks "the operator": that is Bob, and nobody else. */
   const bobsAgentAsksItsHuman = async (body: string) =>
     (
-      await registry().modules.messages.send(
+      await registry().services.messages.send(
         registry().issues.reports.store.serverWriter,
         {
           kind: 'agent',
@@ -435,7 +435,7 @@ describe('mail and inbox reads return only the caller’s own mail', () => {
 
 describe('usage and plan quota are read by the people who run on the machine', () => {
   it('the answering machine’s token usage goes to its user only, and the other is never asked', async () => {
-    const answering = await registry().modules.machines.defaultMachine()
+    const answering = await registry().live.machines.defaultMachine()
     const [user, other] = (
       answering === f.machines.alice ? ['alice', 'bob'] : ['bob', 'alice']
     ) as [MemberName, MemberName]
@@ -553,7 +553,7 @@ describe('MU-16: an automation is its owner’s for read, edit, run and transfer
 
 describe('task artifacts belong to the shared task (D4)', () => {
   const upload = async (task: 'alice' | 'bob') =>
-    await registry().modules.issueArtifacts.upload({
+    await registry().services.issueArtifacts.upload({
       issueId: f.tasks[task],
       filename: `${task}-notes.txt`,
       dataBase64: Buffer.from(`${task}'s notes`).toString('base64'),
@@ -601,7 +601,7 @@ describe('admin Alice gets no reach over Bob’s mail or subscriptions', () => {
     body: string,
   ) =>
     (
-      await registry().modules.messages.send(
+      await registry().services.messages.send(
         registry().issues.reports.store.serverWriter,
         {
           kind: 'agent',

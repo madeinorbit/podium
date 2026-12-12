@@ -5,13 +5,13 @@
  */
 import { MESSAGE_PENDING, type WorkspaceId } from '@podium/model'
 import { sql } from 'drizzle-orm'
+import type { SessionRegistry } from '../live/relay'
 import { createJobKinds, type JobKinds } from '../modules/jobs/kinds'
 import type { JobRunResult } from '../modules/jobs/runner'
 import { defineMessageDeliveryJob } from '../modules/messages/delivery-job'
 import { MESSAGE_DELIVERY_JOB } from '../modules/messages/delivery-job-schedule'
 import type { MessageDeliveryService } from '../modules/messages/service'
 import { type DeliveryTarget, deliveryTargetKey } from '../modules/messages/targets'
-import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import type { JobRow } from '../store/jobs'
 import type { MessageRow } from '../store/types'
@@ -137,10 +137,10 @@ export async function messagesWithoutDeliveryJob(
 
 /** {@link runDeliveryJobs} for a whole registry: its store, its message service. */
 export async function runRegistryDeliveryJobs(
-  registry: Pick<SessionRegistry, 'sessionStore' | 'modules'>,
+  registry: Pick<SessionRegistry, 'sessionStore' | 'services'>,
   which: 'due' | 'all' = 'due',
 ): Promise<JobRunResult[]> {
-  return await runDeliveryJobs(registry.sessionStore, registry.modules.messages, { which })
+  return await runDeliveryJobs(registry.sessionStore, registry.services.messages, { which })
 }
 
 /**

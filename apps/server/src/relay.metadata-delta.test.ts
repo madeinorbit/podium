@@ -9,7 +9,7 @@ import { CLIENT_WIRE_VERSION, type MetadataChange, type ServerMessage } from '@p
 import { CHANGE_LOG_OBSERVER } from '@podium/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userClientPrincipal } from './gateway/client-principal'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { worldSnapshot } from './test-support/bootstrap-snapshot'
 import { attachTestClient } from './test-support/client-transport'
@@ -134,7 +134,7 @@ describe('SessionRegistry metadata deltas', () => {
     const registry = await makeRegistry()
     const delta = await client(registry)
     const before = delta.inbox.length
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -200,7 +200,7 @@ describe('SessionRegistry metadata deltas', () => {
       created.id,
       'wontfix',
     )
-    await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
+    await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
 
     const catchUp = await feedDelta(registry, boot.cursor, CHANGE_LOG_OBSERVER)
 

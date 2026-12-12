@@ -32,7 +32,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClientPrincipal } from '../../gateway/client-principal'
 import { userClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { assignHostMachine } from '../../test-support/host-daemon'
 import { SessionClientControl } from './client-control'
 import { SessionInbox } from './inbox'
@@ -301,7 +301,7 @@ describe('rule 2 on bind, and rule 3 (report and bind broadcast only on change)'
   })
 
   interface InternalRegistry {
-    modules: { sessions: { sessions: Map<string, Session> } }
+    live: { sessions: { sessions: Map<string, Session> } }
   }
 
   /** A daemon that advertises the report capability, as every current daemon
@@ -310,11 +310,9 @@ describe('rule 2 on bind, and rule 3 (report and bind broadcast only on change)'
   async function attachDaemon(reg: SessionRegistry, sink: ControlMessage[]): Promise<void> {
     const machineId = reg.sessionStore.hostMachine!.id
     await assignHostMachine(reg.sessionStore)
-    await reg.gateway.attachDaemon(
-      machineId,
-      (m: ControlMessage) => sink.push(m),
-      [CAP_DAEMON_GEOMETRY_APPLIED],
-    )
+    await reg.gateway.attachDaemon(machineId, (m: ControlMessage) => sink.push(m), [
+      CAP_DAEMON_GEOMETRY_APPLIED,
+    ])
   }
 
   /** A live session bound at GEO, with one visible native controller. */
@@ -330,25 +328,25 @@ describe('rule 2 on bind, and rule 3 (report and bind broadcast only on change)'
     registries.push(reg)
     const daemon: ControlMessage[] = []
     await attachDaemon(reg, daemon)
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId, GEO))
     const internal = reg as unknown as InternalRegistry
-    const session = internal.modules.sessions.sessions.get(sessionId) as Session
+    const session = internal.live.sessions.sessions.get(sessionId) as Session
     const client = viewer(session.terminal, 'c-watch', sessionId)
     // The ROW travels through the volatile seam and the change log, which is
     // what a delta client syncs from. Count this session's captured upserts.
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
     let published = 0
-    reg.modules.sessions.onSessionProjection((event) => {
+    reg.live.sessions.onSessionProjection((event) => {
       published += event.changes.filter((change) => change.id === sessionId).length
     })
     client.sent.length = 0
     daemon.length = 0
     const rows = async (): Promise<number> => {
-      await reg.modules.sessions.flushBroadcasts()
+      await reg.live.sessions.flushBroadcasts()
       return published
     }
     return { reg, daemon, sessionId, session, client, rows }
@@ -481,7 +479,7 @@ describe('rule 2 on bind, and rule 3 (report and bind broadcast only on change)'
 
   it('the row and the attach frame carry no knowledge state, revision or duplicate counter', async () => {
     const { reg, sessionId, session } = await watched()
-    const row = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const row = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(row).toBeDefined()

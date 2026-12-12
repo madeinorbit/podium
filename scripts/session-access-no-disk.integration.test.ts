@@ -44,8 +44,8 @@ import { createEngineJournal } from '../apps/daemon/src/session/journal.js'
 import { SessionRegistry as DaemonSessions } from '../apps/daemon/src/session/registry.js'
 import { testTerminalRuntime } from '../apps/daemon/src/session/testing.js'
 import type { SpawnControl } from '../apps/daemon/src/session-observers'
+import { SessionRegistry } from '../apps/server/src/live/relay'
 import { sealCredentialSecret } from '../apps/server/src/modules/credentials/vault'
-import { SessionRegistry } from '../apps/server/src/relay'
 import { attachHostDaemon } from '../apps/server/src/test-support/host-daemon'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
 import { runStarted } from '../apps/server/src/test-support/session-run'
@@ -199,7 +199,7 @@ describe('after a launch with a planted secret, nothing on disk holds it (accept
       const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
       const frames: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => frames.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: root,
         credentialId: record.id,

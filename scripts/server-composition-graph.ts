@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from 'node:path'
 import ts from 'typescript'
 
 const REPO = resolve(import.meta.dirname, '..')
-const ROOT = resolve(REPO, 'apps/server/src/relay.ts')
+const ROOT = resolve(REPO, 'apps/server/src/live/relay.ts')
 const OUTPUT = resolve(REPO, 'docs/architecture/server-composition-graph.md')
 
 export interface ImportGraph {

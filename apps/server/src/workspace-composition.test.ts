@@ -316,7 +316,7 @@ describe('composeData and composeLive on SQLite', () => {
     expect(registry.ledger).toBe(composition.ledger)
     expect(registry.writes).toBe(composition.writes)
     // The registry's effect families registered on the data composition's executor registry.
-    expect(machine.registry.modules.effects?.executors).toBe(api.effectExecutors)
+    expect(machine.registry.live.effects?.executors).toBe(api.effectExecutors)
     expect(api.effectExecutors.get(MACHINE_SCAN_KIND)).toBeDefined()
   })
 
@@ -439,18 +439,10 @@ describe('composeData and composeLive on SQLite', () => {
     })
     const make = async (id: string, name: string) => {
       const request = machineCommandKinds.get('repo.create')!.status!.request!
-      // A DataComposition has no registry or machine link. Neither build nor authorization
-      // reads modules; the throwing proxy proves that boundary.
+      // A DataComposition has no registry or machine link: the request reads its api services.
       const context = {
         store: api!.store,
-        modules: new Proxy(
-          {},
-          {
-            get: () => {
-              throw new Error('api request reached a live module')
-            },
-          },
-        ) as never,
+        services: api!.services,
         staged: {},
         writer: {
           commit: () => Promise.reject(new Error('repo.create writes nothing in its build')),

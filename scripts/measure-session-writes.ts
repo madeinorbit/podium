@@ -117,7 +117,7 @@ const { firstAdminMemberId } = await import('@podium/model')
 
 const machineId = readOrCreateLocalMachineId() as MachineId
 const server = await startServer({ port: 0 })
-await server.registry.modules.machines.changeAssignment(
+await server.registry.live.machines.changeAssignment(
   machineId,
   { server: true, agentExecution: true },
   'session-writes',
@@ -164,7 +164,7 @@ for (let i = 0; i < sessionsWanted; i++) {
   // The first spawn waits for the daemon's inventory report (its harness probes).
   for (let attempt = 0; attempt < 600; attempt++) {
     try {
-      const { sessionId } = await server.registry.modules.sessions.createSession({
+      const { sessionId } = await server.registry.live.sessions.createSession({
         agentKind,
         cwd,
         machineId,

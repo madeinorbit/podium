@@ -3,7 +3,7 @@ import { hashPassword } from '@podium/runtime/auth-store'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import { PairingManager } from './hub/pairing'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
@@ -32,7 +32,7 @@ async function machineCaller() {
   // (34aa06cf2) — BEFORE the rename, which keeps the row's custodian and would
   // otherwise leave the host ownerless (6fd4f7221: boot no longer creates it).
   await attachHostDaemon(registry, () => {})
-  await registry.modules.machines.ensureHostMachine('machine-under-test', undefined, {
+  await registry.live.machines.ensureHostMachine('machine-under-test', undefined, {
     server: true,
     agentExecution: true,
   })
@@ -237,7 +237,7 @@ describe('sessions.create with machineId', () => {
     // (34aa06cf2) — BEFORE the rename, which keeps the row's custodian and would
     // otherwise leave the host ownerless (6fd4f7221: boot no longer creates it).
     await attachHostDaemon(registry, () => {})
-    await registry.modules.machines.ensureHostMachine('machine-under-test', undefined, {
+    await registry.live.machines.ensureHostMachine('machine-under-test', undefined, {
       server: true,
       agentExecution: true,
     })

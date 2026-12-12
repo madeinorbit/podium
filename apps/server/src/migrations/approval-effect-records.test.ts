@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, expect, test } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { openTestStore } from '../test-support/open-test-store'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
@@ -207,12 +207,12 @@ test('the migrated live copies are readable without boot log seeding', async () 
     expect(await changed()).toEqual([])
     expect((await store.effects.get('apr_pending'))?.revision).toBe(1)
     // The agent's CLI still reads its request by the old id.
-    expect(await registry.modules.approvals.get({ id: 'apr_pending' })).toMatchObject({
+    expect(await registry.services.approvals.get({ id: 'apr_pending' })).toMatchObject({
       id: 'apr_pending',
       status: 'pending',
       op: OPS.update,
     })
-    expect(await registry.modules.approvals.get({ id: 'apr_executing' })).toMatchObject({
+    expect(await registry.services.approvals.get({ id: 'apr_executing' })).toMatchObject({
       status: 'executing',
     })
   } finally {

@@ -25,7 +25,7 @@ describe('machine build report over a live daemon socket', () => {
     process.env.PODIUM_STATE_DIR = stateDir
     process.env.PODIUM_APP_VERSION = '0.4.2'
     server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
-    await server.registry.modules.updates.targets.setTarget('stable', {
+    await server.registry.live.updates.targets.setTarget('stable', {
       version: '0.4.2',
       critical: false,
       artifacts: {},
@@ -51,7 +51,7 @@ describe('machine build report over a live daemon socket', () => {
       credential: {
         kind: 'machineToken',
         token: server.machineToken,
-        machineHint: server.registry.modules.machines.hostMachine!.id,
+        machineHint: server.registry.live.machines.hostMachine!.id,
       },
       caps: options.caps ?? (build ? ['update.delivery.feed'] : []),
       ...(build === undefined ? {} : { build }),
@@ -117,7 +117,7 @@ describe('machine build report over a live daemon socket', () => {
 
   it('accepts an old daemon hello and leaves its build unreported', async () => {
     const ws = await connect()
-    const row = (await server.registry.modules.machines.listMachines())[0]
+    const row = (await server.registry.live.machines.listMachines())[0]
     expect(row).toMatchObject({
       appVersion: null,
       installKind: null,
@@ -133,7 +133,7 @@ describe('machine build report over a live daemon socket', () => {
       wireSchemaDigest: 'abc',
       installKind: 'installed',
     })
-    const row = (await server.registry.modules.machines.listMachines())[0]
+    const row = (await server.registry.live.machines.listMachines())[0]
     expect(row).toMatchObject({
       appVersion: '0.4.2',
       wireSchemaDigest: 'abc',
@@ -181,7 +181,7 @@ describe('machine build report over a live daemon socket', () => {
     })
     await legacyAttached
 
-    expect((await server.registry.modules.machines.listMachines())[0]).toMatchObject({
+    expect((await server.registry.live.machines.listMachines())[0]).toMatchObject({
       online: true,
       presenceSource: 'supervisor',
       appVersion: '0.5.0',
@@ -192,7 +192,7 @@ describe('machine build report over a live daemon socket', () => {
     const supervisorDetached = serverObserves('machine.disconnected')
     await close(supervisor)
     await supervisorDetached
-    expect((await server.registry.modules.machines.listMachines())[0]).toMatchObject({
+    expect((await server.registry.live.machines.listMachines())[0]).toMatchObject({
       online: true,
       presenceSource: 'legacy-daemon',
       appVersion: '0.4.1',
@@ -230,7 +230,7 @@ describe('machine build report over a live daemon socket', () => {
       }),
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
-    const listed = (await server.registry.modules.machines.listMachines())[0]
+    const listed = (await server.registry.live.machines.listMachines())[0]
     expect(listed).toMatchObject({
       online: true,
       presenceSource: 'supervisor',
@@ -238,7 +238,7 @@ describe('machine build report over a live daemon socket', () => {
       services: { crashOwner: 'desktop' },
     })
 
-    const planned = (await server.registry.modules.updates.fleet())[0]
+    const planned = (await server.registry.live.updates.fleet())[0]
     expect(planned).toMatchObject({
       online: true,
       presenceSource: 'supervisor',
@@ -255,7 +255,7 @@ describe('machine build report over a live daemon socket', () => {
       installKind: 'installed',
       supervised: true,
     })
-    const listed = (await server.registry.modules.machines.listMachines())[0]
+    const listed = (await server.registry.live.machines.listMachines())[0]
     expect(listed).toMatchObject({
       presenceSource: 'legacy-daemon',
       deliveryCaps: ['update.delivery.feed'],
@@ -279,7 +279,7 @@ describe('machine build report over a live daemon socket', () => {
       wireSchemaDigest: 'abc',
       installKind: 'installed',
     })
-    const listed = (await server.registry.modules.machines.listMachines())[0]
+    const listed = (await server.registry.live.machines.listMachines())[0]
     expect(listed).toBeDefined()
     await reportInventoryToServer(server.registry, asMachineId(listed?.id ?? ''), {
       os: 'darwin',
@@ -288,7 +288,7 @@ describe('machine build report over a live daemon socket', () => {
       tools: [],
     })
 
-    const planned = (await server.registry.modules.updates.fleet())[0]
+    const planned = (await server.registry.live.updates.fleet())[0]
     expect(planned?.platform).toBe('darwin-aarch64')
     expect(machineCanTakeTargetPlatform(planned as WaveMachine, ['linux-x86_64'])).toBe(false)
     await close(ws)

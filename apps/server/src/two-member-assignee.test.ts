@@ -91,7 +91,7 @@ async function sessionOn(
   title: string,
 ): Promise<SessionId> {
   return (
-    await f.handle.registry.modules.sessions.createSession({
+    await f.handle.registry.live.sessions.createSession({
       ownerUserId: MEMBERS[owner].id,
       agentKind: 'claude-code',
       cwd: `/wt/${owner}-${title}`,
@@ -465,7 +465,7 @@ describe('MU-30: a reassignment leaves existing work where it is', () => {
       bobs.sessions.rename.mutate({ sessionId: hers, name: 'bob drives it' } as never),
     ).rejects.toThrow()
     // It is still Alice's to drive: the session owner the authorization reads.
-    expect((await f.handle.registry.modules.sessions.sessionOwner(hers))?.owner).toBe(alice)
+    expect((await f.handle.registry.live.sessions.sessionOwner(hers))?.owner).toBe(alice)
   })
 })
 

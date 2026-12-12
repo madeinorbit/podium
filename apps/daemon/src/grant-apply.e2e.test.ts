@@ -185,7 +185,7 @@ describe('daemon update grant over the live server socket', () => {
 
       await waitFor(async () =>
         Boolean(
-          (await server?.registry.modules.machines.listMachines())?.some(
+          (await server?.registry.live.machines.listMachines())?.some(
             (machine) =>
               machine.id === machineId && machine.online && machine.appVersion === fromVersion,
           ),
@@ -215,8 +215,8 @@ describe('daemon update grant over the live server socket', () => {
           },
         },
       }
-      const updates = server.registry.modules.updates
-      await server.registry.modules.machines.setUpdateChannel(machineId, 'dev')
+      const updates = server.registry.live.updates
+      await server.registry.live.machines.setUpdateChannel(machineId, 'dev')
       await updates.targets.setTarget(target)
       expect(await updates.tick()).toEqual([machineId])
 

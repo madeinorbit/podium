@@ -28,7 +28,7 @@ const SILENT_TIMERS = { setInterval: () => 0, clearInterval: () => {} }
  * workspace's data composition (whose settings name no trusted network) and its live one,
  * and close() walks the loaded live compositions, of which there are none.
  */
-function socketHosts(): Parameters<typeof import('./ws-server').attachWebSockets>[0] {
+function socketHosts(): Parameters<typeof import('../live/gateway/ws-server').attachWebSockets>[0] {
   const hold = {
     workspace: {
       store: { settings: { getSettings: async () => ({ daemonLink: { trustedNetworks: [] } }) } },
@@ -61,7 +61,7 @@ async function handlerWithBuckets(): Promise<{
   process.env.PODIUM_LOOP_PROFILE = 'attribution'
   vi.resetModules()
   const accounting = await import('@podium/runtime/loop-accounting')
-  const { attachWebSockets } = await import('./ws-server')
+  const { attachWebSockets } = await import('../live/gateway/ws-server')
   const buckets: string[] = []
   accounting.addLoopAccounting({ attribute: (bucket) => buckets.push(bucket) })
   const handle = attachWebSockets(
@@ -127,7 +127,7 @@ describe('native message attribution', () => {
 
 describe('HTTP sync capability cutover', () => {
   it('refuses cap-less client attaches with 426 and accepts the upgraded client', async () => {
-    const { attachWebSockets } = await import('./ws-server')
+    const { attachWebSockets } = await import('../live/gateway/ws-server')
     // The upgrade is bound to the registry's workspace before anything else.
     const handle = attachWebSockets(
       socketHosts(),
@@ -180,7 +180,7 @@ describe('HTTP sync capability cutover', () => {
 
 describe('a daemon on a plain link from another computer', () => {
   async function upgradeFrom(peer: string, accept: boolean | undefined, path = '/daemon') {
-    const { attachWebSockets } = await import('./ws-server')
+    const { attachWebSockets } = await import('../live/gateway/ws-server')
     const handle = attachWebSockets(
       socketHosts(),
       { bindWorkspace: async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }) },

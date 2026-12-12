@@ -9,7 +9,7 @@ import '../../test-hermetic-env'
 import assert from 'node:assert/strict'
 import { firstAdminMemberId, type TranscriptItem } from '@podium/model'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
-import { SessionRegistry } from '../../apps/server/src/relay'
+import { SessionRegistry } from '../../apps/server/src/live/relay'
 import { openTestStore } from '../../apps/server/src/test-support/open-test-store'
 
 const BACKGROUND = 48_434
@@ -52,7 +52,7 @@ try {
   await registry.gateway.attachDaemon(machineId, (msg) => {
     if (msg.type === 'runtimeEventAck') acknowledgements.push(msg)
   })
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'codex',
     cwd: '/project',
   })

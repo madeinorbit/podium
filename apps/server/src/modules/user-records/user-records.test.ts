@@ -423,7 +423,7 @@ describe('live per-user record permissions', () => {
       disabledAt: null,
     })
     await memberFacts(o.store).disable(user, new Date().toISOString())
-    const reply = await o.reg.modules.syncWrite.submit(
+    const reply = await o.reg.services.syncWrite.submit(
       envelope(
         'records.pin.create',
         {

@@ -57,7 +57,7 @@ async function provisionHost(o: Oracle): Promise<void> {
       assignment: { server: true, agentExecution: true },
     })
   }
-  if ((await o.reg.modules.machines.serviceAssignment(host)).agentExecution !== true) {
+  if ((await o.reg.live.machines.serviceAssignment(host)).agentExecution !== true) {
     await o.store.machines.setServiceAssignment(host, { server: true, agentExecution: true })
   }
   if ((await o.store.machines.custodian(host)) === null) {
@@ -118,7 +118,7 @@ describe('oracle: who created this session', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, issue.id, {
       worktreePath: '/r/.worktrees/a',
     })
-    const parent = await o.reg.modules.sessions.createSession({
+    const parent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
@@ -151,7 +151,7 @@ describe('oracle: who named this session', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, issue.id, {
       worktreePath: '/r/.worktrees/a',
     })
-    const agent = await o.reg.modules.sessions.createSession({
+    const agent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
@@ -269,7 +269,7 @@ describe('oracle: who asked the human a question', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, issue.id, {
       worktreePath: '/r/.worktrees/a',
     })
-    const agent = await o.reg.modules.sessions.createSession({
+    const agent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
       issueId: issue.id,

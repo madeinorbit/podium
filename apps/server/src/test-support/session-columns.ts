@@ -8,8 +8,8 @@
  */
 
 import type { IssueId, SessionId, WorkState } from '@podium/model'
+import type { SessionRegistry } from '../live/relay'
 import type { ColumnWriter } from '../modules/sessions/session-column-writes'
-import type { SessionRegistry } from '../relay'
 
 type ColumnsProcess = Pick<SessionRegistry, 'services' | 'sessionFollower'>
 

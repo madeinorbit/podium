@@ -126,7 +126,7 @@ it('target publication, withdrawal and fleet-channel settings carry the display 
   })
   let before = await o.store.sync.maxChangeSeq()
   const target = { version: '0.5.0', critical: false, artifacts: {} }
-  await o.reg.modules.updates.targets.setTarget('stable', target)
+  await o.reg.live.updates.targets.setTarget('stable', target)
   const displayChanges = async () =>
     (await o.store.sync.changesSince(before))
       .filter((row) => row.entity === 'machine' && row.entityId === id)
@@ -134,9 +134,9 @@ it('target publication, withdrawal and fleet-channel settings carry the display 
   expect(await displayChanges()).toMatchObject([{ targetVersion: '0.5.0' }])
 
   before = await o.store.sync.maxChangeSeq()
-  await o.reg.modules.updates.targets.setTargetUnavailable('stable', 'Withdrawn')
+  await o.reg.live.updates.targets.setTargetUnavailable('stable', 'Withdrawn')
   expect(await displayChanges()).toMatchObject([{ targetVersion: null }])
-  await o.reg.modules.updates.targets.setTarget('edge', { ...target, version: '0.6.0' })
+  await o.reg.live.updates.targets.setTarget('edge', { ...target, version: '0.6.0' })
 
   before = await o.store.sync.maxChangeSeq()
   await expect(

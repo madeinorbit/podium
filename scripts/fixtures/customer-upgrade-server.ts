@@ -13,7 +13,7 @@ addSink({
 })
 const server = await startServer({ port: Number(process.env.PODIUM_PORT), host: '127.0.0.1' })
 const statuses: { machineId: string; message: UpdateStatusMessage }[] = []
-const updates = server.registry.modules.updates
+const updates = server.registry.live.updates
 const onStatus = updates.onStatus.bind(updates)
 updates.onStatus = async (machineId, message) => {
   await onStatus(machineId, message)
@@ -31,7 +31,7 @@ const control = process.env.PODIUM_SKEW_CONTROL_PORT
             machineId: string
             target: UpdateTarget
           }
-          await server.registry.modules.machines.setUpdateChannel(asMachineId(machineId), 'dev')
+          await server.registry.live.machines.setUpdateChannel(asMachineId(machineId), 'dev')
           await updates.targets.setTarget('dev', target)
           return Response.json(
             await updates.authorizeMachine(asMachineId(machineId), {

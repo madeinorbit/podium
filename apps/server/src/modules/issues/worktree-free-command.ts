@@ -249,7 +249,7 @@ defineCommandKind<WorktreeFreeCommandBody>({
       allowed: async (target, principal, context: CommandRequestContext) => {
         const caller = callerOf(principal)
         if (caller === undefined || target.kind !== 'issue') return undefined
-        return await issueTarget(context.modules, editDef(), { id: target.id }, caller)
+        return await issueTarget(context.services, editDef(), { id: target.id }, caller)
       },
       build: async (
         input,

@@ -7,7 +7,7 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import type { Ledger } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { openTestStore } from '../test-support/open-test-store'
 import { seedRows } from '../test-support/seed-rows'
 import type { WriteContexts } from '../write-contexts'
@@ -171,7 +171,7 @@ it('publishes upgraded tip rows before scoped bootstrap and keeps them through u
     // The same full entity snapshot used for subsequent deliveries retains all
     // seven seeded values when another device changes an unrelated layout key.
     // Another device's write, as its own command.
-    await registry.modules.layout.set(
+    await registry.services.layout.set(
       (registry as unknown as { writes: WriteContexts }).writes.sync(
         asMutationId('m-other-device'),
       ),

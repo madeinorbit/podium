@@ -12,7 +12,7 @@
 
 import { recordOf } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { reportToServer } from '../../test-support/machine-reports'
@@ -42,19 +42,19 @@ async function world(n: number, now?: () => number) {
   })
   registries.push(reg)
   await attachHostDaemon(reg)
-  const w = reg.modules.issues.reports.store.serverWriter
+  const w = reg.services.issues.reports.store.serverWriter
   const members = []
   for (let i = 0; i < n; i++) {
-    const issue = await reg.modules.issues.crud.create(w, {
+    const issue = await reg.services.issues.crud.create(w, {
       repoPath: '/r',
       title: `I${i}`,
       startNow: false,
     })
     if (i % 2 === 0) {
-      await reg.modules.issues.crud.close(w, issue.id, 'done')
-      await reg.modules.issues.crud.markIssueRead(w, issue.id)
+      await reg.services.issues.crud.close(w, issue.id, 'done')
+      await reg.services.issues.crud.markIssueRead(w, issue.id)
     }
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
       issueId: issue.id,
@@ -66,7 +66,7 @@ async function world(n: number, now?: () => number) {
       code: 0,
     })
   }
-  reg.modules.sessions.residency.sweep()
+  reg.live.sessions.residency.sweep()
   return { reg, store, members, writer: w }
 }
 
@@ -79,8 +79,8 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
       const { reg, members, writer } = await world(1, () => now)
       const { issueId, sessionId } = members[0]!
       now += 10_000
-      await reg.modules.issues.crud.markIssueRead(writer, issueId)
-      expect(await reg.modules.issues.reports.unreadFor(issueId)).toBe(false)
+      await reg.services.issues.crud.markIssueRead(writer, issueId)
+      expect(await reg.services.issues.reports.unreadFor(issueId)).toBe(false)
       const readAt = now
       const eventAt = readAt + 1_000
       now = eventAt + delay
@@ -97,14 +97,14 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
         personSubmittedAt: null,
         observedAt: new Date(now).toISOString(),
       })
-      expect(await reg.modules.issues.reports.unreadFor(issueId)).toBe(true)
+      expect(await reg.services.issues.reports.unreadFor(issueId)).toBe(true)
       const sweepAt = now + 9 * 24 * 3600_000
-      expect(await reg.modules.issues.attention.sweepAutoArchive(sweepAt)).toEqual([])
+      expect(await reg.services.issues.attention.sweepAutoArchive(sweepAt)).toEqual([])
       // Arm the assertion: once that activity is read, the same sweep archives the issue.
-      await reg.modules.issues.crud.markIssueRead(writer, issueId)
-      expect(await reg.modules.issues.reports.unreadFor(issueId)).toBe(false)
+      await reg.services.issues.crud.markIssueRead(writer, issueId)
+      expect(await reg.services.issues.reports.unreadFor(issueId)).toBe(false)
       expect(
-        (await reg.modules.issues.attention.sweepAutoArchive(sweepAt)).map((row) => row.id),
+        (await reg.services.issues.attention.sweepAutoArchive(sweepAt)).map((row) => row.id),
       ).toEqual([issueId])
     })
   }
@@ -115,12 +115,12 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
       const { reg, store } = await settledOperation(() => world(n))
       // Finish retained setup work and stop unrelated refresh reads before the probe.
       await quietBackgroundWork(reg)
-      reg.modules.sessions.residency.sweep()
+      reg.live.sessions.residency.sweep()
       // The issue service's session reads are the api services' rows (POD-8162).
       const asked = vi.spyOn(reg.services.sessionRecords, 'factsByIssues')
       const tally = await countStatements(store, () =>
         settledCommand(async () => {
-          const archived = await reg.modules.issues.attention.sweepAutoArchive(
+          const archived = await reg.services.issues.attention.sweepAutoArchive(
             Date.now() + 9 * 24 * 3600_000,
           )
           expect(archived).toEqual([])

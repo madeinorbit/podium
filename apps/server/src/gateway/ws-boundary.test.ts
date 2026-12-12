@@ -76,7 +76,7 @@ describe('the WS boundary', () => {
     expect(files.length).toBeGreaterThan(100)
     expect(files.some((f) => f.endsWith('modules/sessions/lifecycle.ts'))).toBe(true)
     expect(files.some((f) => f.endsWith('modules/sessions/service.ts'))).toBe(false)
-    expect(files.some((f) => f.endsWith('gateway/ws-server.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith('live/gateway/ws-server.ts'))).toBe(true)
   })
 
   it('uses no Node `ws` transport anywhere in the server', () => {
@@ -85,7 +85,7 @@ describe('the WS boundary', () => {
       .map((f) => relative(SERVER_SRC, f))
       .sort()
     expect(importers).toEqual([])
-    const boundary = readFileSync(join(SERVER_SRC, 'gateway/ws-server.ts'), 'utf8')
+    const boundary = readFileSync(join(SERVER_SRC, 'live/gateway/ws-server.ts'), 'utf8')
     expect(boundary).toContain('serveNative')
     expect(boundary).toContain('perMessageDeflate')
   })

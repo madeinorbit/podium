@@ -85,7 +85,9 @@ export function corePluginTrace(server: Server): CorePluginTrace {
     sameParts[id] = {
       data: given?.services === data?.services && given?.events === data?.events,
       live: live
-        ? givenLive?.modules === live.registry.modules && givenLive?.bus === live.registry.bus
+        ? givenLive?.services === live.data.services &&
+          givenLive?.live === live.live &&
+          givenLive?.bus === live.live.bus
         : null,
     }
   }

@@ -44,8 +44,8 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { MachineDiscoveryResult, MachineRepoDiscovery } from '../../repo-discovery'
 import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
@@ -57,6 +57,7 @@ import {
 import { familyState } from '../derived-family'
 import { defineEffectKind, type EffectKindContext } from '../effects/kinds'
 import type { EffectOutcome } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
 import { mayUseMachineByRows } from '../sessions/session-gate-rows'
 import { NO_TARGET, type SyncWriteTarget } from '../sync-write/registry'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
@@ -86,8 +87,7 @@ export const MachineScanInput = discoveryScanMachineInput
   .strict()
 export type MachineScanInput = z.infer<typeof MachineScanInput>
 
-export interface DiscoveryEffectDeps {
-  modules(): RegistryModules
+export interface DiscoveryEffectDeps extends EffectRun {
   discovery: MachineRepoDiscovery
 }
 
@@ -174,9 +174,8 @@ export const DISCOVERY_KINDS = [
 ] as const
 
 export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('discovery effects: no effects module')
-  const machines = () => deps.modules().machines
+  const effects = deps.live().effects
+  const machines = () => deps.services.machines
 
   const scanFailure = async (
     result: CheckoutScanUnavailable,
@@ -204,7 +203,7 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
       const machineId = machineOf(ctx.record)
       await ctx.stage('scanning')
       const result = await scanCheckouts(
-        deps.modules().machineQueries,
+        deps.live().machineQueries,
         machineId,
         {
           roots: [ctx.input.path],
@@ -248,13 +247,11 @@ export const newMachineEffectId = (): string => mintDeviceId('eff_')
  * there. Answers once the record has settled. Aborting leaves the effect for a later waiter.
  */
 export async function connectScanThroughEffect(
-  modules: RegistryModules,
+  effects: Pick<ApiServices['effects'], 'newestOnTarget' | 'createAsSystem' | 'awaitSettled'>,
   machineId: MachineId,
   signal?: AbortSignal,
 ): Promise<void> {
   signal?.throwIfAborted()
-  const effects = modules.effects
-  if (effects === undefined) throw new Error('connect scan: no effects module')
   const target = { kind: 'machine', id: machineId } as const
   const input: MachineScanInput = { deep: false }
   const running = await effects.newestOnTarget(MACHINE_SCAN_KIND, target, 'active')

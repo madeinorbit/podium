@@ -33,9 +33,9 @@ import {
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { agentCommandPrincipal } from './modules/effects/writer'
 import { issueRegistry } from './modules/issues/registry'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { seedAgentSessions } from './test-support/agent-session-rows'
@@ -71,12 +71,9 @@ beforeAll(async () => {
   })
   await store.repos.addRepo(repoPath, machineId as never)
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  await registry.gateway.attachDaemon(
-    machineId,
-    (msg) => {
-      if (msg.type === 'agentRelayResult') replies.push(msg)
-    },
-  )
+  await registry.gateway.attachDaemon(machineId, (msg) => {
+    if (msg.type === 'agentRelayResult') replies.push(msg)
+  })
   // The link's `machine_links` row, which a server writes on attach (POD-8162).
   await holdInProcessLink(registry, asMachineId(machineId))
   const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
@@ -90,7 +87,7 @@ beforeAll(async () => {
   })
   session = asSessionId(
     (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/r/.worktrees/issue-1-subject',
         agentKind: 'shell',
       })
@@ -135,14 +132,14 @@ async function relay(
 
 describe('a capability names the workspace whose store minted it', () => {
   it("stamps a relayed session's capability from its socket's binding, and a member's", async () => {
-    const minted = await registry.modules.sessions.capabilityForSession(
+    const minted = await registry.live.sessions.capabilityForSession(
       session,
       asMachineId(machineId),
       registry.workspaceId,
     )
     expect(minted.workspaceId).toBe(registry.workspaceId)
     // The in-process link has no socket: it is this store's own.
-    expect((await registry.modules.sessions.capabilityForSession(session)).workspaceId).toBe(
+    expect((await registry.live.sessions.capabilityForSession(session)).workspaceId).toBe(
       registry.workspaceId,
     )
     expect(
@@ -183,7 +180,7 @@ describe("another workspace's capability is refused", () => {
     const own = await relay('issues', 'get', { id: issueId })
     expect(own.ok).toBe(true)
 
-    const sessions = registry.modules.sessions
+    const sessions = registry.live.sessions
     const mint = sessions.capabilityForSession.bind(sessions)
     const spy = vi
       .spyOn(sessions, 'capabilityForSession')
@@ -270,12 +267,12 @@ describe("another workspace's capability is refused", () => {
 
     // An effect re-derives its agent's principal from this store at every
     // run; the same resolver refuses a capability minted elsewhere.
-    expect(await agentCommandPrincipal(registry.modules, session)).toMatchObject({
+    expect(await agentCommandPrincipal(registry.live, session)).toMatchObject({
       kind: 'agent',
       workspaceId: registry.workspaceId,
     })
-    const minted = await registry.modules.sessions.capabilityForSession(session)
-    await expect(registry.modules.sessions.principalFor(foreign(minted))).rejects.toMatchObject(
+    const minted = await registry.live.sessions.capabilityForSession(session)
+    await expect(registry.live.sessions.principalFor(foreign(minted))).rejects.toMatchObject(
       NOT_A_MEMBER,
     )
   })
@@ -298,7 +295,7 @@ describe('a member who can no longer act is refused through the served resolver'
   })
 
   it('resolves the agent and its sub-agent to Bob while he is a member, and refuses both once he is disabled', async () => {
-    const sessions = registry.modules.sessions
+    const sessions = registry.live.sessions
     const rootCap = await sessions.capabilityForSession(asSessionId('bob-root'))
     const childCap = await sessions.capabilityForSession(asSessionId('bob-child'))
     expect(await sessions.principalFor(rootCap)).toMatchObject({ kind: 'agent', onBehalfOf: BOB })

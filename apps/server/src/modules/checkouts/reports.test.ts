@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 
@@ -23,8 +23,8 @@ async function world(path = ':memory:') {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   const machine = store.hostMachine!.id
-  await reg.modules.issues.reports.store.commitRepoWrite(
-    reg.modules.issues.reports.store.serverWriter,
+  await reg.services.issues.reports.store.commitRepoWrite(
+    reg.services.issues.reports.store.serverWriter,
     async () => await store.repos.addRepo('/repo', machine, 'https://example.test/first.git'),
   )
   return { store, reg, machine }
@@ -72,8 +72,8 @@ it('a restarted server serves saved checkout rows before a machine connects and 
   const store = await openTestStore(path)
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
-  const query = vi.spyOn(reg.modules.machineQueries, 'ask')
-  expect((await reg.modules.checkouts.allRows()).map((row) => row.value.path).sort()).toEqual([
+  const query = vi.spyOn(reg.live.machineQueries, 'ask')
+  expect((await reg.live.checkouts.allRows()).map((row) => row.value.path).sort()).toEqual([
     '/repo',
     '/tree',
   ])

@@ -55,7 +55,7 @@ export async function agentOnIssue(o: Oracle, title: string): Promise<SessionId>
   const slug = title.replace(/\W+/g, '-')
   await o.reg.issues.crud.update(writer, issue.id, { worktreePath: `/r/.worktrees/${slug}` })
   const cwd = (await o.reg.issues.reports.get(issue.id))?.worktreePath as string
-  return (await o.reg.modules.sessions.createSession({ cwd, agentKind: 'shell' })).sessionId
+  return (await o.reg.live.sessions.createSession({ cwd, agentKind: 'shell' })).sessionId
 }
 
 /** An agent asks for `op`, as `podium approval` does; answers the record id. */
@@ -133,7 +133,7 @@ export async function activity(o: Oracle, id: string): Promise<string[]> {
 /** The service's server catalog and mail, for a test to stand in for. */
 export const approvalDeps = (o: Oracle) =>
   (
-    o.reg.modules.approvals as unknown as {
+    o.reg.services.approvals as unknown as {
       deps: {
         executeServerOp: (op: ApprovalOp, sessionId: string) => Promise<string | null>
         notifyIssue: (
@@ -150,5 +150,5 @@ export const approvalDeps = (o: Oracle) =>
 
 /** Let the runner's after-commit work finish. */
 export async function settled(o: Oracle): Promise<void> {
-  await o.reg.modules.effects?.runner.idle()
+  await o.reg.live.effects?.runner.idle()
 }

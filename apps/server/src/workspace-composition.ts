@@ -116,6 +116,7 @@ export type DataProcess = Pick<
   | 'installation'
   | 'role'
   | 'config'
+  | 'channelTargets'
 >
 
 /**
@@ -223,6 +224,8 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
           : (await store.secrets.installationIdentity()).installationId
       },
       memberCredentials: credentials,
+      // The process's update targets: refreshed where the rollout runs (self-hosted).
+      channelTargets: process.channelTargets,
     })
     // A PLUGIN'S HOOKS (POD-8184): ended first at the close, before the events stop.
     let endPlugins: () => void = () => undefined

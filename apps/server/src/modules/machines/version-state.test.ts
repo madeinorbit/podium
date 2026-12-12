@@ -1,7 +1,7 @@
 import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import { wireSchemaDigest } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 
 import { SessionStore } from '../../store'
 import { assignHostMachine } from '../../test-support/host-daemon'
@@ -129,19 +129,19 @@ describe('deriveVersionState', () => {
     const machine = (await store.machines.listMachines())[0]
     if (!machine) throw new Error('expected the host machine')
 
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       machine.id,
       { appVersion: '0.4.2' },
       [],
       '2026-08-04T00:00:00.000Z',
     )
-    await registry.modules.updates.targets.setTarget('stable', {
+    await registry.live.updates.targets.setTarget('stable', {
       version: '0.4.2',
       critical: false,
       artifacts: {},
     } as never)
 
-    expect((await registry.modules.machines.listMachines())[0]?.versionState).toBe('current')
+    expect((await registry.live.machines.listMachines())[0]?.versionState).toBe('current')
     await registry.dispose()
   })
 })

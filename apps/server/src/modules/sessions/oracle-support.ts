@@ -54,7 +54,7 @@ import { CAP_SESSION_ACCESS, CLIENT_WIRE_VERSION, type ServerMessage } from '@po
 import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 
 import { IN_PROCESS_DAEMON_LINK } from '../../gateway/daemon-link-kind'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
@@ -344,7 +344,7 @@ export async function makeOracle(
 
   // The oracle's own teardown is `reg.dispose()`; adoption is what makes that
   // stop the turn reaper too (POD-2772).
-  const principal = await reg.modules.sessions.principalFor(OPERATOR)
+  const principal = await reg.live.sessions.principalFor(OPERATOR)
   const callAtOnce = appRouter.createCaller({
     registry: reg,
     repos,

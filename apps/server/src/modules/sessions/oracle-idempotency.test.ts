@@ -218,7 +218,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
-    await sessionColumns(o.reg).setOffer(o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(o.reg).setOffer(o.reg.live.sessions.serverWriter, {
       sessionId,
       message: 'Ready to merge',
       actions: [],
@@ -234,7 +234,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     // on its own, so pinning that would not tell us whether the mutationId lock
     // is there at all. Dedup is on the id ALONE, which is what makes a replay
     // safe when the input the client re-sends has moved on.
-    await sessionColumns(o.reg).setOffer(o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(o.reg).setOffer(o.reg.live.sessions.serverWriter, {
       sessionId,
       message: 'Ready to land',
       actions: [],
@@ -548,7 +548,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
 
     expect(replay.sessionId).toBe(first.sessionId)
     expect(o.daemon.filter((m) => m.type === 'spawn')).toHaveLength(1)
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
     // The outer command-plane receipt is actor-scoped and durable, so a
     // replay survives a restart without crossing into another member's result.
     expect(

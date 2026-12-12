@@ -113,7 +113,7 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     },
   ],
   [
-    'apps/server/src/relay.ts',
+    'apps/server/src/live/relay.ts',
     {
       sites: 1,
       disposition:

@@ -252,17 +252,17 @@ export async function runHousekeeping(
   // Temporary machine-link kinds: slow calls happen outside a transaction. Their last
   // transaction finishes the job; repeat safety belongs to the underlying durable operation.
   const work = machineHousekeeping(store)
-  const modules = work.modules
+  const { services, live } = work.machine
   if (name === 'automation-fires') {
     const automation = await store.automations.get(ctx.key)
     if (!automation?.enabled || !automation.nextRunAt) return 'done'
     if (Date.parse(automation.nextRunAt) > nowMs) return at(Date.parse(automation.nextRunAt))
-    await modules.automations.applyObservedOccurrence({
+    await services.automations.applyObservedOccurrence({
       automationId: asAutomationId(automation.id),
       enabled: true,
       nextRunAt: automation.nextRunAt,
       now: new Date(nowMs),
-      liveSessionIds: new Set(modules.sessions.residentRunningFacts().map((s) => s.sessionId)),
+      liveSessionIds: new Set(live.sessions.residentRunningFacts().map((s) => s.sessionId)),
     })
     return await ctx.commit(
       async () => {
@@ -286,7 +286,7 @@ export async function runHousekeeping(
     if (!readAt) return 'done'
     const due = Date.parse(readAt) + AUTO_ARCHIVE_READ_WINDOW_MS
     if (due > nowMs) return at(due)
-    await modules.issues.attention.tryAutoArchiveObserved(
+    await services.issues.attention.tryAutoArchiveObserved(
       {
         issueId: asIssueId(row.id),
         stage: row.stage,
@@ -308,7 +308,7 @@ export async function runHousekeeping(
     const due =
       Math.max(Date.parse(readAt), Date.parse(row.stoppedAt)) + AUTO_ARCHIVE_READ_WINDOW_MS
     if (due > nowMs) return at(due)
-    await modules.sessions.tryAutoArchiveStoppedObserved(
+    await live.sessions.tryAutoArchiveStoppedObserved(
       {
         sessionId: asSessionId(ctx.key),
         issueId: row.issueId ?? null,
@@ -323,8 +323,7 @@ export async function runHousekeeping(
   if (name === 'connect-scans') {
     const machine = await store.machines.getMachine(asMachineId(ctx.key))
     if (!machine || machine.revokedAt || machine.id === work.localMachineId) return 'done'
-    if (!modules.machines.linkedHereIds().includes(machine.id))
-      return { again: { delayMs: 60_000 } }
+    if (!live.machines.linkedHereIds().includes(machine.id)) return { again: { delayMs: 60_000 } }
     const runKey = connectScanRunKey({
       machineId: machine.id,
       lastSeenAt: machine.lastSeenAt,

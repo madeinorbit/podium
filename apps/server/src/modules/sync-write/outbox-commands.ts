@@ -10,8 +10,8 @@
  */
 
 import type { UserId, UserRole } from '@podium/model'
+import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import { registerIssueCommands } from '../issues/sync-write'
 import { registerLayoutCommands } from '../layout/sync-write'
@@ -51,9 +51,9 @@ export const OUTBOX_COMMAND_NAMES = [
 ] as const
 
 export interface OutboxCommandDeps {
-  /** The registry's modules, read per call: `machine_role_required` without the machine
-   *  process (the `registry.modules` port). */
-  modules(): RegistryModules
+  /** The live services a family still reads, per call: `machine_role_required` without the
+   *  machine process (the `liveBridge` port). */
+  live(): LiveBridgeServices
   /** The workspace's database services (`api-services.ts`, POD-8187). */
   services(): ApiServices
   /** The workspace's rows: the session plane's gate reads them (POD-8161). */

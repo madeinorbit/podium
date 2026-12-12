@@ -81,7 +81,7 @@ describe('e2e: two-daemon pairing + routing', () => {
 
     // mint a pairing code for daemon2
     const ownerUserId = await firstAdminMemberId(srv.registry.sessionStore)
-    const pairCode = await srv.registry.modules.machines.mintPairingCode({ ownerUserId })
+    const pairCode = await srv.registry.live.machines.mintPairingCode({ ownerUserId })
     const supervisorState = loadSupervisorState(tmp2)
     supervisorState.assignment = { server: false, agentExecution: true }
     supervisorState.generation = 1
@@ -138,7 +138,7 @@ describe('e2e: two-daemon pairing + routing', () => {
             ?.serviceReport?.agentExecution.state === 'available',
       )
       // 1) Both machines must appear online
-      const machines = (await srv.registry.modules.machines.listMachines()).filter(
+      const machines = (await srv.registry.live.machines.listMachines()).filter(
         (machine) => machine.online,
       )
       expect(machines).toHaveLength(2)
@@ -158,14 +158,14 @@ describe('e2e: two-daemon pairing + routing', () => {
       expect(machines.find((m) => m.id === daemon2Id)?.online).toBe(true)
 
       const machine2Name = machines.find((m) => m.id === daemon2Id)?.name ?? ''
-      await srv.registry.modules.machines.changeAssignment(
+      await srv.registry.live.machines.changeAssignment(
         asMachineId(daemon2Id),
         { server: false, agentExecution: true },
         'routing-fixture',
       )
 
       // 3) Create a session explicitly targeting daemon2 (the "remote" paired machine)
-      const { sessionId } = await srv.registry.modules.sessions.createSession({
+      const { sessionId } = await srv.registry.live.sessions.createSession({
         // This runtime injects a fixture launcher, not an installed agent CLI.
         // Shell requires only the live daemon and still proves socket routing.
         agentKind: 'shell',
@@ -177,7 +177,7 @@ describe('e2e: two-daemon pairing + routing', () => {
       //    executed the fixture, and sent a `bind` back — proving that the spawn was
       //    actually delivered to daemon2's socket, not daemon1's.
       await waitFor(async () => {
-        const s = (await srv.registry.modules.sessions.listSessions()).find(
+        const s = (await srv.registry.live.sessions.listSessions()).find(
           (s) => s.sessionId === sessionId,
         )
         return s?.status === 'live'
@@ -186,7 +186,7 @@ describe('e2e: two-daemon pairing + routing', () => {
       // 5) Assert routing: the session is attributed to daemon2, NOT daemon1.
       //    The negative assertion (machineId !== daemon1Id) is the key proof —
       //    without it the test passes trivially if spawn lands on the wrong daemon.
-      const meta = (await srv.registry.modules.sessions.listSessions()).find(
+      const meta = (await srv.registry.live.sessions.listSessions()).find(
         (s) => s.sessionId === sessionId,
       )
       expect(meta).toBeDefined()

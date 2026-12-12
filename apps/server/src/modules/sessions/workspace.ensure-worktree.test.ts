@@ -1,5 +1,6 @@
 import { asMachineId, asRepoId, type MachineId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
+import { findRepoOnMachine } from '../repos/identity'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { Session } from './session'
 import { SessionWorkspace, type SessionWorkspacePorts } from './workspace'
@@ -180,7 +181,16 @@ it.each([
   expect(await workspace.prepareTarget({ cwd, machineId: targetMachine })).toEqual({
     cwd: expected,
   })
-  expect(await workspace.findRepoOnMachine(root, targetMachine)).toBe(target)
+  expect(
+    await findRepoOnMachine(
+      {
+        listRepos: async (machineId?: MachineId) =>
+          rows.filter((r) => !machineId || r.machineId === machineId),
+      } as never,
+      root,
+      targetMachine,
+    ),
+  ).toBe(target)
 })
 
 it.each([

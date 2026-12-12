@@ -91,7 +91,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const store = server.registry.sessionStore
       expect(store.hostMachine).toBeNull()
       expect(store.database.hostMachine).toBeNull()
-      expect(server.registry.modules.machines.hostMachine).toBeNull()
+      expect(server.registry.live.machines.hostMachine).toBeNull()
       expect(existsSync(join(root, 'machine.json'))).toBe(false)
       expect(await store.machines.listMachines()).toEqual([])
       expect((await fetch(origin() + '/health')).status).toBe(200)
@@ -135,7 +135,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           })
         },
       })
-      await until(() => server.registry.modules.machines.linkedHere(machineId))
+      await until(() => server.registry.live.machines.linkedHere(machineId))
       expect(daemon.connected).toBe(true)
       const { sessionId } = await caller.sessions.create({
         agentKind: 'shell',
@@ -143,26 +143,25 @@ for (const engine of ['sqlite', 'pg'] as const) {
         cwd: remoteRoot,
       })
       await until(() =>
-        server.registry.modules.sessions
+        server.registry.live.sessions
           .residentRunningFacts()
           .some((s) => s.sessionId === sessionId && s.status === 'live'),
       )
       expect(launches).toContain(remoteRoot)
       expect(await store.sessions.getSession(sessionId)).toMatchObject({ machineId })
       expect(existsSync(join(root, 'machine.json'))).toBe(false)
-      for (const machine of await server.registry.modules.machines.listMachines()) {
+      for (const machine of await server.registry.live.machines.listMachines()) {
         expect(machine.availability?.server).toBe(false)
         expect(machine.serverMoveEligibility?.eligible).toBe(false)
       }
-      await server.registry.modules.machines.setMachineBuild(
+      await server.registry.live.machines.setMachineBuild(
         machineId,
         { appVersion: 'test', wireSchemaDigest: wireSchemaDigest() },
         [SERVER_MOVE_CAPABILITY],
         new Date().toISOString(),
       )
       expect(
-        (await server.registry.modules.machines.recordFacts([machineId]))[0]?.see
-          .serverMoveSupported,
+        (await server.registry.live.machines.recordFacts([machineId]))[0]?.see.serverMoveSupported,
       ).toBe(false)
     }, 60_000)
 
@@ -207,7 +206,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       })
       // The server move is the installation's (POD-8148): a server without its own machine
       // builds none.
-      expect(server.registry.modules.serverTransfer).toBeUndefined()
+      expect(server.registry.live.serverTransfer).toBeUndefined()
     })
 
     it('refuses host enrollment with a typed precondition', async () => {

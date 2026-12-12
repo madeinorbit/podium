@@ -154,7 +154,7 @@ describe('mentions (acceptance 4)', () => {
     const commentId = await comment('alice', task.id, 'first, @Bob')
     expect((await rowsOfComment(commentId)).map((r) => r.recipientUserId)).toEqual([bob])
 
-    const emitted = vi.spyOn(f.handle.registry.modules.notices, 'emitNotice')
+    const emitted = vi.spyOn(f.handle.registry.services.notices, 'emitNotice')
     await (await trpc('alice')).issues.editComment.mutate({
       id: task.id,
       commentId,

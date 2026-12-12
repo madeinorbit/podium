@@ -24,7 +24,7 @@
  * run again: every effect of a hand-on is safe to repeat.
  *
  * EXCEPTION, temporary (`needsMachineLink`, removed by POD-7344): the pass is the message
- * service's, and only a serving process builds it (`ctx.modules.messages`), so the kind runs on
+ * service's, and only a serving process builds it (`ctx.machine.services.messages`), so the kind runs on
  * lane `machine-link`. It does NOT need this process to hold the target's machine: a row it
  * queues for a session on another machine changes that session's record, and the process that
  * holds the machine forwards it at once (POD-7852); a wake is a saved `session.run` machine
@@ -43,7 +43,7 @@ import { DELIVERY_TARGET_PAGE_LIMIT, type DeliveryTarget } from './targets'
 
 export { DELIVERY_RECHECK_MS }
 
-/** The message service a run uses; the server's is the process's (`ctx.modules`). */
+/** The message service a run uses; the server's is the process's (`ctx.machine`). */
 export type DeliveryServiceOf = (
   ctx: JobRunContext<DeliveryTarget>,
 ) => Pick<MessageDeliveryService, 'deliverTarget'> | undefined
@@ -57,7 +57,8 @@ export function defineMessageDeliveryJob(
     readonly maxItems?: number
   } = {},
 ): JobKind<DeliveryTarget> {
-  const serviceOf: DeliveryServiceOf = options.serviceOf ?? ((ctx) => ctx.modules?.messages)
+  const serviceOf: DeliveryServiceOf =
+    options.serviceOf ?? ((ctx) => ctx.machine?.services.messages)
   return registry.define({
     ...MESSAGE_DELIVERY_JOB,
     maxItems: options.maxItems ?? DELIVERY_TARGET_PAGE_LIMIT,

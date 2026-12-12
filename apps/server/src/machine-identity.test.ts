@@ -25,7 +25,7 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMachineDirectory, createResolvedMachineDirectory } from './gateway/machine-directory'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { deriveRepoId } from './repo-id'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { openTestStore } from './test-support/open-test-store'
@@ -244,10 +244,10 @@ describe('composition threads deployment identity explicitly', () => {
       assignment: { server: true, agentExecution: true },
     })
     await store.machines.setServiceAssignment(HOST, { server: true, agentExecution: true })
-    await registry.modules.machines.attach(HOST, () => {})
+    await registry.live.machines.attach(HOST, () => {})
 
-    expect(registry.modules.machines.instanceId).toBe('blue')
-    const { sessionId } = await registry.modules.sessions.createSession({
+    expect(registry.live.machines.instanceId).toBe('blue')
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -265,7 +265,7 @@ describe('rows are attributed from birth — there is no placeholder phase', () 
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await expect(
-        registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' }),
+        registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' }),
       ).rejects.toThrow('no assigned and available daemon')
       expect(await store.sessions.loadSessions()).toEqual([])
     } finally {

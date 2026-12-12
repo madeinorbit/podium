@@ -54,7 +54,7 @@ it('startServer adopts a durable update using resolved production fleet records'
     }
 
     handle = await startServer({ port: 0, skipSyncWorkerForTests: true })
-    const engine = handle.registry.modules.operations.engine
+    const engine = handle.registry.live.operations.engine
     await engine.whenSettled('update-before-restart')
     const adopted = (await engine.get('update-before-restart'))?.operation
     expect(adopted?.error).toBeNull()

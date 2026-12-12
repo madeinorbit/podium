@@ -12,12 +12,12 @@ import { createHash } from 'node:crypto'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
 import { DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { attachWebSockets } from '../live/gateway/ws-server'
+import { SessionRegistry } from '../live/relay'
 import { resolveTrustedProxyHops } from '../server'
 import { openTestStore } from '../test-support/open-test-store'
 import { bindToRegistry, registryHosts } from '../test-support/ws-binding'
 import { daemonLinkFactsOf } from './daemon-link-kind'
-import { attachWebSockets } from './ws-server'
 
 const SILENT_TIMERS = { setInterval: () => 0, clearInterval: () => {} }
 const MACHINE = asMachineId('m-link-6922')
@@ -129,7 +129,7 @@ describe('the link a daemon is judged on', () => {
     const publish = vi.spyOn(reg.topics, 'publish')
     const admin = firstAdminMemberId()
 
-    await reg.modules.settings.updatePreferences(admin, {
+    await reg.services.settings.updatePreferences(admin, {
       'daemonLink.trustedNetworks': ['192.168.7.0/24'],
     })
     expect(await reg.daemonLinks.daemonLinkKind(MACHINE)).toBe('trusted')
@@ -142,7 +142,7 @@ describe('the link a daemon is judged on', () => {
     )
 
     publish.mockClear()
-    await reg.modules.settings.updatePreferences(admin, { 'daemonLink.trustedNetworks': [] })
+    await reg.services.settings.updatePreferences(admin, { 'daemonLink.trustedNetworks': [] })
     expect(await reg.daemonLinks.daemonLinkKind(MACHINE)).toBe('plain')
     await vi.waitFor(() =>
       expect(publish).toHaveBeenCalledWith(

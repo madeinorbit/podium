@@ -4,6 +4,7 @@ import { testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
+import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectRecordLogParity } from '../../test-support/record-log-parity'
 import { logStoreRecords } from '../../test-support/record-writer'
@@ -35,20 +36,22 @@ async function harness() {
     ledger: testLedgerWriter(ledger),
   })
   store.interactions.setFeedCapture(feed.capture)
-  const service = new InteractionService({
-    store: store.interactions,
-    ...storedSessionDeps(store),
-    now: () => '2026-11-11T00:00:00.000Z',
-    deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-    readTranscript: async () => ({ items: [] }),
-    causalFailuresOwned: () => false,
-    policyPrincipal: () => ({
-      kind: 'system',
-      attribution: { actor: { kind: 'system', job: 'interaction-test' }, onBehalfOf: null },
-      principalRef: 'interaction-test',
-      delegation: null,
+  const service = deliveringThrough(
+    new InteractionService({
+      store: store.interactions,
+      ...storedSessionDeps(store),
+      now: () => '2026-11-11T00:00:00.000Z',
+      readTranscript: async () => ({ items: [] }),
+      causalFailuresOwned: () => false,
+      policyPrincipal: () => ({
+        kind: 'system',
+        attribution: { actor: { kind: 'system', job: 'interaction-test' }, onBehalfOf: null },
+        principalRef: 'interaction-test',
+        delegation: null,
+      }),
     }),
-  })
+    { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+  )
   const ask = async () =>
     await service.ask({
       interaction: {

@@ -2,7 +2,7 @@
 import { asIssueId, asMachineId, asUserId } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import { composedLedgerOf } from '../ledger-composition'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { IssueRow, SessionStore } from '../store'
 import { issueRowFixture } from './issue-row'
 
@@ -25,7 +25,7 @@ export type CoreGitWatchOp =
 
 export function coreTestGitWatch(registry: SessionRegistry) {
   const store = registry.sessionStore
-  const issues = registry.modules.issues
+  const issues = registry.services.issues
   const issueStore = issues.reports.store
   let passes = 0
   const recheck = registry.gitRefWatch.landingBasesChanged.bind(registry.gitRefWatch)
@@ -41,7 +41,7 @@ export function coreTestGitWatch(registry: SessionRegistry) {
     if (op.op === 'defaultBase') {
       const owner = await store.users.earliestAdmin()
       if (!owner) throw new Error('the workspace has no administrator')
-      const settings = registry.modules.settings
+      const settings = registry.services.settings
       const current = await settings.getSettings()
       await settings.setSettingsFor(asUserId(owner.id), {
         ...current,

@@ -1,6 +1,6 @@
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 
 // Issue archive → session cascade (issue #133), through the REAL relay wiring
@@ -26,27 +26,27 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
       worktreePath: '/repo/wt',
     })
     const a = (
-      await reg.modules.sessions.createSession({
+      await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo/wt',
         issueId: issue.id,
       })
     ).sessionId
     const b = (
-      await reg.modules.sessions.createSession({
+      await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo/wt',
         issueId: issue.id,
       })
     ).sessionId
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).filter((s) => s.archived),
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).filter((s) => s.archived),
     ).toHaveLength(0)
 
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
 
     const archived = new Set(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc'))
+      (await reg.live.sessions.listSessions(undefined, 'rpc'))
         .filter((s) => s.archived)
         .map((s) => s.sessionId),
     )
@@ -73,7 +73,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
       branch: 'issue/real-work',
     })
     const s = (
-      await reg.modules.sessions.createSession({
+      await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo/wt',
         issueId: issue.id,
@@ -83,7 +83,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
     await new Promise((resolve) => setTimeout(resolve, 0)) // the free is fire-and-forget
 
-    const parked = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const parked = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (x) => x.sessionId === s,
     )
     expect(parked?.archived).toBe(true)
@@ -107,7 +107,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
       startNow: false,
     })
     const s = (
-      await reg.modules.sessions.createSession({
+      await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo',
         issueId: issue.id,
@@ -118,7 +118,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
       archived: false,
     })
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((x) => x.sessionId === s)
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find((x) => x.sessionId === s)
         ?.archived,
     ).toBe(true)
   })

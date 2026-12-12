@@ -10,8 +10,8 @@ import type { MetadataChange, ServerMessage } from '@podium/protocol'
 import { CHANGE_LOG_OBSERVER, Ledger } from '@podium/sync'
 import { fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import type { MemoryReaderView } from './modules/memory/service'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { feedDelta } from './test-support/feed-delta'
 import { reportFoundConversations } from './test-support/machine-reports'
@@ -116,7 +116,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     registry: SessionRegistry,
     conversationId: string,
   ): Promise<void> => {
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/owned-conversation',
     })
@@ -125,7 +125,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
       sessionId,
       resume: { kind: 'claude-session', value: conversationId },
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
   }
 
   const cursorOf = async (registry: SessionRegistry): Promise<number> =>
@@ -315,12 +315,12 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     const cursor = await cursorOf(registry)
     const legacyBefore = legacy.inbox.length
     const deltaBefore = delta.inbox.length
-    await registry.modules.memory.setConversationMeta(
+    await registry.services.memory.setConversationMeta(
       commandWriter(registry),
       { kind: 'user', id: firstAdminMemberId() },
       { id: 'c1', name: 'My run', summary: 'sum' },
     )
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     // Durable: the curated wire row is in the change log…
     const changes = await conversationChangesSince(registry, cursor)
     expect(changes).toHaveLength(1)
@@ -360,7 +360,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     const registry = await makeRegistry()
     const cursor = await cursorOf(registry)
     await expect(
-      registry.modules.memory.setConversationMeta(
+      registry.services.memory.setConversationMeta(
         commandWriter(registry),
         { kind: 'user', id: firstAdminMemberId() },
         { id: 'ghost', name: 'n' },
@@ -403,7 +403,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     await push(registry, [conv('c1', { title: 't' })], {
       diagnostics: [{ severity: 'warning', message: 'scan hiccup' }],
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     expect(delta.inbox.map((message) => message.type)).not.toContain('conversationsChanged')
     await expect
       .poll(() => deltaConversationChanges(delta.inbox).some((change) => change.id === 'c1'))
@@ -414,7 +414,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     await push(registry, [conv('c1', { title: 't2' })], {
       diagnostics: [{ severity: 'warning', message: 'scan hiccup' }],
     })
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     await expect
       .poll(() =>
         deltaConversationChanges(delta.inbox.slice(before)).some((change) => change.id === 'c1'),
@@ -430,7 +430,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     await registry.gateway.attachDaemon('m1', () => {})
     await push(registry, [conv('c1', { title: 't' }), conv('c2')])
     await ownConversation(registry, 'c1')
-    await registry.modules.memory.setConversationMeta(
+    await registry.services.memory.setConversationMeta(
       commandWriter(registry),
       { kind: 'user', id: firstAdminMemberId() },
       { id: 'c1', name: 'kept' },
@@ -443,7 +443,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
       if (c.op === 'upsert') folded.set(c.id, c.value)
       else folded.delete(c.id)
     }
-    const live = await registry.modules.memory.allConversations()
+    const live = await registry.services.memory.allConversations()
     expect([...folded.keys()].sort()).toEqual(live.map((c) => c.id).sort())
     expect(folded.get('c1')).toEqual(live.find((c) => c.id === 'c1'))
   })

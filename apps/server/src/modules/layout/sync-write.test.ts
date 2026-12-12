@@ -40,7 +40,7 @@ describe('layout on sync.submit', () => {
       await submit(o, envelope('layout.set', { values: { dockTab: 'shell' } }, 'm-layout-set')),
     )
     expect(replay.replayed).toBe(true)
-    expect(await o.reg.modules.layout.getSnapshot(ME)).toEqual({ dockTab: 'files' })
+    expect(await o.reg.services.layout.getSnapshot(ME)).toEqual({ dockTab: 'files' })
   })
 
   it('layout.clear: provenance on its remove row and dedup', async () => {
@@ -75,7 +75,7 @@ describe('layout on sync.submit', () => {
     ).rejects.toThrow()
     capture.mockRestore()
 
-    expect(await o.reg.modules.layout.getSnapshot(ME)).toEqual({})
+    expect(await o.reg.services.layout.getSnapshot(ME)).toEqual({})
     expect(
       (await changeRows(o)).filter((row) => row.entityId === layoutRowId(ME, 'dockTab')),
     ).toEqual([])
@@ -112,7 +112,7 @@ describe('the old layout routes are adapters onto sync.submit', () => {
     expect(
       await o.call.layout.set({ values: { dockTab: 'shell' }, mutationId: 'm-route' }),
     ).toEqual({ dockTab: 'files' })
-    expect(await o.reg.modules.layout.getSnapshot(ME)).toEqual({ dockTab: 'files' })
+    expect(await o.reg.services.layout.getSnapshot(ME)).toEqual({ dockTab: 'files' })
     // And its rows carry the id it came with.
     expect(
       (await changeRows(o))

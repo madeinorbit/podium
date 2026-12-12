@@ -13,6 +13,7 @@ export type {
 export { createMemberOfRequest, refusalAnswer } from './identity/member-of-request'
 // The identity seam of a hosted composition root (docs/design/people-and-sign-in.md, section 3).
 export type { ExistingMember, IdentitySeam, IdentitySeamDeps } from './identity/server-identity'
+export * from './live/relay'
 export type { EventBus, EventMap } from './modules/bus'
 export type { JobKindRef, JobOutcome, JobRunContext } from './modules/jobs/kinds'
 export type {
@@ -25,7 +26,6 @@ export type {
   PodiumPluginHooks,
   WorkspaceLimits,
 } from './plugins'
-export * from './relay'
 export type { ServerRoleConfig } from './roles'
 export type { AppRouter } from './router'
 export type { ServerHandle } from './server'

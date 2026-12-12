@@ -21,6 +21,7 @@ import { describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { workspaceQueries } from '../../store/executor/sync-drizzle'
 import { type InteractionRow, InteractionsRepository } from '../../store/interactions'
+import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedLiveSession } from '../../test-support/session-follow-ups'
@@ -28,7 +29,7 @@ import { stageASeam } from '../../test-support/stage-a-seam'
 import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
 import type { InboxPrincipalReference } from '../sessions/inbox'
 import { driverInteractionId } from './identity'
-import { InteractionService, type StoredSession } from './service'
+import { type InteractionDelivery, InteractionService, type StoredSession } from './service'
 import { storedSessionDeps } from './stored-session'
 
 /** A literal rather than the exported `SYSTEM_INBOX_PRINCIPAL`: importing that
@@ -169,26 +170,12 @@ function harness(
   const answeredThroughContract: Array<{ interactionId: string; answer: unknown }> = []
   let clock = 0
   const sessions = storedSessions(store)
-  const svc = new InteractionService({
-    store,
-    ...sessions.deps,
-    now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-    publish: async (row) => {
-      published.push(row)
-    },
+  // The machine process's delivery, passed to each call that may type an answer (POD-8167).
+  const delivery: InteractionDelivery = {
     deliver: async (input) => {
       delivered.push(input.answer)
       return options.delivery?.(input.answer) ?? { ok: true, via: 'menu', choices: [] }
     },
-    readTranscript: async () => ({
-      items: (options.transcript ?? []) as never,
-    }),
-    policyPrincipal: () => PRINCIPAL,
-    causalFailuresOwned: (sessionId) => (options.causalSessions ?? []).includes(sessionId),
-    ...(options.driverFamily !== undefined
-      ? { driverFamilyForSession: () => options.driverFamily }
-      : {}),
-    ...(options.structured ? { driverAnswers: orderedAnswers(answeredThroughContract) } : {}),
     ...(options.contractRouted !== undefined
       ? { contractRouted: () => options.contractRouted === true }
       : {}),
@@ -204,7 +191,25 @@ function harness(
           },
         }
       : {}),
+  }
+  const service = new InteractionService({
+    store,
+    ...sessions.deps,
+    now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
+    publish: async (row) => {
+      published.push(row)
+    },
+    readTranscript: async () => ({
+      items: (options.transcript ?? []) as never,
+    }),
+    policyPrincipal: () => PRINCIPAL,
+    causalFailuresOwned: (sessionId) => (options.causalSessions ?? []).includes(sessionId),
+    ...(options.driverFamily !== undefined
+      ? { driverFamilyForSession: () => options.driverFamily }
+      : {}),
+    ...(options.structured ? { driverAnswers: orderedAnswers(answeredThroughContract) } : {}),
   })
+  const svc = deliveringThrough(service, delivery)
   sessions.attach(svc)
   return {
     svc,
@@ -397,17 +402,19 @@ describe('InteractionService — synthesis', () => {
     const brokenStore = new InteractionsRepository(
       workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
-    const broken = new InteractionService({
-      store: brokenStore,
-      ...storedSessions(brokenStore).deps,
-      now: () => '2026-08-14T00:00:00.000Z',
-      publish: async () => {},
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => {
-        throw new Error('daemon offline')
-      },
-      policyPrincipal: () => PRINCIPAL,
-    })
+    const broken = deliveringThrough(
+      new InteractionService({
+        store: brokenStore,
+        ...storedSessions(brokenStore).deps,
+        now: () => '2026-08-14T00:00:00.000Z',
+        publish: async () => {},
+        readTranscript: async () => {
+          throw new Error('daemon offline')
+        },
+        policyPrincipal: () => PRINCIPAL,
+      }),
+      { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+    )
     await expect(
       broken.onStateChanged({ sessionId: S, prev: undefined, next: questionState() }),
     ).resolves.toBeUndefined()
@@ -882,17 +889,19 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     )
     let clock = 0
     const sessions = storedSessions(store)
-    const service = new InteractionService({
-      store,
-      ...sessions.deps,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async () => {},
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => {
-        throw new Error('transcript rpc is down')
-      },
-      policyPrincipal: () => PRINCIPAL,
-    })
+    const service = deliveringThrough(
+      new InteractionService({
+        store,
+        ...sessions.deps,
+        now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
+        publish: async () => {},
+        readTranscript: async () => {
+          throw new Error('transcript rpc is down')
+        },
+        policyPrincipal: () => PRINCIPAL,
+      }),
+      { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+    )
     sessions.attach(service)
     await service.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
     const open = await service.listOpen()
@@ -989,19 +998,21 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     const db = openMigratedTestDatabase()
     const queries = workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID)
     const store = new InteractionsRepository(queries)
-    const service = new InteractionService({
-      store,
-      ...storedSessions(store).deps,
-      now: () => '2026-08-14T00:00:10.000Z',
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] }),
-      policyPrincipal: () => PRINCIPAL,
-      transact: async (work) => await queries.createOrJoinTransaction(work),
-      driverAnswers: orderedAnswers([], {
-        machine: asMachineId('m-1'),
-        refuse: new Error('16 commands already wait in session:ses_1'),
+    const service = deliveringThrough(
+      new InteractionService({
+        store,
+        ...storedSessions(store).deps,
+        now: () => '2026-08-14T00:00:10.000Z',
+        readTranscript: async () => ({ items: [] }),
+        policyPrincipal: () => PRINCIPAL,
+        transact: async (work) => await queries.createOrJoinTransaction(work),
+        driverAnswers: orderedAnswers([], {
+          machine: asMachineId('m-1'),
+          refuse: new Error('16 commands already wait in session:ses_1'),
+        }),
       }),
-    })
+      { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+    )
     await service.ask({
       interaction: {
         id: 'ixn_refused',
@@ -1025,15 +1036,17 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
 
   it('a session that runs nowhere: the claim retires `expired`, as the old delivery said', async () => {
     const { store, sessions } = harness()
-    const service = new InteractionService({
-      store,
-      ...sessions.deps,
-      now: () => '2026-08-14T00:00:10.000Z',
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] }),
-      policyPrincipal: () => PRINCIPAL,
-      driverAnswers: orderedAnswers([], { machine: undefined }),
-    })
+    const service = deliveringThrough(
+      new InteractionService({
+        store,
+        ...sessions.deps,
+        now: () => '2026-08-14T00:00:10.000Z',
+        readTranscript: async () => ({ items: [] }),
+        policyPrincipal: () => PRINCIPAL,
+        driverAnswers: orderedAnswers([], { machine: undefined }),
+      }),
+      { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+    )
     await service.ask({
       interaction: {
         id: 'ixn_nowhere',
@@ -1073,21 +1086,23 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     )
     const published: InteractionRow[] = []
     const sessions = storedSessions(store)
-    const svc = new InteractionService({
-      store,
-      ...sessions.deps,
-      now: () => '2026-08-14T00:00:00.000Z',
-      publish: async (row) => {
-        published.push(row)
-      },
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => {
-        entered()
-        await gate
-        return { items: [] as never }
-      },
-      policyPrincipal: () => PRINCIPAL,
-    })
+    const svc = deliveringThrough(
+      new InteractionService({
+        store,
+        ...sessions.deps,
+        now: () => '2026-08-14T00:00:00.000Z',
+        publish: async (row) => {
+          published.push(row)
+        },
+        readTranscript: async () => {
+          entered()
+          await gate
+          return { items: [] as never }
+        },
+        policyPrincipal: () => PRINCIPAL,
+      }),
+      { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+    )
     sessions.attach(svc)
     return { svc, store, sessions, published, release, reading }
   }
@@ -1593,26 +1608,28 @@ describe('InteractionService under the async store (POD-3806)', () => {
     await seedLiveSession(store, S)
     const published: InteractionRow[] = []
     let clock = 0
-    const svc = new InteractionService({
-      // The store's own repository, so the ask's statements run in the span it opens on
-      // either engine (POD-6994).
-      store: store.interactions,
-      ...storedSessionDeps(store),
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async (row) => {
-        published.push(row)
-        // AWAITED, exactly as the composition root's `interactionFeed.publish`
-        // is now that the dep returns `Promise<void>` (POD-3820). Dropping it
-        // here would model a wiring the compiler no longer accepts.
-        await store.transact(async () => {
-          await store.issues.getIssue(asIssueId('iss_publish'))
-        })
-      },
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] as never }),
-      policyPrincipal: () => PRINCIPAL,
-      causalFailuresOwned: () => false,
-    })
+    const svc = deliveringThrough(
+      new InteractionService({
+        // The store's own repository, so the ask's statements run in the span it opens on
+        // either engine (POD-6994).
+        store: store.interactions,
+        ...storedSessionDeps(store),
+        now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
+        publish: async (row) => {
+          published.push(row)
+          // AWAITED, exactly as the composition root's `interactionFeed.publish`
+          // is now that the dep returns `Promise<void>` (POD-3820). Dropping it
+          // here would model a wiring the compiler no longer accepts.
+          await store.transact(async () => {
+            await store.issues.getIssue(asIssueId('iss_publish'))
+          })
+        },
+        readTranscript: async () => ({ items: [] as never }),
+        policyPrincipal: () => PRINCIPAL,
+        causalFailuresOwned: () => false,
+      }),
+      { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+    )
     return { svc, store, published }
   }
 

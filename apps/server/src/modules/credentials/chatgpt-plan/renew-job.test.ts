@@ -52,7 +52,7 @@ async function runHandler(
     workspaceId: f.store.workspaceId,
     store: f.store,
     database: f.store.database,
-    modules: undefined,
+    machine: undefined,
     machineQueries: undefined,
     identity: undefined,
     payload: { minLeftMs: i.minLeftMs ?? 5 * MIN },

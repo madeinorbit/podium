@@ -43,7 +43,7 @@ async function fixture() {
       },
       'fixture-hash',
     )
-  const sessions = o.reg.modules.sessions
+  const sessions = o.reg.live.sessions
   await grantMachineUse(o.store, o.machineId, B, A)
   // Sessions are private (POD-6283): B's session and A's session, each seen by
   // its owner only, so every per-user row below is its owner's.
@@ -232,11 +232,11 @@ describe('S1 session companion records', () => {
       ({
         caller: { userId, sessionState },
         services: f.reg.services,
-        modules: f.reg.modules,
+        live: f.reg.live,
         privateAccess: privateResourceAccess(
           {
             sessionOwnerUserId: async (id) => (await f.store.sessions.getSession(id))?.ownerUserId,
-            machines: f.reg.modules.machines,
+            machines: f.reg.live.machines,
           },
           userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, userId, 'member'),
         ),
@@ -276,9 +276,9 @@ describe('S1 session companion records', () => {
         agents: [],
         tools: [],
       })
-    if (verb === 'rename') await f.reg.modules.machines.renameMachine(id, 'Renamed')
-    if (verb === 'enroll') await f.reg.modules.machines.ensureHostMachine('Enrolled')
-    if (verb === 'revoke') await f.reg.modules.machines.revokeMachine(id)
+    if (verb === 'rename') await f.reg.live.machines.renameMachine(id, 'Renamed')
+    if (verb === 'enroll') await f.reg.live.machines.ensureHostMachine('Enrolled')
+    if (verb === 'revoke') await f.reg.live.machines.revokeMachine(id)
     await f.sessions.flushBroadcasts()
     expect(dirty).not.toHaveBeenCalled()
     expect(project).not.toHaveBeenCalled()
@@ -308,7 +308,7 @@ describe('S1 session companion records', () => {
     const f = await fixture()
     const machine = f.store.hostMachine!.id
     const cursor = await f.reg.changeLedger.cursor()
-    await f.reg.modules.machines.renameMachine(machine, 'Renamed')
+    await f.reg.live.machines.renameMachine(machine, 'Renamed')
     const changes = await f.reg.changeLedger.changesSince(cursor)
     expect(changes?.filter((change) => change.entity === 'machine')).toHaveLength(1)
     const snapshot = await worldSnapshot(f.reg, wirePrincipal(C), ['machine'])
@@ -323,9 +323,9 @@ describe('S1 session companion records', () => {
     )
     const dirty = vi.spyOn(f.sessions.repository, 'markVolatileSessionDirty')
     dirty.mockClear()
-    await f.reg.modules.machines.setUpdateChannel(machine, 'dev')
+    await f.reg.live.machines.setUpdateChannel(machine, 'dev')
     expect(dirty).not.toHaveBeenCalled()
-    await f.reg.modules.machines.ensureHostMachine('Enrolled')
+    await f.reg.live.machines.ensureHostMachine('Enrolled')
     expect(await f.reg.changeLedger.authority.snapshot('machine')).toContainEqual(
       expect.objectContaining({
         id: machine,
@@ -334,7 +334,7 @@ describe('S1 session companion records', () => {
         custodian: f.A,
       }),
     )
-    await f.reg.modules.machines.revokeMachine(machine)
+    await f.reg.live.machines.revokeMachine(machine)
     expect(await f.reg.changeLedger.authority.snapshot('machine')).toContainEqual(
       expect.objectContaining({
         id: machine,

@@ -28,9 +28,9 @@ import type { AnyCommandContract, RoleFloor } from '@podium/commands'
 import type { UserId, UserRole } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
+import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { AnyDerivedCommand, FamilyState, MutationProcedures } from '../derived-family'
 import { sessionStatePrincipalFor } from '../sessions/session-state/registry'
@@ -49,11 +49,11 @@ type MaybePromise<T> = T | Promise<T>
 /** What a sync family's service may be selected from (see the header). */
 export interface SyncFamilyState {
   /**
-   * The registry's services: in a process without the `machine` role, reading this throws
-   * `machine_role_required` (the `registry.modules` port, POD-8190). A family reads
+   * The live services a family still reads: in a process without the `machine` role, reading
+   * this throws `machine_role_required` (the `liveBridge` port, POD-8190). A family reads
    * {@link SyncFamilyState.services} where it can.
    */
-  readonly modules: RegistryModules
+  readonly live: LiveBridgeServices
   /** The workspace's database services (`api-services.ts`, POD-8187): every process has them. */
   readonly services: ApiServices
   readonly caller: FamilyState['caller']
@@ -87,7 +87,7 @@ type WriteContextPart = Pick<SyncWriteContext, 'principal' | 'confirmed' | 'afte
  * principal without reaching here is a wiring fault, not a refusal.
  */
 export function syncFamilyState(
-  deps: Pick<SyncFamilyDeps, 'modules' | 'services'>,
+  deps: Pick<SyncFamilyDeps, 'live' | 'services'>,
   ctx: WriteContextPart,
   roleOf: SyncFamilyState['roleOf'],
 ): SyncFamilyState {
@@ -98,8 +98,8 @@ export function syncFamilyState(
   }
   return {
     // Read when a handler reads it: a family that needs only the services runs anywhere.
-    get modules() {
-      return deps.modules()
+    get live() {
+      return deps.live()
     },
     services: deps.services(),
     caller: {
@@ -115,11 +115,11 @@ export function syncFamilyState(
   }
 }
 
-/** What a family's target check may read: who is asking, the modules, and the
+/** What a family's target check may read: who is asking, the services, and the
  *  account's role NOW (ADR 3 D16). */
 export interface SyncFamilyTargetContext extends SyncTargetContext {
-  /** As {@link SyncFamilyState.modules}: read lazily, `machine_role_required` without M. */
-  readonly modules: RegistryModules
+  /** As {@link SyncFamilyState.live}: read lazily, `machine_role_required` without M. */
+  readonly live: LiveBridgeServices
   readonly services: ApiServices
   roleOf(user: UserId): Promise<UserRole | undefined>
 }
@@ -160,10 +160,10 @@ export interface SyncFamily<Svc, C extends Record<string, AnyDerivedCommand>> {
 
 export interface SyncFamilyDeps {
   /**
-   * The registry's modules, read per call: in a process without the `machine` role it throws
-   * `machine_role_required` (the `registry.modules` port).
+   * The live services a family still reads, per call: in a process without the `machine` role
+   * it throws `machine_role_required` (the `liveBridge` port).
    */
-  modules(): RegistryModules
+  live(): LiveBridgeServices
   /** The workspace's database services (`api-services.ts`). */
   services(): ApiServices
   /** The workspace's rows: the session plane's gate reads them (POD-8161). */
@@ -171,12 +171,12 @@ export interface SyncFamilyDeps {
   roleOf(user: UserId): Promise<UserRole | undefined>
 }
 
-/** The target check's context: the modules read only when the check reads them. */
+/** The target check's context: the live services read only when the check reads them. */
 function targetContext(ctx: SyncTargetContext, deps: SyncFamilyDeps): SyncFamilyTargetContext {
   return {
     ...ctx,
-    get modules() {
-      return deps.modules()
+    get live() {
+      return deps.live()
     },
     services: deps.services(),
     roleOf: deps.roleOf,

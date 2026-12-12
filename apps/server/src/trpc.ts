@@ -21,6 +21,8 @@ import type {
   Simplify,
   UnsetMarker,
 } from '@trpc/server/unstable-core-do-not-import'
+import type { LiveBridgeServices } from './api-ports'
+import type { ApiServices } from './api-services'
 import {
   brandedRefusalInPlaceOfFault,
   CLIENT_ERROR_DIAGNOSTICS,
@@ -31,6 +33,7 @@ import {
 import { clientRefusalCode } from './client-refusal'
 import type { CloudRuntimeProvider } from './cloud-runtime'
 import { actsInOrReport, type CommandPrincipal } from './command-principal'
+import type { MemberCredentials } from './identity/member-credentials'
 import type { Capability } from './issue-authz'
 import type { ConnectPublisher } from './modules/connect/publisher'
 import { credentialRefusalIn, refusalInPlaceOfFault } from './modules/credentials/refusal-error'
@@ -41,9 +44,10 @@ import { DEPLOYMENT, perf } from './modules/perf/registry'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
 import type { ServerPlacement } from './modules/updates/service'
 import { LimitsUnavailable, PlanLimitReached } from './plan-limits'
-import type { RegistryModules, SessionRegistry } from './relay'
 import type { RepoRegistry } from './repo-registry'
 import type { ServerRoleConfig } from './roles'
+import type { ServerCapabilities } from './server-mode'
+import type { SessionStore } from './store'
 import { workspaceSuspendedIn } from './store/executor/errors'
 import { withOperation } from './store/executor/operation-scope'
 import { runWithQueryRouteNamed } from './store/executor/query-tags'
@@ -61,13 +65,29 @@ const log = createLogger('server:trpc')
  * cycle (router.ts imports the helper).
  */
 
+/**
+ * WHAT A REQUEST STILL READS THROUGH `ctx.registry` (POD-8167): the data composition's parts
+ * (a context built without {@link Context.workspace} reads them here) and the live services the
+ * bridge still reaches. The machine process's `SessionRegistry` is one; the type names no live
+ * file.
+ */
+export interface RequestRegistry {
+  readonly workspaceId: WorkspaceId
+  readonly sessionStore: SessionStore
+  readonly services: ApiServices
+  readonly capabilities: ServerCapabilities
+  readonly memberCredentials: MemberCredentials | undefined
+  /** The live services the bridge still reaches (`LiveBridgeServices`, POD-8190's to delete). */
+  readonly live: LiveBridgeServices
+}
+
 export interface Context {
   /**
    * THE LIVE BRIDGE (POD-8101): in a served request, a getter over the live bridge, which
    * answers 503 `machine_role_required` in a process without the machine role. POD-8190
    * deletes it; a converted procedure reads {@link Context.workspace}.
    */
-  registry: SessionRegistry
+  registry: RequestRegistry
   /**
    * THE DATA COMPOSITION THE EDGE BOUND (POD-8186): its store, identity and api services, in
    * every process that serves tRPC. Absent only for callers that are not requests (the
@@ -98,10 +118,9 @@ export interface Context {
   principal: CommandPrincipal
 
   overrideScope?: boolean
-  /** Typed accessor to the composed services (issue #13 Phase 2). Optional so
-   *  existing context builders keep working — mods() falls back to the
-   *  registry's own composition. */
-  modules?: RegistryModules
+  /** The live services the bridge reaches, when the context provides them apart from its
+   *  registry (a served request's lazy getter); `liveBridge()` falls back to the registry's. */
+  live?: LiveBridgeServices
   /** Runtime role composition (roles.ts): hub-only procs 404 when the hub role
    *  is off. Optional so existing context builders keep the historical shape
    *  (absent = core + hub, exactly as before roles existed). */
@@ -135,7 +154,7 @@ export interface Context {
    * alongside the timings (loop design §7.2).
    *
    * A property of the PROCESS rather than of the registry, which is why it is on
-   * the context rather than in `RegistryModules`. Optional and absent at profile
+   * the context rather than in `ApiServices`. Optional and absent at profile
    * level `off`: at that level nothing is installed and the snapshot omits its
    * whole `loop` section, which is the honest answer.
    */
@@ -218,10 +237,10 @@ export function contextPrincipal(
   return principal
 }
 
-/** The typed module seam router procs reach services through (ctx.modules when
- *  the context provides it, else the registry's composed set). */
-export function mods(ctx: Context): RegistryModules {
-  return ctx.modules ?? ctx.registry.modules
+/** The live services a procedure still reaches through the bridge (ctx.live when the context
+ *  provides it, else the registry's). POD-8190 deletes it. */
+export function liveBridge(ctx: Context): LiveBridgeServices {
+  return ctx.live ?? ctx.registry.live
 }
 
 /** The caller identity issue-command authorization runs against. */

@@ -1,7 +1,7 @@
 /** Real dock claims: the sync-write entry, ledger, repositories and write transaction. */
 import { asMutationId, asUserId, type SessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import {
   type WorkspaceWriteObservation,
@@ -103,10 +103,10 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
         expect([first.created, second.created].sort()).toEqual([false, true])
         expect(first.sessionId).not.toBe(DEAD_DOCK_SESSION)
         await expectClaim(registry, first.sessionId, state)
-        expect(registry.modules.machines.linkedHereIds()).toEqual([])
+        expect(registry.live.machines.linkedHereIds()).toEqual([])
         if (state !== 'exited') {
           expect(watch.opened).toEqual([])
-          expect(registry.modules.sessions.sessions.size).toBe(0)
+          expect(registry.live.sessions.sessions.size).toBe(0)
         }
       } finally {
         watch.restore()
@@ -145,7 +145,7 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
     try {
       expect((await submitDockShell(registry)).created).toBe(true)
       expect(watch.opened).toEqual([])
-      expect(registry.modules.sessions.sessions.size).toBe(0)
+      expect(registry.live.sessions.sessions.size).toBe(0)
     } finally {
       watch.restore()
     }

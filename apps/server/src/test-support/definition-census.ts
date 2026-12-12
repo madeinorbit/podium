@@ -469,7 +469,7 @@ export const RAW_SQL_EXEMPT: ReadonlyMap<string, string> = new Map([
     "Boot-only, once per open of a SQLite file: whether the conversations' search table and its triggers exist, by name in the schema catalogue (POD-7704). The catalogue is not a server table.",
   ],
   [
-    'apps/server/src/relay.ts:input',
+    'apps/server/src/live/relay.ts:input',
     "Not SQL: the session instruction registry's `prepare(input)`, which builds a session's start instructions.",
   ],
   [

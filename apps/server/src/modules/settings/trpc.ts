@@ -127,7 +127,7 @@ async function runSettingsCommand(
   ctx: Context,
   input: unknown,
 ): Promise<unknown | Promise<unknown>> {
-  // ONE `familyState(ctx).modules`, used for both the trail and the handler. Two calls would be
+  // ONE `familyState(ctx).services`, used for both the trail and the handler. Two calls would be
   // two `router-triple-access` sites where one is needed, and the audit
   // repository is deliberately NOT reached out of `familyState(ctx).store`:
   // it is a dependency of the SERVICE (`SettingsService.recordCommand`), so the

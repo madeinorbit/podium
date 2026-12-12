@@ -1,10 +1,10 @@
 /** The wake guard's own scenarios; no shared effect-once helper state. */
 import { asIssueId, asSessionId, asThreadId, asUserId, type MachineId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import type { DeliveryBrakes } from '../modules/messages/brakes'
 import type { SendDisposition } from '../modules/messages/service'
 import type { MessageWriter } from '../modules/messages/writer'
-import type { SessionRegistry } from '../relay'
 import type { MessageRow, SessionStore } from '../store'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { issueRowFixture } from './issue-row'
@@ -19,7 +19,7 @@ const VISIBLE_MESSAGE = 'wake-visible-next'
 const wakeKey = (sender = WAKE_SENDER) => `agent:${sender}|${WAKE_ISSUE}`
 
 const brakesOf = (registry: SessionRegistry) =>
-  (registry.modules.messages as unknown as { brakes: DeliveryBrakes }).brakes
+  (registry.services.messages as unknown as { brakes: DeliveryBrakes }).brakes
 
 function writerOf(store: SessionStore) {
   const composition = composedLedgerOf(store)
@@ -126,7 +126,7 @@ export const MESSAGE_WAKE_COOLDOWN_SCENARIOS: Readonly<Record<string, EffectOnce
       const row = message(`wake-race-${process.pid}`)
       const writer = writerOf(store)
       await writer.commit({ write: async (scope) => await store.messages.addMessage(scope, row) })
-      const service = registry.modules.messages as unknown as {
+      const service = registry.services.messages as unknown as {
         attemptDelivery(
           writer: MessageWriter,
           message: MessageRow,
@@ -162,7 +162,7 @@ export const MESSAGE_WAKE_COOLDOWN_SCENARIOS: Readonly<Record<string, EffectOnce
   'messages.wake-visible-first': {
     seed: unusedSeed,
     trigger: async (registry) => {
-      const sent = await registry.modules.messages.send(
+      const sent = await registry.services.messages.send(
         writerOf(registry.sessionStore),
         { kind: 'agent', sessionId: VISIBLE_SENDER, issueId: WAKE_ISSUE },
         {
@@ -180,7 +180,7 @@ export const MESSAGE_WAKE_COOLDOWN_SCENARIOS: Readonly<Record<string, EffectOnce
   'messages.wake-visible-next': {
     seed: unusedSeed,
     trigger: async (registry) => {
-      const sent = await registry.modules.messages.send(
+      const sent = await registry.services.messages.send(
         writerOf(registry.sessionStore),
         { kind: 'agent', sessionId: VISIBLE_SENDER, issueId: WAKE_ISSUE },
         {

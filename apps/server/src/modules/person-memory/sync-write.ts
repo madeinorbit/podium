@@ -25,9 +25,9 @@
 
 import { memoryCommands } from '@podium/commands'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { MemoryFactRow } from '../../store/person-memory'
 import { CONCERTMASTER_NOT_SERVED, ConcertmasterRefusal } from '../concertmaster/service'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -40,8 +40,8 @@ import {
 import { MemoryRefusal, type PersonMemoryService } from './service'
 
 export interface PersonMemorySyncDeps {
-  /** The registry's modules: the Concertmaster (`machine_role_required` without M). */
-  modules(): RegistryModules
+  /** The live Concertmaster (`machine_role_required` without M, the `liveBridge` port). */
+  live(): Pick<LiveBridgeServices, 'concertmaster'>
   /** The workspace's database services (`api-services.ts`, POD-8187). */
   services(): Pick<ApiServices, 'personMemory' | 'sessionPrincipals'>
 }
@@ -154,7 +154,7 @@ export function registerPersonMemoryCommands(
         )
         const receipt =
           result.outcome === 'saved'
-            ? ((await deps.modules().concertmaster?.remembered(sessionId, {
+            ? ((await deps.live().concertmaster?.remembered(sessionId, {
                 factId: result.fact.id,
                 replacedFactId: result.replaced?.id ?? null,
                 text: result.fact.text,
@@ -283,7 +283,7 @@ export function registerPersonMemoryCommands(
       await refusing(async () => {
         if (ctx.principal.kind !== 'user') throw new SyncWriteRefused(PERSON_ONLY.syncWriteRefused)
         const person = ctx.principal.user
-        const concertmaster = deps.modules().concertmaster
+        const concertmaster = deps.live().concertmaster
         if (concertmaster === undefined) {
           throw new SyncWriteRefused({ kind: 'unauthorized', message: CONCERTMASTER_NOT_SERVED })
         }

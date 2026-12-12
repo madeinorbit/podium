@@ -35,7 +35,6 @@ import { asSessionId, isPersonCapability } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { type DetailedSubmit, type SyncWriteEntry, SyncWriteRefused } from '../sync-write/entry'
 import { trpcErrorRefusal } from '../sync-write/family'
 import {
@@ -64,7 +63,7 @@ export interface IssueSyncWriteDeps {
 /** `checkIssueAccess`'s decision, as the target it would authorize. Shared with the
  *  generic issue record (`modules/records/issue-record.ts`). */
 export async function issueTarget(
-  modules: Pick<RegistryModules, 'issues'>,
+  modules: Pick<ApiServices, 'issues'>,
   def: AnyIssueCommandDef,
   input: unknown,
   caller: IssueCaller,

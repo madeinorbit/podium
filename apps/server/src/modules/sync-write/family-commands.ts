@@ -70,7 +70,7 @@ export const FAMILY_COMMAND_NAMES = [
 
 /** What the families need beyond the shared deps. */
 export interface FamilyCommandDeps extends SyncFamilyDeps {
-  readonly fleet: Omit<FleetSyncDeps, 'modules' | 'roleOf'>
+  readonly fleet: Omit<FleetSyncDeps, 'roleOf'>
 }
 
 export function registerFamilyCommands(registry: SyncWriteRegistry, deps: FamilyCommandDeps): void {
@@ -82,7 +82,7 @@ export function registerFamilyCommands(registry: SyncWriteRegistry, deps: Family
   registerSessionFamilyCommands(registry, deps)
   registerApprovalRequest(registry, deps)
   registerShellCommands(registry, deps)
-  registerFleetCommands(registry, { ...deps.fleet, modules: deps.modules, roleOf: deps.roleOf })
+  registerFleetCommands(registry, { ...deps.fleet, roleOf: deps.roleOf })
   registerNoticeCommands(registry, { notices: () => deps.services().notices })
   registerConcertmasterCommands(registry, deps)
   registerPersonMemoryCommands(registry, deps)

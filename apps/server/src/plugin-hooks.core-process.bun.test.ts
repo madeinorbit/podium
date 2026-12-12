@@ -190,7 +190,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // The data events of the api process's requests were never this process's.
       expect(kinds(machine, 'issue.created')).toEqual([])
       for (const call of kinds(machine, 'machineWorkspace'))
-        expect(call).toMatchObject({ keys: ['bus', 'id', 'modules'] })
+        expect(call).toMatchObject({ keys: ['bus', 'id', 'live', 'services'] })
       // Each hook was given the loaded composition's own parts.
       for (const id of [A, B]) expect(machine.sameParts[id]).toEqual({ data: true, live: true })
 

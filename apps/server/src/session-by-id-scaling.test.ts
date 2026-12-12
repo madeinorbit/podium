@@ -1,8 +1,8 @@
 import { asSessionId, spawnedByTag } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { sessionCommandCtx } from './modules/sessions/command-ctx'
+import { SessionRegistry } from './live/relay'
+import { sessionCommandCtx } from './live/session-command-ctx'
 import { SessionView } from './modules/sessions/view'
-import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { attachHostDaemon } from './test-support/host-daemon'
 
@@ -26,7 +26,7 @@ async function seedChain(reg: SessionRegistry, count: number, chainDepth: number
   const ids: string[] = []
   for (let i = 0; i < count; i++) {
     const parent = i > 0 && i > count - 1 - chainDepth ? ids[i - 1] : undefined
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: `/p/${i}`,
       ...(parent ? { spawnedBy: spawnedByTag({ kind: 'session', id: asSessionId(parent) }) } : {}),
@@ -55,7 +55,7 @@ async function sessionsProjectedResolvingPrincipal(
     return original.apply(this, args)
   }
   try {
-    await sessionCommandCtx(reg.modules, actorCapability(leaf))
+    await sessionCommandCtx(reg, actorCapability(leaf))
   } finally {
     proto.wire = original
   }
@@ -71,8 +71,8 @@ describe('POD-1646 — resolving a principal does not project every session', ()
     // CONTROL: the corpus really exists and the chain really links, so a count
     // of 0 below cannot pass against an empty or unlinked world — the one way
     // this assertion could be satisfied for the wrong reason.
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc')).length).toBe(CORPUS)
-    expect(await reg.modules.sessions.sessionSpawnedBy(asSessionId(leaf))).toBeDefined()
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc')).length).toBe(CORPUS)
+    expect(await reg.live.sessions.sessionSpawnedBy(asSessionId(leaf))).toBeDefined()
 
     // Before the fix: CORPUS x (chain links + 1) = 80.
     expect(await sessionsProjectedResolvingPrincipal(reg, leaf)).toBe(0)

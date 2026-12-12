@@ -15,12 +15,12 @@ import {
 } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import type { Capability } from './issue-authz'
+import { SessionRegistry } from './live/relay'
 import {
   CLOUD_HIBERNATE_FAILED,
   CLOUD_REQUEST_FAILED,
   CLOUD_SESSION_READ_FAILED,
 } from './modules/cloud/service'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
@@ -224,7 +224,7 @@ describe('cloud router', () => {
       registry.sessionStore.hostMachine!.id,
       'git@github.com:madeinorbit/podium.git',
     )
-    const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId } = await registry.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/workspace/podium',
       resume: { kind: 'codex-thread', value: 'thread-1' },
@@ -264,7 +264,7 @@ describe('cloud router', () => {
       registry.sessionStore.hostMachine!.id,
       'https://github.com/madeinorbit/podium.git',
     )
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/workspace/podium',
       spawnedBy: 'user',
@@ -285,14 +285,9 @@ describe('cloud router', () => {
     // The park is one stored `session.park` machine command (POD-7756): no stop
     // request and no kill frame go out with it.
     expect(await openParkCommands(registry.sessionStore, sessionId)).toHaveLength(1)
+    expect(daemon.filter((m) => m.type === 'kill' && m.sessionId === sessionId)).toEqual([])
     expect(
-      daemon.filter(
-        (m) =>
-          m.type === 'kill' && m.sessionId === sessionId,
-      ),
-    ).toEqual([])
-    expect(
-      (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.status,
     ).toBe('hibernated')
@@ -310,7 +305,7 @@ describe('cloud router', () => {
   it('rejects moving a session without a resume ref', async () => {
     const cloud = captureCloudProvider()
     const { call, registry } = await caller(cloud.provider)
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/workspace/podium',
       spawnedBy: 'user',
@@ -346,7 +341,7 @@ describe('cloud failures keep internal details in the server log', () => {
       machineId,
       'https://github.com/madeinorbit/podium.git',
     )
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/workspace/podium',
       spawnedBy: 'user',
@@ -611,7 +606,7 @@ describe('cloud failures keep internal details in the server log', () => {
       vi.spyOn(repos, 'inferFromPath').mockRejectedValue(detail)
     } else if (path === 'hibernate') {
       // The wish is asked for only after the provider succeeds.
-      vi.spyOn(registry.modules.lifecycleWishes, 'desire').mockRejectedValue(detail)
+      vi.spyOn(registry.services.lifecycleWishes, 'desire').mockRejectedValue(detail)
     } else {
       vi.spyOn(repos, 'inferFromPath').mockImplementation(async () => {
         // The session gate also reads repo rows; fail only the inference reads
@@ -670,7 +665,7 @@ describe('cloud failures keep internal details in the server log', () => {
   ])('identifies the created runtime after a failed hibernation: %s', async (reason) => {
     const { call, cloud, registry, sessionId } = await world()
     const detail = new Error(reason)
-    vi.spyOn(registry.modules.lifecycleWishes, 'desire').mockResolvedValue({
+    vi.spyOn(registry.services.lifecycleWishes, 'desire').mockResolvedValue({
       ok: false,
       reason: detail.message,
     })
@@ -860,7 +855,7 @@ describe('cloud commands act on the bound workspace only', () => {
     const { cloud, a, b, A } = await twoWorkspaces()
     const resumable = async (registry: SessionRegistry) =>
       (
-        await registry.modules.issueSessionLifecycle.resumeSession({
+        await registry.live.issueSessionLifecycle.resumeSession({
           agentKind: 'codex',
           cwd: '/workspace/podium',
           resume: { kind: 'codex-thread', value: 'thread-1' },
@@ -886,7 +881,7 @@ describe('cloud commands act on the bound workspace only', () => {
 
   it('a member of A cannot seed createAgent from a session of B', async () => {
     const { cloud, a, b, A } = await twoWorkspaces()
-    const source = await b.registry.modules.issueSessionLifecycle.resumeSession({
+    const source = await b.registry.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/workspace/podium',
       resume: { kind: 'codex-thread', value: 'thread-in-b' },
@@ -907,7 +902,7 @@ describe('cloud commands act on the bound workspace only', () => {
     )
     expect(cloud.agents).toEqual([])
 
-    const own = await a.registry.modules.issueSessionLifecycle.resumeSession({
+    const own = await a.registry.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/workspace/podium',
       resume: { kind: 'codex-thread', value: 'thread-in-a' },
@@ -939,7 +934,7 @@ describe('cloud commands act on the bound workspace only', () => {
     ])
     expect(cloud.agents).toEqual([{ displayName: 'Old client agent', repo, tenantId: A }])
 
-    const { sessionId } = await a.registry.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId } = await a.registry.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/workspace/podium',
       resume: { kind: 'codex-thread', value: 'thread-1' },
@@ -1044,7 +1039,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
         assignment: { server: false, agentExecution: true },
       })
       await attachDaemonWithInventory(registry, machineId)
-      const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
+      const { sessionId } = await registry.live.issueSessionLifecycle.resumeSession({
         ownerUserId: id,
         agentKind: 'codex',
         cwd: '/workspace/podium',
@@ -1066,7 +1061,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
         cloud: cloud.provider,
         capability,
         // The served resolver, over this store's member rows (POD-7558).
-        principal: await registry.modules.sessions.principalFor(capability),
+        principal: await registry.live.sessions.principalFor(capability),
       })
     // As the edge mints a signed-in person's capability.
     const as = async (user: UserId, role: 'admin' | 'member') =>
@@ -1075,7 +1070,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     /** Another resumable session of `owner`'s, on their own machine. */
     const another = async (owner: UserId) =>
       (
-        await registry.modules.issueSessionLifecycle.resumeSession({
+        await registry.live.issueSessionLifecycle.resumeSession({
           ownerUserId: owner,
           agentKind: 'codex',
           cwd: '/workspace/podium',
@@ -1107,7 +1102,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
       bob.cloud.moveSession({ sessionId: 'ses_missing' as SessionId, repo }),
     ).rejects.toMatchObject(notFound)
     expect(cloud.createdAgents).toEqual([])
-    expect((await registry.modules.sessions.sessionById(session(ALICE)))?.status).not.toBe(
+    expect((await registry.live.sessions.sessionById(session(ALICE)))?.status).not.toBe(
       'hibernated',
     )
   })
@@ -1153,7 +1148,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     const elsewhere = await create('another task')
     const attach = async (sessionId: SessionId, issueId: string) =>
       await sessionColumns(registry).setSessionIssueId(
-        registry.modules.sessions.serverWriter,
+        registry.live.sessions.serverWriter,
         sessionId,
         issueId as never,
       )
@@ -1165,8 +1160,8 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     const otherTask = await another(ALICE)
     await attach(otherTask, elsewhere.id)
     // The capability the relay mints for the agent's own calls.
-    const capability = await registry.modules.sessions.capabilityForSession(agentSession)
-    expect(await registry.modules.sessions.principalFor(capability)).toMatchObject({
+    const capability = await registry.live.sessions.capabilityForSession(agentSession)
+    expect(await registry.live.sessions.principalFor(capability)).toMatchObject({
       kind: 'agent',
       onBehalfOf: ALICE,
     })
@@ -1209,7 +1204,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
       message: /you do not have access to run agents on machine/,
     })
     expect(cloud.createdAgents).toEqual([])
-    expect((await registry.modules.sessions.sessionById(session(ALICE)))?.status).not.toBe(
+    expect((await registry.live.sessions.sessionById(session(ALICE)))?.status).not.toBe(
       'hibernated',
     )
     // And custody gives the admin no move of the session either.
@@ -1224,7 +1219,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     const detail = new Error('SQLITE_BUSY: database is locked (pool timeout on sessions_pkey)', {
       cause: new Error('INTERNAL_CAUSE_DETAIL: driver could not read sessions'),
     })
-    const read = vi.spyOn(registry.modules.sessions, 'sessionById').mockRejectedValue(detail)
+    const read = vi.spyOn(registry.live.sessions, 'sessionById').mockRejectedValue(detail)
     try {
       const alice = await as(ALICE, 'member')
       const admin = await as(ADMIN, 'admin')
@@ -1303,7 +1298,7 @@ describe('cloud.createAgent seeds from the caller’s own session only', () => {
         assignment: { server: false, agentExecution: true },
       })
       await attachDaemonWithInventory(registry, machineId)
-      const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
+      const { sessionId } = await registry.live.issueSessionLifecycle.resumeSession({
         ownerUserId: id,
         agentKind: 'codex',
         cwd: `/workspace/${id}`,
@@ -1323,7 +1318,7 @@ describe('cloud.createAgent seeds from the caller’s own session only', () => {
         boundWorkspace: registry.sessionStore.workspaceId,
         cloud: cloud.provider,
         capability,
-        principal: await registry.modules.sessions.principalFor(capability),
+        principal: await registry.live.sessions.principalFor(capability),
       })
     }
     return { cloud, as, session: (owner: UserId) => sessionOf.get(owner)! }

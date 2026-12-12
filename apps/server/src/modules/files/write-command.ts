@@ -95,7 +95,7 @@ const accessOf = (principal: CommandPrincipal, context: CommandRequestContext) =
     {
       sessionOwnerUserId: async (sessionId) =>
         (await context.store.sessions.getSession(sessionId))?.ownerUserId,
-      machines: context.modules.machines,
+      machines: context.services.machines,
     },
     principal,
   )

@@ -77,19 +77,21 @@ import {
   machineAccessMessage,
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
 import {
   agentCommandPrincipal,
   WRITER_NO_LONGER_ALLOWED,
+  type WriterReads,
   writerPrincipalNow,
   writingAgentOf,
 } from '../effects/writer'
 import { runSessionLaunchNow, sessionStartAsked } from '../sessions/launch-submit'
+import type { SessionLifecycle } from '../sessions/lifecycle'
 import { storedMachineOwnership } from '../sessions/session-gate-rows'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import { commandAccess, type IssueCaller } from './command-ctx'
@@ -227,9 +229,7 @@ const LOST_TRACK: EffectOutcome = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export interface IssueWorkEffectDeps {
-  /** The composed modules, read per call (registered before they exist). */
-  modules(): RegistryModules
+export interface IssueWorkEffectDeps extends EffectRun {
   /** The writer's account as it is now. */
   readonly users: Pick<UsersRepository, 'get'>
   /** Whether a spawn was asked for: its session row, or its `session.launch` record. */
@@ -244,7 +244,7 @@ function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
 /** Machine USE is an explicit grant, including for admins. It is checked
  * before reachability so an invisible machine does not become an oracle. */
 async function requireIssueMachineUse(
-  modules: Pick<IssueEffectRunServices, 'issues'>,
+  services: Pick<IssueEffectRunServices, 'issues'>,
   caller: IssueCaller,
   issueId: string,
   /**
@@ -266,8 +266,8 @@ async function requireIssueMachineUse(
   // its start makes, under the starting human, instead of only an explicit pin.
   const machineId =
     'rows' in on
-      ? await modules.issues.gitWorkflow.namedWorkMachine(issueId, human)
-      : await modules.issues.gitWorkflow.workMachine(issueId, human)
+      ? await services.issues.gitWorkflow.namedWorkMachine(issueId, human)
+      : await services.issues.gitWorkflow.workMachine(issueId, human)
   if (machineId === undefined) return
   const ownership = 'rows' in on ? await storedMachineOwnership(on.rows) : await on.ownership()
   const failure = checkMachineUse(principal, machineId, ownership)
@@ -285,10 +285,10 @@ async function requireIssueMachineUse(
  * Undefined when the writer may no longer act. Shared with the artifact effects.
  */
 export async function effectWriterOf(
-  deps: Pick<IssueWorkEffectDeps, 'modules' | 'users'>,
+  deps: Pick<IssueWorkEffectDeps, 'live' | 'users'>,
   record: EffectRow,
 ): Promise<IssueCaller | undefined> {
-  const principal = await writerPrincipalNow(deps.modules(), deps.users, record)
+  const principal = await writerPrincipalNow(deps.live(), deps.users, record)
   // A delegation may narrow or disappear; it cannot move an old effect to
   // another human after an account switch.
   if (principal === undefined || onBehalfOfUser(principal) !== record.createdBy) return undefined
@@ -341,8 +341,7 @@ export const ISSUE_WORK_KINDS = [
 ] as const
 
 export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('issue work effects: no effects module')
+  const effects = deps.live().effects
 
   /** The writer as they are NOW, as the issue family's caller. */
   const writerOf = async (record: EffectRow): Promise<IssueCaller | undefined> =>
@@ -351,9 +350,8 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   /** Recheck explicit machine USE for the same human at the moment it runs. */
   const mayUseIssueMachine = async (record: EffectRow, caller: IssueCaller): Promise<boolean> => {
     try {
-      const modules = deps.modules()
-      await requireIssueMachineUse(modules, caller, record.target.id, {
-        ownership: async () => await ownershipSnapshotFromMachines(modules.machines),
+      await requireIssueMachineUse(deps.services, caller, record.target.id, {
+        ownership: async () => await ownershipSnapshotFromMachines(deps.live().machines),
       })
       return true
     } catch (error) {
@@ -376,9 +374,9 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     const def = defOf(name)
     try {
       const parsed: unknown = def.input.parse({ ...input, id: record.target.id })
-      const result = await deps
-        .modules()
-        .issueCommands.forEffectRun()
+      // The assistant's model call is this process's (`issue.assistant`, POD-8167).
+      const result = await deps.services.issueCommands
+        .forEffectRun({ complete: deps.live().modelCall })
         .run(caller, name, def, parsed)
       return { status: 'succeeded', result: result ?? null }
     } catch (error) {
@@ -446,7 +444,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     if (!caller?.principal) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
     const ownedBy = onBehalfOfUser(caller.principal)
     if (!ownedBy) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
-    const result = await deps.modules().issueSessionLifecycle.stopIssue({
+    const result = await deps.live().issueSessionLifecycle.stopIssue({
       issueId: record.target.id as IssueId,
       principal: caller.principal,
       ownedBy,
@@ -474,11 +472,10 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     // Stopped and freed: done. Anything else the controller may still be acting
     // on; the person looks and stops again (a second stop is harmless).
     recover: async (ctx) => {
-      const modules = deps.modules()
-      const issue = await modules.issues.reports.getMeta(ctx.record.target.id)
+      const issue = await deps.services.issues.reports.getMeta(ctx.record.target.id)
       if (!issue) return LOST_TRACK
       const running = (
-        await modules.sessions.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
+        await deps.live().sessions.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
       ).filter((row) => row.status === 'live' || row.status === 'starting')
       return issue.worktreePath == null && running.length === 0
         ? { status: 'succeeded', result: { ok: true, stopped: [], worktreeFreed: true } }
@@ -508,7 +505,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 
   // A machine attached: its waiting records can run now rather than at the sweep.
   const kinds = new Set<string>(Object.values(ISSUE_WORK_EFFECT_KIND))
-  deps.modules().bus.on('machine.connected', () => {
+  deps.live().bus.on('machine.connected', () => {
     for (const kind of kinds) {
       if (
         kind === ISSUE_WORK_EFFECT_KIND.refreshAssistant ||
@@ -526,13 +523,15 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
  * The stop already saved its row and the worktree intent is copied to that park.
  */
 export async function finishSelfStop(
-  modules: RegistryModules,
+  services: WriterReads & {
+    readonly sessions: Pick<SessionLifecycle, 'finalizeDeferredStopKill'>
+  },
   sessionId: SessionId,
   _force: boolean,
 ): Promise<void> {
-  const principal = await agentCommandPrincipal(modules, sessionId)
+  const principal = await agentCommandPrincipal(services, sessionId)
   if (principal === undefined) return
-  await modules.sessions.finalizeDeferredStopKill(sessionId)
+  await services.sessions.finalizeDeferredStopKill(sessionId)
 }
 
 // ---------------------------------------------------------------------------
@@ -556,7 +555,7 @@ export interface IssueWorkEffectPort {
 
 /** Resolve the command's issue ref within the caller's repository. */
 async function issueOf(
-  modules: IssueEffectRunServices,
+  services: IssueEffectRunServices,
   caller: IssueCaller,
   _name: IssueWorkCommand,
   ref: string | undefined,
@@ -565,9 +564,9 @@ async function issueOf(
   if (ref !== undefined) {
     const repoPath =
       scope.kind === 'subtree'
-        ? ((await modules.issues.reports.getMeta(scope.rootId))?.repoPath ?? undefined)
+        ? ((await services.issues.reports.getMeta(scope.rootId))?.repoPath ?? undefined)
         : undefined
-    return await modules.issues.reports.resolveRef(ref, repoPath)
+    return await services.issues.reports.resolveRef(ref, repoPath)
   }
   throw new TRPCError({
     code: 'BAD_REQUEST',
@@ -594,14 +593,14 @@ function recordInputOf(name: IssueWorkCommand, rest: Record<string, unknown>): o
 }
 
 export function issueWorkEffectPort(deps: {
-  modules(): IssueEffectRunServices
+  services(): IssueEffectRunServices
   /** The workspace's rows: the request's machine `use` check (POD-8161). */
   readonly store: SessionStore
 }): IssueWorkEffectPort {
   return {
     run: async (caller, name, input) => {
-      const modules = deps.modules()
-      const effects = modules.effects
+      const services = deps.services()
+      const effects = services.effects
       const principal = caller.principal
       if (effects === undefined || principal === undefined) {
         throw new Error(`issues.${name}: the effect path is not wired`)
@@ -611,7 +610,7 @@ export function issueWorkEffectPort(deps: {
         mutationId,
         ...rest
       } = (input ?? {}) as { id?: string; mutationId?: MutationId } & Record<string, unknown>
-      const issueId = await issueOf(modules, caller, name, ref)
+      const issueId = await issueOf(services, caller, name, ref)
       if (name === 'cleanup') {
         const store = deps.store
         const row = await store.issues.getIssue(issueId)
@@ -622,17 +621,17 @@ export function issueWorkEffectPort(deps: {
           const access = await worktreeMachineUseRefusal(store, machineId, principal)
           if (access) throw refusalAsTrpcError('issues.cleanup', access)
         }
-        await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), {
+        await guardIssueCommand(caller, commandAccess(services.issues), name, defOf(name), {
           id: issueId,
         })
-        const refusal = await modules.issues.gitWorkflow.answerWithoutMachine('cleanup', issueId)
+        const refusal = await services.issues.gitWorkflow.answerWithoutMachine('cleanup', issueId)
         if (refusal !== undefined) return refusal
       }
       const kind = ISSUE_WORK_EFFECT_KIND[name]
       // Machine grants (including acknowledged shared USE) authorize execution;
       // administration and an outside-scope confirmation never supply USE.
       if (USES_MACHINE.has(kind)) {
-        await requireIssueMachineUse(modules, caller, issueId, { rows: deps.store })
+        await requireIssueMachineUse(services, caller, issueId, { rows: deps.store })
       }
       // A retry of the same command (its mutationId) writes the same record,
       // when that id can be one (a device id is its kind's prefix and a UUID).
@@ -641,7 +640,7 @@ export function issueWorkEffectPort(deps: {
           ? `eff_${mutationId}`
           : mintDeviceId('eff_')
       const recordInput = recordInputOf(name, rest)
-      const { reply, cause } = await modules.syncWrite.submitDetailed(
+      const { reply, cause } = await services.syncWrite.submitDetailed(
         {
           mutationId: asMutationId(mutationId ?? `mut_${name}_${randomUUID()}`),
           command: 'effects.create',
@@ -672,7 +671,7 @@ export function issueWorkEffectPort(deps: {
       // A start answers at once with its record (POD-8365): the machine process runs it when
       // the issue's machine is there; `effects.wait` says what it waits for.
       if (isIssueStart(name)) {
-        const seq = (await modules.issues.reports.getMeta(issueId))?.seq
+        const seq = (await services.issues.reports.getMeta(issueId))?.seq
         return {
           ok: true,
           ...(seq !== undefined ? { seq } : {}),

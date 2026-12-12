@@ -177,8 +177,8 @@ const flush = async (): Promise<void> => {
 
 const person = (): CommandPrincipal => userCommandPrincipal(h.store.workspaceId, h.admin, 'admin')
 
-/** Every live module a request could reach: none may be, in an api process. */
-const NO_LIVE_MODULES = new Proxy(
+/** The services a request could reach: none of these kinds' permission checks reads one. */
+const NO_SERVICES = new Proxy(
   {},
   {
     get: () => {
@@ -202,7 +202,7 @@ async function ask(
   const status = machineCommandKinds.get(kind)!.status as ServerCommandStatus<unknown>
   const request = status.request!
   const target: EffectTarget = { kind: 'session', id: S }
-  const context = { store: h.store, modules: NO_LIVE_MODULES }
+  const context = { store: h.store, services: NO_SERVICES }
   if ((await request.allowed(target, principal, context)) === undefined) {
     return { id, refused: 'unauthorized' }
   }

@@ -18,7 +18,7 @@ export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
     store: state.store,
     callerUserId: asUserId(state.caller.userId),
     get health() {
-      return state.modules.credentialHealth
+      return state.live.credentialHealth
     },
     // Rows only (POD-8361): a renewal's notices and its sessions' restarts, in any process.
     renewal: state.services.credentialRenewal,
@@ -27,15 +27,15 @@ export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
     // Rows only (POD-8189): a sign-in with ChatGPT and its machine's listener, in any process.
     chatgpt: state.services.chatgptSignIn,
     get chatgptKeeper() {
-      return state.modules.chatgptPlan.keeper
+      return state.live.chatgptPlan.keeper
     },
     signInStore: state.store,
     get native() {
       return {
         store: state.store,
-        machineService: state.modules.machines,
-        nativeLogin: state.modules.nativeLogin,
-        loginPropagation: state.modules.loginPropagation,
+        machineService: state.live.machines,
+        nativeLogin: state.live.nativeLogin,
+        loginPropagation: state.live.loginPropagation,
         machineStanding: async () => await state.privateAccess.machineStanding(),
       }
     },

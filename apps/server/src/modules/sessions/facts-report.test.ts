@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
@@ -34,7 +34,7 @@ async function server(path = ':memory:') {
 
 /** A bound shell session on the host machine. */
 async function session(s: Awaited<ReturnType<typeof server>>): Promise<SessionId> {
-  const { sessionId } = await s.reg.modules.sessions.createSession({
+  const { sessionId } = await s.reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd: '/a',
   })
@@ -69,7 +69,7 @@ describe('the three reports on the server', () => {
       observedMode: 'plan',
       agentColor: 'blue',
     })
-    const meta = (await s.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await s.reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (m) => m.sessionId === id,
     )
     expect(meta).toMatchObject({
@@ -95,8 +95,8 @@ describe('the three reports on the server', () => {
     const s = await server()
     const id = await session(s)
     await s.reg.gateway.routeDaemonFrame(s.machineId, { type: 'agentExit', sessionId: id, code: 0 })
-    s.reg.modules.sessions.residency.sweep()
-    expect(s.reg.modules.sessions.sessions.has(id)).toBe(false)
+    s.reg.live.sessions.residency.sweep()
+    expect(s.reg.live.sessions.sessions.has(id)).toBe(false)
     await reportToServer(s.reg, s.machineId, 'sessionModel', { sessionId: id, model: 'late-model' })
     await reportToServer(s.reg, s.machineId, 'sessionMode', { sessionId: id, mode: 'plan' })
     await reportToServer(s.reg, s.machineId, 'sessionColor', { sessionId: id, color: 'green' })
@@ -106,7 +106,7 @@ describe('the three reports on the server', () => {
       observedMode: 'plan',
       agentColor: 'green',
     })
-    expect(s.reg.modules.sessions.sessions.has(id)).toBe(false)
+    expect(s.reg.live.sessions.sessions.has(id)).toBe(false)
   })
 
   it('a report for a session of another machine is refused not-yours (6)', async () => {

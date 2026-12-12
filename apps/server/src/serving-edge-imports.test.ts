@@ -15,7 +15,7 @@ const SERVING_EDGE = ['gateway/feed-serving.ts', 'gateway/feed-tail.ts']
 
 /** What a process of the api, machine and worker roles loads, and the package barrel. */
 const NON_SYNC_ENTRIES = [
-  'relay.ts',
+  'live/relay.ts',
   'server.ts',
   'server-process.ts',
   'background-worker.ts',
@@ -74,11 +74,6 @@ describe('the serving edge is loaded by a Sync process only', () => {
   })
 
   it('the Sync process loads no relay or live layer', () => {
-    expect(
-      pathToServingEdge(
-        'sync-process.ts',
-        (name) => name === 'relay.ts' || name.startsWith('live/'),
-      ),
-    ).toBeUndefined()
+    expect(pathToServingEdge('sync-process.ts', (name) => name.startsWith('live/'))).toBeUndefined()
   })
 })

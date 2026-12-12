@@ -168,7 +168,7 @@ async function fixture(caps: readonly string[] = [CAP_MACHINE_QUERIES_V1]) {
       sessionStore: store,
       services: { contextReads: reads },
     },
-    modules: {
+    live: {
       sessions: { agentConcurrencyHistory: async () => ({ peak: 0 }) },
       machines: {},
     },

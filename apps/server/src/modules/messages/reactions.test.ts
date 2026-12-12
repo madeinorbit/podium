@@ -156,7 +156,7 @@ describe('waiting mail after a move', () => {
       workspaceId: store.workspaceId,
       store,
       database: store.database,
-      modules: undefined,
+      machine: undefined,
       machineQueries: undefined,
       identity: undefined,
       payload: {

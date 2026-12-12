@@ -296,7 +296,7 @@ describe('an explicit wake on the one write path (POD-6415)', () => {
     const { o, sessionId } = await setup('settings')
     await park(o, sessionId)
     // The send's own delivery step, inside the unit, fails: the unit rolls back.
-    vi.spyOn(o.reg.modules.messageGate, 'dispatch').mockRejectedValueOnce(
+    vi.spyOn(o.reg.services.messageGate, 'dispatch').mockRejectedValueOnce(
       new Error('forced rollback'),
     )
 

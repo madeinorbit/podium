@@ -1,7 +1,7 @@
 import { asIssueId, asSessionId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { captureLogs } from '../test-support/capture-logs'
 import { TEST_MACHINE_ID } from '../test-support/machine-id'
 import { openTestStore } from '../test-support/open-test-store'
@@ -29,8 +29,8 @@ describe('closed-issue cleanup under the async store (POD-3806)', () => {
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const logs = captureLogs()
     try {
-      const issue = await registry.modules.issues.crud.create(
-        registry.modules.issues.reports.store.serverWriter,
+      const issue = await registry.services.issues.crud.create(
+        registry.services.issues.reports.store.serverWriter,
         {
           repoPath: '/repo',
           title: 'closes inside a span',
@@ -39,8 +39,8 @@ describe('closed-issue cleanup under the async store (POD-3806)', () => {
       )
 
       await store.transact(async () => {
-        await registry.modules.issues.crud.close(
-          registry.modules.issues.reports.store.serverWriter,
+        await registry.services.issues.crud.close(
+          registry.services.issues.reports.store.serverWriter,
           issue.id,
           'done',
         )

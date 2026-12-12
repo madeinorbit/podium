@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
 import { repairOldInstall } from './installation'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { IssueRow, SessionStore } from './store'
 import { authoritySnapshot } from './test-support/authority-snapshot'
@@ -234,13 +234,13 @@ async function issueWorkForOneFieldSessionChange(
   registry: SessionRegistry,
   sessionId: string,
 ): Promise<number> {
-  await registry.modules.sessions.flushBroadcasts()
+  await registry.live.sessions.flushBroadcasts()
   const before = await authoritySnapshot(registry)
-  await sessionColumns(registry).setWorkState(registry.modules.sessions.serverWriter, {
+  await sessionColumns(registry).setWorkState(registry.live.sessions.serverWriter, {
     sessionId: asSessionId(sessionId),
     workState: 'testing',
   })
-  await registry.modules.sessions.flushBroadcasts()
+  await registry.live.sessions.flushBroadcasts()
   const after = await feedDelta(registry, before.cursor, CHANGE_LOG_OBSERVER)
   return after.changes.filter((change) => change.entity === 'issueProjection').length
 }
@@ -253,12 +253,12 @@ describe('issueProjection is the only issue record', () => {
 
   it('only normalized issue rows are appended', async () => {
     const { registry } = await world({ issues: 3, sessions: 2 })
-    await registry.modules.issues.crud.update(
-      registry.modules.issues.reports.store.serverWriter,
+    await registry.services.issues.crud.update(
+      registry.services.issues.reports.store.serverWriter,
       'iss_1',
       { title: 'edited' },
     )
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
     const projections = await changesOf(registry, 'issueProjection')
     const legacy = await changesOf(registry, 'issue')
@@ -281,8 +281,8 @@ describe('issueProjection is the only issue record', () => {
   it('cold snapshot includes all normalized issue collections for reload bootstrap', async () => {
     const { registry, store } = await world({ issues: 2, sessions: 0 })
     await store.repos.addRepo('/repo', store.hostMachine!.id)
-    await registry.modules.issues.hierarchy.addDep(
-      registry.modules.issues.reports.store.serverWriter,
+    await registry.services.issues.hierarchy.addDep(
+      registry.services.issues.reports.store.serverWriter,
       'iss_0',
       'iss_1',
     )
@@ -302,7 +302,7 @@ describe('issueProjection is the only issue record', () => {
     registries.push(registry)
     // The boot's repairs of an older install run after the load, as the installation runs them.
     await repairOldInstall(registry, store)
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
     expect((await store.sessions.loadSessions()).find((row) => row.id === sessionId)?.issueId).toBe(
       'iss_0',
@@ -329,7 +329,7 @@ describe('issueProjection is the only issue record', () => {
     const cursor = Math.max(...all.changes.map((change) => change.seq))
     const reboot = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     registries.push(reboot)
-    reboot.modules.sessions.flushBroadcasts()
+    reboot.live.sessions.flushBroadcasts()
     const after = await feedDelta(reboot, cursor, CHANGE_LOG_OBSERVER)
     expect(
       after.changes.filter((change) => change.entity === 'session' && change.id === sessionId),
@@ -338,10 +338,10 @@ describe('issueProjection is the only issue record', () => {
 
   it('comment add advances updatedAt on the normalized projection', async () => {
     const { registry } = await world({ issues: 1, sessions: 0 })
-    const before = (await registry.modules.issues.reports.get('iss_0'))?.updatedAt
+    const before = (await registry.services.issues.reports.get('iss_0'))?.updatedAt
 
-    await registry.modules.issues.commentsMail.addComment(
-      registry.modules.issues.reports.store.serverWriter,
+    await registry.services.issues.commentsMail.addComment(
+      registry.services.issues.reports.store.serverWriter,
       'iss_0',
       'agent',
       'projection revision premise',
@@ -353,7 +353,7 @@ describe('issueProjection is the only issue record', () => {
     const value =
       appended?.op === 'upsert' ? (appended.value as Record<string, unknown>) : undefined
     expect(value?.updatedAt).not.toBe(before)
-    expect(value?.updatedAt).toBe((await registry.modules.issues.reports.get('iss_0'))?.updatedAt)
+    expect(value?.updatedAt).toBe((await registry.services.issues.reports.get('iss_0'))?.updatedAt)
   })
 })
 
@@ -382,7 +382,7 @@ describe('current scoped attach paints session-free issue projections [POD-797]'
     })
     // Saved data comes on the app's `/feed` socket, not on `/client` (POD-7769).
     relayFeed(registry).attach((message) => inbox.push(message))
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     await expect.poll(() => inbox.some((message) => message.type === 'feedResume')).toBe(true)
     expect(
       inbox.filter((message) => ['feedBootstrap', 'issuesChanged'].includes(message.type)),
@@ -410,15 +410,15 @@ describe('normalized dep emission [POD-797]', () => {
     timeout: SCALE_GUARD_TIMEOUT_MS,
   }, async () => {
     const { registry } = await world()
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const before = await feedDelta(registry, 0, CHANGE_LOG_OBSERVER)
     const beforeCount = before.changes.filter((change) => change.entity === 'issueDep').length
-    await registry.modules.issues.hierarchy.addDep(
-      registry.modules.issues.reports.store.serverWriter,
+    await registry.services.issues.hierarchy.addDep(
+      registry.services.issues.reports.store.serverWriter,
       'iss_1',
       'iss_2',
     )
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const after = await feedDelta(registry, 0, CHANGE_LOG_OBSERVER)
     const edges = after.changes.filter((change) => change.entity === 'issueDep')
     expect(edges.length - beforeCount).toBe(1)

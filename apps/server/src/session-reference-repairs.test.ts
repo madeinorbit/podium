@@ -5,7 +5,7 @@ import { asRepoId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { sessionColumns } from './test-support/session-columns'
@@ -31,7 +31,7 @@ async function fixture() {
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(registry)
   await attachHostDaemon(registry, () => {}, { repos: ['/heal/a', '/heal/b'] })
-  const sessions = registry.modules.sessions
+  const sessions = registry.live.sessions
   const a = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
     repoPath: '/heal/a',
     title: 'A',

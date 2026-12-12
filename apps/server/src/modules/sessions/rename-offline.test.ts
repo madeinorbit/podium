@@ -44,7 +44,7 @@
 import { asMutationId, asSessionId, asUserId, type UserId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type CommandPrincipal, firstAdminMemberId } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -65,7 +65,7 @@ async function revocableStack() {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg, () => {})
-  const sessions = reg.modules.sessions
+  const sessions = reg.live.sessions
   const created = await sessions.createSession({ agentKind: 'shell', cwd: '/p' })
 
   // Mutable ownership, read LIVE on every call — which is the whole mechanism.

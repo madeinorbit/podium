@@ -1,8 +1,8 @@
 import { asMachineId, firstAdminMemberId, machineAccessRowId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { MODEL_CATALOG_VERSION } from './model-catalog'
-import { SessionRegistry } from './relay'
 import { serverRecordBuilders } from './sync/record-builders'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
 import { loggedRows } from './test-support/logged-rows'
@@ -35,7 +35,7 @@ async function fixture() {
 describe('saved machine model list wiring', () => {
   it('serves an empty saved answer without asking any machine', async () => {
     const { registry, machineId, frames } = await fixture()
-    expect(await registry.modules.settings.getModelCatalog(machineId)).toEqual({
+    expect(await registry.services.settings.getModelCatalog(machineId)).toEqual({
       machineId,
       byAgent: {},
       fetchedAt: 0,
@@ -56,10 +56,10 @@ describe('saved machine model list wiring', () => {
       version: MODEL_CATALOG_VERSION,
     }
     expect(await store.settings.getModelCatalog(machineId)).toEqual(snapshot)
-    expect(await registry.modules.settings.getModelCatalog(machineId)).toEqual(snapshot)
+    expect(await registry.services.settings.getModelCatalog(machineId)).toEqual(snapshot)
     const owner = await firstAdminMemberId(store)
     const access = await serverRecordBuilders().build(
-      { store, now: Date.now, effectExecutors: registry.modules.effects!.executors },
+      { store, now: Date.now, effectExecutors: registry.live.effects.executors },
       'machineAccess',
       [machineAccessRowId(owner, machineId)],
     )
@@ -81,10 +81,10 @@ describe('saved machine model list wiring', () => {
     await registry.dispose()
     const second = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     closers.push(() => second.dispose())
-    expect((await second.modules.settings.getModelCatalog(machineId)).byAgent).toEqual(
+    expect((await second.services.settings.getModelCatalog(machineId)).byAgent).toEqual(
       report.byAgent,
     )
-    expect(second.modules.machineQueries.inFlight).toBe(0)
+    expect(second.live.machineQueries.inFlight).toBe(0)
   })
 
   it('every read sees a later report, and different machines keep separate snapshots', async () => {
@@ -99,17 +99,17 @@ describe('saved machine model list wiring', () => {
     })
     await reportToServer(registry, machineId, 'machineModels', report)
     await store.transact(() =>
-      registry.modules.machines.applyModelsReport(other, { byAgent: { codex: [] }, probedAt: 2 }),
+      registry.live.machines.applyModelsReport(other, { byAgent: { codex: [] }, probedAt: 2 }),
     )
-    expect((await registry.modules.settings.getModelCatalog(machineId)).byAgent).toEqual(
+    expect((await registry.services.settings.getModelCatalog(machineId)).byAgent).toEqual(
       report.byAgent,
     )
-    expect((await registry.modules.settings.getModelCatalog(other)).byAgent).toEqual({ codex: [] })
+    expect((await registry.services.settings.getModelCatalog(other)).byAgent).toEqual({ codex: [] })
     await reportToServer(registry, machineId, 'machineModels', {
       byAgent: { grok: [] },
       probedAt: 3,
     })
-    expect((await registry.modules.settings.getModelCatalog(machineId)).byAgent).toEqual({
+    expect((await registry.services.settings.getModelCatalog(machineId)).byAgent).toEqual({
       grok: [],
     })
   })

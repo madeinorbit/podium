@@ -68,10 +68,10 @@ const ClearSignInsInput = z.object({}).strict()
 export async function clearSignInsTarget(
   target: EffectTarget,
   principal: CommandPrincipal,
-  context: Pick<CommandRequestContext, 'modules'>,
+  context: Pick<CommandRequestContext, 'services'>,
 ): Promise<SyncWriteTarget> {
   if (target.kind !== 'machine' || principal.kind !== 'user') return undefined
-  const ownership = await ownershipSnapshotFromMachines(context.modules.machines)
+  const ownership = await ownershipSnapshotFromMachines(context.services.machines)
   if (checkMachineVerb(principal, asMachineId(target.id), ownership, 'use') !== undefined) {
     return undefined
   }

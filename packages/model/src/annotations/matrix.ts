@@ -940,7 +940,7 @@ const SESSION_ROWS: readonly MatrixRow[] = [
     sites: [
       '`offers` — keyed `session_id`, at most one live offer per session',
       'apps/server/src/store/sessions.ts',
-      'apps/server/src/relay.ts',
+      'apps/server/src/live/relay.ts',
     ],
     home: 'server',
     idMinting: 'Key `session_id` — the session IS the id',
@@ -1370,7 +1370,7 @@ const ISSUE_ROWS: readonly MatrixRow[] = [
     section: 'issues-and-tracker',
     title: 'Artifacts (snapshotted files)',
     sites: [
-      '`<stateDir>/artifacts` — IssueArtifactStore (apps/server/src/relay.ts)',
+      '`<stateDir>/artifacts` — IssueArtifactStore (apps/server/src/live/relay.ts)',
       'apps/server (artifact storage)',
     ],
     home: 'server',

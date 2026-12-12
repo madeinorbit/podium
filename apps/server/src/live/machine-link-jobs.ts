@@ -9,7 +9,7 @@
  * with only a client socket is not served: its job would be claimed where no link can serve it.
  *
  * A run holds its workspace's live composition (a `job` hold, released when the run ends) and
- * gets its modules. A due row of a workspace that is not in the set waits for a machine of the
+ * gets its api and live services. A due row of a workspace that is not in the set waits for a machine of the
  * workspace to connect: nothing here loads a workspace, and no statement names it. At a
  * workspace's FIRST daemon link the runner scans at once, so what came due while no machine was
  * connected runs then, not after a poll.
@@ -20,14 +20,14 @@ import type { WorkspaceHost } from '../workspace-host'
 import type { LiveComposition } from './live-composition'
 
 export interface MachineLinkJobOptions
-  extends Omit<JobRunnerOptions, 'lane' | 'workspaces' | 'modulesOf' | 'identityOf'> {
+  extends Omit<JobRunnerOptions, 'lane' | 'workspaces' | 'machineOf' | 'identityOf'> {
   /** The workspaces held permanently in this process: served with or without a daemon link. */
   readonly permanent: ReadonlySet<WorkspaceId>
 }
 
 /** Whether a live composition has a daemon link in this process (an attached daemon). */
 function linked(live: LiveComposition): boolean {
-  return live.registry.modules.machines.linkedHereIds().length > 0
+  return live.live.machines.linkedHereIds().length > 0
 }
 
 /**
@@ -48,19 +48,23 @@ export function machineLinkJobRunner(
     ...runnerOptions,
     lane: 'machine-link',
     workspaces: () => host.loadedIds().filter(served),
-    modulesOf: (id) => {
+    machineOf: (id) => {
       if (!served(id)) return undefined
       const hold = host.holdLoaded(id, 'job')
       if (!hold) return undefined
       return {
-        modules: hold.workspace.registry.modules,
+        machine: {
+          workspaceId: id,
+          services: hold.workspace.data.services,
+          live: hold.workspace.live,
+        },
         // A job keeps nothing of the workspace: its end starts no idle time.
         release: () => hold.release({ linger: false }),
       }
     },
   })
   const watch = (live: LiveComposition): void => {
-    const machines = live.registry.modules.machines
+    const machines = live.live.machines
     machines.onLinkStarted(() => {
       // The workspace's first daemon link: it joined the set; what waited is due now.
       if (machines.linkedHereIds().length === 1) runner.kick()

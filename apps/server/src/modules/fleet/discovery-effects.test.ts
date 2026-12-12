@@ -59,9 +59,10 @@ async function records(o: Oracle) {
 }
 
 async function stoppedRunner(o: Oracle) {
-  const effects = o.reg.modules.effects
+  const effects = o.reg.services.effects
+  const liveEffects = o.reg.live.effects
   if (effects === undefined) throw new Error('no effects module')
-  await effects.runner.stop()
+  await liveEffects.runner.stop()
   return {
     effects,
     sweep: async () => {
@@ -69,7 +70,7 @@ async function stoppedRunner(o: Oracle) {
         writer: fixtureCommitWriter(),
         repo: o.store.effects,
         localRefresh: localRefreshOf(o.store),
-        registry: effects.executors,
+        registry: liveEffects.executors,
         now: Date.now,
         every: () => () => undefined,
       })
@@ -101,7 +102,7 @@ describe('discovery.scanFolder runs as a folder.scan record', () => {
   it('answers the scan, and the record holds it on the machine it scanned', async () => {
     const o = await makeOracle()
     const scan = vi
-      .spyOn(o.reg.modules.machineQueries, 'ask')
+      .spyOn(o.reg.live.machineQueries, 'ask')
       .mockResolvedValue(scanned([repo('/src/a')]))
     const answer = await o.call.discovery.scanFolder({ path: '/src' })
     expect(answer).toEqual(scanned([repo('/src/a')]))
@@ -120,7 +121,7 @@ describe('discovery.scanFolder runs as a folder.scan record', () => {
   it('keeps a bounded result and says what it left out', async () => {
     const o = await makeOracle()
     const many = Array.from({ length: MAX_KEPT + 7 }, (_, i) => repo(`/src/r${i}`))
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(scanned(many))
+    vi.spyOn(o.reg.live.machineQueries, 'ask').mockResolvedValue(scanned(many))
     const answer = await o.call.discovery.scanFolder({ path: '/src' })
     expect(answer.repositories).toHaveLength(MAX_KEPT)
     expect(answer.diagnostics).toEqual([
@@ -134,7 +135,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const other = asMachineId('other-box')
     const o = await makeOracle({ offlineMachines: [{ id: other, name: 'other' }] })
     await o.store.repos.addRepo('/home/u/src/x', other, 'git@github.com:o/x.git')
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockImplementation(
+    vi.spyOn(o.reg.live.machineQueries, 'ask').mockImplementation(
       async (_kind, _machineId, { roots }: { roots: string[] }) =>
         roots.includes('/home/u/src/x')
           ? scanned([repo('/home/u/src/x', 'https://github.com/o/x.git')])
@@ -159,7 +160,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
       release = resolve
     })
     const scan = vi
-      .spyOn(o.reg.modules.machineQueries, 'ask')
+      .spyOn(o.reg.live.machineQueries, 'ask')
       .mockImplementation(async () => await gate)
     const host = o.store.hostMachine!.id
     const first = o.call.discovery.scanMachine({ machineId: host, deep: true })
@@ -176,9 +177,9 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
 
   it("the server's connect scan is a record with no creator, read as the last scan", async () => {
     const o = await makeOracle()
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(scanned([]))
+    vi.spyOn(o.reg.live.machineQueries, 'ask').mockResolvedValue(scanned([]))
     const host = o.store.hostMachine!.id
-    await connectScanThroughEffect(o.reg.modules, host)
+    await connectScanThroughEffect(o.reg.services.effects, host)
     const record = await o.store.effects.newestOnTarget(
       MACHINE_SCAN_KIND,
       { kind: 'machine', id: host },
@@ -201,19 +202,21 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const host = o.store.hostMachine!.id
     // A shallow connect scan walks around known repositories.
     await o.store.repos.addRepo('/src/project/repo', host)
-    const effects = o.reg.modules.effects!
+    const effects = o.reg.services.effects
+    const liveEffects = o.reg.live.effects
     let release: (result: ScanReposResult) => void = () => {}
     const gate = new Promise<ScanReposResult>((resolve) => {
       release = resolve
     })
     const scan = vi
-      .spyOn(o.reg.modules.machineQueries, 'ask')
+      .spyOn(o.reg.live.machineQueries, 'ask')
       .mockImplementation(async () => await gate)
     const wait = vi.spyOn(effects, 'awaitSettled')
     registerMachineHousekeeping(o.store, {
-      modules: o.reg.modules,
+      machine: o.reg,
       stewardTick: async () => {},
-      connectScan: async (id, signal) => await connectScanThroughEffect(o.reg.modules, id, signal),
+      connectScan: async (id, signal) =>
+        await connectScanThroughEffect(o.reg.services.effects, id, signal),
     })
     const kinds = createJobKinds()
     defineHousekeepingJobs(kinds)
@@ -224,7 +227,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
         database: o.store.database,
         kinds,
         lane: 'machine-link',
-        ...linkedTo(o.store.workspaceId, o.reg.modules),
+        ...linkedTo(o.store.workspaceId, o.reg),
         workspaceStore: keptJobStore(o.store),
       })
       runners.push(run)
@@ -242,7 +245,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const receipt = () => o.store.maintenance.getCommand('connect-scan', runKey)
     try {
       expect(machine).toMatchObject({ id: host, revokedAt: null })
-      expect(o.reg.modules.machines.linkedHereIds()).toContain(host)
+      expect(o.reg.live.machines.linkedHereIds()).toContain(host)
       expect(await receipt()).toBeUndefined()
       await scheduleHousekeeping(o.store.database, o.store.workspaceId, 'connect-scans', host)
       const first = runner()
@@ -289,11 +292,12 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
 
   it("an hour of connect scans adds no effect row to the log; a person's scan still does (POD-6941)", async () => {
     const o = await makeOracle()
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(scanned([repo('/src/a')]))
+    vi.spyOn(o.reg.live.machineQueries, 'ask').mockResolvedValue(scanned([repo('/src/a')]))
     const host = o.store.hostMachine!.id
     const effectRows = async () => (await changeRows(o)).filter((row) => row.entity === 'effect')
     // The janitor scans each connected machine about once a minute.
-    for (let minute = 0; minute < 60; minute++) await connectScanThroughEffect(o.reg.modules, host)
+    for (let minute = 0; minute < 60; minute++)
+      await connectScanThroughEffect(o.reg.services.effects, host)
     const last = await o.store.effects.newestOnTarget(
       MACHINE_SCAN_KIND,
       { kind: 'machine', id: host },
@@ -317,7 +321,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const o = await makeOracle()
     const { sweep } = await stoppedRunner(o)
     const id = await leftRunning(o, MACHINE_SCAN_KIND, { deep: true })
-    const scan = vi.spyOn(o.reg.modules.machineQueries, 'ask')
+    const scan = vi.spyOn(o.reg.live.machineQueries, 'ask')
     await sweep()
     const row = await o.store.effects.get(id)
     expect([row?.status, row?.error?.code]).toEqual(['failed', 'interrupted'])
@@ -331,7 +335,7 @@ it.each([
   'link-lost',
 ] as const)('scan effects fail with an unavailable query: %s', async (reason) => {
   const o = await makeOracle()
-  vi.spyOn(o.reg.modules.machineQueries, 'ask').mockRejectedValue(new MachineQueryRefused(reason))
+  vi.spyOn(o.reg.live.machineQueries, 'ask').mockRejectedValue(new MachineQueryRefused(reason))
   const expected =
     reason === 'timeout'
       ? 'repos scan timed out'

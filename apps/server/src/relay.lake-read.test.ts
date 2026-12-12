@@ -2,7 +2,7 @@ import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/
 import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { forceFeature } from './test-support/features'
 import { LAKE_BACKENDS, type LakeTestBackend } from './test-support/lake-backends'
@@ -115,7 +115,7 @@ describe.each(
     await registry.gateway.attachDaemon('m1', () => {})
     // The session resumes the native conversation: its row holds the resume reference the
     // lake read keys on (the read takes it from the row, POD-8163).
-    const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId } = await registry.live.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/w',
       resume: { kind: 'claude-session', value: nativeId },
@@ -308,7 +308,7 @@ describe.each(
       }),
       [CAP_MACHINE_QUERIES_V1],
     )
-    await registry.modules.transcriptLake.triggerSweep(asMachineId('m1'))
+    await registry.live.transcriptLake.triggerSweep(asMachineId('m1'))
     // Each leg is a real daemon round-trip plus lake part I/O, so the 1s
     // waitFor default is too tight on a loaded CI host.
     await vi.waitFor(
@@ -329,14 +329,14 @@ describe.each(
     )
     inode = '7115245'
     await store.conversations.mirror.setReportedBytes(asMachineId('m1'), nativeId, source.length)
-    await registry.modules.transcriptLake.triggerSweep(asMachineId('m1'))
+    await registry.live.transcriptLake.triggerSweep(asMachineId('m1'))
 
     await vi.waitFor(
       async () => {
         // The first sweep may still be dropping its single-flight queue marker
         // when the replacement is installed; retriggering is how the next daemon
         // scan reports the dirty smaller file in production.
-        await registry.modules.transcriptLake.triggerSweep(asMachineId('m1'))
+        await registry.live.transcriptLake.triggerSweep(asMachineId('m1'))
         expect(await store.conversations.mirror.mirrorCursor(asMachineId('m1'), nativeId)).toBe(
           source.length,
         )
@@ -375,7 +375,7 @@ describe.each(
   it('resolves empty when detached and nothing was mirrored (cursor at 0)', async () => {
     const { registry } = await setup()
     await registry.gateway.attachDaemon('m1', () => {})
-    const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId } = await registry.live.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/w',
       resume: { kind: 'claude-session', value: 'native-unmirrored' },
@@ -400,7 +400,7 @@ describe.each(
     // The session is the machine custodian's own: a claude-code run for anyone
     // else on m1 is refused at spawn (design §2.4, §2.5; 26568b8f5f), so the
     // OTHER person here is the reader.
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       ownerUserId: firstAdminMemberId(),
       agentKind: 'claude-code',
       cwd: '/private',

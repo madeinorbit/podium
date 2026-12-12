@@ -15,7 +15,7 @@ import {
   WS_COMPRESSION_MAX_BYTES,
   WS_COMPRESSION_MIN_BYTES,
 } from './gateway/ws-send'
-import { attachWebSockets } from './gateway/ws-server'
+import { attachWebSockets } from './live/gateway/ws-server'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { noUpgradeExpected } from './test-support/ws-binding'
 

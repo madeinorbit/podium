@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
 import type { MutationUnitOfWork } from '@podium/sync'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import {
   type EffectOnceCase,
@@ -49,7 +49,7 @@ interface EntryInside {
 async function open(file: string, fault: TransactionFault): Promise<Instance> {
   const store = await openTestStore(file, TEST_MACHINE)
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  const deps = (registry.modules.syncWrite as unknown as EntryInside).deps
+  const deps = (registry.services.syncWrite as unknown as EntryInside).deps
   deps.unitOfWork = fault.wrap(deps.unitOfWork)
   return { store, registry }
 }

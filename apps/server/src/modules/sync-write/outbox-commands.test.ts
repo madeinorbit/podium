@@ -31,7 +31,7 @@ describe('the outbox commands on sync.submit', () => {
     // The generic create, edit and remove (POD-6391) sit beside the queued
     // commands they replace, one family at a time (POD-6355); the families'
     // own writes follow them onto the entry point (POD-6359).
-    expect(o.reg.modules.syncWrite.registry.names().sort()).toEqual(
+    expect(o.reg.services.syncWrite.registry.names().sort()).toEqual(
       [
         ...new Set([
           // What every process serves, on the api services' registry (POD-8186).
@@ -54,7 +54,7 @@ describe('the outbox commands on sync.submit', () => {
     const o = await makeOracle()
 
     for (const name of OUTBOX_COMMAND_NAMES) {
-      expect(o.reg.modules.syncWrite.registry.lookup(name)?.version, name).toBe(1)
+      expect(o.reg.services.syncWrite.registry.lookup(name)?.version, name).toBe(1)
     }
   })
 })

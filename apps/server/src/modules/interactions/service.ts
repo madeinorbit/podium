@@ -164,6 +164,55 @@ export interface StoredSession {
 }
 
 /**
+ * THE MACHINE PROCESS'S DELIVERY OF AN ANSWER (POD-8167): the resident session's terminal and its
+ * bound driver. Not a dependency of the service: the machine process passes it to
+ * {@link InteractionService.answer} and {@link InteractionService.onStateChanged}, the two calls
+ * it makes, and no other process holds one. An answer the driver does not apply is refused
+ * without it, before its row is claimed.
+ */
+export interface InteractionDelivery {
+  /**
+   * THE EXISTING DELIVERY GATE, injected rather than imported so a test can
+   * drive the aggregate without a session. This is `deliverAnswerToSession`
+   * bound to the machine process's resident sessions — wrap, don't rewrite.
+   */
+  deliver(input: {
+    sessionId: SessionId
+    answer: string
+    principal: InboxPrincipalReference
+    textFallback?: boolean
+  }): Promise<AnswerDeliveryResult>
+  /**
+   * IS THIS SESSION'S INPUT THE DRIVER'S TO WRITE (POD-3986)?
+   *
+   * Bound to the session's runtime ownership. A driver-owned question cannot
+   * fall back to the server script when the headed text-delivery rollout is off.
+   *
+   * It exists because the ask's answerability alone cannot decide it. A
+   * terminal ask is raised `keystroke-emulated` — honestly, because the answer
+   * IS keystrokes — and the driver is the thing that types them. Without this
+   * port the aggregate had only the ask's answerability to go on and reached
+   * around the driver to write the PTY itself.
+   *
+   */
+  contractRouted?(sessionId: SessionId): boolean | Promise<boolean>
+  /**
+   * THE MENU THE ASK ITSELF READ — see {@link deliverToNativeMenu}.
+   *
+   * {@link deliver} answers a question by re-deriving its options from the
+   * transcript, which a screen-classified dialog has never been in. Bound at
+   * the composition root to the same keystroke path the transcript route ends
+   * in, differing only in where the options come from.
+   */
+  deliverNativeMenu?(input: {
+    sessionId: SessionId
+    questions: readonly QuestionPrompt[]
+    selections: readonly QuestionSelection[]
+    principal: InboxPrincipalReference
+  }): { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>
+}
+
+/**
  * Runs inside the insert transaction of {@link InteractionService.ask}, before the insert, with
  * the session's stored row: `false` refuses the ask (nothing is written), `true` lets it in. It
  * may write in that transaction (a superseded row).
@@ -191,17 +240,6 @@ export interface InteractionServiceDeps {
    * repository in the source transaction; observers see committed changes only.
    */
   publish?(row: InteractionRow): Promise<void>
-  /**
-   * THE EXISTING DELIVERY GATE, injected rather than imported so a test can
-   * drive the aggregate without a session. This is `deliverAnswerToSession`
-   * bound to its own deps at the composition root — wrap, don't rewrite.
-   */
-  deliver(input: {
-    sessionId: SessionId
-    answer: string
-    principal: InboxPrincipalReference
-    textFallback?: boolean
-  }): Promise<AnswerDeliveryResult>
   /**
    * Does this session have a causal runtime-event stream? See
    * {@link InteractionService.causalStreamOwnsFailures} — provenance, so the
@@ -258,40 +296,6 @@ export interface InteractionServiceDeps {
   }
   /** The claim and its command commit together (the store's transaction). */
   transact?<T>(work: () => Promise<T>): Promise<T>
-  /**
-   * IS THIS SESSION'S INPUT THE DRIVER'S TO WRITE (POD-3986)?
-   *
-   * Bound to the session's runtime ownership. A driver-owned question cannot
-   * fall back to the server script when the headed text-delivery rollout is off.
-   *
-   * It exists because the ask's answerability alone cannot decide it. A
-   * terminal ask is raised `keystroke-emulated` — honestly, because the answer
-   * IS keystrokes — and the driver is the thing that types them. Without this
-   * port the aggregate had only the ask's answerability to go on and reached
-   * around the driver to write the PTY itself.
-   *
-   * OPTIONAL, and absent means NO: a build that has not wired it behaves
-   * exactly as it did before, on the server keystroke routes.
-   */
-  contractRouted?(sessionId: SessionId): boolean | Promise<boolean>
-  /**
-   * THE MENU THE ASK ITSELF READ — see {@link deliverToNativeMenu}.
-   *
-   * {@link deliver} answers a question by re-deriving its options from the
-   * transcript, which a screen-classified dialog has never been in. Bound at
-   * the composition root to the same keystroke path the transcript route ends
-   * in, differing only in where the options come from.
-   *
-   * OPTIONAL for the same reason {@link driverAnswers} is: a build that has
-   * not wired it falls through to the transcript route and refuses exactly as
-   * it did before, rather than accepting an answer it cannot type.
-   */
-  deliverNativeMenu?(input: {
-    sessionId: SessionId
-    questions: readonly QuestionPrompt[]
-    selections: readonly QuestionSelection[]
-    principal: InboxPrincipalReference
-  }): { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>
 }
 
 /**
@@ -318,6 +322,10 @@ function canonicalState(state: AgentRuntimeState): AgentRuntimeState {
   const parsed = AgentRuntimeState.safeParse(json)
   return parsed.success ? parsed.data : json
 }
+
+/** An answer only the resident session can type, asked of a process that holds none. */
+const NO_DELIVERY_HERE =
+  'this answer is typed into the session, and this server process does not hold it'
 
 /** Everything a caller needs to answer, without knowing the payload union. */
 export interface AnswerInput {
@@ -460,6 +468,8 @@ export class InteractionService {
       fingerprint?: string
     }
     guard?: AskGuard
+    /** The machine process's delivery, for a default answer the policy types (POD-8167). */
+    delivery?: InteractionDelivery
   }): Promise<{ row: PendingInteractionWire; inserted: boolean } | null> {
     const a = input.interaction
     const spec = { kind: a.kind, payload: a.payload } as InteractionAskSpec
@@ -495,7 +505,7 @@ export class InteractionService {
     // A collapsed duplicate must not re-announce — see the header.
     if (inserted && row.status === 'asked') {
       this.announce(row)
-      await this.applyDefaultAnswer(row, spec)
+      await this.applyDefaultAnswer(row, spec, input.delivery)
     }
     const settled = (await this.deps.store.get(row.id)) ?? row
     return { row: toWire(settled), inserted }
@@ -548,11 +558,15 @@ export class InteractionService {
    * not having it. Leaving `needs_user` (or `idle`-in-plan-mode) is the
    * observable proof the ask is gone, whoever resolved it.
    */
-  async onStateChanged(input: {
-    sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    next: AgentRuntimeState
-  }): Promise<void> {
+  async onStateChanged(
+    input: {
+      sessionId: SessionId
+      prev: AgentRuntimeState | undefined
+      next: AgentRuntimeState
+    },
+    /** The machine process's delivery: whether the session's driver owns its asks. */
+    delivery?: InteractionDelivery,
+  ): Promise<void> {
     try {
       // The protocol driver already owns server-family asks; don't synthesize
       // a terminal classifier shadow. Unknown families keep legacy behavior.
@@ -565,7 +579,7 @@ export class InteractionService {
         )
         return
       }
-      const driverOwned = await this.deps.contractRouted?.(input.sessionId)
+      const driverOwned = await delivery?.contractRouted?.(input.sessionId)
       if (driverOwned && input.next.phase === 'needs_user') return
       const questionOptions =
         input.next.phase === 'needs_user' && input.next.need?.kind === 'question'
@@ -610,6 +624,7 @@ export class InteractionService {
       // authority than a driver does, and routing it through `ask()` is what
       // keeps the two from growing separate insert/publish/auto-answer logic.
       await this.ask({
+        delivery,
         interaction: {
           ...ask.spec,
           sessionId: input.sessionId,
@@ -703,14 +718,18 @@ export class InteractionService {
    * between commit and projection re-delivers the event. Insert-on-conflict and
    * a close that no-ops on an already-closed row are what make that harmless.
    */
-  async onTurnEvent(input: {
-    sessionId: SessionId
-    ev: TurnEvent
-    at: string
-    /** The harness a `login` ask should name as the provider, when the caller
-     *  knows it. */
-    provider?: string
-  }): Promise<void> {
+  async onTurnEvent(
+    input: {
+      sessionId: SessionId
+      ev: TurnEvent
+      at: string
+      /** The harness a `login` ask should name as the provider, when the caller
+       *  knows it. */
+      provider?: string
+    },
+    /** The machine process's delivery, for a default answer to the ask a failure opens. */
+    delivery?: InteractionDelivery,
+  ): Promise<void> {
     try {
       if (input.ev.ev !== 'failed') {
         await this.transact(
@@ -736,6 +755,7 @@ export class InteractionService {
       })
       if (!spec) return
       await this.ask({
+        delivery,
         interaction: {
           ...spec,
           sessionId: input.sessionId,
@@ -790,10 +810,14 @@ export class InteractionService {
    * Each arm writes in one transaction (POD-8108): the replacement menu's close and its insert
    * in the ask's, the resolution's close of its named row in its own.
    */
-  async onInteractionResolved(input: {
-    sessionId: SessionId
-    ev: InteractionEvent
-  }): Promise<void> {
+  async onInteractionResolved(
+    input: {
+      sessionId: SessionId
+      ev: InteractionEvent
+    },
+    /** The machine process's delivery, for a default answer to the ask it opens. */
+    delivery?: InteractionDelivery,
+  ): Promise<void> {
     if (input.ev.ev !== 'asked') {
       await this.transact(async () => await this.applyInteractionResolved(input))
       return
@@ -825,6 +849,7 @@ export class InteractionService {
       return
     }
     await this.ask({
+      delivery,
       interaction: {
         ...interaction,
         id: own.id,
@@ -962,15 +987,22 @@ export class InteractionService {
    * default did". A failed auto-answer leaves the row open — escalating to a
    * human is the correct outcome of a policy that could not act.
    */
-  private async applyDefaultAnswer(row: InteractionRow, spec: InteractionAskSpec): Promise<void> {
+  private async applyDefaultAnswer(
+    row: InteractionRow,
+    spec: InteractionAskSpec,
+    delivery: InteractionDelivery | undefined,
+  ): Promise<void> {
     const answer = defaultAnswerFor(spec)
     if (!answer) return
-    const outcome = await this.answer({
-      id: row.id,
-      answer,
-      answeredBy: 'policy',
-      principal: this.deps.policyPrincipal(),
-    })
+    const outcome = await this.answer(
+      {
+        id: row.id,
+        answer,
+        answeredBy: 'policy',
+        principal: this.deps.policyPrincipal(),
+      },
+      delivery,
+    )
     // ORDERED: the driver applies it, and the end of its `session.answer` command decides the
     // rest, a default that could not be applied included (`answer-command.ts`).
     if (outcome.ok) return
@@ -1031,43 +1063,57 @@ export class InteractionService {
    * silently reopened. The spec's own send vocabulary draws the same line for
    * the same reason.
    */
-  async answerChoices(input: {
-    sessionId: SessionId
-    interactionId?: string
-    choices?: import('../sessions/inbox').AnswerChoice[]
-    skip?: boolean
-    principal: InboxPrincipalReference
-  }): Promise<InteractionAnswerOutcome> {
+  async answerChoices(
+    input: {
+      sessionId: SessionId
+      interactionId?: string
+      choices?: import('../sessions/inbox').AnswerChoice[]
+      skip?: boolean
+      principal: InboxPrincipalReference
+    },
+    /** The machine process's delivery (see {@link answer}). */
+    delivery?: InteractionDelivery,
+  ): Promise<InteractionAnswerOutcome> {
     if (!input.interactionId) return { ok: false, reason: 'unknown-interaction' }
     const row = (await this.ownRow(input.sessionId, input.interactionId))?.row
     if (row?.kind !== 'question') {
       return { ok: false, reason: 'unknown-interaction' }
     }
-    return await this.answer({
-      id: row.id,
-      answer: {
-        kind: 'question',
-        ...(input.skip ? { skip: true as const } : {}),
-        selections: (input.choices ?? []).map((choice) =>
-          'freeText' in choice
-            ? {
-                optionIndices: choice.otherIndex === undefined ? [] : [choice.otherIndex],
-                text: choice.freeText,
-              }
-            : { optionIndices: choice.optionIndices },
-        ),
+    return await this.answer(
+      {
+        id: row.id,
+        answer: {
+          kind: 'question',
+          ...(input.skip ? { skip: true as const } : {}),
+          selections: (input.choices ?? []).map((choice) =>
+            'freeText' in choice
+              ? {
+                  optionIndices: choice.otherIndex === undefined ? [] : [choice.otherIndex],
+                  text: choice.freeText,
+                }
+              : { optionIndices: choice.optionIndices },
+          ),
+        },
+        principal: input.principal,
+        answeredBy:
+          input.principal.kind === 'user'
+            ? 'human'
+            : input.principal.kind === 'agent'
+              ? 'agent'
+              : 'policy',
       },
-      principal: input.principal,
-      answeredBy:
-        input.principal.kind === 'user'
-          ? 'human'
-          : input.principal.kind === 'agent'
-            ? 'agent'
-            : 'policy',
-    })
+      delivery,
+    )
   }
 
-  async answer(input: AnswerInput): Promise<InteractionAnswerOutcome & { detail?: string }> {
+  async answer(
+    input: AnswerInput,
+    /**
+     * The machine process's delivery (POD-8167): an answer the driver does not apply is typed
+     * through it. Without it such an answer is refused before its row is claimed.
+     */
+    delivery?: InteractionDelivery,
+  ): Promise<InteractionAnswerOutcome & { detail?: string }> {
     const row = await this.deps.store.get(input.id)
     if (!row) return { ok: false, reason: 'unknown-interaction' }
     if (row.status === 'answered') return { ok: false, reason: 'already-answered' }
@@ -1113,8 +1159,12 @@ export class InteractionService {
 
     // THE DRIVER APPLIES IT: the claim and its `session.answer` command commit together, and the
     // caller hears "ordered", not "delivered" (POD-8064).
-    if (await this.answeredByDriver(row, answer))
+    if (await this.answeredByDriver(row, answer, delivery))
       return await this.orderDriverAnswer(row, answer, input)
+    // Typed by the resident session only: a process that holds none refuses before the claim.
+    if (delivery === undefined) {
+      return { ok: false, reason: 'not-yet-supported', detail: NO_DELIVERY_HERE }
+    }
 
     const claimed = await this.deps.store.answer({
       id: row.id,
@@ -1129,7 +1179,7 @@ export class InteractionService {
     // Lost the race with a concurrent answer — the other one is the answer.
     if (!claimed) return { ok: false, reason: 'already-answered' }
 
-    const delivery = await this.deliver(row, answer, input.principal)
+    const delivered = await this.deliver(row, answer, input.principal, delivery)
     /**
      * A TYPED REFUSAL, AND THE REASON DECIDES (POD-2414 re-verdict, P0/1).
      *
@@ -1141,8 +1191,8 @@ export class InteractionService {
      * here: they are the `session.answer` command, whose end applies the same
      * table (`answer-command.ts`, POD-8064).
      */
-    if (!delivery.ok && delivery.refusal) {
-      if (REFUSAL_KEEPS_ASK_OPEN.has(delivery.refusal)) {
+    if (!delivered.ok && delivered.refusal) {
+      if (REFUSAL_KEEPS_ASK_OPEN.has(delivered.refusal)) {
         if (await this.reopen(row, input.answeredBy)) {
           const reopened = await this.deps.store.get(row.id)
           if (reopened) this.announce(reopened)
@@ -1150,15 +1200,15 @@ export class InteractionService {
         // The refusal is reported as itself, not flattened to one word: a
         // surface renders a permanent limitation differently from a lost reply,
         // and a caller retries only one of them.
-        return { ok: false, reason: delivery.refusal, detail: delivery.detail }
+        return { ok: false, reason: delivered.refusal, detail: delivered.detail }
       }
-      if (REFUSAL_RETIRES_ASK.has(delivery.refusal)) {
+      if (REFUSAL_RETIRES_ASK.has(delivered.refusal)) {
         // The request is gone. `expired` is the session ending under the ask;
         // `already-answered` is somebody reaching it first — which is a
         // supersession, not an expiry, and the row says so.
         const closed = await this.deps.store.retireClaimed(
           row.id,
-          delivery.refusal === 'expired' ? 'expired' : 'superseded',
+          delivered.refusal === 'expired' ? 'expired' : 'superseded',
           this.deps.now(),
           input.answeredBy,
         )
@@ -1166,24 +1216,24 @@ export class InteractionService {
           const retired = await this.deps.store.get(row.id)
           if (retired) this.announce(retired)
         }
-        return { ok: false, reason: delivery.refusal, detail: delivery.detail }
+        return { ok: false, reason: delivered.refusal, detail: delivered.detail }
       }
       // `unknown-interaction` keeps the row as claimed — see the table — but it
       // is still a refusal, and reporting `ok: true` for it would tell an
       // operator their answer landed on a request the driver just said it does
       // not have. Record the (unverified) delivery, then say what happened.
-      await this.deps.store.recordDelivery(row.id, delivery.via)
+      await this.deps.store.recordDelivery(row.id, delivered.via)
       const unresolved = await this.deps.store.get(row.id)
       if (unresolved) this.announce(unresolved)
-      return { ok: false, reason: delivery.refusal, detail: delivery.detail }
+      return { ok: false, reason: delivered.refusal, detail: delivered.detail }
     }
     // `recordDelivery`, not a second `answer`: that one guards on
     // `status = 'asked'` — the guard IS the claim above — so it would update
     // nothing here and leave every delivered answer recorded as unverified.
-    await this.deps.store.recordDelivery(row.id, delivery.via)
+    await this.deps.store.recordDelivery(row.id, delivered.via)
     const settled = await this.deps.store.get(row.id)
     if (settled) this.announce(settled)
-    if (delivery.ok) return { ok: true }
+    if (delivered.ok) return { ok: true }
     /**
      * THE UNTYPED FAILURE, REPORTED AS A FAILURE (POD-2414 third pass).
      *
@@ -1198,7 +1248,7 @@ export class InteractionService {
     return {
       ok: false,
       reason: 'delivery-failed',
-      detail: `recorded, but delivery failed: ${delivery.detail}`,
+      detail: `recorded, but delivery failed: ${delivered.detail}`,
     }
   }
 
@@ -1300,7 +1350,11 @@ export class InteractionService {
    * A `permission` answer never reaches this function at all — POD-707 refuses
    * it before the row is claimed, and that is unchanged.
    */
-  private async answeredByDriver(row: InteractionRow, answer: InteractionAnswer): Promise<boolean> {
+  private async answeredByDriver(
+    row: InteractionRow,
+    answer: InteractionAnswer,
+    delivery: Pick<InteractionDelivery, 'contractRouted'> | undefined,
+  ): Promise<boolean> {
     if (row.answerable === 'structured') return true
     if (row.answerable !== 'keystroke-emulated') return false
     if (answer.kind === 'plan-approval' || answer.kind === 'login' || answer.kind === 'recovery') {
@@ -1309,8 +1363,8 @@ export class InteractionService {
     // Persisted provenance, independent of a later binding's delivery mode.
     // These fingerprints are minted only by the admitted runtime ingress.
     if (row.fingerprint === `runtime:${row.id}`) return true
-    if (!this.deps.contractRouted) return false
-    return await this.deps.contractRouted(row.sessionId)
+    if (delivery?.contractRouted === undefined) return false
+    return await delivery.contractRouted(row.sessionId)
   }
 
   /**
@@ -1323,6 +1377,7 @@ export class InteractionService {
     row: InteractionRow,
     answer: InteractionAnswer,
     principal: InboxPrincipalReference,
+    delivery: InteractionDelivery,
   ): Promise<{
     ok: boolean
     via: NonNullable<PendingInteractionWire['deliveredVia']>
@@ -1366,9 +1421,9 @@ export class InteractionService {
       readOptions.length > 0 &&
       readOptions.some((question) => question.options.length > 0) &&
       !hasTranscriptCard(row) &&
-      this.deps.deliverNativeMenu
+      delivery.deliverNativeMenu
     ) {
-      const typed = await this.deps.deliverNativeMenu({
+      const typed = await delivery.deliverNativeMenu({
         sessionId: row.sessionId,
         questions: readOptions,
         selections: answer.selections,
@@ -1399,7 +1454,7 @@ export class InteractionService {
       }
     }
     try {
-      const result = await this.deps.deliver({
+      const result = await delivery.deliver({
         sessionId: row.sessionId,
         answer: text,
         principal,

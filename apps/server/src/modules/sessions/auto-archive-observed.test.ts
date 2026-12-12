@@ -20,7 +20,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { asUserId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
 import type { Authority } from '@podium/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -42,20 +42,20 @@ async function stoppedAndRead(bindTo?: (reg: SessionRegistry) => Promise<IssueId
   // Sessions are placed only on an assigned machine with a daemon (34aa06cf2).
   await attachHostDaemon(reg, () => {}, bindTo ? { repos: ['/r'] } : {})
   const issueId = bindTo ? await bindTo(reg) : null
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd: '/r',
     ...(issueId ? { issueId } : {}),
   })
-  await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+  await reg.live.issueSessionLifecycle.stopSession({ sessionId })
   // Read AFTER the stop: `readAt >= stoppedAt` is one of the preconditions, so a
   // fixture read before stopping would fail for a reason these tests do not name.
-  await reg.modules.sessions.markSessionRead(
-    reg.modules.sessions.serverWriter,
+  await reg.live.sessions.markSessionRead(
+    reg.live.sessions.serverWriter,
     firstAdminMemberId(),
     sessionId,
   )
-  const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+  const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
     (s) => s.sessionId === sessionId,
   )
   return { reg, sessionId, stoppedMs: Date.parse(meta?.stoppedAt ?? ''), issueId }
@@ -83,29 +83,25 @@ describe('a member’s own read retires their session, not the first admin’s (
       createdAt: new Date().toISOString(),
       disabledAt: null,
     })
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
       ownerUserId: bob,
     })
-    await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    await reg.modules.sessions.markSessionRead(
-      reg.issues.reports.store.serverWriter,
-      bob,
-      sessionId,
-    )
+    await reg.live.issueSessionLifecycle.stopSession({ sessionId })
+    await reg.live.sessions.markSessionRead(reg.issues.reports.store.serverWriter, bob, sessionId)
     const stoppedAt = (await reg.sessionStore.sessions.getSession(sessionId))?.stoppedAt ?? ''
     const later = Date.parse(stoppedAt) + 8 * DAY_MS
     // The first admin cannot read Bob's session, so their read means nothing.
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         { ...observation(sessionId, firstAdminMemberId()), stoppedAt },
         later,
       ),
     ).toBe('precondition')
     // Bob's own read retires it. Without the fix only the first admin's counted.
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         { ...observation(sessionId, bob), stoppedAt },
         later,
       ),
@@ -117,17 +113,17 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
   it('APPLIES an observation naming the viewer it archives for', async () => {
     // Says YES first, on the same fixture every refusal below uses.
     const { reg, sessionId, stoppedMs } = await stoppedAndRead()
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         { ...observation(sessionId, firstAdminMemberId()), stoppedAt: meta?.stoppedAt ?? '' },
         stoppedMs + 8 * DAY_MS,
       ),
     ).toBe('applied')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.archived,
     ).toBe(true)
@@ -138,11 +134,11 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
     // the viewer's own, so a janitor sweeping someone else's read state would
     // have archived the session off everyone's board undetectably.
     const { reg, sessionId, stoppedMs } = await stoppedAndRead()
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         {
           ...observation(sessionId, asUserId('user:other')),
           stoppedAt: meta?.stoppedAt ?? '',
@@ -151,7 +147,7 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
       ),
     ).toBe('precondition')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.archived,
     ).toBe(false)
@@ -162,17 +158,17 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
     // `readAt`: a proposal naming nobody must fail CLOSED, never default to the
     // operator.
     const { reg, sessionId, stoppedMs } = await stoppedAndRead()
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         { ...observation(sessionId, ''), stoppedAt: meta?.stoppedAt ?? '' },
         stoppedMs + 8 * DAY_MS,
       ),
     ).toBe('precondition')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.archived,
     ).toBe(false)
@@ -183,22 +179,22 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
     // moves the marker forward into the seven-day window, and the freshness
     // check below already refuses that — which is why the CAS was redundant.
     const { reg, sessionId, stoppedMs } = await stoppedAndRead()
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
-    await reg.modules.sessions.markSessionRead(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.markSessionRead(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     ) // re-read, "now"
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         { ...observation(sessionId, firstAdminMemberId()), stoppedAt: meta?.stoppedAt ?? '' },
         stoppedMs + 1000,
       ),
     ).toBe('not-due')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.archived,
     ).toBe(false)
@@ -206,22 +202,22 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
 
   it('REFUSES once the viewer marked it unread — the other half of the removed CAS', async () => {
     const { reg, sessionId, stoppedMs } = await stoppedAndRead()
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
-    await reg.modules.sessions.markSessionUnread(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.markSessionUnread(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     ) // deletes the marker
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         { ...observation(sessionId, firstAdminMemberId()), stoppedAt: meta?.stoppedAt ?? '' },
         stoppedMs + 8 * DAY_MS,
       ),
     ).toBe('precondition')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.archived,
     ).toBe(false)
@@ -230,7 +226,7 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
   it('still refuses a stoppedAt that has moved since the observation', async () => {
     const { reg, sessionId, stoppedMs } = await stoppedAndRead()
     expect(
-      await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+      await reg.live.sessions.tryAutoArchiveStoppedObserved(
         {
           ...observation(sessionId, firstAdminMemberId()),
           stoppedAt: '2020-01-01T00:00:00.000Z',
@@ -239,7 +235,7 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
       ),
     ).toBe('precondition')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.archived,
     ).toBe(false)
@@ -258,15 +254,15 @@ describe('SessionService.tryAutoArchiveStoppedObserved — whose read (POD-1229)
 describe('SessionService.tryAutoArchiveStoppedObserved — the issue record it reads (POD-4971)', () => {
   const topLevel = async (reg: SessionRegistry) =>
     (
-      await reg.modules.issues.crud.create(reg.modules.issues.reports.store.serverWriter, {
+      await reg.services.issues.crud.create(reg.services.issues.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'Top level',
         startNow: false,
       })
     ).id
   const child = async (reg: SessionRegistry) => {
-    const parent = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const parent = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       {
         repoPath: '/r',
         title: 'Parent',
@@ -274,7 +270,7 @@ describe('SessionService.tryAutoArchiveStoppedObserved — the issue record it r
       },
     )
     return (
-      await reg.modules.issues.crud.create(reg.modules.issues.reports.store.serverWriter, {
+      await reg.services.issues.crud.create(reg.services.issues.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'Child',
         parentId: parent.id,
@@ -299,10 +295,10 @@ describe('SessionService.tryAutoArchiveStoppedObserved — the issue record it r
   }
   const attempt = async (fixture: Awaited<ReturnType<typeof stoppedAndRead>>) => {
     const { reg, sessionId, stoppedMs, issueId } = fixture
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
-    const result = await reg.modules.sessions.tryAutoArchiveStoppedObserved(
+    const result = await reg.live.sessions.tryAutoArchiveStoppedObserved(
       {
         ...observation(sessionId, firstAdminMemberId()),
         issueId,
@@ -310,7 +306,7 @@ describe('SessionService.tryAutoArchiveStoppedObserved — the issue record it r
       },
       stoppedMs + 8 * DAY_MS,
     )
-    const archived = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const archived = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )?.archived
     return { result, archived }

@@ -37,7 +37,7 @@ function registerTestProvider(o: Oracle) {
       },
     }
   })
-  o.reg.modules.sessionToolMounts.register({
+  o.reg.live.sessionToolMounts.register({
     source: 'test:tools',
     mountName: 'test-tools',
     mount,
@@ -107,7 +107,7 @@ describe('tool mounts at a session start', () => {
     ])
     const token = run.material.toolMounts?.[0]?.headers['x-podium-mcp-session'] ?? ''
     // The route knows the calling session from the token alone.
-    expect(await o.reg.modules.sessionToolTokens.sessionOf(token)).toBe(sessionId)
+    expect(await o.reg.live.sessionToolTokens.sessionOf(token)).toBe(sessionId)
     // The provider got the instruction context plus the owner, once.
     expect(mount).toHaveBeenCalledTimes(1)
     expect(seen[0]).toMatchObject({ sessionId, cwd: '/p', agentKind: 'claude-code' })
@@ -138,7 +138,7 @@ describe('tool mounts at a session start', () => {
           return name
         },
       },
-      { resolveSession: (token) => o.reg.modules.sessionToolTokens.sessionOf(token) },
+      { resolveSession: (token) => o.reg.live.sessionToolTokens.sessionOf(token) },
     )
     // The agent calls the mount's URL with the mount's headers, nothing else.
     const call = (headers: Record<string, string>) =>
@@ -169,7 +169,7 @@ describe('tool mounts at a session start', () => {
     await park(o, sessionId)
     expect(mount).toHaveBeenCalledTimes(1)
 
-    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     const command = await nextRunCommand(o.daemon, sessionId)
     const run = await completeRun(o.reg, o.machineId, o.daemon, command)
     expect(run.material.ok).toBe(true)

@@ -30,10 +30,10 @@ import {
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
 import { sealCredentialSecret } from './modules/credentials/vault'
 import { switchSessionCredential } from './modules/sessions/switch-credential'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -252,7 +252,7 @@ async function fixture(
   // The credential turn boundary runs off the state-change bus as a task of its own
   // (relay.ts, `session.stateChanged`). Counted here so a test acts only after it ended: one
   // still running takes a restart asked for meanwhile, and the ask answers nothing.
-  const health = reg.modules.credentialHealth
+  const health = reg.live.credentialHealth
   const onTurnBoundary = health.onTurnBoundary.bind(health)
   const boundaries = { started: 0, open: 0 }
   health.onTurnBoundary = async (...args) => {
@@ -296,7 +296,7 @@ async function fixture(
         })
       ).id,
     running: async (agentKind, credentialId, opts = {}) => {
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind,
         cwd: '/r',
         ownerUserId: admin,
@@ -608,8 +608,7 @@ describe('acceptance 2: a session in a turn', () => {
           .slice(before)
           .some(
             (m) =>
-              m.type === 'input' ||
-              (m.type === 'machineCommand' && m.kind === 'session.interrupt'),
+              m.type === 'input' || (m.type === 'machineCommand' && m.kind === 'session.interrupt'),
           ) ||
         (
           await f.reg.sessionStore.machineCommands.waitingAbove(
@@ -698,7 +697,7 @@ describe('acceptance 3: a stopped session changes only its record', () => {
     const a = await f.key('anthropic.api-key', 'A')
     const b = await f.key('anthropic.api-key', 'B')
     const sessionId = await f.running('claude-code', a)
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const before = f.daemon.length
 
     expect(
@@ -712,7 +711,7 @@ describe('acceptance 3: a stopped session changes only its record', () => {
     expect((await f.row(sessionId))?.credentialId).toBe(b)
     expect((await f.row(sessionId))?.status).toBe('hibernated')
 
-    const woke = await f.reg.modules.sessions.resurrectSession({ sessionId }, {
+    const woke = await f.reg.live.sessions.resurrectSession({ sessionId }, {
       onSessionResurrected: () => {},
     } as never)
     expect(woke.ok).toBe(true)
@@ -812,10 +811,8 @@ describe('acceptance 7: a resume that cannot happen becomes a handoff', () => {
     const get = users.get.bind(users)
     let leave = false
     users.get = async (userId) => (leave && userId === f.admin ? undefined : await get(userId))
-    const handOver = f.reg.modules.sessions.sessionRun.handOver.bind(
-      f.reg.modules.sessions.sessionRun,
-    )
-    f.reg.modules.sessions.sessionRun.handOver = async (command) => {
+    const handOver = f.reg.live.sessions.sessionRun.handOver.bind(f.reg.live.sessions.sessionRun)
+    f.reg.live.sessions.sessionRun.handOver = async (command) => {
       leave = true
       try {
         return await handOver(command)
@@ -927,7 +924,7 @@ describe('a restart on renewed access (no switch)', () => {
     const sessionId = await f.running('claude-code', a)
     const before = f.daemon.length
 
-    expect(await f.reg.modules.credentialHealth.restartAtTurnBoundary(sessionId)).toEqual({
+    expect(await f.reg.live.credentialHealth.restartAtTurnBoundary(sessionId)).toEqual({
       ok: true,
     })
     await restarted(f, sessionId)
@@ -942,7 +939,7 @@ describe('a restart on renewed access (no switch)', () => {
     // The new process does not come up this time: logged, and nothing hands off.
     f.script.exitOnSpawn = (frame) => frame.sessionId === sessionId
     const sessionsBefore = (await f.store.sessions.loadSessions()).length
-    await f.reg.modules.credentialHealth.restartAtTurnBoundary(sessionId)
+    await f.reg.live.credentialHealth.restartAtTurnBoundary(sessionId)
     await until(
       async () =>
         (await f.store.machineCommands.openOfKindInPartition(
@@ -990,11 +987,11 @@ describe('a switch saved on the session, placed by its next start (POD-8118)', (
       driver: 'codex-app-server',
       resume: 'thread-wake',
     })
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     return { key, keyB, keyC, plan, sessionId }
   }
   const wake = async (f: Fixture, sessionId: SessionId) => {
-    const woke = await f.reg.modules.sessions.resurrectSession({ sessionId }, {
+    const woke = await f.reg.live.sessions.resurrectSession({ sessionId }, {
       onSessionResurrected: () => {},
     } as never)
     expect(woke.ok).toBe(true)

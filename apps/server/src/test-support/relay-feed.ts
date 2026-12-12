@@ -24,7 +24,7 @@ import {
 import { userClientPrincipal } from '../gateway/client-principal'
 import { FeedPosition } from '../gateway/feed-position'
 import { FeedServing } from '../gateway/feed-serving'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 
 export interface RelayFeed {
   readonly serving: FeedServing

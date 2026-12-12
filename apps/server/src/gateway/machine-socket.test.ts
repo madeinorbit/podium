@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { firstAdminMemberId, asUserId } from '@podium/model'
+import { asUserId, firstAdminMemberId } from '@podium/model'
 import type { PeerBuild } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { wireMachineSocket } from '../live/gateway/daemon-socket'
+import { SessionRegistry } from '../live/relay'
 import { openTestStore } from '../test-support/open-test-store'
-import { wireMachineSocket } from './daemon-socket'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
@@ -95,7 +95,7 @@ async function registryWithRecoveryOnlyServer() {
   return { store, registry }
 }
 
-const row = async (registry: SessionRegistry) => (await registry.modules.machines.listMachines())[0]
+const row = async (registry: SessionRegistry) => (await registry.live.machines.listMachines())[0]
 
 /** Whose machineReport the machine row is currently carrying. */
 const reportedBy = async (registry: SessionRegistry): Promise<string | undefined> =>
@@ -142,7 +142,7 @@ describe('machine supervisor socket, after the handshake', () => {
 
   it('refuses an updateStatus from a supervisor socket that has lost the slot', async () => {
     const { registry } = await registryWithMachine()
-    const onStatus = vi.spyOn(registry.modules.updates, 'onStatus').mockResolvedValue(undefined)
+    const onStatus = vi.spyOn(registry.live.updates, 'onStatus').mockResolvedValue(undefined)
     const outgoing = fakeWs()
     wireMachineSocket(outgoing as never, registry)
     await outgoing.emit('message', hello(OUTGOING))
@@ -168,7 +168,7 @@ describe('machine supervisor socket, after the handshake', () => {
    */
   it('admits a machineReport that arrives before its own attach has landed', async () => {
     const { registry } = await registryWithMachine()
-    const machines = registry.modules.machines
+    const machines = registry.live.machines
     const attachSupervisor = machines.attachSupervisor.bind(machines)
     let attachReached!: () => void
     const reached = new Promise<void>((resolve) => {

@@ -29,7 +29,7 @@ import type { HostRefusal } from './workspace-host'
 
 const { startServer } = await import('./server')
 const { startSyncProcess } = await import('./sync-process')
-const { SessionRegistry } = await import('./relay')
+const { SessionRegistry } = await import('./live/relay')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
 const { probeStatements } = await import('./store/executor/statement-probe')

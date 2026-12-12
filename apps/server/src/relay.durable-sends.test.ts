@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { asMachineId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 import { openTestStore } from './test-support/open-test-store'
@@ -90,15 +90,15 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     const file = dbFile()
     const first: ControlMessage[] = []
     const reg1 = await boot(file, first)
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
     })
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, bind(sessionId))
     const attachment = staged(sessionId)
 
-    const sent = await reg1.modules.messages.send(
-      reg1.modules.sessions.serverWriter,
+    const sent = await reg1.services.messages.send(
+      reg1.live.sessions.serverWriter,
       { kind: 'operator' },
       {
         to: { kind: 'session', id: sessionId },
@@ -126,7 +126,7 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     const second: ControlMessage[] = []
     const reg2 = await boot(file, second)
     try {
-      expect(await reg2.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
+      expect(await reg2.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
       await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, bind(sessionId))
       await vi.waitFor(() => expect(durableSends(second, sessionId)).toHaveLength(1))
       // The same command, row, mode and files: the daemon knows it by id and types nothing
@@ -149,18 +149,18 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     const daemon: ControlMessage[] = []
     const reg = await boot(file, daemon)
     try {
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo',
       })
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-      const chat = await reg.modules.messages.send(
-        reg.modules.sessions.serverWriter,
+      const chat = await reg.services.messages.send(
+        reg.live.sessions.serverWriter,
         { kind: 'operator' },
         { to: { kind: 'session', id: sessionId }, body: 'typed by a person', urgency: 'next-turn' },
       )
-      const mail = await reg.modules.messages.send(
-        reg.modules.sessions.serverWriter,
+      const mail = await reg.services.messages.send(
+        reg.live.sessions.serverWriter,
         { kind: 'system', name: 'a job' },
         {
           to: { kind: 'session', id: sessionId },
@@ -189,14 +189,14 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     const file = dbFile()
     const first: ControlMessage[] = []
     const reg1 = await boot(file, first)
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
     })
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, bind(sessionId))
 
-    const sent = await reg1.modules.messages.send(
-      reg1.modules.sessions.serverWriter,
+    const sent = await reg1.services.messages.send(
+      reg1.live.sessions.serverWriter,
       { kind: 'operator' },
       { to: { kind: 'session', id: sessionId }, body: 'stop and read this', urgency: 'interrupt' },
     )

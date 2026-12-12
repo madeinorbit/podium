@@ -26,7 +26,7 @@ import { commandStatusText, machineUninstallStatus } from '@podium/protocol/comm
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
@@ -350,7 +350,7 @@ describe('in a registry (a person’s ask, a hand revoke)', () => {
     as: { user: UserId; role: 'admin' | 'member' } = { user: r.owner, role: 'admin' },
   ) => {
     const id = mintDeviceId('eff_')
-    const reply = await r.reg.modules.syncWrite.submit(
+    const reply = await r.reg.services.syncWrite.submit(
       {
         mutationId: asMutationId(mintDeviceId('mut_')),
         command: 'effects.create',
@@ -428,7 +428,7 @@ describe('in a registry (a person’s ask, a hand revoke)', () => {
       state: 'waiting',
       handedOver: true,
     })
-    await r.reg.modules.machines.revokeMachine(BOX, { by: r.owner })
+    await r.reg.live.machines.revokeMachine(BOX, { by: r.owner })
     expect((await r.store.machines.getMachine(BOX))?.revokedAt).not.toBeNull()
     expect(await getMachineCommand(r.store, commandId)).toMatchObject({
       state: 'unknown',
@@ -590,7 +590,7 @@ describe('6 (A): asked in an api process, reported to the machine process, revok
     const machine = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     registries.push(machine)
     let closed = 0
-    machine.modules.machines.registerCredentialConnection(BOX, () => closed++)
+    machine.live.machines.registerCredentialConnection(BOX, () => closed++)
     const command = await createUninstall(store)
     await endCommandAsMachine(store, command.id, succeeded)
     expect(closed).toBe(0)

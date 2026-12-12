@@ -87,7 +87,7 @@ describe('POD-735 automation cutover gate', () => {
   it("each write validates with its CONTRACT's own schema instance, on the entry point", () => {
     const registry = new SyncWriteRegistry()
     registerSyncFamily(registry, AUTOMATION_SYNC_FAMILY, {
-      modules: () => {
+      live: () => {
         throw new Error('not called while registering')
       },
       services: () => {

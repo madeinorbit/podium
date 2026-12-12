@@ -38,7 +38,6 @@ import { TRPCError } from '@trpc/server'
 import type { ApiMachines } from '../../api-services'
 import { typedRefusal } from '../../client-error-diagnostics'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { PreparedRepoAdd, RepoRegistry } from '../../repo-registry'
 import type { SessionStore } from '../../store'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -66,8 +65,6 @@ export type FleetSyncCommandName = SyncedFleetCommand
 export const isFleetSyncCommand = isSyncedFleetCommand
 
 export interface FleetSyncDeps {
-  /** The composed modules, read per call, only by a handler that still needs them. */
-  modules(): RegistryModules
   /**
    * The machines from rows (`ApiServices.machines`): the permission check reads them (POD-8196),
    * and the machine writes run in them and answer with them (POD-8188).
@@ -158,10 +155,6 @@ export function registerFleetCommands(registry: SyncWriteRegistry, deps: FleetSy
       },
       handle: async (ctx, input) => {
         const env: FleetWriteEnv = {
-          // Read when a handler asks: the repository writes never do (POD-8196).
-          get modules() {
-            return deps.modules()
-          },
           machines: deps.machines(),
           principal: ctx.principal,
           authz: await authzFor(deps, ctx.principal),

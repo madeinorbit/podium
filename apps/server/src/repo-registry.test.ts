@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asRepoId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { inferRepoFromRoots, RepoRegistry, type RepoRegistryDeps } from './repo-registry'
 import type { SessionStore } from './store'
 import { normalizeRepoPath } from './store'
@@ -16,8 +16,8 @@ import { openTestStore } from './test-support/open-test-store'
 async function singleMachineRepos(store: SessionStore): Promise<RepoRegistry> {
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(registry, () => {})
-  const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
-  vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+  const actualQueryAsk = registry.live.machineQueries.ask.bind(registry.live.machineQueries)
+  vi.spyOn(registry.live.machineQueries, 'ask').mockImplementation(
     async (kind, machineId, request, options) =>
       kind.kind === 'checkout.scan'
         ? { repositories: [], diagnostics: [] }

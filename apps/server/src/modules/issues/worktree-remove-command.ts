@@ -111,7 +111,7 @@ defineCommandKind<WorktreeRemoveCommandBody>({
       allowed: async (target, principal, ctx) => {
         if (target.kind !== 'issue' || principal.kind === 'system') return undefined
         return await issueTarget(
-          ctx.modules,
+          ctx.services,
           (issueRegistry.defs as Record<string, AnyIssueCommandDef>).update!,
           { id: target.id },
           { capability: principal.capability, principal } satisfies IssueCaller,

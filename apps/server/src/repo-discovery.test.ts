@@ -1,6 +1,6 @@
 import { asMachineId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import type { ScanReposResult } from './relay'
+import type { ScanReposResult } from './live/relay'
 import {
   adjacentRootsFor,
   homeRelativePath,

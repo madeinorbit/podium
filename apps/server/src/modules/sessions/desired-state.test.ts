@@ -86,12 +86,12 @@ async function editAndSettle(
   m: string,
 ): Promise<SyncSubmitReply> {
   const reply = await submit(o, editEnvelope(id, patch, expectedRevision, m))
-  await o.reg.modules.sessionLifecycleController.reconcile(id)
+  await o.reg.live.sessionLifecycleController.reconcile(id)
   return reply
 }
 
 async function lifecycle(o: Oracle, id: SessionId) {
-  const state = await o.reg.modules.sessions.desiredStateOf(id)
+  const state = await o.reg.live.sessions.desiredStateOf(id)
   if (!state) throw new Error(`no session ${id}`)
   return { status: state.status, ...state.lifecycle }
 }
@@ -99,11 +99,7 @@ async function lifecycle(o: Oracle, id: SessionId) {
 /** What ends the session's process: its open park commands (POD-7756) and any ending frame. */
 const retirements = async (o: Oracle, id: SessionId): Promise<unknown[]> => [
   ...(await openParkCommands(o.store, id)),
-  ...o.daemon.filter(
-    (m) =>
-      m.type === 'kill' &&
-      (m as { sessionId?: string }).sessionId === id,
-  ),
+  ...o.daemon.filter((m) => m.type === 'kill' && (m as { sessionId?: string }).sessionId === id),
 ]
 
 const spawns = (o: Oracle, id: SessionId) =>
@@ -122,8 +118,8 @@ async function reattach(o: Oracle): Promise<void> {
   await o.reg.gateway.attachDaemon(
     machineId,
     runningSessionRuns(o.reg, machineId, (msg: ControlMessage) => {
-        o.daemon.push(msg)
-      }),
+      o.daemon.push(msg)
+    }),
     [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1],
   )
   stateMachineCommandMark(o.reg, machineId, 0)
@@ -150,7 +146,7 @@ describe('records.session.edit', () => {
     expect((await rowsOf(o, 'stop-1')).length).toBeGreaterThan(0)
     // The resident object shows the row once the follower installs it (POD-8158).
     await vi.waitFor(async () =>
-      expect(await o.reg.modules.sessions.sessionById(id)).toMatchObject({
+      expect(await o.reg.live.sessions.sessionById(id)).toMatchObject({
         desired: 'stopped',
         revision: 2,
         observedRevision: 2,
@@ -241,10 +237,8 @@ describe('records.session.edit', () => {
       code: 0,
     })
     const spawned = spawns(o, id).length
-    await o.reg.modules.sessionLifecycleController.reconcileMachine(
-      o.reg.sessionStore.hostMachine!.id,
-    )
-    await o.reg.modules.sessionLifecycleController.reconcile(id)
+    await o.reg.live.sessionLifecycleController.reconcileMachine(o.reg.sessionStore.hostMachine!.id)
+    await o.reg.live.sessionLifecycleController.reconcile(id)
 
     expect((await lifecycle(o, id)).status).toBe('exited')
     expect(spawns(o, id)).toHaveLength(spawned)
@@ -264,7 +258,7 @@ describe('records.session.edit', () => {
       failure: { revision: 2, reason: 'agent is working — let it reach idle first' },
     })
     await vi.waitFor(async () =>
-      expect((await o.reg.modules.sessions.sessionById(id))?.lifecycleFailure).toEqual({
+      expect((await o.reg.live.sessions.sessionById(id))?.lifecycleFailure).toEqual({
         revision: 2,
         reason: 'agent is working — let it reach idle first',
       }),
@@ -335,8 +329,8 @@ describe('a start is re-authorized when it is acted on', () => {
       'test-only',
     )
     const host = o.reg.sessionStore.hostMachine!.id
-    await o.reg.modules.machines.transferMachineOwnership(host, other, firstAdminMemberId())
-    const ownership = await ownershipSnapshotFromMachines(o.reg.modules.machines)
+    await o.reg.live.machines.transferMachineOwnership(host, other, firstAdminMemberId())
+    const ownership = await ownershipSnapshotFromMachines(o.reg.live.machines)
     expect(
       checkMachineUse(
         userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
@@ -403,7 +397,7 @@ describe('records.session.remove (kill)', () => {
       await submit(o, envelope('records.session.remove', { id, expectedRevision: 1 }, 'kill-1')),
     )
 
-    expect(await o.reg.modules.sessions.desiredStateOf(id)).toBeUndefined()
+    expect(await o.reg.live.sessions.desiredStateOf(id)).toBeUndefined()
     expect(await rowsOf(o, 'kill-1')).toContainEqual(
       expect.objectContaining({
         entity: 'session',
@@ -424,7 +418,7 @@ describe('records.session.remove (kill)', () => {
     )
 
     expect(refusal(late).kind).toBe('conflict')
-    expect(await o.reg.modules.sessions.desiredStateOf(id)).toBeDefined()
+    expect(await o.reg.live.sessions.desiredStateOf(id)).toBeDefined()
   })
 })
 
@@ -478,7 +472,7 @@ describe('the old lifecycle routes are adapters onto the path', () => {
 
     await expect(o.call.sessions.kill({ sessionId: id })).resolves.toBeUndefined()
 
-    expect(await o.reg.modules.sessions.desiredStateOf(id)).toBeUndefined()
+    expect(await o.reg.live.sessions.desiredStateOf(id)).toBeUndefined()
     const removes = (await o.store.sync.changesSince(0)).filter(
       (row) => row.entity === 'session' && row.op === 'remove' && row.entityId === id,
     )

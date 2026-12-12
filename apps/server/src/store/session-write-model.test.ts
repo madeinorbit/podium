@@ -13,13 +13,13 @@ import { join } from 'node:path'
 import { type AgentRuntimeState, asMachineId, type SessionId } from '@podium/model'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { ledgerFor } from '../ledger-composition'
+import { SessionRegistry } from '../live/relay'
 import { localRefreshOf } from '../modules/local-refresh'
 import type { SessionWriter } from '../modules/sessions/lifecycle'
 import { SessionColumnWrites } from '../modules/sessions/session-column-writes'
 import { SESSION_COLUMN_OWNER, type SessionsColumn } from '../modules/sessions/session-columns'
 import { SessionRows } from '../modules/sessions/session-rows'
 import { stopSessionRows } from '../modules/sessions/stop-rows'
-import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
@@ -93,7 +93,7 @@ async function twoProcesses(agentKind: 'claude-code' | 'shell' = 'claude-code') 
   const a = await openApi(path)
   const b = await openApi(path)
   const m = await openMachine(store)
-  const { sessionId } = await m.reg.modules.sessions.createSession({
+  const { sessionId } = await m.reg.live.sessions.createSession({
     agentKind,
     cwd: '/write-model',
   })
@@ -110,7 +110,7 @@ async function twoProcesses(agentKind: 'claude-code' | 'shell' = 'claude-code') 
   // repeated (POD-8312).
   await runEnded(m.reg, sessionId)
   const id = sessionId as SessionId
-  const resident = () => m.reg.modules.sessions.sessions.get(id)
+  const resident = () => m.reg.live.sessions.sessions.get(id)
   return { path, m, a, b, id, resident }
 }
 
@@ -189,10 +189,10 @@ describe('the machine side writes its own columns only (2)', () => {
     const t = await twoProcesses()
     const session = t.resident()!
     const name = session.name
-    const repository = t.m.reg.modules.sessions.repository
+    const repository = t.m.reg.live.sessions.repository
     // The machine's own writer: what the daemon's reports commit with.
     const daemon = (
-      t.m.reg.modules.sessions as unknown as { deps: { writers: { daemon: SessionWriter } } }
+      t.m.reg.live.sessions as unknown as { deps: { writers: { daemon: SessionWriter } } }
     ).deps.writers.daemon
     await repository.write(daemon, session, (draft) => {
       draft.name = 'the machine renamed it'
@@ -285,7 +285,7 @@ describe('the follower around loads and failed writes (3, 4)', () => {
     const reg = await SessionRegistry.create(t.m.store, undefined, { instanceId: 'default' })
     registries.push(reg)
     await until(
-      () => reg.modules.sessions.sessions.get(t.id)?.name === 'renamed during the load',
+      () => reg.live.sessions.sessions.get(t.id)?.name === 'renamed during the load',
       3_000,
       'the follower reads the session again',
     )
@@ -293,7 +293,7 @@ describe('the follower around loads and failed writes (3, 4)', () => {
 
   it('has a rename committed between the row read of a restore and its install', async () => {
     const t = await twoProcesses()
-    t.m.reg.modules.sessions.repository.evictResident(t.resident()!)
+    t.m.reg.live.sessions.repository.evictResident(t.resident()!)
     expect(t.resident()).toBeUndefined()
     const load = t.m.store.sessions.loadSession.bind(t.m.store.sessions)
     vi.spyOn(t.m.store.sessions, 'loadSession').mockImplementationOnce(async (id) => {
@@ -301,7 +301,7 @@ describe('the follower around loads and failed writes (3, 4)', () => {
       await t.a.write((r, scope) => r.rename(scope, t.id, { name: 'renamed during the restore' }))
       return row
     })
-    await t.m.reg.modules.sessions.residency.withSession(t.id, 'test', async () => undefined)
+    await t.m.reg.live.sessions.residency.withSession(t.id, 'test', async () => undefined)
     await until(
       () => t.resident()?.name === 'renamed during the restore',
       3_000,
@@ -326,9 +326,9 @@ describe('a late cwd report after a move (5a)', () => {
     )
     // The report passed its machine check before the move committed: its write is in flight.
     const daemon = (
-      t.m.reg.modules.sessions as unknown as { deps: { writers: { daemon: SessionWriter } } }
+      t.m.reg.live.sessions as unknown as { deps: { writers: { daemon: SessionWriter } } }
     ).deps.writers.daemon
-    await t.m.reg.modules.sessions.repository.write(daemon, t.resident()!, (draft) => {
+    await t.m.reg.live.sessions.repository.write(daemon, t.resident()!, (draft) => {
       draft.cwd = '/late-report'
     })
     const row = await t.a.store.sessions.getSession(t.id)
@@ -418,10 +418,10 @@ describe('a restart of the machine process (9)', () => {
     await t.a.write((rows, scope) => rows.rename(scope, t.id, { name: 'renamed while down' }))
     const reg = await SessionRegistry.create(t.m.store, undefined, { instanceId: 'default' })
     registries.push(reg)
-    const name = await reg.modules.sessions.residency.withSession(
+    const name = await reg.live.sessions.residency.withSession(
       t.id,
       'test',
-      async () => reg.modules.sessions.sessions.get(t.id)?.name,
+      async () => reg.live.sessions.sessions.get(t.id)?.name,
     )
     expect(name).toBe('renamed while down')
   })
@@ -440,11 +440,11 @@ describe('a resume by the machine process right after an api process stopped the
     expect(stopped.ok).toBe(true)
     expect((await t.a.store.sessions.getSession(t.id))?.status).toBe('hibernated')
     expect(t.resident()!.status).toBe('live')
-    const answer = await t.m.reg.modules.issueSessionLifecycle.resurrectSession({
+    const answer = await t.m.reg.live.issueSessionLifecycle.resurrectSession({
       sessionId: t.id,
     })
     expect(answer).toMatchObject({ ok: true, requested: true })
-    expect(await t.m.reg.modules.sessions.sessionRun.openRun(t.id)).toBeDefined()
+    expect(await t.m.reg.live.sessions.sessionRun.openRun(t.id)).toBeDefined()
   })
 })
 
@@ -585,8 +585,8 @@ describe("a session's columns by row (POD-8156)", () => {
     await columns.setOffer(t.a.writer, t.id, OFFER)
     const reg = await SessionRegistry.create(t.m.store, undefined, { instanceId: 'default' })
     registries.push(reg)
-    const copy = await reg.modules.sessions.residency.withSession(t.id, 'test', async () => {
-      const session = reg.modules.sessions.sessions.get(t.id)
+    const copy = await reg.live.sessions.residency.withSession(t.id, 'test', async () => {
+      const session = reg.live.sessions.sessions.get(t.id)
       return {
         workState: session?.workState,
         concertmaster: session?.concertmaster,

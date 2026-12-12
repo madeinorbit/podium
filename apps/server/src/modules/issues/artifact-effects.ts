@@ -55,11 +55,11 @@ import type { z } from 'zod'
 import { isUnexpectedFailure } from '../../client-error-diagnostics'
 import { clientRefusalCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
 import {
   ARTIFACT_TRANSPORT,
   type ArtifactCall,
@@ -118,12 +118,12 @@ function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
 }
 
 /** Whether a daemon can read the issue's files now (as the work effects ask). */
-async function machineReady(modules: IssueEffectRunServices, issueId: string): Promise<boolean> {
-  const machineId = (await modules.issues.reports.getMeta(issueId))?.machineId ?? null
+async function machineReady(services: IssueEffectRunServices, issueId: string): Promise<boolean> {
+  const machineId = (await services.issues.reports.getMeta(issueId))?.machineId ?? null
   // Some process holds a daemon link to it (`machine_links`, POD-8162).
   return machineId !== null
-    ? await modules.machines.connected(machineId as MachineId)
-    : (await modules.machines.connectedIds()).length > 0
+    ? await services.machines.connected(machineId as MachineId)
+    : (await services.machines.connectedIds()).length > 0
 }
 
 /**
@@ -162,17 +162,14 @@ export const ISSUE_ARTIFACT_KINDS = [
   ),
 ] as const
 
-export interface IssueArtifactEffectDeps {
-  /** The composed modules, read per call (registered before they exist). */
-  modules(): RegistryModules
+export interface IssueArtifactEffectDeps extends EffectRun {
   /** The writer's account as it is now. */
   readonly users: Pick<UsersRepository, 'get'>
 }
 
 export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('artifact effects: no effects module')
-  const crud = () => deps.modules().issues.crud
+  const effects = deps.live().effects
+  const crud = () => deps.services.issues.crud
 
   /** The panel commit, through the entry point as the writer, keyed by the record. */
   const commit = async (
@@ -182,7 +179,7 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
     const writer = await effectWriterOf(deps, record)
     if (writer?.principal === undefined) return failed(REFUSED, NO_LONGER_ALLOWED)
     const principal = writer.principal as CommandPrincipal
-    const { reply, cause } = await deps.modules().syncWrite.submitDetailed(
+    const { reply, cause } = await deps.services.syncWrite.submitDetailed(
       {
         mutationId: asMutationId(`mut_${record.id}_commit`),
         command: 'issues.panelApply',
@@ -252,7 +249,7 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
 
   const add: EffectExecutor<IssueArtifactAddInput> = {
     kind: ISSUE_ARTIFACT_EFFECT_KIND.add,
-    ready: async (record) => await machineReady(deps.modules(), record.target.id),
+    ready: async (record) => await machineReady(deps.services, record.target.id),
     run: async (ctx) => {
       try {
         if (await committed(ctx.record)) return { status: 'succeeded', result: ctx.record.result }
@@ -334,7 +331,7 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
   effects.executors.register(remove)
 
   // A machine attached: adds waiting for it can run now rather than at the sweep.
-  deps.modules().bus.on('machine.connected', () => {
+  deps.live().bus.on('machine.connected', () => {
     effects.runner.poke(ISSUE_ARTIFACT_EFFECT_KIND.add).catch(() => undefined)
   })
 }
@@ -346,7 +343,7 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function issueArtifactEffectPort(deps: {
-  modules(): IssueEffectRunServices
+  services(): IssueEffectRunServices
   record(id: string): Promise<EffectRow | undefined>
 }): IssueArtifactEffectPort {
   return {
@@ -358,8 +355,8 @@ export function issueArtifactEffectPort(deps: {
         if (!call.upload) throw new IssueRefusal('artifact-upload requires an upload packet')
         return ARTIFACT_TRANSPORT
       }
-      const modules = deps.modules()
-      const effects = modules.effects
+      const services = deps.services()
+      const effects = services.effects
       const principal = caller.principal
       if (effects === undefined || principal === undefined) {
         throw new Error('issues.panelApply: artifact effect records are not served here')
@@ -367,16 +364,16 @@ export function issueArtifactEffectPort(deps: {
       const scope = caller.capability.scope
       const repoPath =
         scope.kind === 'subtree'
-          ? ((await modules.issues.reports.getMeta(scope.rootId))?.repoPath ?? undefined)
+          ? ((await services.issues.reports.getMeta(scope.rootId))?.repoPath ?? undefined)
           : undefined
-      const issueId = await modules.issues.reports.resolveRef(call.id, repoPath)
-      const planned = await recordOf(modules, caller, issueId, call)
+      const issueId = await services.issues.reports.resolveRef(call.id, repoPath)
+      const planned = await recordOf(services, caller, issueId, call)
       // A retry of the same command (its mutationId) writes the same record.
       const id =
         call.mutationId !== undefined && UUID.test(call.mutationId)
           ? `eff_${call.mutationId}`
           : mintDeviceId('eff_')
-      const { reply, cause } = await modules.syncWrite.submitDetailed(
+      const { reply, cause } = await services.syncWrite.submitDetailed(
         {
           mutationId: asMutationId(call.mutationId ?? `mut_artifact_${randomUUID()}`),
           command: 'effects.create',
@@ -397,14 +394,14 @@ export function issueArtifactEffectPort(deps: {
         throw new IssueRefusal(`issues.panelApply was refused (${reply.refusal.kind})`)
       }
       settledOrThrow(id, await effects.awaitSettled(id, WAIT_MS))
-      return await modules.issues.gitWorkflow.projectionNow(issueId)
+      return await services.issues.gitWorkflow.projectionNow(issueId)
     },
   }
 }
 
 /** The record one old call makes; a call that may make none is refused. */
 async function recordOf(
-  modules: IssueEffectRunServices,
+  services: IssueEffectRunServices,
   caller: IssueCaller,
   issueId: IssueId,
   call: ArtifactCall,
@@ -419,8 +416,8 @@ async function recordOf(
         ...(call.terminalEvidence ? { terminalEvidence: true } : {}),
         ...(call.sourceRoot ? { sourceRoot: call.sourceRoot } : {}),
       }
-      if (!(await machineReady(modules, issueId))) {
-        return await refuseUnready(modules, caller, issueId, input)
+      if (!(await machineReady(services, issueId))) {
+        return await refuseUnready(services, caller, issueId, input)
       }
       return { kind: ISSUE_ARTIFACT_EFFECT_KIND.add, input }
     }
@@ -435,7 +432,7 @@ async function recordOf(
       if (call.index == null && !call.itemId)
         throw new IssueRefusal('artifact-remove requires an index or itemId')
       // The position is read now; the record names the entry, which may move.
-      const list = await modules.issues.crud.artifactEntries(issueId)
+      const list = await services.issues.crud.artifactEntries(issueId)
       const entry = call.itemId
         ? list.find((entry) => entry.id === call.itemId)
         : list[call.index! - 1]
@@ -460,20 +457,20 @@ async function recordOf(
  * inline here through a composition-time writer, the `issues.artifacts` origin.
  */
 async function refuseUnready(
-  modules: IssueEffectRunServices,
+  services: IssueEffectRunServices,
   caller: IssueCaller,
   issueId: IssueId,
   input: IssueArtifactAddInput,
 ): Promise<never> {
   const actorSessionId = caller.capability.actorSessionId
-  const plan = await modules.issues.crud.planArtifactAdd(
+  const plan = await services.issues.crud.planArtifactAdd(
     issueId,
     input,
     actorSessionId ? { actorSessionId } : undefined,
   )
   const action = "read this issue's artifact"
   if (plan.machineId !== undefined) {
-    const machine = await modules.machines.machineName(plan.machineId)
+    const machine = await services.machines.machineName(plan.machineId)
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message: machineRejectionMessage(machine, 'offline', action),

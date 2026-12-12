@@ -271,7 +271,7 @@ describe('the inventory report raises install notices in its own transaction (PO
 
   it('a report batch applied twice raises its notice once, and the notice is in the commit itself', async () => {
     const { openTestStore } = await import('../../test-support/open-test-store')
-    const { SessionRegistry } = await import('../../relay')
+    const { SessionRegistry } = await import('../../live/relay')
     const { reportInventoryToServer } = await import('../../test-support/daemon-inventory')
     const { firstAdminMemberId } = await import('@podium/model')
     const store = await openTestStore(':memory:')
@@ -288,7 +288,7 @@ describe('the inventory report raises install notices in its own transaction (PO
     try {
       // The server stops right after the batch's commit: nothing after the commit runs.
       const afterCommit = vi
-        .spyOn(reg.modules.machines, 'inventoryChangeCommitted')
+        .spyOn(reg.live.machines, 'inventoryChangeCommitted')
         .mockRejectedValue(new Error('the server stopped after the commit'))
       const failing = inventory(agent('grok', failingFor(INSTALL_FAILING_NOTICE_MS, 'HTTP 503')))
       const failingNotices = async () =>

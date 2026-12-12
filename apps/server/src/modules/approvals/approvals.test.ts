@@ -82,7 +82,7 @@ describe('an agent asks', () => {
     expect(feed.length).toBeGreaterThan(0)
     expect(await activity(o, id)).toEqual(['issue.approval_requested'])
     // It is never dispatched while it waits, however often the sweep runs.
-    await o.reg.modules.effects?.runner.sweep()
+    await o.reg.live.effects?.runner.sweep()
     await settled(o)
     expect((await record(o, id)).status).toBe('pending')
     expect(opCommands(o, id)).toEqual([])
@@ -172,7 +172,7 @@ describe('the person decides with records.effect.edit', () => {
     await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
 
     expect(await submit(o, env)).toMatchObject({ outcome: 'applied', replayed: true })
-    await o.reg.modules.effects?.runner.sweep()
+    await o.reg.live.effects?.runner.sweep()
     await settled(o)
     expect(opCommands(o, id)).toHaveLength(1)
     expect((await record(o, id)).status).toBe('running')
@@ -225,7 +225,7 @@ describe('the person decides with records.effect.edit', () => {
     )
     expect(mails[0]).toContain(POLL_NOTE)
     expect(await activity(o, id)).toEqual(['issue.approval_requested', 'issue.approval_denied'])
-    const read = await o.reg.modules.approvals.get({ id })
+    const read = await o.reg.services.approvals.get({ id })
     expect(read).toMatchObject({ status: 'denied', resultText: 'denied by the operator' })
   })
 
@@ -242,7 +242,7 @@ describe('the person decides with records.effect.edit', () => {
       )
     const shown = await record(o, id)
     const write = o.store.transact(async () => {
-      await o.reg.modules.approvals.decide(
+      await o.reg.services.approvals.decide(
         { ledger: o.reg.issues.reports.store.serverWriter, principal: o.principal },
         shown,
         'deny',
@@ -367,16 +367,17 @@ describe('a server-catalog op', () => {
     await decide(o, id, 'approve')
     await vi.waitFor(async () => expect((await record(o, id)).status).toBe('failed'))
     expect((await record(o, id)).error?.message).toMatch(/no such revision/)
-    expect((await o.reg.modules.approvals.get({ id })).status).toBe('failed')
+    expect((await o.reg.services.approvals.get({ id })).status).toBe('failed')
   })
 
   it('a server that stopped mid-run never runs it again: the record is unknown', async () => {
     const o = await makeOracle()
     const execute = vi.spyOn(approvalDeps(o), 'executeServerOp').mockResolvedValue('ran')
-    const effects = o.reg.modules.effects
+    const effects = o.reg.services.effects
+    const liveEffects = o.reg.live.effects
     if (effects === undefined) throw new Error('no effects module')
     // The process stops between the claim and the op: claimed, no live run.
-    await effects.runner.stop()
+    await liveEffects.runner.stop()
     grantWorkflowWrite(o)
     const { id } = await askFor(o, { kind: 'workflow-publish', revisionId: 'rev_1' })
     await decide(o, id, 'approve')
@@ -385,7 +386,7 @@ describe('a server-catalog op', () => {
       writer: fixtureCommitWriter(),
       repo: o.store.effects,
       localRefresh: localRefreshOf(o.store),
-      registry: effects.executors,
+      registry: liveEffects.executors,
       now: () => Date.now(),
       every: () => () => undefined,
     })
@@ -405,15 +406,16 @@ describe('an operation on the machine is its machine command (POD-8076)', () => 
     const { id } = await askFor(o, { kind: 'channel', target: 'dev' })
     await decide(o, id, 'approve')
     await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
-    const effects = o.reg.modules.effects
+    const effects = o.reg.services.effects
+    const liveEffects = o.reg.live.effects
     if (effects === undefined) throw new Error('no effects module')
-    await effects.runner.stop()
-    const recover = vi.spyOn(effects.executors.get('approval')!, 'recover')
+    await liveEffects.runner.stop()
+    const recover = vi.spyOn(liveEffects.executors.get('approval')!, 'recover')
     const successor = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: o.store.effects,
       localRefresh: localRefreshOf(o.store),
-      registry: effects.executors,
+      registry: liveEffects.executors,
       now: () => Date.now(),
       every: () => () => undefined,
     })
@@ -438,7 +440,7 @@ describe('an operation on the machine is its machine command (POD-8076)', () => 
       reason: 'exit-nonzero',
       result: { output: 'signature verification failed', exitCode: 1 },
     })
-    const read = await o.reg.modules.approvals.get({ id })
+    const read = await o.reg.services.approvals.get({ id })
     expect(read.status).toBe('failed')
     expect(read.resultText).toContain('signature')
     expect((await mailsOf(o, id)).at(-1)).toContain('FAILED')
@@ -455,7 +457,7 @@ describe('an operation on the machine is its machine command (POD-8076)', () => 
       result: { output: 'no such channel', exitCode: 2 },
     })
     await reportOp(o, id, { state: 'succeeded', result: { output: 'surprise', exitCode: 0 } })
-    expect((await o.reg.modules.approvals.get({ id })).resultText).toBe('no such channel')
+    expect((await o.reg.services.approvals.get({ id })).resultText).toBe('no such channel')
     expect(await mailsOf(o, id)).toHaveLength(1)
   })
 
@@ -469,7 +471,7 @@ describe('an operation on the machine is its machine command (POD-8076)', () => 
       result: { output: '', exitCode: null, scheduled: true },
     })
     expect(await record(o, id)).toMatchObject({ status: 'succeeded' })
-    expect((await o.reg.modules.approvals.get({ id })).resultText).toMatch(/stop scheduled/)
+    expect((await o.reg.services.approvals.get({ id })).resultText).toMatch(/stop scheduled/)
   })
 
   it('handed over and never answered: "sent, not confirmed"; a set-server names its target', async () => {
@@ -477,9 +479,9 @@ describe('an operation on the machine is its machine command (POD-8076)', () => 
     const { id } = await askFor(o, { kind: 'set-server', target: 'wss://next.example' })
     await decide(o, id, 'approve')
     await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
-    await o.reg.modules.effects?.runner.sweep()
+    await o.reg.live.effects?.runner.sweep()
     await settled(o)
-    const read = await o.reg.modules.approvals.get({ id })
+    const read = await o.reg.services.approvals.get({ id })
     expect(read.status).toBe('executing')
     expect(read.resultText).toBe(
       "sent to machine 'Fixture machine'; the machine may now report to wss://next.example; not confirmed",
@@ -512,7 +514,7 @@ describe('an operation on the machine is its machine command (POD-8076)', () => 
       status: 'failed',
       error: { code: 'machine-offline' },
     })
-    expect((await o.reg.modules.approvals.get({ id })).resultText).toMatch(
+    expect((await o.reg.services.approvals.get({ id })).resultText).toMatch(
       /is offline: the operation was not sent and did not run\. Ask again once it is back\./,
     )
     expect(opCommands(o, id)).toEqual([])

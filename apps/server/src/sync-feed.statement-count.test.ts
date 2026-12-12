@@ -33,7 +33,7 @@ import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { SyncRepository } from '@podium/sync/adapters/sqlite/sync-repository'
 import { describe, expect, it, vi } from 'vitest'
 import type { ControlSend } from './gateway/daemon-ports'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import type { PgDriverOptions } from './store/executor/pg-driver'
@@ -123,7 +123,7 @@ async function world(size: number, delta = false): Promise<World> {
       parentBranch: 'main',
     })
     issues.push(created.id)
-    await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: `/other/w${i}` })
+    await reg.live.sessions.createSession({ agentKind: 'codex', cwd: `/other/w${i}` })
   }
   await settle(reg)
   // The registered repository's checkout at every size, written as a
@@ -131,7 +131,7 @@ async function world(size: number, delta = false): Promise<World> {
   // when it runs, which a short setup can finish before. The first download
   // holds every checkout (POD-7085), so the load must not see one at one size
   // and none at the other.
-  await reg.modules.checkouts.registrationsChanged(asMachineId(store.hostMachine!.id))
+  await reg.live.checkouts.registrationsChanged(asMachineId(store.hostMachine!.id))
   await settle(reg)
   // The notice record is part of the current bootstrap, not just an empty
   // builder whose extra query happens to change the pin (POD-6881).
@@ -182,7 +182,7 @@ function answeringRepoScans(reg: SessionRegistry): ControlSend {
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }

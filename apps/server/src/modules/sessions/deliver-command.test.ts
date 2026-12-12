@@ -24,7 +24,7 @@ import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/dae
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composedLedgerOf } from '../../composed-ledger'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -350,15 +350,15 @@ describe('a delivery through the machine', () => {
     const machineId = store.hostMachine!.id
     const frames: ControlMessage[] = []
     await attachHostDaemon(reg, (message) => frames.push(message))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(machineId, bind(sessionId))
     const queue = async (id: string, text: string) =>
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text,
         mutationId: asMutationId(id),
@@ -584,7 +584,7 @@ describe('a delivery through the machine', () => {
         }),
     })
     expect(
-      await f.reg.modules.sessions.queueText({
+      await f.reg.live.sessions.queueText({
         writer: composition.writes.system('messages.delivery'),
         sessionId: f.sessionId,
         text: 'carried by its queued row',

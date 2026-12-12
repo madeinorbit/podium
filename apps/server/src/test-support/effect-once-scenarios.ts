@@ -9,7 +9,7 @@
 import { asSessionId, asThreadId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import type { ApiServices } from '../api-services'
 import { composedLedgerOf } from '../ledger-composition'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
 import { CHATGPT_RENEW_SCENARIOS } from './chatgpt-renew-scenarios'
@@ -177,7 +177,7 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
     seed: async (registry, { machineId }) =>
       await seedQueuedFailure(registry.sessionStore, machineId),
     trigger: async (registry) => {
-      const sessions = registry.modules.sessions
+      const sessions = registry.live.sessions
       await sessions.residency.withSession(EFFECT_ONCE_SESSION, 'effectOnce', async () => {
         await sessions.inbox.deliveryOutcome(EFFECT_ONCE_SESSION, {
           rowId: EFFECT_ONCE_ROW,
@@ -200,7 +200,7 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
       })
     },
     trigger: async (registry) =>
-      await registry.modules.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
+      await registry.services.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
     count: async (registry) => await attentionEvents(registry.sessionStore),
   },
   // Spawn claims and the shared daily counter (POD-7915).

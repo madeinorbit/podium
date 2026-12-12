@@ -363,7 +363,7 @@ defineCommandKind<RepoCloneCommandBody>({
       allowed: async (target, principal, context) => {
         if (target.kind !== 'machine') return undefined
         if (principal.kind === 'system') return NO_TARGET
-        const ownership = await ownershipSnapshotFromMachines(context.modules.machines)
+        const ownership = await ownershipSnapshotFromMachines(context.services.machines)
         return checkMachineUse(principal, asMachineId(target.id), ownership) === undefined
           ? NO_TARGET
           : undefined

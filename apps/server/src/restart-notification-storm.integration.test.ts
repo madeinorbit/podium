@@ -8,10 +8,10 @@ import type { AgentObservation, ObservationProvider, ServerMessage } from '@podi
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { createJobKinds } from './modules/jobs/kinds'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import { defineAttentionPushJob } from './modules/notify/attention-push-job'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachTestClient } from './test-support/client-transport'
 import { daemonObserver } from './test-support/daemon-observer'
@@ -185,7 +185,7 @@ describe('isolated restart notification-storm acceptance', () => {
         })
       }
       await attach()
-      await registry.modules.settings.setSettingsFor(
+      await registry.services.settings.setSettingsFor(
         firstAdminMemberId(),
         normalizeSettings({
           notifications: {
@@ -199,12 +199,12 @@ describe('isolated restart notification-storm acceptance', () => {
       attachTestClient(registry.clientGateway, (message) => web.push(message))
       const parentId = `parent-${provider}`
       const childId = asSessionId(`child-${provider}`)
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         sessionId: asSessionId(parentId),
         agentKind: 'claude-code',
         cwd: join(root, 'parent'),
       })
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         sessionId: childId,
         agentKind: provider,
         cwd: join(root, 'child'),

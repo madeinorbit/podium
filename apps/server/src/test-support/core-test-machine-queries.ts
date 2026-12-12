@@ -18,6 +18,7 @@ import { MACHINE_QUERY_KINDS, machineQueryKind, TEST_ECHO_QUERY } from '@podium/
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { ApiServices } from '../api-services'
+import type { SessionRegistry } from '../live/relay'
 import { DESKTOP_FRAME_READ } from '../modules/desktop/live-control'
 import type { DesktopTopic } from '../modules/desktop/topic'
 import { memoryBreakdownRoots } from '../modules/hosts/memory-roots'
@@ -26,7 +27,6 @@ import { onMachineTransport } from '../modules/inference/on-machine'
 import { defineQueryKind, isMachineQueryRefused } from '../modules/machine-queries'
 import type { LinkRows } from '../modules/machine-queries/link-rows'
 import type { MachineQueryService } from '../modules/machine-queries/service'
-import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { probeStatements } from '../store/executor/statement-probe'
 import { storeEngineFor } from '../store-database'
@@ -158,7 +158,7 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
   let detach: (() => void) | undefined
   return async (op: CoreMachineQueriesOp): Promise<unknown> => {
     if (op.op === 'worktreesChanged') {
-      live().modules.issues.reports.store.deps.onWorktreesChanged?.(
+      live().services.issues.reports.store.deps.onWorktreesChanged?.(
         op.repoPath,
         asMachineId(op.machineId),
       )
@@ -282,19 +282,19 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
     if (op.op === 'linkSettled') {
       const rows = (live() as unknown as { machineLinkRows: LinkRows }).machineLinkRows
       return {
-        linked: live().modules.machines.linkedHere(asMachineId(op.machineId)),
+        linked: live().live.machines.linkedHere(asMachineId(op.machineId)),
         pending: rows.pending,
       }
     }
     if (op.op === 'credentialHeld') {
       const machineId = asMachineId(op.machineId)
-      const machines = live().modules.machines as unknown as {
+      const machines = live().live.machines as unknown as {
         credentialConnections: ReadonlyMap<string, ReadonlySet<unknown>>
         revokedMachines: ReadonlySet<string>
       }
       return {
         connections: machines.credentialConnections.get(machineId)?.size ?? 0,
-        linked: live().modules.machines.linkedHere(machineId),
+        linked: live().live.machines.linkedHere(machineId),
         revoked: machines.revokedMachines.has(machineId),
       } satisfies CredentialHeld
     }
@@ -318,7 +318,7 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
             queries,
             ...(registry
               ? {
-                  linked: (machineId: MachineId) => registry.modules.machines.linkedHere(machineId),
+                  linked: (machineId: MachineId) => registry.live.machines.linkedHere(machineId),
                 }
               : {}),
           }),

@@ -14,7 +14,7 @@ import {
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { captureLogs } from '../../test-support/capture-logs'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -56,8 +56,8 @@ async function makeRegistry(opts: { daemon?: boolean } = {}) {
 type Reg = Awaited<ReturnType<typeof makeRegistry>>
 
 async function issueWithWorktree(r: Reg, slug: string): Promise<{ id: IssueId; wt: string }> {
-  const writer = r.reg.modules.issues.reports.store.serverWriter
-  const issue = await r.reg.modules.issues.crud.create(writer, {
+  const writer = r.reg.services.issues.reports.store.serverWriter
+  const issue = await r.reg.services.issues.crud.create(writer, {
     repoPath: '/r',
     title: `Worktree ${slug}`,
     startNow: false,
@@ -65,7 +65,7 @@ async function issueWithWorktree(r: Reg, slug: string): Promise<{ id: IssueId; w
     machineId: r.store.hostMachine!.id,
   })
   const wt = `/r/.worktrees/issue-${slug}`
-  await r.reg.modules.issues.crud.update(writer, issue.id, {
+  await r.reg.services.issues.crud.update(writer, issue.id, {
     worktreePath: wt,
     branch: `issue/${slug}`,
   })
@@ -73,7 +73,7 @@ async function issueWithWorktree(r: Reg, slug: string): Promise<{ id: IssueId; w
 }
 
 const setStage = async (r: Reg, id: IssueId, stage: 'done' | 'in_progress') =>
-  await r.reg.modules.issues.crud.update(r.reg.modules.issues.reports.store.serverWriter, id, {
+  await r.reg.services.issues.crud.update(r.reg.services.issues.reports.store.serverWriter, id, {
     stage,
   })
 
@@ -103,7 +103,7 @@ async function startAsMachine(r: Reg, id: string): Promise<void> {
 }
 
 const submitAs = async (r: Reg, user: UserId, input: Record<string, unknown>) =>
-  await r.reg.modules.syncWrite.submit(
+  await r.reg.services.syncWrite.submit(
     {
       mutationId: asMutationId(mintDeviceId('mut_')),
       command: String(input.command),
@@ -138,7 +138,7 @@ describe('the record of a server-asked free', () => {
       status: 'succeeded',
       result: { outcome: 'freed', branch: 'issue/a1' },
     })
-    expect((await r.reg.modules.issues.reports.getMeta(issueId))?.worktreePath).toBeNull()
+    expect((await r.reg.services.issues.reports.getMeta(issueId))?.worktreePath).toBeNull()
     expect(wt).toContain('a1')
   })
 
@@ -158,7 +158,7 @@ describe('the record of a server-asked free', () => {
       result: { outcome: 'kept-dirty', changes: [' M src/a.ts', '?? notes.md'] },
     })
     expect(record?.error?.message).toMatch(/changes/i)
-    expect((await r.reg.modules.issues.reports.getMeta(issueId))?.worktreePath).toBe(wt)
+    expect((await r.reg.services.issues.reports.getMeta(issueId))?.worktreePath).toBe(wt)
   })
 
   it('A2: a reopen cancels a free that waits; the record ends cancelled in that transaction', async () => {
@@ -377,8 +377,8 @@ describe('a person’s "Remove worktree"', () => {
 describe('an agent’s "Remove worktree"', () => {
   it('passes the issue-scope check of every agent write: outside its subtree it is refused', async () => {
     const r = await makeRegistry({ daemon: false })
-    const writer = r.reg.modules.issues.reports.store.serverWriter
-    const own = await r.reg.modules.issues.crud.create(writer, {
+    const writer = r.reg.services.issues.reports.store.serverWriter
+    const own = await r.reg.services.issues.crud.create(writer, {
       repoPath: '/r',
       title: 'The agent’s own task',
       startNow: false,
@@ -405,7 +405,7 @@ describe('an agent’s "Remove worktree"', () => {
       },
     }
     const id = mintDeviceId('eff_')
-    const reply = await r.reg.modules.syncWrite.submit(
+    const reply = await r.reg.services.syncWrite.submit(
       {
         mutationId: asMutationId(mintDeviceId('mut_')),
         command: 'effects.create',
@@ -494,7 +494,7 @@ describe('the effect runner', () => {
     await vi.waitFor(async () => expect(await openFreeCommands(r.store)).toHaveLength(2))
     const frees = await openFreeCommands(r.store)
     await startAsMachine(r, frees[1]!)
-    const { runner } = r.reg.modules.effects!
+    const { runner } = r.reg.live.effects
     await runner.sweep()
     await runner.idle()
     expect(await Promise.all(frees.map(async (id) => (await recordOf(r, id))?.status))).toEqual([

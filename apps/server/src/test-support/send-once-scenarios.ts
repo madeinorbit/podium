@@ -9,7 +9,7 @@ import { asMutationId, asSessionId, asUserId, type MachineId } from '@podium/mod
 import type { SyncSubmitReply } from '@podium/protocol'
 import { userCommandPrincipal } from '../command-principal'
 import { composedLedgerOf } from '../ledger-composition'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { liveSessionRow } from './lifecycle-pass-scenarios'
 import { seedSessionRow } from './session-row-seed'
@@ -50,7 +50,7 @@ async function seed(registry: SessionRegistry, machineId: MachineId): Promise<vo
 /** The person's send, through this process's sync write entry point. */
 async function send(registry: SessionRegistry): Promise<string> {
   const store = registry.sessionStore
-  const reply: SyncSubmitReply = await registry.modules.syncWrite.submit(
+  const reply: SyncSubmitReply = await registry.services.syncWrite.submit(
     {
       mutationId: asMutationId(SEND_ONCE_MESSAGE),
       command: 'sessions.sendText',

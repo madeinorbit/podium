@@ -465,7 +465,7 @@ export async function startTwoMemberInstance(
       title: string,
     ) =>
       (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           ownerUserId: owner.id,
           agentKind: 'claude-code',
           cwd: `/wt/${owner.name}-session-${title}`,
@@ -482,7 +482,7 @@ export async function startTwoMemberInstance(
       bob: await startSession(bob, machines.bob, tasks.bob, 'bob-own'),
       bobOnAliceTask: await startSession(bob, machines.bob, tasks.alice, 'bob-on-alice-task'),
     }
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
 
     const machineOfSession = new Map<SessionId, MachineId>([
       [sessions.alice, machines.alice],

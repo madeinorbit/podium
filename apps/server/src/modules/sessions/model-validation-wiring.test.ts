@@ -8,9 +8,9 @@
 
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, expect, it } from 'vitest'
+import { SessionRegistry } from '../../live/relay'
 import { MODEL_CATALOG_VERSION } from '../../model-catalog'
 import { ModelValidationError } from '../../model-validation'
-import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -53,7 +53,7 @@ it('rejects an unlisted model before spawning — no frame, no session', async (
   try {
     await started(
       reg,
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/tmp/x',
         model: 'gpt-5.7',
@@ -65,14 +65,14 @@ it('rejects an unlisted model before spawning — no frame, no session', async (
   expect(err).toBeInstanceOf(ModelValidationError)
   expect((err as ModelValidationError).message).toContain('Did you mean "gpt-5.6"?')
   expect(spawnFrames(daemon)).toHaveLength(0)
-  expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
+  expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
 })
 
 it('rejects an unlisted effort with a suggestion', async () => {
   const store = await storeWithCatalog()
   const { reg } = await makeRegistry(store)
   await expect(
-    reg.modules.sessions.createSession({
+    reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/tmp/x',
       model: 'gpt-5.6',
@@ -84,7 +84,7 @@ it('rejects an unlisted effort with a suggestion', async () => {
 it('force spawns the unlisted model AND records agent.model_forced', async () => {
   const store = await storeWithCatalog()
   const { reg, daemon } = await makeRegistry(store)
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'codex',
     cwd: '/tmp/x',
     model: 'gpt-6-experimental',
@@ -104,7 +104,7 @@ it('a known model spawns with no forced event', async () => {
   const { reg, daemon } = await makeRegistry(store)
   await started(
     reg,
-    reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/tmp/x', model: 'gpt-5.6' }),
+    reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/tmp/x', model: 'gpt-5.6' }),
   )
   expect(spawnFrames(daemon)).toHaveLength(1)
   expect(await store.events.listEventsSince(0, { kinds: ['agent.model_forced'] })).toHaveLength(0)

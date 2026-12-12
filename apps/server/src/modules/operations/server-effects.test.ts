@@ -54,22 +54,22 @@ const moveCreate = (id: string) =>
 async function submitAs(
   o: Oracle,
   env: ReturnType<typeof envelope>,
-  principal: Parameters<Oracle['reg']['modules']['syncWrite']['submitDetailed']>[1],
+  principal: Parameters<Oracle['reg']['services']['syncWrite']['submitDetailed']>[1],
 ) {
-  return (await o.reg.modules.syncWrite.submitDetailed(env, principal, 'trpc')).reply
+  return (await o.reg.services.syncWrite.submitDetailed(env, principal, 'trpc')).reply
 }
 
 describe('the composed server registers both kinds', () => {
   it('serves server.update and server.move', async () => {
     const o = await oracle()
-    const kinds = o.reg.modules.effects?.executors.kinds() ?? []
+    const kinds = o.reg.live.effects?.executors.kinds() ?? []
     expect(kinds).toContain(UPDATE_EFFECT_KIND)
     expect(kinds).toContain(SERVER_MOVE_EFFECT_KIND)
   })
 
   it('serves exactly the kinds the Sync process digests (POD-7766)', async () => {
     const o = await oracle()
-    const kinds = o.reg.modules.effects?.executors.kinds() ?? []
+    const kinds = o.reg.live.effects?.executors.kinds() ?? []
     expect([...new Set(kinds)].sort()).toEqual([...SERVED_EFFECT_KINDS].sort())
   })
 })
@@ -124,11 +124,11 @@ describe('who may ask', () => {
 describe('an update record', () => {
   it('waits pending for the server’s ports, then fails with the old route’s sentence when nothing is published', async () => {
     const o = await oracle()
-    const effects = o.reg.modules.updateEffects
+    const effects = o.reg.live.updateEffects
     if (effects === undefined) throw new Error('no update effects on the composed server')
     const id = mintDeviceId('eff_')
     appliedReply(await submit(o, updateCreate(o, id)))
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     // No ports yet (the server binds them at boot): it stays pending, unclaimed.
     expect((await o.store.effects.get(id))?.status).toBe('pending')
     expect((await o.store.effects.get(id))?.attempts).toBe(0)
@@ -136,7 +136,7 @@ describe('an update record', () => {
     effects.bindPorts(
       updateStartPortsOf({
         registry: o.reg,
-        modules: o.reg.modules,
+        live: o.reg.live,
         capability: { role: 'admin' },
         principal: userCommandPrincipal(
           SELF_HOSTED_WORKSPACE_ID,
@@ -149,12 +149,12 @@ describe('an update record', () => {
     for (let i = 0; i < 100 && (await o.store.effects.get(id))?.status === 'pending'; i++) {
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     const row = await o.store.effects.get(id)
     expect(row?.status).toBe('failed')
     expect(row?.error?.code).toBe('precondition')
     expect(row?.error?.message).toMatch(/published/)
-    expect(await o.reg.modules.operations.engine.get(operationIdForEffect(id))).toBeUndefined()
+    expect(await o.reg.live.operations.engine.get(operationIdForEffect(id))).toBeUndefined()
   })
 })
 
@@ -186,6 +186,6 @@ describe('the old routes answer through the records', () => {
       target: { kind: 'machine', id: OTHER },
       result: { operationId },
     })
-    expect((await o.reg.modules.operations.engine.get(operationId))?.kind).toBe('server-move')
+    expect((await o.reg.live.operations.engine.get(operationId))?.kind).toBe('server-move')
   })
 })

@@ -25,6 +25,7 @@ import {
   expectEffectOnce,
   type TransactionFault,
 } from '../../test-support/effect-once'
+import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedLiveSession } from '../../test-support/session-follow-ups'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -108,22 +109,24 @@ function instance(
   } = {},
 ): InteractionService {
   const stored = storedSessionDeps(store)
-  return new InteractionService({
-    store: store.interactions,
-    ...stored,
-    ...(options.sessionWrite ? { sessionWrite: options.sessionWrite } : {}),
-    now: () => new Date().toISOString(),
-    publish: async (row) => {
-      options.published?.push(row)
-    },
-    deliver: async () => ({ ok: false, message: 'no delivery in this test' }),
-    readTranscript: options.readTranscript ?? (async () => ({ items: [TRANSCRIPT_QUESTION] })),
-    policyPrincipal: () => PRINCIPAL,
-    transact: async (work) => await store.transact(work),
-    ...(options.driverFamilyForSession
-      ? { driverFamilyForSession: options.driverFamilyForSession }
-      : {}),
-  })
+  return deliveringThrough(
+    new InteractionService({
+      store: store.interactions,
+      ...stored,
+      ...(options.sessionWrite ? { sessionWrite: options.sessionWrite } : {}),
+      now: () => new Date().toISOString(),
+      publish: async (row) => {
+        options.published?.push(row)
+      },
+      readTranscript: options.readTranscript ?? (async () => ({ items: [TRANSCRIPT_QUESTION] })),
+      policyPrincipal: () => PRINCIPAL,
+      transact: async (work) => await store.transact(work),
+      ...(options.driverFamilyForSession
+        ? { driverFamilyForSession: options.driverFamilyForSession }
+        : {}),
+    }),
+    { deliver: async () => ({ ok: false, message: 'no delivery in this test' }) },
+  )
 }
 
 async function seedSession(store: SessionStore, owner?: UserId): Promise<void> {

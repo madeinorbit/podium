@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
 
@@ -39,13 +39,13 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
   }
 
   const liveSessionIds = async (registry: SessionRegistry) =>
-    (await registry.modules.sessions.listSessions(undefined, 'rpc')).map(
+    (await registry.live.sessions.listSessions(undefined, 'rpc')).map(
       (session) => session.sessionId,
     )
 
   it('does not tear a session down for a kill the enclosing span rolled back (site 8)', async () => {
     const { store, registry } = await build()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -53,7 +53,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
 
     await expect(
       store.transact(async () => {
-        await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+        await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
           sessionId,
         })
         throw new Error('enclosing span failed')
@@ -70,13 +70,13 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
 
   it('still tears the session down when the enclosing span commits (site 8)', async () => {
     const { store, registry } = await build()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
 
     await store.transact(async () => {
-      await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
+      await registry.live.sessions.killSession(registry.live.sessions.serverWriter, {
         sessionId,
       })
     })
@@ -125,7 +125,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
       title: 'issue with a session',
       startNow: false,
     })
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       issueId: issue.id,
@@ -204,7 +204,7 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
       title: 'issue with a session',
       startNow: false,
     })
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       issueId: issue.id,

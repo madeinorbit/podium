@@ -67,7 +67,7 @@ async function taskOf(owner: MemberName, title: string, parentId?: string): Prom
 
 /** A live agent session of `owner` on `issueId`, started the way `sessions.create` starts one. */
 async function sessionOn(owner: 'alice' | 'bob', issueId: string, title: string) {
-  const sessions = f.handle.registry.modules.sessions
+  const sessions = f.handle.registry.live.sessions
   const sessionId = (
     await sessions.createSession({
       ownerUserId: MEMBERS[owner].id,

@@ -33,6 +33,7 @@ import {
   type CommandPrincipal,
   firstAdminMemberId,
 } from '../../command-principal'
+import { machineSessionPorts, sessionCommandServices } from '../../live/session-command-ctx'
 import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-access'
 import { ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
@@ -44,12 +45,7 @@ import { rowIssueId } from '../../test-support/session-columns'
 import { runStarted } from '../../test-support/session-run'
 import { DurableIssueAccessIndex } from '../issues/access-index'
 import { messageRecordOf } from '../message-feed/feed'
-import {
-  machineSessionPorts,
-  machinesForPrincipal,
-  sessionCommandServices,
-  usableRepos,
-} from './command-ctx'
+import { machinesForPrincipal, usableRepos } from './command-ctx'
 import {
   bindingPrincipalFor,
   createdOwnership,
@@ -170,7 +166,8 @@ async function ctxFor(
   principal: CommandPrincipal,
   opts: { ownership?: MachineOwnershipIndex; visibility?: SessionVisibility } = {},
 ): Promise<SessionCommandCtx> {
-  const modules = o.reg.modules
+  // The api services, with the resident sessions of this process's live services.
+  const modules = { ...o.reg.services, sessions: o.reg.live.sessions }
   const humanId =
     principal.kind === 'user'
       ? principal.user
@@ -186,7 +183,7 @@ async function ctxFor(
       disabledAt: null,
     })
   const deps: SessionCommandDeps = {
-    ...machineSessionPorts(modules),
+    ...machineSessionPorts(o.reg),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
     claimUploads: async (issueId, input) =>
       await modules.issues.crud.panelChatUploadsClaim(
@@ -247,7 +244,7 @@ async function ctxFor(
     ownership: opts.ownership ?? (await ownershipSnapshotFromMachines(modules.machines)),
     mutations: modules.mutations,
   }
-  return new SessionCommandCtx(deps, principal, undefined, sessionCommandServices(modules))
+  return new SessionCommandCtx(deps, principal, undefined, sessionCommandServices(o.reg))
 }
 
 describe('held chat uploads (POD-2148)', () => {
@@ -257,7 +254,7 @@ describe('held chat uploads (POD-2148)', () => {
   function keepMessageStored(o: Oracle) {
     return vi
       .spyOn(
-        o.reg.modules.messages as unknown as {
+        o.reg.services.messages as unknown as {
           attemptDelivery: (...args: unknown[]) => Promise<unknown>
         },
         'attemptDelivery',
@@ -322,7 +319,7 @@ describe('held chat uploads (POD-2148)', () => {
       attachments: [{ id: ref.id, filename: 'shot.png', mediaType: 'image/png', kind: 'image' }],
     })
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (session) => session.sessionId === created.sessionId,
       )?.draftUpdatedAt,
     ).toBeUndefined()
@@ -333,17 +330,19 @@ describe('held chat uploads (POD-2148)', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const ref = await hold(o, 'coldstart-9a2e', true)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(() => {
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(() => {
       throw new Error('unknown model')
     })
     // The purge's artifact cleanup is held until the test lets it go: the
     // create must not reject (and invite a retry) while it is still running.
-    const removeIssue = o.reg.modules.issueArtifacts.removeIssue.bind(o.reg.modules.issueArtifacts)
+    const removeIssue = o.reg.services.issueArtifacts.removeIssue.bind(
+      o.reg.services.issueArtifacts,
+    )
     let letCleanupRun: () => void = () => {}
     const cleanupHeld = new Promise<void>((resolve) => {
       letCleanupRun = resolve
     })
-    vi.spyOn(o.reg.modules.issueArtifacts, 'removeIssue').mockImplementationOnce(async (id) => {
+    vi.spyOn(o.reg.services.issueArtifacts, 'removeIssue').mockImplementationOnce(async (id) => {
       await cleanupHeld
       await removeIssue(id)
     })
@@ -369,12 +368,12 @@ describe('held chat uploads (POD-2148)', () => {
         settled = true
       })
       .catch((error: unknown) => error)
-    await vi.waitFor(() => expect(o.reg.modules.issueArtifacts.removeIssue).toHaveBeenCalled())
+    await vi.waitFor(() => expect(o.reg.services.issueArtifacts.removeIssue).toHaveBeenCalled())
     expect(settled).toBe(false)
     letCleanupRun()
     expect(await failed).toMatchObject({ message: 'unknown model' })
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
+    expect(await o.reg.services.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
 
     await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create)
     const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
@@ -389,7 +388,7 @@ describe('held chat uploads (POD-2148)', () => {
     await provisionHost(o)
     const ref = await hold(o, 'launch-no-worker', true)
     const issueId = asIssueId('iss_5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a')
-    const removeIssue = vi.spyOn(o.reg.modules.issueArtifacts, 'removeIssue')
+    const removeIssue = vi.spyOn(o.reg.services.issueArtifacts, 'removeIssue')
     const started = performance.now()
     await expect(
       dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', {
@@ -411,7 +410,7 @@ describe('held chat uploads (POD-2148)', () => {
     if (!worker) throw new Error('upload worker fixture is missing')
     await worker.runNow('files.upload-move', o.store.workspaceId, ref.id)
     expect(await o.store.pendingUploads.get(ref.id)).not.toHaveProperty('move')
-    expect(await o.reg.modules.pendingUploads.bytes({ id: ref.id, entry: ref.filename })).toEqual(
+    expect(await o.reg.services.pendingUploads.bytes({ id: ref.id, entry: ref.filename })).toEqual(
       new Uint8Array(Buffer.from(png, 'base64')),
     )
   }, 30_000)
@@ -420,8 +419,8 @@ describe('held chat uploads (POD-2148)', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const ref = await hold(o, 'coldstart-b71d', true)
-    const createSession = o.reg.modules.sessions.createSession.bind(o.reg.modules.sessions)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(async (input) => {
+    const createSession = o.reg.live.sessions.createSession.bind(o.reg.live.sessions)
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(async (input) => {
       await createSession(input)
       throw new Error('late spawn failure')
     })
@@ -439,7 +438,7 @@ describe('held chat uploads (POD-2148)', () => {
     // The queued first prompt still has its file to stage.
     const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
     expect(draft?.panel?.artifacts).toEqual([expect.objectContaining({ chatUploadId: ref.id })])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).toMatchObject({
+    expect(await o.reg.services.pendingUploads.meta(ref.id)).toMatchObject({
       claimed: { issueId: draft?.id },
     })
     expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
@@ -451,7 +450,7 @@ describe('held chat uploads (POD-2148)', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const ref = await hold(o, 'coldstart-4c2a', true)
-    const createSession = vi.spyOn(o.reg.modules.sessions, 'createSession')
+    const createSession = vi.spyOn(o.reg.live.sessions, 'createSession')
 
     await expect(
       dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', {
@@ -464,7 +463,7 @@ describe('held chat uploads (POD-2148)', () => {
     ).rejects.toThrow('this agent cannot accept file attachments')
     expect(createSession).not.toHaveBeenCalled()
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
+    expect(await o.reg.services.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
   })
 
   it.each([
@@ -702,10 +701,10 @@ describe('draft launch compensation', () => {
     const colleagueTask = await rowIssueId(o.reg, colleague.sessionId)
     expect(colleagueTask).toBe(task.id)
     expect(await rowIssueId(o.reg, owner.sessionId)).toBe(task.id)
-    expect(await o.reg.modules.sessions.sessionOwner(colleague.sessionId)).toEqual({
+    expect(await o.reg.live.sessions.sessionOwner(colleague.sessionId)).toEqual({
       owner: COLLEAGUE,
     })
-    expect(await o.reg.modules.sessions.sessionOwner(owner.sessionId)).toEqual({
+    expect(await o.reg.live.sessions.sessionOwner(owner.sessionId)).toEqual({
       owner: firstAdminMemberId(),
     })
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
@@ -767,7 +766,7 @@ describe('draft launch compensation', () => {
 
     const joined = await rowIssueId(o.reg, resumed.sessionId)
     expect(joined).toBe(task.id)
-    expect(await o.reg.modules.sessions.sessionOwner(resumed.sessionId)).toEqual({
+    expect(await o.reg.live.sessions.sessionOwner(resumed.sessionId)).toEqual({
       owner: COLLEAGUE,
     })
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
@@ -785,7 +784,7 @@ describe('draft launch compensation', () => {
       worktreePath: '/p/.worktrees/a',
     })
 
-    const { sessionId } = await o.reg.modules.sessions.resumeSession(
+    const { sessionId } = await o.reg.live.sessions.resumeSession(
       {
         agentKind: 'codex',
         cwd: '/p/.worktrees/a',
@@ -831,7 +830,7 @@ describe('draft launch compensation', () => {
   it('purges only the placeholder created for a session spawn that throws', async () => {
     const o = await makeOracle()
     await provisionHost(o)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(() => {
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(() => {
       throw new Error('spawn failed')
     })
 
@@ -844,14 +843,14 @@ describe('draft launch compensation', () => {
     ).rejects.toThrow('spawn failed')
 
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
   })
 
   it('refuses compensation once the session has been registered against the draft', async () => {
     const o = await makeOracle()
     await provisionHost(o)
-    const createSession = o.reg.modules.sessions.createSession.bind(o.reg.modules.sessions)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(async (input) => {
+    const createSession = o.reg.live.sessions.createSession.bind(o.reg.live.sessions)
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(async (input) => {
       await createSession(input)
       throw new Error('late spawn failure')
     })
@@ -866,7 +865,7 @@ describe('draft launch compensation', () => {
 
     const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
     expect(draft).toBeDefined()
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toContainEqual(
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toContainEqual(
       expect.objectContaining({ issueId: draft?.id }),
     )
   })
@@ -955,7 +954,7 @@ async function provisionHost(o: Oracle): Promise<void> {
       assignment: { server: true, agentExecution: true },
     })
   }
-  if ((await o.reg.modules.machines.serviceAssignment(host)).agentExecution !== true) {
+  if ((await o.reg.live.machines.serviceAssignment(host)).agentExecution !== true) {
     await o.store.machines.setServiceAssignment(host, { server: true, agentExecution: true })
   }
   if ((await o.store.machines.custodian(host)) === null) {
@@ -1020,7 +1019,7 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
       ),
     ).toBe("you do not have access to run agents on machine 'The Box'")
     // Nothing was spawned, and nothing was persisted.
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
   })
 
   it.each([
@@ -1120,11 +1119,7 @@ describe('the spawn surface never OFFERS a machine the principal cannot use', ()
       ]),
     )
 
-    const offered = await machinesForPrincipal(
-      o.reg.modules,
-      human(firstAdminMemberId()),
-      ownership,
-    )
+    const offered = await machinesForPrincipal(o.reg.live, human(firstAdminMemberId()), ownership)
 
     // `theirs` is absent, not denied: for this principal it does not exist.
     expect(offered.map((m) => m.id).sort()).toEqual(['mine', 'shared'])
@@ -1321,7 +1316,7 @@ describe('invisible fails exactly like nonexistent', () => {
     )
     // And the hidden session is still alive: the refusal refused, it did not act.
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
     ).toEqual([sessionId])
   })
 
@@ -1447,7 +1442,7 @@ describe('attribution and ownership come from the principal', () => {
         need: { kind: 'question', summary: 'Pick' },
       },
     })
-    const { row: question } = (await o.reg.modules.interactions.ask({
+    const { row: question } = (await o.reg.services.interactions.ask({
       interaction: {
         sessionId: asSessionId(sessionId),
         kind: 'question',
@@ -1483,7 +1478,7 @@ describe('attribution and ownership come from the principal', () => {
     // authoritative id; the reopened row is the other half of that proof.
     expect(answered).toMatchObject({ ok: false, reason: 'delivery-failed' })
     expect(
-      (await o.reg.modules.interactions.listOpen(asSessionId(sessionId))).find(
+      (await o.reg.services.interactions.listOpen(asSessionId(sessionId))).find(
         (row) => row.id === question.id,
       ),
     ).toMatchObject({ status: 'asked' })
@@ -1529,7 +1524,7 @@ describe('attribution and ownership come from the principal', () => {
       // parent's id, exactly as 'session:agent-1' named the fictional one.
       spawnedBy: `session:${parent.sessionId}`,
     })
-    expect(await o.reg.modules.sessions.sessionOwner(created.sessionId)).toEqual({
+    expect(await o.reg.live.sessions.sessionOwner(created.sessionId)).toEqual({
       owner: COLLEAGUE,
     })
   })

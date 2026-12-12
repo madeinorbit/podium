@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { asUserId, asWorkspaceId } from '@podium/model'
 import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { userCommandPrincipal } from './command-principal'
+import { ChannelTargets } from './modules/updates/channel-targets'
 
 import { appRouter } from './router'
 import { type ServerHandle, startServer } from './server'
@@ -376,9 +377,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
         refusal,
       )
       // The workspace's channel is its own row; no update target follows it here.
-      const ports = f.server.hosts.data.loaded(asWorkspaceId(HOSTED_WORKSPACE))?.ports
-      if (ports === undefined) throw new Error('the hosted workspace is not loaded')
-      const refresh = spyOn(ports.updateTarget.call, 'refreshTarget')
+      const data = f.server.hosts.data.loaded(asWorkspaceId(HOSTED_WORKSPACE))
+      if (data === undefined) throw new Error('the hosted workspace is not loaded')
+      expect(data.capabilities.serverUpdates).toBe(false)
+      const refresh = spyOn(ChannelTargets.prototype, 'refreshTarget')
       try {
         await f.caller.setup.setChannel({ channel: 'edge' })
         expect(await f.caller.setup.channel()).toMatchObject({

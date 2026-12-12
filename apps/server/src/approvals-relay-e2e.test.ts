@@ -4,8 +4,8 @@ import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/dae
 import { nativeAccountId } from '@podium/runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { expireDueCommands } from './modules/machine-commands'
-import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { settledEffects } from './test-support/effects'
@@ -59,7 +59,7 @@ describe('approval broker relay e2e (#410)', () => {
       worktreePath: '/r/.worktrees/issue-1-a',
     })
     const wtA = (await registry.issues.reports.get(A.id))?.worktreePath as string
-    sA = (await registry.modules.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
+    sA = (await registry.live.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
   })
 
   afterEach(async () => {
@@ -93,7 +93,7 @@ describe('approval broker relay e2e (#410)', () => {
   /** The session owner approves, as the app does, and the trigger runs it. */
   const approve = async (id: string) => {
     const row = await registry.sessionStore.effects.get(id)
-    const reply = await registry.modules.syncWrite.submit(
+    const reply = await registry.services.syncWrite.submit(
       {
         mutationId: asMutationId(`m-approve-${id}`),
         command: 'records.effect.edit',
@@ -104,7 +104,7 @@ describe('approval broker relay e2e (#410)', () => {
       'trpc',
     )
     expect(reply).toMatchObject({ outcome: 'applied' })
-    await settledEffects(registry.sessionStore, registry.modules.effects?.runner)
+    await settledEffects(registry.sessionStore, registry.live.effects?.runner)
     return (await relay('get', { id })).result
   }
 
@@ -140,7 +140,7 @@ describe('approval broker relay e2e (#410)', () => {
     const { id } = r.result as { id: string }
     registry.gateway.detachDaemon(machineId)
     const row = await registry.sessionStore.effects.get(id)
-    const reply = await registry.modules.syncWrite.submit(
+    const reply = await registry.services.syncWrite.submit(
       {
         mutationId: asMutationId(`m-approve-offline-${id}`),
         command: 'records.effect.edit',
@@ -151,7 +151,7 @@ describe('approval broker relay e2e (#410)', () => {
       'trpc',
     )
     expect(reply).toMatchObject({ outcome: 'applied' })
-    await settledEffects(registry.sessionStore, registry.modules.effects?.runner)
+    await settledEffects(registry.sessionStore, registry.live.effects?.runner)
     const store = registry.sessionStore
     const command = await store.machineCommands.get(`approval:${id}`)
     expect(command).toMatchObject({ state: 'waiting', sentAt: null })
@@ -202,7 +202,7 @@ describe('approval broker relay e2e (#410)', () => {
         (message) => message.type === 'machineCommand' && message.id.startsWith('approval:'),
       ),
     ).toBe(false)
-    expect(await registry.modules.automations.list()).toEqual([
+    expect(await registry.services.automations.list()).toEqual([
       expect.objectContaining({
         name: 'Overnight continuation',
         scheduleKind: 'once',
@@ -219,8 +219,8 @@ describe('approval broker relay e2e (#410)', () => {
     const owner = firstAdminMemberId()
 
     // resolved settings, or instance defaults remove that unrelated choice.
-    const settings = await registry.modules.settings.getSettingsFor(owner)
-    const saved = await registry.modules.settings.setSettingsFor(owner, {
+    const settings = await registry.services.settings.getSettingsFor(owner)
+    const saved = await registry.services.settings.setSettingsFor(owner, {
       ...settings,
       roles: {
         ...settings.roles,
@@ -245,7 +245,7 @@ describe('approval broker relay e2e (#410)', () => {
     expect(r.ok).toBe(true)
 
     await approve((r.result as { id: string }).id)
-    expect(await registry.modules.automations.list()).toEqual([
+    expect(await registry.services.automations.list()).toEqual([
       expect.objectContaining({
         name: 'Overnight sweep',
         repoPath: '/r',

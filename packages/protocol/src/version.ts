@@ -79,7 +79,7 @@ export const CLIENT_WIRE_VERSION = 7
 /**
  * @deprecated Use {@link versionSupport}. This equality check is NOT what the
  * server does and has no production callers — re-verified at the POD-1246
- * catch-up: `versionSupport` is the live gate (gateway/ws-server.ts and
+ * catch-up: `versionSupport` is the live gate (live/gateway/ws-server.ts and
  * handshake/negotiation.ts), `isProtocolCompatible` is called from nothing but
  * its own tests. ADR 2 D4 ratifies the range: it is both what ships and what is
  * correct, since it allows a rolling upgrade where server and client deploy

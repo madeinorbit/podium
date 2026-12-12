@@ -33,11 +33,11 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { mintPairingToken, openEnrollmentLedger } from '../enrollment-ledger'
 import { PairingManager } from '../hub/pairing'
+import { wireDaemonSocket } from '../live/gateway/daemon-socket'
+import { SessionRegistry } from '../live/relay'
 import { MachinesService } from '../modules/machines/service'
-import { SessionRegistry } from '../relay'
 import { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
-import { wireDaemonSocket } from './daemon-socket'
 import {
   createMachineDirectory,
   type MachineAuthenticator,
@@ -243,7 +243,7 @@ describe('the daemon socket speaks the permanent envelope', () => {
       })
     const negotiated = await receiveDaemonFrame(
       createDaemonAcceptor({
-        machines: reg.modules.machines,
+        machines: reg.live.machines,
         connectionId: 'caps-negotiated',
       }),
       hello([CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS, 'future.daemon.cap']),
@@ -257,7 +257,7 @@ describe('the daemon socket speaks the permanent envelope', () => {
 
     const unoffered = await receiveDaemonFrame(
       createDaemonAcceptor({
-        machines: reg.modules.machines,
+        machines: reg.live.machines,
         connectionId: 'caps-unoffered',
       }),
       hello([]),
@@ -273,7 +273,7 @@ describe('the daemon socket speaks the permanent envelope', () => {
   it('accepts the delivery-accepted capability, so a daemon may report `accepted` (POD-4886)', async () => {
     const reg = await registryWithMachine()
     const negotiated = await receiveDaemonFrame(
-      createDaemonAcceptor({ machines: reg.modules.machines, connectionId: 'caps-accepted' }),
+      createDaemonAcceptor({ machines: reg.live.machines, connectionId: 'caps-accepted' }),
       frame({
         type: 'peerHello',
         v: DAEMON_WIRE_VERSION,
@@ -461,12 +461,12 @@ describe('the daemon socket speaks the permanent envelope', () => {
   it('bounds the unauthenticated queue to one frame behind credential preparation', async () => {
     const reg = await registryWithMachine()
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')
-    const authenticate = reg.modules.machines.authenticateDaemon.bind(reg.modules.machines)
+    const authenticate = reg.live.machines.authenticateDaemon.bind(reg.live.machines)
     let release!: () => void
     const blocked = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(reg.modules.machines, 'authenticateDaemon').mockImplementation(async (request) => {
+    vi.spyOn(reg.live.machines, 'authenticateDaemon').mockImplementation(async (request) => {
       await blocked
       return await authenticate(request)
     })
@@ -846,7 +846,7 @@ describe('recovery-only daemon handshake verification', () => {
 describe('payload identity is inert at the real MachinesService', () => {
   it('a valid token presented under another machine id is refused, not rebound', async () => {
     const reg = await registryWithMachine('m1', 'tok')
-    await reg.modules.machines.listMachines() // warm the cache; irrelevant to the assertion
+    await reg.live.machines.listMachines() // warm the cache; irrelevant to the assertion
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
@@ -860,7 +860,7 @@ describe('payload identity is inert at the real MachinesService', () => {
 
   it('a token with no machine hint fails closed rather than scanning', async () => {
     const reg = await registryWithMachine()
-    const directory = createMachineDirectory(reg.modules.machines)
+    const directory = createMachineDirectory(reg.live.machines)
     expect(await directory.verifyMachineToken('tok')).toBeNull()
   })
 
@@ -885,7 +885,7 @@ describe('payload identity is inert at the real MachinesService', () => {
       'hash',
     )
     const code = await pairing.mint({ ownerUserId: owner })
-    const directory = createMachineDirectory(reg.modules.machines)
+    const directory = createMachineDirectory(reg.live.machines)
     const paired = await directory.redeemPairCode(code, {
       publicKey: publicKeyWire(mintSigningKeyPair()),
       machineId: asMachineId('m-new'),
@@ -935,7 +935,7 @@ describe('payload identity is inert at the real MachinesService', () => {
       installationId: 'installation-test',
       pairing,
     })
-    const machines = reg.modules.machines
+    const machines = reg.live.machines
     // Mint via the service so ownerUserId is stamped (hub PairingGrant is a narrower type).
     await memberFacts(store).create(
       {
@@ -1017,7 +1017,7 @@ describe('payload identity is inert at the real MachinesService', () => {
 describe('the machine principal carries owner and grants, and fails closed without them', () => {
   it('an existing machine row has no owner yet, so it grants `use` to nobody', async () => {
     const reg = await registryWithMachine()
-    const directory = createMachineDirectory(reg.modules.machines)
+    const directory = createMachineDirectory(reg.live.machines)
     const resolved = await directory.verifyMachineToken('tok', 'm1', { hostname: 'box' })
     expect(resolved).toMatchObject({ machine: 'm1', owner: null, grants: [] })
     // The all-in-one guard: authenticating to the server confers no execute on the

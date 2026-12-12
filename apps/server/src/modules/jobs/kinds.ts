@@ -21,7 +21,8 @@
 
 import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
-import type { RegistryModules } from '../../relay'
+import type { LiveBridgeServices } from '../../api-ports'
+import type { ApiServices } from '../../api-services'
 import type { SessionStore, StoreDatabase } from '../../store'
 import type { JobLane } from '../../store/jobs'
 import type { MachineQueryService } from '../machine-queries/service'
@@ -54,6 +55,17 @@ export type JobOutcome =
   /** Run again at `at` (epoch milliseconds) or after `delayMs`. */
   | { readonly again: { readonly at?: number; readonly delayMs?: number } }
 
+/**
+ * What a machine-link run holds of its workspace (POD-8092, POD-8167): its api services and the
+ * live services the machine-link kinds still read, until POD-8190 removes the lane. Named from
+ * request-side types: the machine process's live services (`live/live-services.ts`) are one.
+ */
+export interface JobMachineParts {
+  readonly workspaceId: WorkspaceId
+  readonly services: ApiServices
+  readonly live: LiveBridgeServices
+}
+
 /** What a handler is given. */
 export interface JobRunContext<Payload> {
   readonly kind: string
@@ -64,11 +76,11 @@ export interface JobRunContext<Payload> {
   readonly store: SessionStore | undefined
   readonly database: StoreDatabase
   /**
-   * On lane `machine-link` (a kind flagged `needsMachineLink`), the modules of the job's
-   * workspace's live composition, held for the run in the machine process that holds the
-   * workspace with a daemon link (POD-8092); `undefined` on every other lane (POD-7842, design D8).
+   * On lane `machine-link` (a kind flagged `needsMachineLink`), the job's workspace's api and live
+   * services, held for the run in the machine process that holds the workspace with a daemon
+   * link (POD-8092); `undefined` on every other lane (POD-7842, design D8).
    */
-  readonly modules: RegistryModules | undefined
+  readonly machine: JobMachineParts | undefined
   /**
    * The workspace's machine queries (POD-8030), on every lane; `undefined` for an install job. A
    * process without the machine's link passes the query to the link holder: the job never moves,

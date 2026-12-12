@@ -1,7 +1,7 @@
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
 import { RUNTIME_EVENT_LOG_KIND } from './events'
@@ -84,7 +84,7 @@ async function bindContract(registry: SessionRegistry, store: SessionStore) {
     assignment: { server: true, agentExecution: true },
   })
   await registry.gateway.attachDaemon(store.hostMachine!.id, () => {})
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'codex',
     cwd: '/project',
   })
@@ -143,10 +143,10 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
       expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(4)
       // Turn stays closed; board saw the late git exactly once (plus turnEnd).
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.closedTurnEpoch).toBe(1)
-      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
       // Duplicate replay of the same seq is a duplicate, not a double count.
-      const dup = await registry.modules.sessions.runtimeGateway.record(store.hostMachine!.id, {
+      const dup = await registry.live.sessions.runtimeGateway.record(store.hostMachine!.id, {
         sessionId,
         event: workspaceGit({
           at: '2026-09-18T00:00:02.000Z',
@@ -156,7 +156,7 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
         }),
       })
       expect(dup).toMatchObject({ kind: 'duplicate' })
-      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
     } finally {
       await registry.dispose()
@@ -204,7 +204,7 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
       )
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.turnEpoch).toBe(2)
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.closedTurnEpoch).toBe(1)
-      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
     } finally {
       await registry.dispose()
@@ -249,7 +249,7 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
           commits: ['sha-after'],
         }),
       })
-      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
     } finally {
       await registry.dispose()

@@ -51,7 +51,7 @@ import {
   type DaemonMessage,
 } from '@podium/protocol/daemon'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
@@ -111,10 +111,7 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
       epoch: 0,
       mark: 0,
     })
-    await registry.gateway.attachDaemon(
-      OTHER_MACHINE,
-      (message) => toOther.push(message),
-    )
+    await registry.gateway.attachDaemon(OTHER_MACHINE, (message) => toOther.push(message))
     // The report a real daemon files on attach; an agent spawn asks for the
     // headed terminal driver, which the machine must advertise.
     await reportInventoryToServer(
@@ -124,7 +121,7 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
         runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
       }),
     )
-    await registry.modules.sessions.createSession({
+    await registry.live.sessions.createSession({
       sessionId: asSessionId('queue-mail-parent'),
       agentKind: 'shell',
       cwd: '/w',
@@ -163,7 +160,7 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
 
   /** A live agent this machine owns, bound to its terminal driver. */
   async function liveAgent(): Promise<SessionId> {
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       machineId: asMachineId(MACHINE),
@@ -181,8 +178,8 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
    */
   async function heldInterrupt(body: string): Promise<{ sessionId: SessionId; messageId: string }> {
     const sessionId = await liveAgent()
-    const sent = await registry.modules.messages.send(
-      registry.modules.sessions.serverWriter,
+    const sent = await registry.services.messages.send(
+      registry.live.sessions.serverWriter,
       AGENT_SENDER,
       {
         to: { kind: 'session', id: sessionId },

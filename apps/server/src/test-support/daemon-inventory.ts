@@ -17,7 +17,7 @@ import {
 import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../gateway/daemon-ports'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import { holdInProcessLink, withSessionRuns } from './host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from './machine-reports'
 

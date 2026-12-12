@@ -42,7 +42,7 @@ import { seedRows } from './test-support/seed-rows'
 import { seedSessionRow } from './test-support/session-row-seed'
 
 const { startServer } = await import('./server')
-const { SessionRegistry } = await import('./relay')
+const { SessionRegistry } = await import('./live/relay')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
 const { probeStatements } = await import('./store/executor/statement-probe')
@@ -301,7 +301,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
             CAP_MACHINE_QUERIES_V1,
             CAP_REPO_ROOT_CHECK,
           ])
-          await registry.modules.hostMetrics.onHostMetrics(machineId, {
+          await registry.live.hostMetrics.onHostMetrics(machineId, {
             hostname: 'machine.example.com',
             sampledAt: '2026-12-01T00:00:00.000Z',
             memory: { totalBytes: 0, availableBytes: 0, swapTotalBytes: 0, swapFreeBytes: 0 },

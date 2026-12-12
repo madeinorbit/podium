@@ -1,6 +1,6 @@
 import { asMachineId, type ConversationDiscoveryWire, firstAdminMemberId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { reportBatchToServer, reportHandshake } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
@@ -28,7 +28,7 @@ async function fixture() {
     assignment: { server: false, agentExecution: true },
   })
   await quietBackgroundWork(registry)
-  return { store, registry, memory: registry.modules.memory }
+  return { store, registry, memory: registry.services.memory }
 }
 const values = (size: number): ConversationDiscoveryWire[] =>
   Array.from({ length: size }, (_, i) => ({
@@ -117,11 +117,11 @@ describe('found conversation report application', () => {
       store.transact(async () => {
         await memory.indexConversations(values(2), machineId, 3)
         expect(await memory.allConversations()).toHaveLength(2)
-        expect(registry.modules.transcriptLake.pendingReads).toBe(0)
+        expect(registry.live.transcriptLake.pendingReads).toBe(0)
         throw new Error('batch failed')
       }),
     ).rejects.toThrow('batch failed')
     expect(await memory.allConversations()).toEqual([])
-    expect(registry.modules.transcriptLake.pendingReads).toBe(0)
+    expect(registry.live.transcriptLake.pendingReads).toBe(0)
   })
 })

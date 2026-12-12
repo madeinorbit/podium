@@ -123,7 +123,7 @@ describe('issue git operations stay on the pinned machine', () => {
       parentBranch: 'main',
     })
     // Both online machines reported /p. Path-only routing would pick the other one.
-    expect(await o.reg.modules.machines.resolveMachine(undefined, repoPath)).toBe(o.machineId)
+    expect(await o.reg.live.machines.resolveMachine(undefined, repoPath)).toBe(o.machineId)
     o.daemon.length = 0
     requests.length = 0
     return { o, id, machineId, requests }
@@ -176,7 +176,8 @@ describe('issue git operations stay on the pinned machine', () => {
       servedBy: asCredentialId('cred_fake'),
       label: 'fixture',
     }))
-    o.reg.issues.reports.store.deps.complete = complete
+    // The machine process's model call, which the `issue.assistant` run passes (POD-8167).
+    Object.assign(o.reg.live, { modelCall: complete })
 
     await o.call.issues.refreshAssistant({ id })
 

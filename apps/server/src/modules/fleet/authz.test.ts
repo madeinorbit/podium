@@ -42,9 +42,8 @@ import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { describe, expect, it, vi } from 'vitest'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
 import { PairingManager } from '../../hub/pairing'
-
+import { SessionRegistry } from '../../live/relay'
 import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-access'
-import { SessionRegistry } from '../../relay'
 import { appRouter } from '../../router'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { renameMachine } from '../../test-support/machine-records'
@@ -653,10 +652,10 @@ describe('the derived fleet router actually calls the gate', () => {
       instanceId: 'default',
       pairing: new PairingManager({ store }),
     })
-    await registry.modules.machines.ensureHostMachine('machine-under-test')
-    await registry.modules.machines.attach(asMachineId('m1'), () => {})
-    const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
-    vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+    await registry.live.machines.ensureHostMachine('machine-under-test')
+    await registry.live.machines.attach(asMachineId('m1'), () => {})
+    const actualQueryAsk = registry.live.machineQueries.ask.bind(registry.live.machineQueries)
+    vi.spyOn(registry.live.machineQueries, 'ask').mockImplementation(
       async (kind, machineId, request, options) =>
         kind.kind === 'checkout.scan'
           ? { repositories: [], diagnostics: [] }
@@ -911,7 +910,7 @@ describe('the derived fleet router actually calls the gate', () => {
       // The projection moved…
       expect(await store.machines.custodian('m1')).toBe(COLLEAGUE)
       // …and the LEDGER — the commit point — is what it moved from.
-      expect(await registry.modules.machines.effectiveOwner(asMachineId('m1'))).toBe(COLLEAGUE)
+      expect(await registry.live.machines.effectiveOwner(asMachineId('m1'))).toBe(COLLEAGUE)
       expect(after.map((m) => m.id)).toContain('m1')
 
       // Adoption ends the unowned state, so a repeat is refused by its precondition.
@@ -928,14 +927,14 @@ describe('the derived fleet router actually calls the gate', () => {
     const dir = mkdtempSync(join(tmpdir(), 'podium-fleet-adopt-database-'))
     try {
       const { call, store, registry } = await caller(null, { stateDir: dir })
-      await registry.modules.machines.transferOwnership(asMachineId('m1'), COLLEAGUE, {
+      await registry.live.machines.transferOwnership(asMachineId('m1'), COLLEAGUE, {
         skipRowUpdate: true,
       })
       expect(await store.machines.custodian('m1')).toBeNull()
-      expect(await registry.modules.machines.effectiveOwner(asMachineId('m1'))).toBeNull()
+      expect(await registry.live.machines.effectiveOwner(asMachineId('m1'))).toBeNull()
       await call.machines.adopt({ id: 'm1', newOwnerUserId: OWNER })
       expect(await store.machines.custodian('m1')).toBe(OWNER)
-      expect(await registry.modules.machines.effectiveOwner(asMachineId('m1'))).toBe(OWNER)
+      expect(await registry.live.machines.effectiveOwner(asMachineId('m1'))).toBe(OWNER)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -981,7 +980,7 @@ describe('the derived fleet router actually calls the gate', () => {
   it('an authoritative database null grantee is unowned in the client projection', async () => {
     const { call, store, registry } = await caller(OWNER)
     await store.machines.setMachineOwner('m1', null)
-    expect(await registry.modules.machines.effectiveOwner(asMachineId('m1'))).toBeNull()
+    expect(await registry.live.machines.effectiveOwner(asMachineId('m1'))).toBeNull()
     expect((await call.machines.list()).find((m) => m.id === 'm1')).toMatchObject({
       unowned: true,
       adoptable: true,
@@ -989,7 +988,7 @@ describe('the derived fleet router actually calls the gate', () => {
       use: 'denied',
     })
     await call.machines.adopt({ id: 'm1' })
-    expect(await registry.modules.machines.effectiveOwner(asMachineId('m1'))).toBe(OWNER)
+    expect(await registry.live.machines.effectiveOwner(asMachineId('m1'))).toBe(OWNER)
   })
 
   it('admin manage survives removal of a share without granting use', async () => {
@@ -1074,7 +1073,7 @@ describe('a paired machine belongs to whoever minted its code', () => {
       installationId: 'installation-test',
       pairing: new PairingManager({ store, installationId: 'installation-test' }),
     })
-    return { store, machines: registry.modules.machines }
+    return { store, machines: registry.live.machines }
   }
 
   const pairFrame = (code: string) => ({

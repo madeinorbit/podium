@@ -90,7 +90,7 @@ function shortenUploadWait(o: Awaited<ReturnType<typeof makeOracle>>) {
     store: o.store,
     waitMs: 25,
     submit: async (principal, input) =>
-      await o.reg.modules.syncWrite.submitDetailed(input, principal, 'trpc'),
+      await o.reg.services.syncWrite.submitDetailed(input, principal, 'trpc'),
   })
 }
 
@@ -169,7 +169,7 @@ describe('oracle: sessions.ask (the seance)', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, issue.id, {
       worktreePath: '/r/.worktrees/a',
     })
-    const target = await o.reg.modules.sessions.createSession({
+    const target = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r/.worktrees/a',
       issueId: issue.id,
@@ -267,11 +267,11 @@ describe('oracle: sessions.ask (the seance)', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, a.id, {
       worktreePath: '/r/.worktrees/a',
     })
-    const agent = await o.reg.modules.sessions.createSession({
+    const agent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
-    const peer = await o.reg.modules.sessions.createSession({
+    const peer = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
       issueId: a.id,
@@ -361,7 +361,7 @@ describe('oracle: sessions.uploadImage', () => {
       },
     })
     const id = 'attachment' in held && held.attachment ? held.attachment.id : ''
-    expect(await o.reg.modules.pendingUploads.meta(id)).toMatchObject({
+    expect(await o.reg.services.pendingUploads.meta(id)).toMatchObject({
       filename: 'shot.png',
       mediaType: 'image/png',
       size: 5,
@@ -717,7 +717,7 @@ describe('oracle: sessions.uploadImage', () => {
     // attempt that refuses the forged reference runs after the commit
     // (POD-6349). The property this pins is unchanged: the attempt refuses the
     // reference, and nothing crosses to the daemon (asserted at the end).
-    const messages = o.reg.modules.messages as unknown as {
+    const messages = o.reg.services.messages as unknown as {
       attemptDelivery: (...args: unknown[]) => Promise<unknown>
     }
     const attempts = vi.spyOn(messages, 'attemptDelivery')

@@ -18,7 +18,7 @@ import type {
   MachineReportKindName,
   MachineReportRefusal,
 } from '@podium/protocol/daemon'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 
 interface Link {
   epoch: number
@@ -139,7 +139,7 @@ export async function applySessionAgentState(
   machineId: MachineId | string,
   body: MachineReportBody<'sessionAgentState'>,
 ): Promise<void> {
-  const sessions = registry.modules.sessions.machineReports
+  const sessions = registry.live.sessions.machineReports
   await sessions.hold(
     [body.sessionId],
     [body.sessionId],

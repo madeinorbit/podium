@@ -1,9 +1,9 @@
 /** Saved hop context shared by the unit and two-Core checks (POD-7913). */
 import { asSessionId, asThreadId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import type { MessageDeliveryService } from '../modules/messages/service'
 import type { MessageWriter } from '../modules/messages/writer'
-import type { SessionRegistry } from '../relay'
 import type { MessageRow, SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import type { EffectOnceScenario } from './effect-once-scenarios'
@@ -138,7 +138,7 @@ function sendScenario(id: string): EffectOnceScenario {
   return {
     seed: unusedSeed,
     trigger: async (registry) => {
-      await registry.modules.messages.send(
+      await registry.services.messages.send(
         hopWriter(registry.sessionStore),
         { kind: 'agent', sessionId: HOP_SESSION },
         { messageId: id, to: { kind: 'session', id: HOP_PEER }, body: id, lifecycle: 'wait' },
@@ -152,7 +152,7 @@ export const MESSAGE_HOP_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   'messages.turn-hop': {
     seed: async (registry, { machineId }) => await seedMessageHop(registry.sessionStore, machineId),
     trigger: async (registry) => {
-      await registry.modules.messages.onQueuedInputHandingOn(
+      await registry.services.messages.onQueuedInputHandingOn(
         hopWriter(registry.sessionStore),
         HOP_MESSAGE,
         HOP_SESSION,
@@ -171,7 +171,7 @@ export const MESSAGE_HOP_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
       await hopWriter(store).commit({
         write: async (scope) => await store.messages.addMessage(scope, message),
       })
-      await registry.modules.messages.onQueuedInputHandingOn(
+      await registry.services.messages.onQueuedInputHandingOn(
         hopWriter(store),
         message.id,
         HOP_SESSION,

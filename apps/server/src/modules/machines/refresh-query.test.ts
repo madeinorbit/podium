@@ -3,7 +3,7 @@ import { asMachineId, firstAdminMemberId } from '@podium/model'
 import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { probeStatements } from '../../store/executor/statement-probe'
@@ -14,7 +14,7 @@ async function fleet() {
   const store = await openTestStore(':memory:')
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   // The coordinator row, stamped `server` by boot exactly as production does.
-  const coordinator = asMachineId(await registry.modules.machines.ensureHostMachine('source'))
+  const coordinator = asMachineId(await registry.live.machines.ensureHostMachine('source'))
   await store.machines.upsertMachine({
     id: 'laptop',
     name: 'mango',
@@ -34,8 +34,8 @@ async function fleet() {
     laptopMessages.push(message)
   }
   await registry.gateway.attachDaemon(laptop, laptopSocket, [CAP_MACHINE_QUERIES_V1])
-  const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
-  vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+  const actualQueryAsk = registry.live.machineQueries.ask.bind(registry.live.machineQueries)
+  vi.spyOn(registry.live.machineQueries, 'ask').mockImplementation(
     async (kind, machineId, request, options) =>
       kind.kind === 'checkout.scan'
         ? { repositories: [], diagnostics: [] }
@@ -51,7 +51,7 @@ async function fleet() {
     laptopMessages,
     /** Take the laptop's daemon offline WITHOUT retracting its component. */
     dropLaptopDaemon: (): void => {
-      registry.modules.machines.detach(laptop, laptopSocket)
+      registry.live.machines.detach(laptop, laptopSocket)
     },
     call: appRouter.createCaller({
       registry,
@@ -130,7 +130,7 @@ describe('inventory and model probes use machine queries', () => {
       stop()
     }
     expect(writes.join('\n')).toBe('')
-    expect(registry.modules.machineQueries.inFlight).toBe(0)
+    expect(registry.live.machineQueries.inFlight).toBe(0)
     const later: ControlMessage[] = []
     await registry.gateway.attachDaemon(laptop, (frame) => later.push(frame), [
       CAP_MACHINE_QUERIES_V1,
@@ -212,7 +212,7 @@ describe('inventory and model probes use machine queries', () => {
         answer,
       })
       await expect(pending).resolves.toEqual({ ok: true, answer })
-      expect(registry.modules.machineQueries.inFlight).toBe(0)
+      expect(registry.live.machineQueries.inFlight).toBe(0)
     } finally {
       stop()
     }

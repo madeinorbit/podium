@@ -45,7 +45,7 @@ type OperationActionInput = z.input<typeof operationCommands.defs.action.input>
  */
 async function served(ctx: Context, row: OperationRow): Promise<Operation | null> {
   if (row.operation && hasPersistedHandoff(row.operation)) {
-    return await familyState(ctx).modules.operations.engine.project(row)
+    return await familyState(ctx).live.operations.engine.project(row)
   }
   return storedOperation(row)
 }

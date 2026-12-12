@@ -76,7 +76,7 @@ const hostMachineId = (): string => readOrCreateLocalMachineId()
  *  leaves it, to start one on it through the API. */
 async function startAgentServer() {
   const srv = await startServer()
-  await srv.registry.modules.machines.changeAssignment(
+  await srv.registry.live.machines.changeAssignment(
     asMachineId(hostMachineId()),
     { server: true, agentExecution: true },
     'runtime-contract-lane',
@@ -122,7 +122,7 @@ function stubClaude(tmp: string): () => void {
  *  a create before it races the installed check. */
 async function waitClaudeReady(srv: Awaited<ReturnType<typeof startAgentServer>>): Promise<void> {
   await waitFor(async () => {
-    const machine = (await srv.registry.modules.machines.listMachines()).find(
+    const machine = (await srv.registry.live.machines.listMachines()).find(
       (m) => m.id === hostMachineId(),
     )
     return (
@@ -176,7 +176,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       agentRelay: { port: 0 },
     })
 
-    const sessions = srv.registry.modules.sessions
+    const sessions = srv.registry.live.sessions
     const gateway = sessions.runtimeGateway
     const postHook = (sessionId: string, payload: Record<string, unknown>): Promise<Response> =>
       fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
@@ -393,7 +393,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       hooks: { port: 0, settingsDir: join(tmp, 'hooks') },
       agentRelay: { port: 0 },
     })
-    const sessions = srv.registry.modules.sessions
+    const sessions = srv.registry.live.sessions
 
     try {
       await waitClaudeReady(srv)
@@ -501,7 +501,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       // `online` races it — and loses as a "harness is not installed" error that
       // says nothing about the driver id this lane is actually about.
       await waitFor(async () => {
-        const machine = (await srv.registry.modules.machines.listMachines()).find(
+        const machine = (await srv.registry.live.machines.listMachines()).find(
           (m) => m.id === hostMachineId(),
         )
         return (

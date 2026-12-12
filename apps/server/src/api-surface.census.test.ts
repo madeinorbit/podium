@@ -88,7 +88,7 @@ describe('API_SURFACE (POD-8185)', () => {
     const oracle = await makeOracle()
     served = {
       procedures: Object.keys(appRouter._def.procedures),
-      registrations: oracle.reg.modules.syncWrite.registry.names(),
+      registrations: oracle.reg.services.syncWrite.registry.names(),
       entryPoints: WORKSPACE_ENTRY_POINTS,
     }
   })

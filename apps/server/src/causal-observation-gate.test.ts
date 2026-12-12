@@ -22,7 +22,7 @@ import { asMachineId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -60,7 +60,7 @@ async function harness() {
   const route = (message: unknown, from: MachineId = machineId) =>
     reg.gateway.routeDaemonFrame(from, message as never)
   const live = async (resume?: string) => {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/proj',
     })
@@ -86,7 +86,7 @@ async function harness() {
   const report = (sessionId: SessionId, state: AgentRuntimeState, from: MachineId = machineId) =>
     reportToServer(reg, from, 'sessionAgentState', { sessionId, state })
   const stored = async (sessionId: SessionId) =>
-    (await reg.modules.sessions.sessionById(sessionId))?.agentState
+    (await reg.live.sessions.sessionById(sessionId))?.agentState
   const stateChanges: Array<{ sessionId: SessionId; prev?: string; next: string }> = []
   reg.bus.on('session.stateChanged', ({ sessionId, prev, next }) => {
     stateChanges.push({ sessionId, ...(prev ? { prev: prev.phase } : {}), next: next.phase })
@@ -119,7 +119,7 @@ describe('sessionAgentState: the server stores the value it is told', () => {
 
     const asked = await h.report(sessionId, needsYou(2))
     expect(asked).toBeUndefined()
-    const record = await h.reg.modules.sessions.sessionById(sessionId)
+    const record = await h.reg.live.sessions.sessionById(sessionId)
     expect(record?.agentState).toEqual(needsYou(2))
     // The daemon's working time total is stored as told.
     expect(
@@ -155,7 +155,7 @@ describe('sessionAgentState: the server stores the value it is told', () => {
 
     const parked = await h.live('thread-parked')
     await h.report(parked, runtime('idle', 1, { idle: { kind: 'done' } }))
-    expect(await h.reg.modules.sessions.hibernateSession({ sessionId: parked })).toEqual({
+    expect(await h.reg.live.sessions.hibernateSession({ sessionId: parked })).toEqual({
       ok: true,
     })
     const late = await h.report(parked, needsYou(3))
@@ -230,7 +230,7 @@ describe("sessionObserverIdentity: the lease's provider session (POD-7757)", () 
     observerGeneration: generation,
   })
   const neverBound = async (h: Awaited<ReturnType<typeof harness>>, sessionId: SessionId) =>
-    (await h.reg.modules.sessions.sessionById(sessionId))?.neverBound === true
+    (await h.reg.live.sessions.sessionById(sessionId))?.neverBound === true
 
   it("binds the current observer's provider session, on the lease and on the session", async () => {
     const h = await harness()
@@ -332,7 +332,7 @@ describe('sessionProviderRebound: a replaced provider session', () => {
     const sessionId = await bound(h)
     const changesBefore = h.stateChanges.length
     expect(await rebound(h, sessionId, 'thread-2')).toBeUndefined()
-    const session = h.reg.modules.sessions.sessions.get(sessionId)
+    const session = h.reg.live.sessions.sessions.get(sessionId)
     expect(session?.resume).toEqual({ kind: 'codex-thread', value: 'thread-2' })
     const lease = await h.store.observationCheckpoints.get(sessionId)
     expect(lease).toMatchObject({
@@ -350,11 +350,11 @@ describe('sessionProviderRebound: a replaced provider session', () => {
     const sessionId = await bound(h)
     const leaseBefore = await h.store.observationCheckpoints.get(sessionId)
     expect(await rebound(h, sessionId, 'thread-owned')).toBeUndefined()
-    expect(h.reg.modules.sessions.sessions.get(sessionId)?.resume).toEqual({
+    expect(h.reg.live.sessions.sessions.get(sessionId)?.resume).toEqual({
       kind: 'codex-thread',
       value: 'thread-1',
     })
-    expect(h.reg.modules.sessions.sessions.get(owner)?.resume?.value).toBe('thread-owned')
+    expect(h.reg.live.sessions.sessions.get(owner)?.resume?.value).toBe('thread-owned')
     expect(await h.store.observationCheckpoints.get(sessionId)).toEqual(leaseBefore)
   })
 
@@ -374,7 +374,7 @@ describe('sessionProviderRebound: a replaced provider session', () => {
     expect(link).toHaveBeenCalledTimes(2)
     expect(h.reg.machineReports.counters().kinds['sessionProviderRebound']?.parked).toBe(1)
     expect(await h.store.machineReports.parkedOfKind('sessionProviderRebound', 10)).toHaveLength(1)
-    expect(h.reg.modules.sessions.sessions.get(sessionId)?.resume?.value).toBe('thread-1')
+    expect(h.reg.live.sessions.sessions.get(sessionId)?.resume?.value).toBe('thread-1')
     expect(await h.store.observationCheckpoints.get(sessionId)).toEqual(leaseBefore)
   })
 })

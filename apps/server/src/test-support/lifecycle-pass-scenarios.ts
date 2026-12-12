@@ -5,7 +5,7 @@
  */
 import { asSessionId, asUserId, type MachineId, type SessionId, type UserId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { SessionRow } from '../store'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
@@ -109,7 +109,7 @@ export const LIFECYCLE_PASS_SCENARIOS: Readonly<Record<string, EffectOnceScenari
       })
     },
     trigger: async (registry) =>
-      await registry.modules.sessionLifecycleController.reconcile(LIFECYCLE_PASS_SESSION),
+      await registry.live.sessionLifecycleController.reconcile(LIFECYCLE_PASS_SESSION),
     count: parks,
   },
   /**
@@ -141,7 +141,7 @@ export const LIFECYCLE_PASS_SCENARIOS: Readonly<Record<string, EffectOnceScenari
           ),
       })
       const parksBefore = await parks(registry)
-      const lifecycle = registry.modules.issueSessionLifecycle
+      const lifecycle = registry.live.issueSessionLifecycle
       const stop = await lifecycle.stopSession({
         sessionId: LIFECYCLE_PASS_SESSION,
         atRevision: 2,

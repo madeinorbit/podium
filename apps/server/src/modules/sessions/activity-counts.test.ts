@@ -12,7 +12,7 @@
  */
 import { sql } from 'drizzle-orm'
 import { afterEach, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -30,7 +30,7 @@ it('(17) ten commands of one shell: change-log entries, session row writes, save
   registries.push(reg)
   await attachHostDaemon(reg, () => {})
   const machineId = reg.sessionStore.hostMachine!.id
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/a' })
+  const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/a' })
   await reg.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
     sessionId,
@@ -39,7 +39,7 @@ it('(17) ten commands of one shell: change-log entries, session row writes, save
     agentKind: 'shell',
     geometry: { cols: 80, rows: 24 },
   })
-  const sessions = reg.modules.sessions
+  const sessions = reg.live.sessions
   await sessionColumns(reg).setOffer(sessions.serverWriter, {
     sessionId,
     message: 'Ready',

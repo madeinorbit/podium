@@ -506,7 +506,7 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
 
   // -- The composition root ---------------------------------------------------
   {
-    file: 'apps/server/src/relay.ts',
+    file: 'apps/server/src/live/relay.ts',
     kind: 'composition-root',
     // UNCHANGED at 2300 across POD-418's two decompositions, deliberately, and
     // the file now sits ~600 lines under it. The gap is the point: this bound
@@ -921,7 +921,7 @@ export const checkPredicate = (
 // ---------------------------------------------------------------------------
 
 const CONSTRUCTION_ORDER_DOC = 'docs/architecture/server-construction-order.md'
-const DECLARED_ROOT = 'apps/server/src/relay.ts'
+const DECLARED_ROOT = 'apps/server/src/live/relay.ts'
 
 export const readConstructionOrderClean = (root = ROOT): boolean => {
   try {

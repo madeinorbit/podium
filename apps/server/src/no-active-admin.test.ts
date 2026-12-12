@@ -17,7 +17,7 @@ import {
   type UserId,
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry, settingsOfNobodyNamed } from './relay'
+import { SessionRegistry, settingsOfNobodyNamed } from './live/relay'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -47,12 +47,12 @@ async function soleAdminWithSessions(): Promise<{
   opened.push({ store, reg })
   await attachHostDaemon(reg, () => {})
   const admin = await firstAdminMemberId(store)
-  const { sessionId: parent } = await reg.modules.sessions.createSession({
+  const { sessionId: parent } = await reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd: '/p',
     ownerUserId: admin,
   })
-  const { sessionId: child } = await reg.modules.sessions.createSession({
+  const { sessionId: child } = await reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd: '/p',
     ownerUserId: admin,
@@ -64,7 +64,7 @@ async function soleAdminWithSessions(): Promise<{
 describe('with no active admin, the server still reads its sessions (POD-7597)', () => {
   it('finds the disabled admin’s sessions by id, by set and by parent', async () => {
     const { store, reg, admin, parent, child } = await soleAdminWithSessions()
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     expect(await sessions.sessionById(child)).toBeDefined()
 
     await memberFacts(store).disable(admin, AT)
@@ -98,7 +98,7 @@ describe('with no active admin, the server still reads its sessions (POD-7597)',
     await memberFacts(store).disable(admin, AT)
     expect(await store.users.earliestAdmin()).toBeUndefined()
 
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     // The server itself sees both, so each empty answer below is Bob's alone.
     expect((await sessions.listSessionsForIssue('/p', undefined)).length).toBe(2)
     const asBob = await sessions.view.principalForTrustedUser(bob)
@@ -117,7 +117,7 @@ describe('with no active admin, the server still reads its sessions (POD-7597)',
     // The issue service's instance-tier reads go through it: worktree GC no
     // longer throws.
     await expect(
-      reg.modules.issues.gitWorkflow.listReclaimableWorktrees(Date.now()),
+      reg.services.issues.gitWorkflow.listReclaimableWorktrees(Date.now()),
     ).resolves.toBeDefined()
   })
 

@@ -65,9 +65,10 @@ async function fixture(size: number): Promise<Fixture> {
   // both (see quietBackgroundWork, which also stops the local refresh these runs need).
   o.reg.machineNudges.stopPolling()
   o.reg.memberAccess.stopPolling()
-  const effects = o.reg.modules.effects
+  const effects = o.reg.services.effects
+  const liveEffects = o.reg.live.effects
   if (effects === undefined) throw new Error('no effects module')
-  effects.executors.register({
+  liveEffects.executors.register({
     kind: KIND,
     run: async () => ({ status: 'succeeded' }),
   })
@@ -93,8 +94,8 @@ async function fixture(size: number): Promise<Fixture> {
   // its 3 x size commits queue as many delivery passes, and at 200 records the
   // last of them still ran inside the counted window, which read as a query
   // that grows with the table.
-  await settled({ o, runner: effects.runner })
-  return { o, runner: effects.runner }
+  await settled({ o, runner: liveEffects.runner })
+  return { o, runner: liveEffects.runner }
 }
 
 /** Every delivery pass queued so far has run, and so has the work it started. */

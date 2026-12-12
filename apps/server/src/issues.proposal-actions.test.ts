@@ -15,7 +15,7 @@ import type { IssueReport } from '@podium/model'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { Capability } from './issue-authz'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { followingCaller } from './test-support/following-caller'
@@ -156,7 +156,7 @@ describe('proposal actions stay operator decisions', () => {
         'daemon',
       )
       await attachHostDaemon(reg)
-      const actor = await reg.modules.sessions.createSession({
+      const actor = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/r',
         issueId: proposal.id,

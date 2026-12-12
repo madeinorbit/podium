@@ -131,7 +131,7 @@ describe('direct file effects preserve private sessions and machine roots', () =
 it('a disabled explicit owner cannot create a session through the module', async () => {
   const disabledSessionId = asSessionId('disabled-release-owner')
   const create = (ownerUserId: typeof MEMBERS.bob.id) =>
-    registry().modules.sessions.createSession({
+    registry().live.sessions.createSession({
       ownerUserId,
       agentKind: 'shell',
       cwd: '/wt/release-owner-check',
@@ -219,7 +219,7 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
 
   it('pins git and search to the named machine through authorization and dispatch', async () => {
     const bob = (await f.as('bob')).trpc
-    const defaults = vi.spyOn(registry().modules.machines, 'defaultMachine')
+    const defaults = vi.spyOn(registry().live.machines, 'defaultMachine')
     const root = '/bob-git-query-checkout'
     await registry().sessionStore.repos.addRepo(root, f.machines.bob)
     const before = f.daemonFrames(f.machines.alice).length
@@ -302,7 +302,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
         windowBuckets: [b],
       })
     }
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(machineId)
+    vi.spyOn(registry().live.machines, 'defaultMachine').mockResolvedValue(machineId)
     answerUsageFrom(machineId, {
       hostname: machineId,
       buckets: sources.flatMap((source) => source.windowBuckets),
@@ -359,7 +359,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       verb: 'use',
       acknowledgeSharedMachine: true,
     })
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(machineId)
+    vi.spyOn(registry().live.machines, 'defaultMachine').mockResolvedValue(machineId)
     const sources: Array<UsageSourceWire & { windowBuckets: UsageBucketWire[] }> = []
     for (const who of ['alice', 'bob'] as const) {
       const sessionId = f.sessions[who]
@@ -431,7 +431,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       hostname: f.machines.bob,
       buckets: [bucket('another-person')],
     })
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(f.machines.bob)
+    vi.spyOn(registry().live.machines, 'defaultMachine').mockResolvedValue(f.machines.bob)
     const response = await (await f.as('bob')).trpc.usage.summary
       .query()
       .catch((error: Error) => error.message)

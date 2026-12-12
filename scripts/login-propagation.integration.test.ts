@@ -207,8 +207,8 @@ describe('real daemon-to-daemon login propagation', () => {
       await waitUntil('both daemon inventories', async () => {
         return (
           daemons.every((daemon) => daemon.connected) &&
-          server?.registry.modules.machines.linkedHere(DONOR_ID) === true &&
-          server?.registry.modules.machines.linkedHere(TARGET_ID) === true &&
+          server?.registry.live.machines.linkedHere(DONOR_ID) === true &&
+          server?.registry.live.machines.linkedHere(TARGET_ID) === true &&
           (await claudeLoginState(server, DONOR_ID)) === 'in' &&
           (await claudeLoginState(server, TARGET_ID)) === 'out'
         )
@@ -217,7 +217,7 @@ describe('real daemon-to-daemon login propagation', () => {
           [DONOR_ID, TARGET_ID].map(async (id, i) => ({
             id,
             connected: daemons[i]?.connected,
-            attached: server?.registry.modules.machines.linkedHere(id),
+            attached: server?.registry.live.machines.linkedHere(id),
             agents: (await server?.registry.sessionStore.machines.getMachine(id))?.inventory
               ?.agents,
           })),
@@ -244,9 +244,7 @@ describe('real daemon-to-daemon login propagation', () => {
             fingerprint: fingerprint ?? '',
           }),
         )
-      await expect(
-        server.registry.modules.loginPropagation.schedule(trigger),
-      ).resolves.toMatchObject({
+      await expect(server.registry.live.loginPropagation.schedule(trigger)).resolves.toMatchObject({
         status: 'skipped',
         reason: 'no login is ticked for use on all your machines',
       })
@@ -259,7 +257,7 @@ describe('real daemon-to-daemon login propagation', () => {
       )
 
       await expect(
-        server.registry.modules.loginPropagation.schedule({
+        server.registry.live.loginPropagation.schedule({
           targetMachineId: TARGET_ID,
           agentKind: 'claude-code',
           principalUserId: ownerUserId,
@@ -292,7 +290,7 @@ describe('real daemon-to-daemon login propagation', () => {
       writeFileSync(targetCredentialPath, localCredential)
 
       await expect(
-        server.registry.modules.loginPropagation.schedule({
+        server.registry.live.loginPropagation.schedule({
           targetMachineId: TARGET_ID,
           agentKind: 'claude-code',
           principalUserId: ownerUserId,

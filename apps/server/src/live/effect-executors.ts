@@ -9,6 +9,7 @@
  * never calls this: its registry stays empty.
  */
 
+import type { ApiServices } from '../api-services'
 import type { ApprovalService } from '../modules/approvals/service'
 import type { EffectExecutorRegistry } from '../modules/effects/registry'
 import { registerDiscoveryEffects } from '../modules/fleet/discovery-effects'
@@ -27,14 +28,16 @@ import type { OperationEngine } from '../modules/operations/engine'
 import { registerSessionHandoffEffect } from '../modules/sessions/session-handoff-effect'
 import { registerSessionLaunchEffect } from '../modules/sessions/session-launch-effect'
 import { registerUpdateEffect, type UpdateEffects } from '../modules/updates/update-effect'
-import type { RegistryModules } from '../relay'
 import type { MachineRepoDiscovery } from '../repo-discovery'
 import type { SessionStore } from '../store'
 import type { EffectsRunner } from './effects-runner'
+import type { LiveServices } from './live-services'
 
 export interface EffectExecutorDeps {
-  /** The composed modules, read per call (registered before they exist). */
-  modules(): RegistryModules
+  /** The workspace's api services (its data composition's). */
+  readonly services: ApiServices
+  /** The workspace's live services, read per call (registered while they are composed). */
+  live(): LiveServices
   readonly store: SessionStore
   readonly executors: EffectExecutorRegistry
   readonly runner: EffectsRunner
@@ -53,22 +56,23 @@ export interface EffectExecutorDeps {
 export function registerEffectExecutors(deps: EffectExecutorDeps): {
   updateEffects: UpdateEffects
 } {
-  const { modules, store } = deps
+  const { services, live, store } = deps
   // The effect kinds: each family registers its executors. An issue's git actions are machine
   // commands with no executor (POD-8067).
   // The issue commands that act on machines (POD-6414).
-  registerIssueWorkEffects({ modules, users: store.users, store })
+  registerIssueWorkEffects({ services, live, users: store.users, store })
   // Adding, publishing and removing an issue's artifacts (POD-6420).
-  registerIssueArtifactEffects({ modules, users: store.users })
+  registerIssueArtifactEffects({ services, live, users: store.users })
   // Filing a task and starting its first agent at once (POD-6410).
-  registerIssueStartEffect({ modules, users: store.users, store })
+  registerIssueStartEffect({ services, live, users: store.users, store })
   // Starting a session is an effect record too (POD-6398).
-  registerSessionLaunchEffect({ modules, users: store.users, store })
+  registerSessionLaunchEffect({ services, live, users: store.users, store })
   // An agent's approval request is an effect record with a human gate (POD-6674).
   deps.executors.register(deps.approvals.executor())
   // Answering an agent's question, every way Podium answers (POD-6415).
   registerSessionAnswerEffect({
-    modules,
+    services,
+    live,
     store,
     users: store.users,
     deliverMenuText: deps.deliverMenuText,
@@ -77,7 +81,7 @@ export function registerEffectExecutors(deps: EffectExecutorDeps): {
       await awaitAnswerSettled(store, rowId, timeoutMs, signal),
   })
   // Moving a session to another machine (POD-6422).
-  registerSessionHandoffEffect({ modules, users: store.users, store })
+  registerSessionHandoffEffect({ live, users: store.users, store })
   // Software update and server move start from effect records; the Operations engine is their
   // executor (ADR 12 D5 E3, POD-6358).
   const updateEffects = registerUpdateEffect({
@@ -89,12 +93,12 @@ export function registerEffectExecutors(deps: EffectExecutorDeps): {
   registerServerMoveEffect({
     executors: deps.executors,
     engine: deps.operations,
-    modules,
+    live,
     roleOf: async (userId) => await store.users.roleOf(userId),
   })
   // Scans on a machine (POD-6396).
-  registerDiscoveryEffects({ modules, discovery: deps.discovery })
+  registerDiscoveryEffects({ services, live, discovery: deps.discovery })
   // A machine's update (POD-6417).
-  registerMachineUpdateEffect({ modules })
+  registerMachineUpdateEffect({ live })
   return { updateEffects }
 }

@@ -153,7 +153,7 @@ describe('records.instancePreferences', () => {
   it('only an admin writes it: a member and a disabled admin are refused, and the refusal is trailed', async () => {
     const o = await makeOracle()
     const asMember = await member(o, 'user:member-6677')
-    const memberReply = await o.reg.modules.syncWrite.submit(
+    const memberReply = await o.reg.services.syncWrite.submit(
       envelope(
         'records.instancePreferences.edit',
         { id: ID, patch: { 'hibernation.enabled': false } },
@@ -166,7 +166,7 @@ describe('records.instancePreferences', () => {
 
     const formerAdmin = await member(o, 'user:former-admin-6677', 'admin')
     await memberFacts(o.store).disable(formerAdmin, new Date().toISOString())
-    const disabledReply = await o.reg.modules.syncWrite.submit(
+    const disabledReply = await o.reg.services.syncWrite.submit(
       envelope(
         'records.instancePreferences.edit',
         { id: ID, patch: { 'hibernation.enabled': false } },

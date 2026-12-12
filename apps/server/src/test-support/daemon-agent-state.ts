@@ -11,7 +11,7 @@ import type { ObservedAgentState } from '@podium/harness'
 import type { MachineId, SessionId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { memoryAgentStateOwner } from '../../../daemon/src/agent-state/testing'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import { reportToServer } from './machine-reports'
 
 export interface DaemonAgentState {

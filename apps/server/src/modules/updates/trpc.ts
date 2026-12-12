@@ -96,11 +96,11 @@ export function updateProcedures() {
             // Keep the real host in the directory for operation-channel selection;
             // invisible machines are removed before any supervisor is probed.
             canSee: (id) => canSeeMachine(ctx.principal, id, ownership),
-            target: (channel) => state.modules.updates.target(channel),
-            fleetChannel: await state.modules.updates.fleetDefaultChannel(),
+            target: (channel) => state.live.updates.target(channel),
+            fleetChannel: await state.live.updates.fleetDefaultChannel(),
             placement: serverPlacementOf(ctx),
             check: async (machineId, target, fingerprint) => {
-              const estimate = await state.modules.machines.checkUpdateSpace(
+              const estimate = await state.live.machines.checkUpdateSpace(
                 machineId,
                 target,
                 fingerprint,

@@ -3,12 +3,9 @@ import { asIssueId, asMachineId, asSessionId, firstAdminMemberId } from '@podium
 import { MACHINE_QUERY_KINDS, sessionTitleRule } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
-import {
-  attachHostDaemon,
-  holdInProcessLink,
-} from './test-support/host-daemon'
+import { attachHostDaemon, holdInProcessLink } from './test-support/host-daemon'
 import { endCommandAsMachine } from './test-support/machine-command-end'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
@@ -36,10 +33,7 @@ async function attachRelayDaemon(
   machineId: string,
   transport: (msg: ControlMessage) => void,
 ): Promise<void> {
-  await registry.gateway.attachDaemon(
-    machineId,
-    transport,
-  )
+  await registry.gateway.attachDaemon(machineId, transport)
   // The link's `machine_links` row, which a server writes on attach (POD-8162).
   await holdInProcessLink(registry, asMachineId(machineId))
 }
@@ -117,7 +111,7 @@ describe('server agent relay handler (P1b)', () => {
       title: 'unrelated',
       startNow: false,
     })
-    sA = (await registry.modules.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
+    sA = (await registry.live.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
   })
 
   afterEach(async () => {
@@ -194,9 +188,8 @@ describe('server agent relay handler (P1b)', () => {
       return await reply
     }
     const offerOf = async () =>
-      (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sA,
-      )?.offer
+      (await registry.live.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === sA)
+        ?.offer
 
     const before = await setOffer('ir-offer-open')
     expect((before.result as { retired?: boolean }).retired).toBeUndefined()
@@ -231,7 +224,7 @@ describe('server agent relay handler (P1b)', () => {
       worktreePath: '/r/.worktrees/issue-2-child',
     })
     const sChild = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/r/.worktrees/issue-2-child',
         agentKind: 'shell',
       })
@@ -343,7 +336,7 @@ describe('server agent relay handler (P1b)', () => {
     const childId = (
       await followStart(registry, spawned.result as { sessionId: SessionId; effectId: string })
     ).sessionId as SessionId
-    expect(await registry.modules.sessions.listSessions(undefined, 'rpc')).toContainEqual(
+    expect(await registry.live.sessions.listSessions(undefined, 'rpc')).toContainEqual(
       expect.objectContaining({
         sessionId: childId,
         issueId: A.id,
@@ -450,9 +443,7 @@ describe('server agent relay handler (P1b)', () => {
     })
 
     it('routes a capability-scoped re-probe to the selected machine query', async () => {
-      const ask = vi
-        .spyOn(registry.modules.machineQueries, 'ask')
-        .mockResolvedValue({ changed: true })
+      const ask = vi.spyOn(registry.live.machineQueries, 'ask').mockResolvedValue({ changed: true })
       const reply = new Promise<RelayResult>((resolve) => {
         attachRelayDaemon(registry, machineId, (message) => {
           if (message.type === 'agentRelayResult') resolve(message)
@@ -544,7 +535,7 @@ describe('server agent relay handler (P1b)', () => {
 
   it('scope-gates direct messages to a session on another issue', async () => {
     const target = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/r/other',
         agentKind: 'shell',
         issueId: asIssueId(B.id),
@@ -566,7 +557,7 @@ describe('server agent relay handler (P1b)', () => {
 
   it('delivers an explicitly overridden direct session message', async () => {
     const target = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/r/other',
         agentKind: 'shell',
         issueId: asIssueId(B.id),
@@ -591,7 +582,7 @@ describe('server agent relay handler (P1b)', () => {
     // No issue to gate on must not mean no gate: only the operator or the
     // target's own parent (spawnedBy) may message an issueless session.
     const target = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/nowhere/unrelated',
         agentKind: 'shell',
       })
@@ -613,7 +604,7 @@ describe('server agent relay handler (P1b)', () => {
 
   it('lets the PARENT message its issueless child session (#237)', async () => {
     const target = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/nowhere/unrelated',
         agentKind: 'shell',
         spawnedBy: `session:${sA}`,
@@ -702,7 +693,7 @@ describe('sessions.stop relay authz', () => {
       worktreePath: '/r/.worktrees/issue-stop-b',
     })
     sA = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: wtA,
         agentKind: 'shell',
         issueId: asIssueId(A.id),
@@ -762,7 +753,7 @@ describe('sessions.stop relay authz', () => {
       geometry: { cols: 80, rows: 24 },
     })
     const sessionMachine = String(
-      (await registry.modules.sessions.sessionById(asSessionId(sessionId)))?.machineId,
+      (await registry.live.sessions.sessionById(asSessionId(sessionId)))?.machineId,
     )
     const frames: ControlMessage[] = []
     let replyAt = -1
@@ -778,11 +769,7 @@ describe('sessions.stop relay authz', () => {
     if (sessionMachine !== machineId) {
       await attachRelayDaemon(registry, sessionMachine, (msg) => frames.push(msg))
     }
-    const retiredAt = () =>
-      frames.findIndex(
-        (m) =>
-          m.type === 'kill' && m.sessionId === sessionId,
-      )
+    const retiredAt = () => frames.findIndex((m) => m.type === 'kill' && m.sessionId === sessionId)
     return {
       frames,
       reply,
@@ -793,8 +780,8 @@ describe('sessions.stop relay authz', () => {
   }
 
   it('a self-stop is its own desired state: marked before the reply, stopped only after it (POD-6422, POD-8158)', async () => {
-    const entry = vi.spyOn(registry.modules.syncWrite, 'submitDetailed')
-    const service = vi.spyOn(registry.modules.issueSessionLifecycle, 'stopSession')
+    const entry = vi.spyOn(registry.services.syncWrite, 'submitDetailed')
+    const service = vi.spyOn(registry.live.issueSessionLifecycle, 'stopSession')
     const seen = await recordUntilReply(sA)
     registry.gateway.routeDaemonFrame(machineId, {
       type: 'agentRelayRequest',
@@ -811,9 +798,9 @@ describe('sessions.stop relay authz', () => {
     const edit = entry.mock.calls.find(([env]) => env.command === 'records.session.edit')
     expect(edit?.[0].input).toMatchObject({ id: sA, patch: { desired: 'stopped' } })
     expect(edit?.[1]).toMatchObject({ kind: 'agent', agentSessionId: sA })
-    expect(
-      (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle,
-    ).toMatchObject({ desired: 'stopped', byAgent: sA })
+    expect((await registry.live.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle).toMatchObject(
+      { desired: 'stopped', byAgent: sA },
+    )
     // Nothing reached the process before the answer; the after-reply hook hands the revision to
     // the controller, whose stop stores its one park command (POD-7756), and no stop request or
     // kill frame travels the link.
@@ -834,7 +821,7 @@ describe('sessions.stop relay authz', () => {
   })
 
   it('a self-stop whose reply is slow is never stopped before it: 20 of 20 (POD-8158 D)', async () => {
-    const controller = registry.modules.sessionLifecycleController
+    const controller = registry.live.sessionLifecycleController
     const finish = controller.finishSelfStop.bind(controller)
     // The after-reply hook runs 200 ms late, as a reply that takes that long to go out: the
     // wish's nudge and every pass in between must leave the marked revision alone.
@@ -845,7 +832,7 @@ describe('sessions.stop relay authz', () => {
     await attachRelayDaemon(registry, machineId, () => {})
     for (let run = 0; run < 20; run++) {
       const self = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           cwd: wtA,
           agentKind: 'shell',
           issueId: asIssueId(A.id),
@@ -871,7 +858,7 @@ describe('sessions.stop relay authz', () => {
       const r = await reply
       expect(r.result).toMatchObject({ ok: true, deferredKill: true })
       const machine = asMachineId(
-        String((await registry.modules.sessions.sessionById(asSessionId(self)))?.machineId),
+        String((await registry.live.sessions.sessionById(asSessionId(self)))?.machineId),
       )
       // Within the hook's delay: written, not acted on.
       await new Promise((resolve) => setTimeout(resolve, 100))
@@ -890,7 +877,7 @@ describe('sessions.stop relay authz', () => {
 
   it('a self-stop over unsaved work succeeds and leaves removal to the machine (POD-8069)', async () => {
     const seen = await recordUntilReply(sA)
-    const before = (await registry.modules.sessions.sessionById(asSessionId(sA)))?.status
+    const before = (await registry.live.sessions.sessionById(asSessionId(sA)))?.status
     expect(before).toBe('live')
     registry.gateway.routeDaemonFrame(machineId, {
       type: 'agentRelayRequest',
@@ -903,10 +890,10 @@ describe('sessions.stop relay authz', () => {
     const r = await seen.reply
     expect(r.ok).toBe(true)
     expect(r.result).toMatchObject({ ok: true, deferredKill: true })
-    let lifecycle = (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
+    let lifecycle = (await registry.live.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
     for (let i = 0; i < 200 && lifecycle && lifecycle.observedRevision < lifecycle.revision; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10))
-      lifecycle = (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
+      lifecycle = (await registry.live.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
     }
     expect(lifecycle?.observedRevision).toBe(lifecycle?.revision)
     expect(lifecycle?.failure).toBeNull()
@@ -916,14 +903,14 @@ describe('sessions.stop relay authz', () => {
     // The machine's link is held here: the link holder acts on the wish (POD-8158).
     attachRelayDaemon(registry, machineId, () => {})
     const sibling = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: wtA,
         agentKind: 'shell',
         issueId: asIssueId(A.id),
       })
     ).sessionId
-    const entry = vi.spyOn(registry.modules.syncWrite, 'submitDetailed')
-    const service = vi.spyOn(registry.modules.issueSessionLifecycle, 'stopSession')
+    const entry = vi.spyOn(registry.services.syncWrite, 'submitDetailed')
+    const service = vi.spyOn(registry.live.issueSessionLifecycle, 'stopSession')
     const reply = captureReply(registry, machineId)
     registry.gateway.routeDaemonFrame(machineId, {
       type: 'agentRelayRequest',
@@ -938,7 +925,7 @@ describe('sessions.stop relay authz', () => {
     expect(r.result).not.toHaveProperty('deferredKill', true)
     const edit = entry.mock.calls.find(([env]) => env.command === 'records.session.edit')
     expect(edit?.[0].input).toMatchObject({ id: sibling, patch: { desired: 'stopped' } })
-    expect((await registry.modules.sessions.desiredStateOf(sibling))?.lifecycle).toMatchObject({
+    expect((await registry.live.sessions.desiredStateOf(sibling))?.lifecycle).toMatchObject({
       desired: 'stopped',
       byAgent: sA,
     })
@@ -962,14 +949,14 @@ describe('sessions.stop relay authz', () => {
       geometry: { cols: 80, rows: 24 },
     })
     const sibling = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: wtA,
         agentKind: 'shell',
         issueId: asIssueId(A.id),
       })
     ).sessionId
-    const entry = vi.spyOn(registry.modules.syncWrite, 'submitDetailed')
-    const service = vi.spyOn(registry.modules.issueSessionLifecycle, 'stopIssue')
+    const entry = vi.spyOn(registry.services.syncWrite, 'submitDetailed')
+    const service = vi.spyOn(registry.live.issueSessionLifecycle, 'stopIssue')
     const statusOf = async (id: string) =>
       (await registry.sessionStore.sessions.getSession(id as SessionId))?.status
     const reply = captureReply(registry, machineId)
@@ -998,7 +985,7 @@ describe('sessions.stop relay authz', () => {
 
   it('same-issue sibling stop is free (no outside-scope)', async () => {
     const sibling = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: wtA,
         agentKind: 'shell',
         issueId: asIssueId(A.id),
@@ -1020,7 +1007,7 @@ describe('sessions.stop relay authz', () => {
   it('unrelated issue session stop is rejected without --outside-scope', async () => {
     const wtB = (await registry.issues.reports.get(B.id))?.worktreePath as string
     const target = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: wtB,
         agentKind: 'shell',
         issueId: asIssueId(B.id),
@@ -1043,7 +1030,7 @@ describe('sessions.stop relay authz', () => {
   it('unrelated issue session stop succeeds with --outside-scope', async () => {
     const wtB = (await registry.issues.reports.get(B.id))?.worktreePath as string
     const target = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: wtB,
         agentKind: 'shell',
         issueId: asIssueId(B.id),
@@ -1064,7 +1051,7 @@ describe('sessions.stop relay authz', () => {
 
   it('issueless unrelated stop needs --outside-scope; succeeds with it', async () => {
     const target = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/nowhere',
         agentKind: 'shell',
       })
@@ -1130,7 +1117,7 @@ describe('sessions.title — an agent names its own session (#490)', () => {
   }
 
   const nameOf = async (sessionId: SessionId): Promise<string | undefined> =>
-    (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+    (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )?.name
 
@@ -1151,8 +1138,8 @@ describe('sessions.title — an agent names its own session (#490)', () => {
     const wtA = (await registry.issues.reports.get(A.id))?.worktreePath as string
     // Two sessions on the SAME issue — siblings in the sidebar, which is exactly the
     // situation a session title has to disambiguate.
-    sA = (await registry.modules.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
-    sB = (await registry.modules.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
+    sA = (await registry.live.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
+    sB = (await registry.live.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
   })
 
   afterEach(async () => {
@@ -1246,7 +1233,7 @@ describe('sessions.title — an agent names its own session (#490)', () => {
 
   it('says nothing about titles when the session has no issue to sit under', async () => {
     const loose = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         cwd: '/elsewhere',
         agentKind: 'shell',
       })
@@ -1286,7 +1273,7 @@ describe('offer.set / offer.clear — an agent offers the user next actions', ()
   }
 
   const offerOf = async (sessionId: SessionId) =>
-    (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+    (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )?.offer
 
@@ -1296,10 +1283,8 @@ describe('offer.set / offer.clear — an agent offers the user next actions', ()
     registries.push(registry)
     // The host runs the sessions and reports the repo their issues sit under.
     await attachHostDaemon(registry, () => {}, { repos: ['/r'] })
-    sA = (await registry.modules.sessions.createSession({ cwd: '/r', agentKind: 'shell' }))
-      .sessionId
-    sB = (await registry.modules.sessions.createSession({ cwd: '/r', agentKind: 'shell' }))
-      .sessionId
+    sA = (await registry.live.sessions.createSession({ cwd: '/r', agentKind: 'shell' })).sessionId
+    sB = (await registry.live.sessions.createSession({ cwd: '/r', agentKind: 'shell' })).sessionId
   })
   afterEach(async () => {
     for (const r of registries.splice(0)) await r.dispose()

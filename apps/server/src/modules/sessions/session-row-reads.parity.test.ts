@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionId, SessionMeta } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -48,7 +48,7 @@ async function compare(
   reg: SessionRegistry,
   named: Record<string, SessionId>,
 ): Promise<Record<string, readonly string[]>> {
-  const resident = await reg.modules.sessions.listSessions(undefined, 'rpc')
+  const resident = await reg.live.sessions.listSessions(undefined, 'rpc')
   const rows = new Map(
     (await reg.services.sessionRecords.list(undefined, 'rpc')).map((s) => [s.sessionId, s]),
   )
@@ -66,10 +66,10 @@ async function compare(
 
 async function walk(store: SessionStore, reg: SessionRegistry) {
   await store.repos.addRepo('/r/podium', store.hostMachine!.id)
-  const sessions = reg.modules.sessions
+  const sessions = reg.live.sessions
   const machine = store.hostMachine!.id
-  const issue = await reg.modules.issues.crud.create(
-    reg.modules.issues.reports.store.serverWriter,
+  const issue = await reg.services.issues.crud.create(
+    reg.services.issues.reports.store.serverWriter,
     { repoPath: '/r/podium', title: 'T', startNow: false },
   )
   const spawn = async (cwd: string, agentKind: 'shell' | 'claude-code' = 'claude-code') => {
@@ -128,7 +128,7 @@ describe('the session list from rows', () => {
     await attachHostDaemon(reg)
     const named = await walk(store, reg)
     // A running session's volatile fields reach its row by the residency sweep.
-    reg.modules.sessions.residency.sweep()
+    reg.live.sessions.residency.sweep()
     const inProcess = await compare(reg, named)
     console.info('row list differences, in process', JSON.stringify(inProcess))
     await reg.dispose()

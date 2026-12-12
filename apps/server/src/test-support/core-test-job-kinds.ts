@@ -10,7 +10,7 @@
  * - `test.job` with `ask` asks the machine `test.echo` first (POD-8030), through the run's
  *   `ctx.machineQueries`, and records the echoed text in its marker's key (`<job key>=<text>`).
  * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way. With
- *   `linkAsk` it asks `test.echo` through its run's live modules (`ctx.modules`, POD-8092), so
+ *   `linkAsk` it asks `test.echo` through its run's live modules (`ctx.machine`, POD-8092), so
  *   over this process's own link of the job's workspace, and records `=<echo>@<modules' workspace>`.
  * - The reaction `test.session-saved` (POD-7842), defined only when the cluster asks for it
  *   (`reactions: true`, the environment's {@link CORE_TEST_REACTIONS_ENV}), so no other
@@ -87,14 +87,14 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
   }
   let echoed = ''
   if (linkAsk !== undefined) {
-    if (ctx.modules === undefined) throw new Error('the run has no live modules')
-    const answer = await ctx.modules.machineQueries.ask(
+    if (ctx.machine === undefined) throw new Error('the run has no live services')
+    const answer = await ctx.machine.live.machineQueries.ask(
       TEST_ECHO_QUERY,
       asMachineId(linkAsk.machineId),
       { text: linkAsk.text },
       { signal: ctx.signal },
     )
-    echoed = `=${answer.text}@${ctx.modules.workspaceId}`
+    echoed = `=${answer.text}@${ctx.machine.workspaceId}`
   }
   if (codex !== undefined) {
     if (!ctx.machineQueries || !ctx.store) throw new Error('the run has no machine queries')

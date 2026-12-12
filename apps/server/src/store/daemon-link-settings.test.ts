@@ -27,8 +27,8 @@ import {
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { daemonLinkFactsOf } from '../gateway/daemon-link-kind'
+import { SessionRegistry } from '../live/relay'
 import { isRefusedSend } from '../modules/machines/refused-send'
-import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { memberFacts } from './fixtures/test-support'
@@ -133,7 +133,7 @@ const spawnWithSecret = (): ControlMessage => ({
 async function sendSecret(tag: Tag): Promise<'sent' | string> {
   const before = received[tag].length
   try {
-    await registry(tag).modules.machines.toMachine(MACHINE, spawnWithSecret())
+    await registry(tag).live.machines.toMachine(MACHINE, spawnWithSecret())
   } catch (error) {
     if (!isRefusedSend(error)) throw error
     expect(received[tag].length).toBe(before)
@@ -152,11 +152,11 @@ describe('a trusted-networks change written to the store', () => {
 
     expect(await registry('a').daemonLinks.daemonLinkKind(MACHINE)).toBe('trusted')
     expect(await sendSecret('a')).toBe('sent')
-    expect(await registry('a').modules.machines.loginLinkUnsafe(MACHINE)).toBeUndefined()
+    expect(await registry('a').live.machines.loginLinkUnsafe(MACHINE)).toBeUndefined()
     // The other workspace on the same database trusts nothing.
     expect(await registry('b').daemonLinks.daemonLinkKind(MACHINE)).toBe('plain')
     expect(await sendSecret('b')).toContain('not encrypted')
-    expect(await registry('b').modules.machines.loginLinkUnsafe(MACHINE)).toBe(
+    expect(await registry('b').live.machines.loginLinkUnsafe(MACHINE)).toBe(
       'its connection is not encrypted',
     )
   })
@@ -169,12 +169,12 @@ describe('a trusted-networks change written to the store', () => {
 
     expect(await registry('a').daemonLinks.daemonLinkKind(MACHINE)).toBe('plain')
     expect(await sendSecret('a')).toContain('not encrypted')
-    expect(await registry('a').modules.machines.loginLinkUnsafe(MACHINE)).toBe(
+    expect(await registry('a').live.machines.loginLinkUnsafe(MACHINE)).toBe(
       'its connection is not encrypted',
     )
     // A login file travels only in a secret machine query, refused before it is sent (POD-8027).
     await expect(
-      registry('a').modules.machineQueries.ask(MACHINE_QUERY_KINDS.loginInstall, MACHINE, {
+      registry('a').live.machineQueries.ask(MACHINE_QUERY_KINDS.loginInstall, MACHINE, {
         bundles: [{ kind: 'codex', contentBase64: 'RkFLRS1sb2dpbi03NDg0' }],
       }),
     ).rejects.toMatchObject({ reason: 'unsafe-link', message: 'its connection is not encrypted' })

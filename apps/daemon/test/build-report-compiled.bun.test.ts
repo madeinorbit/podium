@@ -88,7 +88,7 @@ describe('compiled installed daemon build report', () => {
       const started = Date.now()
       // AWAITED: listMachines returns Promise<MachineWire[]>, so `.find` on it
       // throws TypeError before the polling loop below ever runs.
-      let installed = (await server.registry.modules.machines.listMachines()).find(
+      let installed = (await server.registry.live.machines.listMachines()).find(
         (machine) => machine.installKind === 'installed',
       )
       while (!installed || !stdout.includes('DAEMON_READY')) {
@@ -101,7 +101,7 @@ describe('compiled installed daemon build report', () => {
           )
         }
         await new Promise((resolve) => setTimeout(resolve, 25))
-        installed = (await server.registry.modules.machines.listMachines()).find(
+        installed = (await server.registry.live.machines.listMachines()).find(
           (machine) => machine.installKind === 'installed',
         )
       }

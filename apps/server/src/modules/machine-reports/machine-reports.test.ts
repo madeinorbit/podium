@@ -21,7 +21,7 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import {
@@ -608,7 +608,7 @@ describe('ownership over the whole registry (6)', () => {
         } as ReportKindDefinition<MachineReportKindSpec, unknown>
       }),
     )
-    const p = probe(store, spied, reg.modules.sessions.machineReports)
+    const p = probe(store, spied, reg.live.sessions.machineReports)
     await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
     const sessionKinds = production
       .names()

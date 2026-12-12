@@ -2,7 +2,7 @@ import { firstAdminMemberId } from '@podium/model'
 import { type Operation, parseOperation } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
@@ -42,7 +42,7 @@ async function harness() {
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   } as Parameters<typeof appRouter.createCaller>[0])
-  return { registry, caller, operations: registry.modules.operations }
+  return { registry, caller, operations: registry.live.operations }
 }
 
 afterEach(async () => {
@@ -214,7 +214,7 @@ describe('operations action authorization', () => {
     'action',
   ] as const)('%s authorizes a managed target through the real machines ownership adapter', async (procedure) => {
     const { registry, caller, operations } = await harness()
-    const targetMachineId = registry.modules.machines.ensureHostMachine('Target machine')
+    const targetMachineId = registry.live.machines.ensureHostMachine('Target machine')
     const onAction = vi.fn(async () => ({ outcome: 'recovered' }))
     operations.kinds.register(
       testKind({

@@ -30,7 +30,7 @@ import type { RepoCloneCommandBody } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { composeWorkspaceLedger } from '../../ledger-composition'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
@@ -362,7 +362,7 @@ describe('a person’s clone through the composed server', () => {
   })
 
   const submit = async (o: Oracle, command: string, input: unknown) =>
-    await o.reg.modules.syncWrite.submit(
+    await o.reg.services.syncWrite.submit(
       { mutationId: asMutationId(mintDeviceId('mut_')), command, version: 1, input },
       userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, await firstAdminMemberId(o.store), 'admin'),
       'trpc',
@@ -404,7 +404,7 @@ describe('a person’s clone through the composed server', () => {
     expect(command?.onBehalfOf).toBe(await firstAdminMemberId(o.store))
     expect(command?.partition).toBe(`path:${machineId}:/src/app`)
     // The executor is gone: no effect runner takes the record.
-    expect(o.reg.modules.effects?.executors.get(REPO_CLONE_KIND)).toBeUndefined()
+    expect(o.reg.live.effects?.executors.get(REPO_CLONE_KIND)).toBeUndefined()
     await endOnMachine(o, `effect:${id}`, {
       state: 'succeeded',
       result: {

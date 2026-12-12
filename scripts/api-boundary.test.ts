@@ -132,7 +132,7 @@ describe('the import check fails on a planted fixture (acceptance 2)', () => {
 
 describe('the EventBus rule and the module-state list (acceptance 3)', () => {
   const services = (member: string) =>
-    `import type { FixtureService } from './__api-fixture-service'\nexport interface ApiServices {\n  ${member}: FixtureService\n}\n`
+    `import type { FixtureService } from './__api-fixture-service'\nexport interface ApiServiceMembers {\n  ${member}: FixtureService\n}\n`
 
   it('fails on a member whose constructor takes an EventBus', () => {
     const result = planted(
@@ -187,7 +187,7 @@ describe('the EventBus rule and the module-state list (acceptance 3)', () => {
   it("passes a member typed by a workspace package's type: no package imports the server", () => {
     const result = planted(
       { [`${SRC}__api-fixture-service.ts`]: 'export const nothing = 1\n' },
-      "import type { MutationLedger } from '@podium/sync'\nexport interface ApiServices {\n  mutations: MutationLedger\n}\n",
+      "import type { MutationLedger } from '@podium/sync'\nexport interface ApiServiceMembers {\n  mutations: MutationLedger\n}\n",
     )
     expect(result.errors.filter((violation) => violation.rule === API_EVENT_BUS_RULE)).toEqual([])
   })

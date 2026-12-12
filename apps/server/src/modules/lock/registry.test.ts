@@ -2,7 +2,7 @@ import { LOCK_COMMAND_NAMES } from '@podium/commands'
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { OPERATOR } from '../../test-support/capabilities'
@@ -26,15 +26,15 @@ await seedAgentSessions(registry.sessionStore, ['sess_agent', 'sess_h', 'sess_w'
 afterAll(() => registry.dispose())
 
 const dispatch = async (
-  caller: Parameters<SessionRegistry['modules']['lockCommands']['dispatch']>[0],
+  caller: Parameters<SessionRegistry['services']['lockCommands']['dispatch']>[0],
   proc: string,
   input: unknown,
 ) =>
-  await registry.modules.lockCommands.dispatch(
+  await registry.services.lockCommands.dispatch(
     caller,
     proc,
     input,
-    async () => await registry.modules.sessions.principalFor(caller.capability),
+    async () => await registry.live.sessions.principalFor(caller.capability),
   )
 
 describe('lock registry', () => {

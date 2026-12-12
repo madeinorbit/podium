@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
@@ -257,8 +257,8 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
   const repos = registry.services.repos
   const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
   await attachHostDaemon(registry, (m) => daemon.push(m), { repos: reported })
-  const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
-  vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+  const actualQueryAsk = registry.live.machineQueries.ask.bind(registry.live.machineQueries)
+  vi.spyOn(registry.live.machineQueries, 'ask').mockImplementation(
     async (kind, machineId, request, options) =>
       kind.kind === 'checkout.scan'
         ? { repositories: [], diagnostics: [] }
@@ -288,7 +288,7 @@ describe('markRead mutations (#124)', () => {
 
   it('sessions.markRead flips a session to read', async () => {
     const { call, registry } = await repoCaller()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -311,7 +311,7 @@ describe('markRead mutations (#124)', () => {
 
   it('sessions.markUnread flips a read session back to unread (#138)', async () => {
     const { call, registry } = await repoCaller()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -397,7 +397,7 @@ describe('repos router', () => {
 
   it('discovery.scanFolder scans the chosen folder to a bounded depth', async () => {
     const { call, registry, daemon } = await repoCaller()
-    vi.mocked(registry.modules.machineQueries.ask).mockRestore()
+    vi.mocked(registry.live.machineQueries.ask).mockRestore()
     const p = call.discovery.scanFolder({ path: '/some/dir' })
     // scanFolder has a Zod input, so its handler runs a tick later than the
     // input-less procedures; a macrotask flushes the validation + handler first.
@@ -461,7 +461,7 @@ describe('repos router', () => {
     const { call, registry } = await caller()
     const runAt = '2099-07-17T02:00:00.000Z'
     // A target must be one of the caller's own sessions (POD-6284).
-    const { sessionId: sleeping } = await registry.modules.sessions.createSession({
+    const { sessionId: sleeping } = await registry.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/p',
       ownerUserId: TEST_PRINCIPAL.user,

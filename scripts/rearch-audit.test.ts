@@ -484,12 +484,12 @@ describe('inventory checks', () => {
   })
 
   it('router-triple-access counts the longhand reach-through, not just mods()', () => {
-    // mods(ctx) IS `ctx.modules ?? ctx.registry.modules` (trpc.ts:41), so keying
+    // liveBridge(ctx) IS `ctx.live ?? ctx.registry.live` (trpc.ts), so keying
     // on the helper name alone would read an inlining codemod as ~119 deletions.
     const ctx = ctxOf({
       'apps/server/src/router.ts': [
         'mods(ctx).sessions.list()',
-        'ctx.registry.modules.machineQueries.ask(kind, machineId, { roots: [] })',
+        'ctx.registry.live.machineQueries.ask(kind, machineId, { roots: [] })',
         'const s = sessionStore',
       ].join('\n'),
     })

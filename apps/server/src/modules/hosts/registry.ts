@@ -9,12 +9,12 @@ import {
   type TransportTag,
 } from '@podium/commands'
 import type { z } from 'zod'
-import type { RegistryModules } from '../../relay'
+import type { ApiServices } from '../../api-services'
 
 /** Exactly what the host family reaches, named. */
 export interface HostState {
-  readonly hosts: RegistryModules['hosts']
-  readonly issues: RegistryModules['issues']
+  readonly hosts: ApiServices['hosts']
+  readonly issues: ApiServices['issues']
 }
 
 export type HostHandler<In, Out> = (state: HostState, input: In) => Out

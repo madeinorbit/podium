@@ -28,7 +28,7 @@ import type { MachineCommandReportedEnd, SessionRunCommandBody } from '@podium/p
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
@@ -141,8 +141,8 @@ type Reg = Awaited<ReturnType<typeof makeRegistry>>
 
 /** An issue filed against the source's checkout, pinned to `machineId`, never started. */
 async function newIssue(r: Reg, machineId: MachineId = TARGET): Promise<IssueId> {
-  const issue = await r.reg.modules.issues.crud.create(
-    r.reg.modules.issues.reports.store.serverWriter,
+  const issue = await r.reg.services.issues.crud.create(
+    r.reg.services.issues.reports.store.serverWriter,
     {
       repoPath: SOURCE_REPO,
       title: 'Planned',
@@ -157,8 +157,8 @@ async function newIssue(r: Reg, machineId: MachineId = TARGET): Promise<IssueId>
 
 /** Start the issue: rows only, the session's launch record run (POD-8400). */
 async function start(r: Reg, id: IssueId): Promise<SessionId> {
-  const started = await r.reg.modules.issues.gitWorkflow.start(id)
-  await settledEffects(r.store, r.reg.modules.effects?.runner)
+  const started = await r.reg.services.issues.gitWorkflow.start(id)
+  await settledEffects(r.store, r.reg.live.effects?.runner)
   return asSessionId(String((started as { agentId?: string }).agentId))
 }
 
@@ -672,7 +672,7 @@ describe('8: a delete during the transfer', () => {
     const r = await makeRegistry()
     const sessionId = await start(r, await newIssue(r))
     const tid = await transferOf(r, sessionId)
-    await r.reg.modules.sessions.killSession(r.reg.modules.sessions.serverWriter, { sessionId })
+    await r.reg.live.sessions.killSession(r.reg.live.sessions.serverWriter, { sessionId })
     expect((await getMachineCommand(r.store, branchLegId.tips(tid, 1)))?.state).toBe('cancelled')
     expect(await r.store.machineCommands.get(branchLegId.export(tid, 1))).toBeUndefined()
     expect(await runOf(r.store, sessionId)).toBeUndefined()
@@ -688,7 +688,7 @@ describe('8: a delete during the transfer', () => {
     })
     const exportId = branchLegId.export(tid, 1)
     await writePack(r, exportId)
-    await r.reg.modules.sessions.killSession(r.reg.modules.sessions.serverWriter, { sessionId })
+    await r.reg.live.sessions.killSession(r.reg.live.sessions.serverWriter, { sessionId })
     expect((await getMachineCommand(r.store, exportId))?.cancelRequested).toBe(true)
     await endLeg(r.store, exportId, {
       state: 'succeeded',
@@ -721,7 +721,7 @@ describe('B: every end of every leg is a value', () => {
     const sessionId = await start(r, await newIssue(r))
     const tid = await throughExport(r, sessionId)
     // The row gone: the deleted session's tombstone.
-    await r.reg.modules.sessions.killSession(r.reg.modules.sessions.serverWriter, { sessionId })
+    await r.reg.live.sessions.killSession(r.reg.live.sessions.serverWriter, { sessionId })
     const ctx = commandEndedContext(r.store)
     for (const [id, handler] of [
       [branchLegId.tips(tid, 1), branchTipsEnded],

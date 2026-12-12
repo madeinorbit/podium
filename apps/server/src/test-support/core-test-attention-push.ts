@@ -1,8 +1,8 @@
 /** Observe real outbound push calls in a Core test without contacting external services. */
 import { randomUUID } from 'node:crypto'
 import { asUserId } from '@podium/model'
+import type { SessionRegistry } from '../live/relay'
 import { asSystemWrite } from '../plain-command-scope'
-import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 
 const PUSH_MARK = 'test.attention-push'
@@ -68,7 +68,7 @@ export function coreTestAttentionPush(targetReady: Promise<CoreAttentionPushTarg
       const emit = async () =>
         await asSystemWrite(
           async () =>
-            await registry.modules.notices.emitNotice({
+            await registry.services.notices.emitNotice({
               recipientUserId: owner,
               kind: 'mention',
               subject: { kind: 'server', id: 'notice-test' },

@@ -101,7 +101,7 @@ async function settled(o: Oracle, id: string) {
     const status = (await o.store.effects.get(id))?.status
     return status !== undefined && status !== 'pending' && status !== 'running'
   }, `effect ${id} to settle`)
-  await settledEffects(o.store, o.reg.modules.effects?.runner)
+  await settledEffects(o.store, o.reg.live.effects?.runner)
   return await o.store.effects.get(id)
 }
 
@@ -157,7 +157,7 @@ describe.each(
     const issue = await newIssue(o, `${name} on path`)
     const effectId = mintDeviceId('eff_')
     const env = recordEnvelope(name, issue.id, effectId, `m-${name}-path`)
-    const executor = o.reg.modules.effects?.executors.get(CASES[name]?.kind as string)
+    const executor = o.reg.live.effects?.executors.get(CASES[name]?.kind as string)
     const run = vi.spyOn(executor as NonNullable<typeof executor>, 'run')
 
     const reply = appliedReply(await submit(o, env))
@@ -178,7 +178,7 @@ describe.each(
     const replay = appliedReply(await submit(o, env))
     expect(replay.replayed).toBe(true)
     expect(JSON.stringify(replay.result ?? null)).toBe(JSON.stringify(reply.result ?? null))
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(run).toHaveBeenCalledTimes(1)
     expect((await o.store.effects.get(effectId))?.attempts).toBe(1)
     expect((await rowsOf(o, env.mutationId)).length).toBe(written)
@@ -190,31 +190,31 @@ describe.each(
     const user = await member(o, `usr_member_${name}_6603`)
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member')
     const asMember = (env: SyncSubmitInput) =>
-      o.reg.modules.syncWrite.submit(env, principal, 'trpc')
-    const executor = o.reg.modules.effects?.executors.get(CASES[name]?.kind as string)
+      o.reg.services.syncWrite.submit(env, principal, 'trpc')
+    const executor = o.reg.live.effects?.executors.get(CASES[name]?.kind as string)
     const run = vi.spyOn(executor as NonNullable<typeof executor>, 'run')
 
     // Workspace tasks are shared; a grant is neither needed nor a second gate.
     const before = recordEnvelope(name, issue.id, mintDeviceId('eff_'), `m-${name}-0`)
     appliedReply(await asMember(before))
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(run).toHaveBeenCalledTimes(1)
 
     await o.store.grants.upsert(grant(issue.id, user))
     const granted = recordEnvelope(name, issue.id, mintDeviceId('eff_'), `m-${name}-1`)
     appliedReply(await asMember(granted))
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(run).toHaveBeenCalledTimes(2)
 
     await o.store.grants.remove('issue', issue.id, user, 'write')
     const replay = appliedReply(await asMember(granted))
     expect(replay.replayed).toBe(true)
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(run).toHaveBeenCalledTimes(2)
 
     const fresh = recordEnvelope(name, issue.id, mintDeviceId('eff_'), `m-${name}-2`)
     appliedReply(await asMember(fresh))
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(run).toHaveBeenCalledTimes(3)
 
     // Shared does not mean arbitrary: an absent task is refused before creation.
@@ -261,7 +261,7 @@ describe('issues.cleanup as a machine command', () => {
     expect(
       (await o.store.machineCommands.openOfKind(OFFLINE, 'issue.cleanup')).map((row) => row.id),
     ).toEqual([command!.id])
-    expect(o.reg.modules.effects?.executors.get('issue.cleanup')).toBeUndefined()
+    expect(o.reg.live.effects?.executors.get('issue.cleanup')).toBeUndefined()
   })
 
   it('accepts a shared issue for a member without a grant edge', async () => {
@@ -277,7 +277,7 @@ describe('issues.cleanup as a machine command', () => {
     const id = mintDeviceId('eff_')
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member')
     appliedReply(
-      await o.reg.modules.syncWrite.submit(
+      await o.reg.services.syncWrite.submit(
         recordEnvelope('cleanup', issue.id, id, 'cleanup-member'),
         principal,
         'trpc',
@@ -301,7 +301,7 @@ describe('with no daemon to run it, the old command takes the record path and th
 
   /** The record path taken, its record settled: none is left active on the issue. */
   const recordPath = (o: Oracle) => {
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     return async (name: keyof typeof CASES, issueId: string, records = 1) => {
       expect(entry.mock.calls.map(([input]) => input.command)).toEqual(
         Array(records).fill('effects.create'),
@@ -319,7 +319,7 @@ describe('with no daemon to run it, the old command takes the record path and th
   /** The record path and the work, watched: neither may run. */
   const watch = (o: Oracle) => {
     const workflow = o.reg.issues.gitWorkflow
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const work = [
       vi.spyOn(workflow, 'start'),
       vi.spyOn(workflow, 'addSession'),
@@ -398,7 +398,7 @@ describe('with no daemon to run it, the old command takes the record path and th
     const o = await makeOracle()
     const issue = await pinnedAway(o, 'started away', true)
     const wt = (await o.reg.issues.reports.get(issue.id))?.worktreePath as string
-    await o.reg.modules.sessions.createSession({ cwd: wt, agentKind: 'shell', issueId: issue.id })
+    await o.reg.live.sessions.createSession({ cwd: wt, agentKind: 'shell', issueId: issue.id })
     const recorded = recordPath(o)
 
     const answer = await o.call.issues.start({ id: issue.id })
@@ -444,7 +444,7 @@ describe('with no daemon to run it, the old command takes the record path and th
     const o = await makeOracle()
     // Never started: no worktree to free on the machine that is away.
     const issue = await pinnedAway(o, 'stop away', false)
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     await o.call.issues.stop({ id: issue.id })
     expect(entry.mock.calls[0]?.[0].command).toBe('effects.create')
   })

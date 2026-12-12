@@ -3,8 +3,8 @@
 import { asSessionId, asUserId, firstAdminMemberId, type UserId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from '../../../live/relay'
 import { MODEL_CATALOG_VERSION } from '../../../model-catalog'
-import { SessionRegistry } from '../../../relay'
 import type { SessionStore } from '../../../store'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { issueRowFixture } from '../../../test-support/issue-row'
@@ -245,13 +245,13 @@ describe('issue harness and model preferences belong to the issue member', () =>
     const personal = vi.spyOn(store.settings, 'getSettingsFor')
     const read = await countStatements(
       store,
-      async () => await registry.modules.issues.reports.store.settingsFor(row),
+      async () => await registry.services.issues.reports.store.settingsFor(row),
     )
     expect(read.result).toEqual(workspace)
     expect(read.result.roles.coding.model).toBe('auto')
     expect(read.statements).toBe(1)
     expect(admin).not.toHaveBeenCalled()
     expect(personal).not.toHaveBeenCalled()
-    expect(await registry.modules.issues.crud.switchesHarness(row, 'codex')).toBe(true)
+    expect(await registry.services.issues.crud.switchesHarness(row, 'codex')).toBe(true)
   })
 })

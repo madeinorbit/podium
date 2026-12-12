@@ -61,6 +61,7 @@ import type { FeedPosition } from './gateway/feed-position'
 import type { MemberCredentials } from './identity/member-credentials'
 import { mayReachPrivate } from './issue-authz'
 import type { LedgerComposition } from './ledger-composition'
+import type { NotLive } from './live-part'
 import {
   checkMachineUse,
   checkMachineVerb,
@@ -169,6 +170,7 @@ import {
   SessionRecordLiveSlot,
 } from './modules/records/session-lifecycle-record'
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
+import { findRepoOnMachine } from './modules/repos/identity'
 import {
   readSessionActivityHistory,
   type SessionActivityHistoryResult,
@@ -218,6 +220,7 @@ import { registerFamilyCommands } from './modules/sync-write/family-commands'
 import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
 import { registerOutboxCommands } from './modules/sync-write/outbox-commands'
 import { SyncWriteRegistry } from './modules/sync-write/registry'
+import type { ChannelTargets } from './modules/updates/channel-targets'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
 import type { WorkspaceLimitsOf } from './plan-limits'
@@ -317,12 +320,16 @@ export interface SessionHistoryReads {
   phases(sessionIds: readonly SessionId[]): Promise<SessionActivityHistoryResult>
 }
 
-/** The update coordinator's re-read of the update target, a port to the machine process. */
+/** The update coordinator's re-read of the update target: the self-hosted server's channel targets. */
 export interface ApiUpdateTarget {
   refreshTarget(channel: UpdateChannel): Promise<unknown>
 }
 
-export interface ApiServices {
+/**
+ * THE API SERVICES' MEMBERS, before the brand. Each is built from rows (`composeApiServices`); no
+ * member is a live part (`live-part.ts`).
+ */
+export interface ApiServiceMembers {
   /** A request's session writes, one statement each (POD-8153). */
   readonly sessionRows: SessionRows
   /**
@@ -447,10 +454,18 @@ export interface ApiServices {
   /** The request half of the host machine's setup (POD-8187). */
   readonly hostSetup: HostSetup
   /**
-   * The fleet's update target: a port to the machine process, used only on the self-hosted server
-   * that runs updates (POD-8160 option c; POD-8408).
+   * The fleet's update target: the self-hosted server's channel targets, which it reads from rows;
+   * only the self-hosted server runs updates (POD-8160 option c; POD-8408).
    */
   readonly updateTarget: ApiUpdateTarget
+}
+
+/**
+ * The api services: every member refuses a live part (`NotLive`), so a `LiveServices` member
+ * (`live/live-services.ts`) assigned to one does not compile (`live/live-services.type-test.ts`).
+ */
+export type ApiServices = {
+  readonly [K in keyof ApiServiceMembers]: NotLive<ApiServiceMembers[K]>
 }
 
 /** What the services are built on: the data composition's store, ledger and feed position. */
@@ -492,6 +507,12 @@ export interface ApiServiceParts {
   readonly credentialProviderFetch?: FetchLike
   /** Bounded-wait seams of `podium mail` (tests). */
   readonly mailAwait?: { readonly pollMs?: number; readonly sleep?: (ms: number) => Promise<void> }
+  /**
+   * The process's update targets (POD-8192): `setup.setChannel` refreshes the fleet channel's
+   * where the rollout runs, a self-hosted server, which holds them in its one process (POD-8160,
+   * option c). Absent: nothing is refreshed.
+   */
+  readonly channelTargets?: Pick<ChannelTargets, 'refreshTarget'>
 }
 
 /** What `composeApiServices` builds: the services, and the ports a machine process binds. */
@@ -908,8 +929,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         actor: attributionOf(systemPrincipal(store.workspaceId, effect.job)).actor,
       }),
     createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
-    // A record's target is resolved from rows; a family that still reads the registry reaches it
-    // through the `registry` port (POD-8190), only for a record it holds.
+    // A record's target is resolved from rows: the kind's request half reads the api services.
     commandRecords: {
       wait: async (principal, input, signal) =>
         await waitForRecord(commandRecordDeps(), principal, input, signal),
@@ -919,7 +939,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   }
   const commandRecordDeps = (): CommandRecordReadDeps => ({
     store,
-    modules: () => ports.registry.call.modules(),
+    services: () => services,
     published,
     effectKinds,
     kindContext,
@@ -975,7 +995,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     connectedMachines: async () => await machines.connectedSet(),
     getSettings: async (forUser) =>
       forUser ? await store.settings.getSettingsFor(forUser) : await store.settings.getSettings(),
-    complete: async (input) => await ports.modelCalls.call.complete(input),
     // AN ISSUE'S SESSION IS A LAUNCH RECORD (POD-8400), written in the start's or add-session's
     // own transaction with the issue: the machine process runs it, in no process the request.
     spawnSession: async (o) => {
@@ -1049,7 +1068,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     requireIssueHomeMachine: async (machineId) =>
       await machines.requireRepoHostStructure(machineId),
     findRepoOnMachine: async (repoPath, machineId) =>
-      await ports.sessionRuns.call.findRepoOnMachine(repoPath, machineId),
+      await findRepoOnMachine(store.repos, repoPath, machineId),
     // An issue's member sessions from their rows (POD-8156): no session object in any process.
     issueMemberRows: async (worktreePath, issueId) =>
       (await records.issueMembers(worktreePath, issueId, 'issueMemberRows')).map((record) => {
@@ -1894,11 +1913,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     // An effect record's run writes as the issue service's own work (POD-6603).
     effectRunWriter: writes.system('issues.server'),
     // Git actions, work and artifacts as effect records, through these services (POD-8187).
-    gitEffects: issueGitEffectPort({ modules: servicesNow }),
+    gitEffects: issueGitEffectPort({ services: servicesNow }),
     syncWrite: () => syncWrite,
-    workEffects: issueWorkEffectPort({ modules: servicesNow, store }),
+    workEffects: issueWorkEffectPort({ services: servicesNow, store }),
     artifactEffects: issueArtifactEffectPort({
-      modules: servicesNow,
+      services: servicesNow,
       record: async (id) => await store.effects.get(id),
     }),
     arbitration: issueArbitration,
@@ -1937,16 +1956,10 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     sendMessage: async (writer, from, input) => await messages.send(writer, from, input),
     mailHandOnOf: async (messageId) => await messages.handOnOf(messageId),
     // Answering an agent's question is driving it (design §2.3, POD-6283): only the session's
-    // own human may, read from rows (POD-8187); the delivery is the live session's.
-    answerSessionQuestion: async (writer, sessionId, answer, caller) => {
-      if (!(await sessionPrincipals.mayReachSession(caller.capability, sessionId))) {
-        return {
-          ok: false,
-          message: 'only the person this agent works for can answer its question',
-        }
-      }
-      return await ports.answers.call.answerSessionQuestion(writer, sessionId, answer, caller)
-    },
+    // own human may, read from rows (POD-8187). The delivery is the live session's: the
+    // `session.answer` record's run hands it over (`forEffectRun`, POD-8167).
+    mayAnswerSession: async (caller, sessionId) =>
+      await sessionPrincipals.mayReachSession(caller.capability, sessionId),
     isConcertmaster,
     stopIssueSessions: async (writer, input) => await issueSessionRows.stopIssue(writer, input),
   })
@@ -1971,12 +1984,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       if (!checkpoint) return false
       return await store.events.hasCausalTurnFailure(sessionId, checkpoint.turnEpoch)
     },
-    deliver: async (input) => await ports.answers.call.deliver(input),
     readTranscript: async (input) =>
       await transcripts.read(input, { kind: 'system', id: 'interaction-synthesis' }),
     policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
-    deliverNativeMenu: async (input) => await ports.answers.call.deliverNativeMenu(input),
-    contractRouted: async (sessionId) => await ports.answers.call.contractRouted(sessionId),
     // A driver's answer is the machine command `session.answer`, created with the claim
     // (POD-8064): rows only, so this process serves it whoever holds the machine's link.
     transact: async (work) => await store.transact(work),
@@ -2029,7 +2039,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     },
   })
 
-  const services: ApiServices = {
+  const services: ApiServiceMembers = {
     sessionRows,
     sessionColumns,
     issueSessions: issueSessionRows,
@@ -2104,7 +2114,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       // installation saves a channel (its workspace's, a machine's pin) and refreshes nothing.
       refreshTarget: async (channel) =>
         parts.capabilities.serverUpdates
-          ? await ports.updateTarget.call.refreshTarget(channel)
+          ? await parts.channelTargets?.refreshTarget(channel)
           : undefined,
     },
     credentialRenewal,
@@ -2132,9 +2142,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   registerOfferCommands(syncWrite.registry, { services: () => services, isConcertmaster })
   // EVERY SYNCED WRITE, FAMILY BY FAMILY (ADR 12 D2, POD-8187): registered here, so every
   // process that serves the workspace has them. A family reads the services; what it still
-  // reads of the registry goes through the `registry` port, `machine_role_required` without M.
+  // reads of the live part goes through the `liveBridge` port, `machine_role_required` without M.
   const syncFamilyDeps = {
-    modules: () => ports.registry.call.modules(),
+    live: () => ports.liveBridge.call.live(),
     services: () => services,
     store: () => store,
     roleOf: async (user: UserId) => await store.users.roleOf(user),
@@ -2161,7 +2171,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     kindContext,
     now: parts.now,
     store,
-    modules: syncFamilyDeps.modules,
+    services: () => services,
     // A request's staged command files (POD-8060) go to the workspace's file storage.
     files: parts.files,
   })

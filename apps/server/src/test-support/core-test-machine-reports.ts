@@ -6,9 +6,9 @@
  */
 import { asMachineId } from '@podium/model'
 import type { ControlMessage, MachineReportItem } from '@podium/protocol/daemon'
+import type { SessionRegistry } from '../live/relay'
 import { createReportKindRegistry } from '../modules/machine-reports/registry'
 import { MachineReportService } from '../modules/machine-reports/service'
-import type { SessionRegistry } from '../relay'
 import { testItemDefinition, testItems } from './machine-report-items'
 
 export type CoreMachineReportsOp =
@@ -50,8 +50,8 @@ export function coreTestMachineReports(registry: SessionRegistry) {
   return async (op: CoreMachineReportsOp): Promise<unknown> => {
     const machineId = asMachineId(op.machineId)
     answer = undefined
-    if (op.op === 'foundRows') return await registry.modules.memory.allConversations()
-    if (op.op === 'scanDiagnostics') return await registry.modules.memory.diagnostics(machineId)
+    if (op.op === 'foundRows') return await registry.services.memory.allConversations()
+    if (op.op === 'scanDiagnostics') return await registry.services.memory.diagnostics(machineId)
     if (op.op === 'diagnosticRepo') {
       await store.repos.addRepo('/repo', machineId)
       return true

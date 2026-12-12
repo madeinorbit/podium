@@ -8,7 +8,7 @@
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { ControlMessage, MachineReportKindName } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import type { RootStoreExecutor } from './store/executor/executor'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -163,11 +163,11 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
   await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
-  await reg.modules.sessions.runtimeGateway.replayBoardProjection()
+  await reg.live.sessions.runtimeGateway.replayBoardProjection()
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
     const { sessionId } = await settledCommand(() =>
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: `/w${i}`,
       }),
@@ -204,7 +204,7 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
  */
 async function settle(reg: SessionRegistry): Promise<void> {
   await reg.changeLedger.authority.settled()
-  await settledOperation(() => reg.modules.sessions.flushBroadcasts())
+  await settledOperation(() => reg.live.sessions.flushBroadcasts())
   await reg.changeLedger.authority.settled()
   // POD-7681: finish retained setting notifications, including their machine-routing read.
   await reg.sessionStore.database.effectsSettled()
@@ -406,7 +406,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             tail: `c${size - 1}`,
           }),
         async (f) => {
-          const session = f.reg.modules.sessions.sessions.get(f.ids[0]!)
+          const session = f.reg.live.sessions.sessions.get(f.ids[0]!)
           expect(session?.transcriptAvailable).toBe(true)
           expect(session?.terminal.transcriptItems().map((item) => item.id)).toEqual(
             f.ids.map((_, i) => `u${i}`),
@@ -451,7 +451,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
               turnEpoch: 1,
               cursor: { segmentId: 'runtime-segment', components: { seq: 20 } },
             })
-            expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.status).toBe('live')
+            expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.status).toBe('live')
           },
         ),
         setup: async (size) => await fixture(size, true),
@@ -498,16 +498,16 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
         setup: async (size) => {
           const f = await fixture(size)
           await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0 })
-          f.reg.modules.sessions.residency.sweep()
+          f.reg.live.sessions.residency.sweep()
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
           return f
         },
         check: (_result, f) => {
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
         },
       },
       1,
@@ -548,16 +548,16 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             event,
           })
           await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0 })
-          f.reg.modules.sessions.residency.sweep()
+          f.reg.live.sessions.residency.sweep()
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
           return f
         },
         check: (_result, f) => {
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
         },
       },
       3,
@@ -576,7 +576,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             sessionId: f.ids[0],
             geometry: { cols: 90, rows: 30 },
           })
-          await f.reg.modules.sessions.repository.flushVolatileSessionCaptures()
+          await f.reg.live.sessions.repository.flushVolatileSessionCaptures()
         },
         async (f) => {
           expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
@@ -608,7 +608,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     async (f) => {
       const id = f.ids[0]!
       expect(await f.store.sessions.getSession(id)).toMatchObject({ status: 'exited', exitCode: 0 })
-      expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+      expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
       expect(await f.store.observationCheckpoints.get(id)).toMatchObject({
         observationGeneration: 1,
       })
@@ -659,7 +659,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       release = resolve
     })
     const reaction = vi
-      .spyOn(f.reg.modules.interactions, 'onStateChanged')
+      .spyOn(f.reg.services.interactions, 'onStateChanged')
       .mockImplementation(async () => await gate)
     let completed = false
     // POD-7682: the state reactions run on the daemon's whole-value report.
@@ -674,7 +674,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     try {
       await vi.waitFor(() => expect(reaction).toHaveBeenCalledOnce())
       expect(completed).toBe(false)
-      expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState?.phase).toBe('working')
+      expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState?.phase).toBe('working')
     } finally {
       release()
       await frame
@@ -738,7 +738,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
           expect(await f.store.observationCheckpoints.get(f.ids[0]!)).toMatchObject({
             providerSessionId: 'thread-2',
           })
-          expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
+          expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
             kind: 'codex-thread',
             value: 'thread-2',
           })
@@ -767,7 +767,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
             state: idle,
           }),
         async (f) => {
-          expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
+          expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
         },
       ),
       // As for runtimeEvent: one more grouped queued_messages COUNT supplies
@@ -821,7 +821,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
               },
             }),
           async (f) => {
-            expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
+            expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
               kind: 'codex-thread',
               value: 'native-thread',
             })

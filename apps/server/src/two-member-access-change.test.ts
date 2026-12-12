@@ -59,7 +59,7 @@ const dispatch = (
   principal: InboxPrincipalReference,
   queuedAt: number,
 ) =>
-  inst.handle.registry.modules.sessions.authorizeQueuedInputAtApply({
+  inst.handle.registry.live.sessions.authorizeQueuedInputAtApply({
     sessionId,
     principal,
     sourceMessageId: null,
@@ -236,7 +236,7 @@ it("ending a delegation refuses its agent's calls and the work queued under it",
   })
 
   // Bob ends the session: its binding, and the delegation with it, retires.
-  await inst.handle.registry.modules.sessions
+  await inst.handle.registry.live.sessions
     .killSession(inst.handle.registry.issues.reports.store.serverWriter, { sessionId })
     .catch(() => {})
 
@@ -251,7 +251,7 @@ it("ending a delegation refuses its agent's calls and the work queued under it",
 it("Bob's daemon reconnecting after Bob is disabled gets none of his queued work", async () => {
   const inst = await boot()
   const { alice, bob } = inst.members
-  const machines = inst.handle.registry.modules.machines
+  const machines = inst.handle.registry.live.machines
   const marker = 'typed-while-the-daemon-was-away'
   const before = inst.daemonFrames(inst.machines.bob).length
 

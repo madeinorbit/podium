@@ -87,7 +87,7 @@ async function serverModules() {
   )
   const { z } = await import(Bun.resolveSync('zod', serverPath))
   const { SessionStore } = await import('../apps/server/src/store')
-  const { SessionRegistry } = await import('../apps/server/src/relay')
+  const { SessionRegistry } = await import('../apps/server/src/live/relay')
   const { appRouter } = await import('../apps/server/src/router')
   const { userCommandPrincipal } = await import('../apps/server/src/command-principal')
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
@@ -166,9 +166,9 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
 
   const settle = async () => {
     for (const { registry } of contexts) {
-      await registry.modules.effects?.runner.idle()
+      await registry.live.effects?.runner.idle()
       await registry.changeLedger.authority.settled()
-      await registry.modules.sessions.flushBroadcasts()
+      await registry.live.sessions.flushBroadcasts()
       await new Promise((resolve) => setImmediate(resolve))
     }
   }
@@ -225,8 +225,7 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       } as never)
       const context = { store, registry, call }
       contexts.push(context)
-      const effects = registry.modules.effects
-      if (!effects) throw new Error('effects module was not composed')
+      const effects = registry.live.effects
       effects.executors.register({
         kind: 'measurement.write',
         run: async () => ({ status: 'succeeded' }),
@@ -248,7 +247,7 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       }
       for (const index of mine.filter((i) => i % config.workspaces === workspaceIndex)) {
         const cwd = `/measurement/session-${index}`
-        const { sessionId } = await registry.modules.sessions.createSession({
+        const { sessionId } = await registry.live.sessions.createSession({
           agentKind: HarnessAgent.enum.codex,
           cwd,
         })

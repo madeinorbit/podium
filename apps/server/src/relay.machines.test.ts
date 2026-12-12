@@ -10,9 +10,9 @@ import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { HandoffRefusalError } from './modules/sessions/handoff/refusal'
 import { handoffThroughEffect } from './modules/sessions/session-handoff-effect'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { withReadScope } from './store/executor/read-scope'
@@ -124,8 +124,8 @@ async function regWithRevocableMachineGrant() {
   })
 
   let grantReads = 0
-  const liveGrants = reg.modules.machines.grantsForMachine.bind(reg.modules.machines)
-  const liveFleetGrants = reg.modules.machines.grantsForMachines.bind(reg.modules.machines)
+  const liveGrants = reg.live.machines.grantsForMachine.bind(reg.live.machines)
+  const liveFleetGrants = reg.live.machines.grantsForMachines.bind(reg.live.machines)
   // One read of this machine's edges, by either the single or the fleet read;
   // the first one is followed by a revocation.
   const counted = async () => {
@@ -135,13 +135,13 @@ async function regWithRevocableMachineGrant() {
     }
   }
   const revokeAfterFirstGrantRead = () => {
-    vi.spyOn(reg.modules.machines, 'grantsForMachine').mockImplementation(async (machineId) => {
+    vi.spyOn(reg.live.machines, 'grantsForMachine').mockImplementation(async (machineId) => {
       const snapshot = await liveGrants(machineId)
       // The ownership snapshot also reads the host machine; count this resource only.
       if (machineId === SHARED_MACHINE) await counted()
       return snapshot
     })
-    vi.spyOn(reg.modules.machines, 'grantsForMachines').mockImplementation(async (machineIds) => {
+    vi.spyOn(reg.live.machines, 'grantsForMachines').mockImplementation(async (machineIds) => {
       const snapshot = await liveFleetGrants(machineIds)
       if (machineIds.includes(SHARED_MACHINE)) await counted()
       return snapshot
@@ -157,7 +157,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     // The revocation also rewrites the machine's access records (POD-6644),
     // which read the grants on their own account; only the login's reads count.
     revokeAfterFirstGrantRead()
-    const gate = reg.modules.messageGate as unknown as {
+    const gate = reg.services.messageGate as unknown as {
       policyFor?: (principal: typeof TEST_PRINCIPAL) => Promise<{
         machines: { mayUse(machineId: typeof SHARED_MACHINE): boolean }
       }>
@@ -188,7 +188,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     // never selects it, since logging in there would replace the colleague's
     // login. The pass still reads the grants once.
     await expect(
-      reg.modules.nativeLogin.start({
+      reg.live.nativeLogin.start({
         harness: 'codex',
         ownerUserId: firstAdminMemberId(),
       }),
@@ -196,7 +196,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     expect(grantReads()).toBe(1)
 
     await expect(
-      reg.modules.nativeLogin.start({
+      reg.live.nativeLogin.start({
         harness: 'claude-code',
         machineId: SHARED_MACHINE,
         ownerUserId: firstAdminMemberId(),
@@ -211,7 +211,7 @@ describe('multi-daemon routing', () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
     await started(
       reg,
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/x',
         machineId: asMachineId('m2'),
@@ -223,7 +223,7 @@ describe('multi-daemon routing', () => {
 
   it('a session carries its machineId in meta', async () => {
     const { reg } = await regWithTwoDaemons()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/x',
       machineId: asMachineId('m2'),
@@ -242,15 +242,15 @@ describe('multi-daemon routing', () => {
     const { reg } = await regWithTwoDaemons()
     try {
       await reg.sessionStore.repos.addRepo(root, asMachineId('m2'))
-      const issue = await reg.modules.issues.crud.create(
-        reg.modules.issues.reports.store.serverWriter,
+      const issue = await reg.services.issues.crud.create(
+        reg.services.issues.reports.store.serverWriter,
         {
           repoPath: root,
           title: 'Remote adoption',
           startNow: false,
         },
       )
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: root,
         issueId: issue.id,
@@ -266,7 +266,7 @@ describe('multi-daemon routing', () => {
         repoRoot: reportedRoot,
       })
 
-      expect(await reg.modules.issues.reports.get(issue.id)).toMatchObject({
+      expect(await reg.services.issues.reports.get(issue.id)).toMatchObject({
         worktreePath: reportedRoot + '/.worktrees/remote-adoption',
         branch: 'issue/remote-adoption',
         machineId: 'm2',
@@ -278,7 +278,7 @@ describe('multi-daemon routing', () => {
 
   it('acknowledges an exact native binding back to its owner after storing it', async () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/x',
       machineId: asMachineId('m1'),
@@ -308,7 +308,7 @@ describe('multi-daemon routing', () => {
 
   it('rejects a native binding and acknowledgement from a non-owner daemon', async () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/x',
       machineId: asMachineId('m1'),
@@ -340,13 +340,9 @@ describe('multi-daemon routing', () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
     const logs = captureLogs()
 
-    const browse = reg.modules.machineQueries.ask(
-      MACHINE_QUERY_KINDS.dirBrowse,
-      asMachineId('m1'),
-      {
-        path: '/home/one',
-      },
-    )
+    const browse = reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, asMachineId('m1'), {
+      path: '/home/one',
+    })
     await expect.poll(() => m1.some((msg) => msg.type === 'machineQuery')).toBe(true)
     const request = m1.find((msg) => msg.type === 'machineQuery')
     expect(request, 'the query must have been sent to m1').toBeDefined()
@@ -395,7 +391,7 @@ describe('multi-daemon routing', () => {
     const a = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'shell',
           cwd: '/a',
           machineId: asMachineId('m1'),
@@ -406,7 +402,7 @@ describe('multi-daemon routing', () => {
     const b = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'shell',
           cwd: '/b',
           machineId: asMachineId('m2'),
@@ -438,24 +434,22 @@ describe('multi-daemon routing', () => {
     // (ADR 12 D1), which the server now reports as down.
     expect((await meta(a))?.status).toBe('live')
     expect((await meta(b))?.status).toBe('live')
-    expect(reg.modules.machines.linkedHere('m1' as never)).toBe(false)
-    expect(reg.modules.machines.linkedHere('m2' as never)).toBe(true)
+    expect(reg.live.machines.linkedHere('m1' as never)).toBe(false)
+    expect(reg.live.machines.linkedHere('m2' as never)).toBe(true)
   })
 
   it('lists machines with their online status from the registry', async () => {
     vi.useFakeTimers()
     try {
       const { reg } = await regWithTwoDaemons()
-      const machines = await reg.modules.machines.listMachines()
+      const machines = await reg.live.machines.listMachines()
       expect(machines.find((m) => m.id === 'm1')?.online).toBe(true)
       expect(machines.find((m) => m.id === 'm2')?.online).toBe(true)
       reg.gateway.detachDaemon('m1')
-      expect((await reg.modules.machines.listMachines()).find((m) => m.id === 'm1')?.online).toBe(
-        true,
-      )
+      expect((await reg.live.machines.listMachines()).find((m) => m.id === 'm1')?.online).toBe(true)
 
       await vi.advanceTimersByTimeAsync(30_001)
-      const after = await reg.modules.machines.listMachines()
+      const after = await reg.live.machines.listMachines()
       expect(after.find((m) => m.id === 'm1')?.online).toBe(false)
       expect(after.find((m) => m.id === 'm2')?.online).toBe(true)
     } finally {
@@ -468,7 +462,7 @@ describe('multi-daemon routing', () => {
     // No machineId provided, cwd matches no registered repo — must NOT dead-queue under __local__.
     await started(
       reg,
-      reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/no/repo/here' }),
+      reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/no/repo/here' }),
     )
     const spawns = [...m1, ...m2].filter((m) => m.type === 'spawn')
     // The spawn must have reached one of the online daemons, not vanished into __local__.
@@ -552,7 +546,7 @@ async function handoffRegistry() {
   const target: ControlMessage[] = []
   await attachDaemonWithInventory(reg, 'm1', (msg) => void source.push(msg))
   await attachDaemonWithInventory(reg, 'm2', (msg) => void target.push(msg))
-  const { sessionId } = await reg.modules.issueSessionLifecycle.resumeSession({
+  const { sessionId } = await reg.live.issueSessionLifecycle.resumeSession({
     agentKind: 'claude-code',
     cwd: '/source/repo/.worktrees/x',
     resume: { kind: 'claude-session', value: 'native-id' },
@@ -601,7 +595,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
   it('the record opens the move and stays running; a cancel through it ends the move', async () => {
     const { reg, sessionId, store } = await handoffRegistry()
     const id = mintDeviceId('eff_')
-    const created = await reg.modules.syncWrite.submitDetailed(
+    const created = await reg.services.syncWrite.submitDetailed(
       {
         mutationId: asMutationId(`mut_${id}`),
         command: 'effects.create',
@@ -628,7 +622,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
       handoffTargetMachineId: 'm2',
     })
 
-    const cancelled = await reg.modules.syncWrite.submitDetailed(
+    const cancelled = await reg.services.syncWrite.submitDetailed(
       {
         mutationId: asMutationId(`mut_cancel_${id}`),
         command: 'effects.cancel',
@@ -651,7 +645,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   it('a refusal is the record’s failure, and the route rethrows it unchanged', async () => {
     const { reg, sessionId } = await handoffRegistry()
-    const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
+    const submit = vi.spyOn(reg.services.syncWrite, 'submitDetailed')
     const call = await callerFor(reg)
 
     // A plain refusal keeps its words.
@@ -679,7 +673,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   it('an unknown session is the route’s pinned throw, and no record is made', async () => {
     const { reg } = await handoffRegistry()
-    const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
+    const submit = vi.spyOn(reg.services.syncWrite, 'submitDetailed')
     await expect(
       handoffThroughEffect(reg.services, TEST_PRINCIPAL, {
         sessionId: asSessionId('00000000-0000-4000-8000-000000000000'),
@@ -693,7 +687,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   it('an agent’s relay handoff is a record written as that agent', async () => {
     const { reg, sessionId } = await handoffRegistry()
-    const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
+    const submit = vi.spyOn(reg.services.syncWrite, 'submitDetailed')
     const reply = new Promise<Extract<ControlMessage, { type: 'agentRelayResult' }>>((resolve) => {
       void attachDaemonWithInventory(
         reg,
@@ -733,10 +727,10 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   it('recovers from the session row: arrived, untouched on the source, or unknown', async () => {
     const { reg, sessionId } = await handoffRegistry()
-    const executor = reg.modules.effects?.executors.get('session.handoff')
+    const executor = reg.live.effects?.executors.get('session.handoff')
     if (executor?.recover === undefined) throw new Error('no session.handoff executor')
     const recoverWith = async (row: Record<string, unknown> | undefined) => {
-      vi.spyOn(reg.modules.sessions, 'sessionById').mockResolvedValueOnce(row as never)
+      vi.spyOn(reg.live.sessions, 'sessionById').mockResolvedValueOnce(row as never)
       return await executor.recover?.({
         record: { target: { kind: 'session', id: sessionId } } as never,
         input: { machineId: asMachineId('m2') },
@@ -766,5 +760,5 @@ describe('session handoff as an effect record (POD-6422)', () => {
 })
 
 async function meta(reg: SessionRegistry, sessionId: string) {
-  return await reg.modules.sessions.sessionById(asSessionId(sessionId))
+  return await reg.live.sessions.sessionById(asSessionId(sessionId))
 }

@@ -39,7 +39,6 @@ import type { SyncSubmitRefusal } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import { ModelValidationError } from '../../model-validation'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import { commandAccess } from '../issues/command-ctx'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -278,7 +277,7 @@ function registerSends(registry: SyncWriteRegistry, deps: SessionSyncWriteDeps):
  * what a call without one always meant.
  */
 export async function submitPlaneCommand(
-  modules: RegistryModules,
+  modules: Pick<ApiServices, 'syncWrite'>,
   principal: CommandPrincipal,
   transport: SyncWriteTransport,
   call: { command: string; input: unknown; confirmed?: boolean },

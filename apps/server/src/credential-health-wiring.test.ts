@@ -38,7 +38,7 @@ const CREDENTIAL = {
 
 describe('the bound session port inside a credential command', () => {
   it('saves the stop of a session on a removed credential inside the remove command', async () => {
-    const health = f.handle.registry.modules.credentialHealth
+    const health = f.handle.registry.live.credentialHealth
     const outcome = await withPlainCommand(
       'credentials.remove',
       async () =>
@@ -58,7 +58,7 @@ describe('the bound session port inside a credential command', () => {
   it('raises a credential-attention notice in the owner inbox once, and renewal resolves it', async () => {
     const registry = f.handle.registry
     const store = registry.sessionStore
-    const health = registry.modules.credentialHealth
+    const health = registry.live.credentialHealth
     const alice = f.members.alice.id
     const record = await store.credentials.insert({
       ownerUserId: alice,
@@ -91,7 +91,7 @@ describe('the bound session port inside a credential command', () => {
       type: 'anthropic.api-key',
     })
     await withPlainCommand('credentials.share', async () => {
-      await registry.modules.credentialHealth.afterShare(record, { userId: bob }, 'use', alice)
+      await registry.live.credentialHealth.afterShare(record, { userId: bob }, 'use', alice)
     })
     const forBob = (await store.notices.listOpen(bob, { limit: 50 })).filter(
       (row) => row.kind === 'credential-shared',
@@ -101,7 +101,7 @@ describe('the bound session port inside a credential command', () => {
   })
 
   it('reads the live sessions on a credential from the store', async () => {
-    const health = f.handle.registry.modules.credentialHealth
+    const health = f.handle.registry.live.credentialHealth
     expect(await health.sessions.liveSessionIds(CREDENTIAL.id)).toEqual([])
   })
 })

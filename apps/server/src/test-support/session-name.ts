@@ -6,9 +6,9 @@
  */
 
 import type { SessionId } from '@podium/model'
+import type { SessionRegistry } from '../live/relay'
 import { type AgentNameOutcome, nameByAgent } from '../modules/sessions/naming'
 import type { SessionWriter } from '../modules/sessions/session-lifecycle-types'
-import type { SessionRegistry } from '../relay'
 
 /**
  * Until the registry's follower has installed this session's row, as the wake-up of its change
@@ -23,7 +23,7 @@ export async function followerCaughtUp(reg: SessionRegistry, sessionId: SessionI
 export async function nameSessionRow(
   reg: SessionRegistry,
   input: { readonly sessionId: SessionId; readonly name: string },
-  writer: SessionWriter = reg.modules.sessions.serverWriter,
+  writer: SessionWriter = reg.live.sessions.serverWriter,
 ): Promise<void> {
   await writer.commit({
     write: async (scope) =>
@@ -36,7 +36,7 @@ export async function nameSessionRow(
 export async function agentNameRow(
   reg: SessionRegistry,
   input: { readonly sessionId: SessionId; readonly name: string },
-  writer: SessionWriter = reg.modules.sessions.serverWriter,
+  writer: SessionWriter = reg.live.sessions.serverWriter,
 ): Promise<AgentNameOutcome> {
   const outcome = await nameByAgent(reg.services.sessionRows, writer, input)
   await followerCaughtUp(reg, input.sessionId)

@@ -261,7 +261,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
     // Owned by the first admin (whom the viewers log in as), then enrolled
     // with the daemon's token and allowed to run sessions.
     await assignHostMachine(srv.registry.sessionStore)
-    await srv.registry.modules.machines.ensureHostMachine('picture-e2e', token, {
+    await srv.registry.live.machines.ensureHostMachine('picture-e2e', token, {
       server: true,
       agentExecution: true,
     })
@@ -272,7 +272,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
     daemon = await startDaemon({
       serverUrl: `ws://127.0.0.1:${port}`,
       machineToken: token,
-      machineId: srv.registry.modules.machines.hostMachine!.id,
+      machineId: srv.registry.live.machines.hostMachine!.id,
       hooks: { port: 0 },
       agentRelay: { port: 0 },
       launch: () => ({ cmd: process.execPath, args: [FIXTURE], cwd: '/tmp' }),
@@ -283,7 +283,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
     )
   }
   const sessionOf = (sid: SessionId) => {
-    const s = srv.registry.modules.sessions.sessions.get(sid)
+    const s = srv.registry.live.sessions.sessions.get(sid)
     if (!s) throw new Error(`no session ${sid}`)
     return s
   }
@@ -345,11 +345,11 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       expect(created.status, created.stderr).toBe(0)
       legacyHostPid = (await recordHost(label)).hostPid
     }
-    await srv.registry.modules.sessions.createSession({
+    await srv.registry.live.sessions.createSession({
       sessionId: sid,
       agentKind: 'shell',
       cwd: '/tmp',
-      machineId: srv.registry.modules.machines.hostMachine!.id,
+      machineId: srv.registry.live.machines.hostMachine!.id,
     })
     await until(
       () => sessionOf(sid).status === 'live',
@@ -490,8 +490,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       )
       await daemon.close()
       await until(
-        () =>
-          !srv.registry.modules.machines.linkedHere(srv.registry.modules.machines.hostMachine!.id),
+        () => !srv.registry.live.machines.linkedHere(srv.registry.live.machines.hostMachine!.id),
         () => 'the server never saw the daemon connection go',
       )
       expect(sessionOf(sid).status).toBe('live')
@@ -522,7 +521,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       () => 'not caught up',
     )
     old.close()
-    await srv.registry.modules.sessions.repository.flushActivity()
+    await srv.registry.live.sessions.repository.flushActivity()
     await srv.close()
     await bootServer()
     const v = await viewer(port, cookie, sid)

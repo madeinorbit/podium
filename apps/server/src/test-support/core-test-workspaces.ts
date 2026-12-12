@@ -13,11 +13,11 @@ import { asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model
 import { logDir } from '@podium/runtime/run-registry'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { DataEventMap } from '../data-events'
+import { SessionRegistry } from '../live/relay'
 import { jobKinds } from '../modules/jobs/kinds'
 import { scheduleJob } from '../modules/jobs/schedule'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
 import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
-import { SessionRegistry } from '../relay'
 import type { startServer } from '../server'
 import { afterCommit, postCommit } from '../store/executor/executor'
 import { coreLogRecords } from './core-test-log-records'
@@ -472,7 +472,7 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       const owner = await data.store.users.earliestAdmin()
       if (!owner) throw new Error(`workspace ${id} has no administrator`)
       const ownerUserId = asUserId(owner.id)
-      const machines = registry.modules.machines
+      const machines = registry.live.machines
       const generation = await machines.ownerAuthzGeneration(ownerUserId)
       return {
         code: await machines.mintPairingCode({
@@ -482,7 +482,7 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
         }),
       }
     }
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
       machineId: asMachineId(op.machineId),

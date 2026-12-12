@@ -12,10 +12,10 @@ import {
 import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { localRefreshOf } from './modules/local-refresh'
 import { AccountQuotaTopic } from './modules/quota-history/quota-topic'
 import { QuotaReports } from './modules/quota-history/reports'
-import { SessionRegistry } from './relay'
 import { memberFacts } from './store/fixtures/test-support'
 import { serverRecordBuilders } from './sync/record-builders'
 import { reportToServer } from './test-support/machine-reports'
@@ -214,13 +214,13 @@ it('history events use the authenticated machine for fallback identity and fold 
 describe('SessionRegistry.memoryBreakdown(roots, machineId)', () => {
   it('routes the breakdown request to the requested machine', async () => {
     const { reg, m1Out, m2Out } = await regWithTwoDaemons()
-    const pending = reg.modules.machineQueries
+    const pending = reg.live.machineQueries
       .ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, asMachineId('m2'), {})
       .catch((error: unknown) => error)
     await vi.waitFor(() => expect(m2Out.some((m) => m.type === 'machineQuery')).toBe(true))
     expect(m2Out.some((m) => m.type === 'machineQuery')).toBe(true)
     expect(m1Out.some((m) => m.type === 'machineQuery')).toBe(false)
-    reg.modules.machineQueries.close()
+    reg.live.machineQueries.close()
     await pending
   })
 })

@@ -149,7 +149,7 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
       }
     }
     expect(await start(enrolled.code)).toBe(true)
-    await server.registry.modules.machines.revokeMachine(asMachineId(state.machineId))
+    await server.registry.live.machines.revokeMachine(asMachineId(state.machineId))
     expect(await start()).toBe(false)
     expect(loadSupervisorState(clientDir).registration).toMatchObject({
       state: 'rejected',
@@ -273,7 +273,7 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
       void executor.accept(grant, true, false, authority).then(settled, failUpdate)
     }
     expect(await start()).toBe(true)
-    server.registry.modules.machines.toMachine(state.machineId, {
+    server.registry.live.machines.toMachine(state.machineId, {
       type: 'updateGrant',
       grantId: 'authorized-after-recovery',
       issuedAt: Date.now(),
@@ -414,7 +414,7 @@ for (const release of historical) {
           state: 'rejected',
           recovery: { publicKey: identity.publicKey },
         })
-        const code = await server.registry.modules.machines.mintClientRegistrationCode(
+        const code = await server.registry.live.machines.mintClientRegistrationCode(
           { machineId: asMachineId(identity.machineId), publicKey: identity.publicKey },
           await firstAdminMemberId(server.registry.sessionStore),
         )
@@ -466,7 +466,7 @@ for (const release of historical) {
         expect(readMachineState(clientDir)?.role).toEqual(before.role)
         for (const behavior of ['retain-code', 'lose-ack', 'lose-ack-newer', 'pending-rotation']) {
           const oldDir = join(root, behavior)
-          const oldCode = await server.registry.modules.machines.mintPairingCode({
+          const oldCode = await server.registry.live.machines.mintPairingCode({
             ownerUserId: await firstAdminMemberId(server.registry.sessionStore),
             podiumManaged: false,
           })

@@ -91,7 +91,7 @@ async function allowed(
 ) {
   if (principal.kind === 'system' || target.kind !== 'issue') return undefined
   const caller: IssueCaller = { capability: principal.capability, principal }
-  return await issueTarget(context.modules, actionDef(), { id: target.id }, caller)
+  return await issueTarget(context.services, actionDef(), { id: target.id }, caller)
 }
 
 const conflict = (message: string): SyncSubmitRefusal => ({ kind: 'conflict', message })

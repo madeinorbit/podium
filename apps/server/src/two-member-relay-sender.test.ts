@@ -98,13 +98,13 @@ beforeAll(async () => {
   await connect(f.machines.alice, 'alice')
   await connect(f.machines.bob, 'bob')
   // Q1: Bob shares execution with Alice, but Alice remains her session's human.
-  await f.handle.registry.modules.machines.shareMachine(f.machines.bob, f.members.alice.id, 'use', {
+  await f.handle.registry.live.machines.shareMachine(f.machines.bob, f.members.alice.id, 'use', {
     actor: f.members.bob.id,
     onBehalfOf: f.members.bob.id,
     acknowledgeSharedMachine: true,
   })
   sharedSession = (
-    await f.handle.registry.modules.sessions.createSession({
+    await f.handle.registry.live.sessions.createSession({
       ownerUserId: f.members.alice.id,
       // A shell needs no provider account on its custodian's machine. This keeps
       // Q1 about session authority, without provisioning or executing a provider.
@@ -268,7 +268,7 @@ describe('authenticated daemon relay sender/session boundary', () => {
   })
 
   it('rejects the stale sender after a committed placement change and accepts the new one', async () => {
-    const sessions = f.handle.registry.modules.sessions
+    const sessions = f.handle.registry.live.sessions
     const store = f.handle.registry.sessionStore
     const row = await store.sessions.getSession(sharedSession)
     if (!row) throw new Error('missing shared session')

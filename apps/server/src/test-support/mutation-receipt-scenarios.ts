@@ -8,7 +8,7 @@
 import { asIssueId, asMutationId, asUserId, type IssueId, type MachineId } from '@podium/model'
 import type { SyncSubmitReply } from '@podium/protocol'
 import { type CommandPrincipal, userCommandPrincipal } from '../command-principal'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 
 /** The task the comment is written on, created by the seed. */
@@ -41,7 +41,7 @@ function applied(reply: SyncSubmitReply): ReceiptAnswer {
 /** The comment write of a client app, through the sync write entry point. */
 export async function submitReceiptComment(registry: SessionRegistry): Promise<ReceiptAnswer> {
   return applied(
-    await registry.modules.syncWrite.submit(
+    await registry.services.syncWrite.submit(
       {
         mutationId: RECEIPT_MUTATION,
         command: 'issues.addComment',
@@ -61,7 +61,7 @@ export async function seedReceiptIssue(
 ): Promise<void> {
   await registry.sessionStore.repos.addRepo(RECEIPT_REPO, machineId)
   applied(
-    await registry.modules.syncWrite.submit(
+    await registry.services.syncWrite.submit(
       {
         mutationId: asMutationId('pod-8100-seed-issue'),
         command: 'issues.create',

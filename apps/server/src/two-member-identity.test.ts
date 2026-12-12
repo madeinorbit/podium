@@ -116,7 +116,7 @@ describe('a spawn uses its own person’s preferences (gap 6, settingsViewer)', 
       )
 
   it('Bob’s spawn carries Bob’s subagent model, not Alice’s', async () => {
-    const settings = f.handle.registry.modules.settings
+    const settings = f.handle.registry.services.settings
     await settings.updatePreferences(ALICE, { 'roles.coding.subagentModel': 'alice-subagent' })
     await settings.updatePreferences(BOB, { 'roles.coding.subagentModel': 'bob-subagent' })
 
@@ -144,7 +144,7 @@ describe('a spawn uses its own person’s preferences (gap 6, settingsViewer)', 
   })
 
   it('Bob’s issue session with no agent named takes Bob’s default harness', async () => {
-    const settings = f.handle.registry.modules.settings
+    const settings = f.handle.registry.services.settings
     // A coding role's harness is the one its native account names.
     await settings.updatePreferences(ALICE, { 'roles.coding.accountId': 'native:claude-code' })
     await settings.updatePreferences(BOB, { 'roles.coding.accountId': 'native:codex' })

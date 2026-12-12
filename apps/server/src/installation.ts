@@ -687,15 +687,15 @@ async function wireInstallationTelemetry(
   registry: LiveComposition['registry'],
   store: LiveComposition['data']['store'],
 ): Promise<ReturnType<typeof wireTelemetry>> {
-  let telemetryMachineCount = (await registry.modules.machines.listMachines()).length
+  let telemetryMachineCount = (await registry.live.machines.listMachines()).length
   // A machine joins, is renamed or revoked in whichever process serves the request: the count
   // follows the saved machine records (POD-7810).
   const records = localRefreshOf(store)
   const offMachines = records.on(['machine'], async () => {
-    telemetryMachineCount = (await registry.modules.machines.listMachines()).length
+    telemetryMachineCount = (await registry.live.machines.listMachines()).length
   })
   const wiring = wireTelemetry({
-    bus: registry.modules.bus,
+    bus: registry.live.bus,
     records,
     machineCount: () => telemetryMachineCount,
     // Labs flags let reports from Podium's own development and test installs
@@ -722,7 +722,7 @@ async function wireInstallationTelemetry(
  * know before it asks for the row's reality or context.
  */
 function serverTransferOf(registry: LiveComposition['registry']): ServerTransferService {
-  const service = registry.modules.serverTransfer
+  const service = registry.live.serverTransfer
   if (service === undefined) throw new Error('this server has no server move service')
   return service
 }
@@ -739,10 +739,10 @@ export async function repairOldInstall(
   store: LiveComposition['data']['store'],
 ): Promise<void> {
   // LEGACY(remove-after: 2027-06): repairs installs from before memberships; removing it drops that repair
-  await registry.modules.issues.recoverLegacyMembership()
+  await registry.services.issues.recoverLegacyMembership()
   if (!(await store.settings.dataMigrationComplete(BIRTH_REFS_MIGRATION))) {
     // LEGACY(remove-after: 2027-06): backfills birth refs of sessions from before them; removing it drops that repair
-    await registry.modules.sessions.repository.backfillBirthRefs()
+    await registry.live.sessions.repository.backfillBirthRefs()
     await store.settings.completeDataMigration(BIRTH_REFS_MIGRATION)
   }
 }
@@ -802,7 +802,7 @@ export async function startLiveInstallation(
     // process on a source host, so "go and pull what I just wrote" is a call.
     refreshDevTarget: async () => await process.channelTargets.refreshTarget('dev'),
     signingKey: installation.updateSigningKey.privateKey,
-    locks: registry.modules.locks,
+    locks: registry.services.locks,
   })
   // COMPOSITION-OWNED, because only this root knows both halves: the resolver
   // lives in the updates service and the dev feed's address, fence, trust root
@@ -825,7 +825,7 @@ export async function startLiveInstallation(
           appVersion,
           runtimeDir: join(stateDir(), 'runtime'),
           pinnedPubkey: installation.updateSigningKey.publicKey,
-          machines: registry.modules.machines,
+          machines: registry.live.machines,
           /**
            * THE SAME SEAM THE DAEMON PATH USES (POD-2741).
            *
@@ -841,13 +841,13 @@ export async function startLiveInstallation(
            */
           updates: {
             onStatus: async (machineId, status) => {
-              await registry.modules.updates.onStatus(machineId, status)
+              await registry.live.updates.onStatus(machineId, status)
               const fleetChanged: Promise<void> | undefined =
-                registry.modules.updateFleetBridge?.onFleetChanged()
+                registry.live.updateFleetBridge?.onFleetChanged()
               await fleetChanged
             },
           },
-          connected: (machineId) => registry.modules.bus.emit('machine.connected', { machineId }),
+          connected: (machineId) => registry.live.bus.emit('machine.connected', { machineId }),
         })
       : undefined
   /**
@@ -905,13 +905,13 @@ export async function startLiveInstallation(
    */
   const updateOperationBoot = async () =>
     updateOperationContext({
-      updates: registry.modules.updates,
-      operations: registry.modules.operations,
+      updates: registry.live.updates,
+      operations: registry.live.operations,
       // The host's own channel, resolved per boot (POD-2189) — see
       // `UpdatesService.operationChannel`. This root is the ADOPTION path, so a
       // literal here also decided which channel a resumed operation was read
       // back against.
-      channel: await registry.modules.updates.operationChannel(serverPlacement),
+      channel: await registry.live.updates.operationChannel(serverPlacement),
       appVersion: () => appVersion,
       sourceDigest: serverBuildSourceDigest,
       serverInstallKind: development.runningFromSource ? 'source' : 'installed',
@@ -946,7 +946,7 @@ export async function startLiveInstallation(
   const durableUsers = registry.sessionStore.users
   const serverMoveCrash = serverMoveFaultHook()
   if (!recoveryOnly)
-    await registry.modules.operations.engine.adoptOnBoot(
+    await registry.live.operations.engine.adoptOnBoot(
       async (row) => {
         if (row.kind === 'server-move') {
           const details = row.operation?.details
@@ -961,7 +961,7 @@ export async function startLiveInstallation(
             machineId: hostMachine?.id,
             targetOnline:
               targetMachineId !== undefined &&
-              registry.modules.machines.linkedHere(asMachineId(targetMachineId)),
+              registry.live.machines.linkedHere(asMachineId(targetMachineId)),
             now: Date.now(),
           }
         }
@@ -971,7 +971,7 @@ export async function startLiveInstallation(
             () => servedWebSourceDigest(desktopWebDir()),
             () => servedWebIdentity(phoneWebDir()),
           )?.(),
-          machineDirectory: await registry.modules.updates.fleet(),
+          machineDirectory: await registry.live.updates.fleet(),
           ...(parentReport ? { parentReport } : {}),
           now: Date.now(),
         } satisfies UpdateReality
@@ -998,7 +998,7 @@ export async function startLiveInstallation(
           return undefined
         return {
           service: serverTransferOf(registry),
-          engine: registry.modules.operations.engine,
+          engine: registry.live.operations.engine,
           input: {
             targetMachineId: asMachineId(targetMachineId),
             publicUrl,
@@ -1010,7 +1010,7 @@ export async function startLiveInstallation(
             workspaceId: store.workspaceId,
             authorizedBy,
             targetMachineId,
-            machines: registry.modules.machines,
+            machines: registry.live.machines,
             roleOf: (userId) => durableUsers.roleOf(userId),
           }),
           authorizedBy,
@@ -1047,9 +1047,9 @@ export async function startLiveInstallation(
   // adoption, so a record that waited through a restart starts on the server
   // that will serve it; until now it stays pending.
   if (!recoveryOnly)
-    registry.modules.updateEffects?.bindPorts({
-      updates: registry.modules.updates,
-      operations: registry.modules.operations,
+    registry.live.updateEffects?.bindPorts({
+      updates: registry.live.updates,
+      operations: registry.live.operations,
       store: registry.sessionStore,
       serverPlacement,
       serverInstallKind: development.runningFromSource ? 'source' : 'installed',
@@ -1064,12 +1064,12 @@ export async function startLiveInstallation(
     })
 
   bootStage('machines updates adoption', adoptionStarted)
-  const deferredSourceJournal = registry.modules.serverTransfer?.status()
+  const deferredSourceJournal = registry.live.serverTransfer?.status()
   const deferredSourceMove =
     deferredSourceJournal &&
     ['preparing', 'staged', 'validated', 'fence-pending'].includes(deferredSourceJournal.state) &&
     deferredSourceJournal.record.sourceMachineId === hostMachine?.id &&
-    registry.modules.operations.engine.isAdoptionDeferred(deferredSourceJournal.record.operationId)
+    registry.live.operations.engine.isAdoptionDeferred(deferredSourceJournal.record.operationId)
       ? {
           operationId: deferredSourceJournal.record.operationId,
           transferId: deferredSourceJournal.record.transferId,
@@ -1079,7 +1079,7 @@ export async function startLiveInstallation(
 
   const deferredPromotion =
     bootTargetPromotion?.state === 'promoting' &&
-    registry.modules.operations.engine.isAdoptionDeferred(bootTargetPromotion.operationId)
+    registry.live.operations.engine.isAdoptionDeferred(bootTargetPromotion.operationId)
       ? bootTargetPromotion
       : undefined
   process.dataPlane.deferred = deferredPromotion !== undefined
@@ -1092,7 +1092,7 @@ export async function startLiveInstallation(
       if (!promoted || promoted.operationId !== deferredPromotion.operationId) return
       settling = true
       try {
-        const operation = await registry.modules.operations.engine.resumeDeferredAdoption(
+        const operation = await registry.live.operations.engine.resumeDeferredAdoption(
           deferredPromotion.operationId,
           {
             promoted,
@@ -1101,7 +1101,7 @@ export async function startLiveInstallation(
             now: Date.now(),
           },
         )
-        if (!registry.modules.operations.engine.isAdoptionDeferred(deferredPromotion.operationId)) {
+        if (!registry.live.operations.engine.isAdoptionDeferred(deferredPromotion.operationId)) {
           stopDeferredPromotionPoll()
           // Only exact promoted proof opens traffic. A final mismatched verdict
           // remains health-only and is durably visible as handoff-orphaned.
@@ -1134,15 +1134,15 @@ export async function startLiveInstallation(
     let stopped = false
     const settle = async (): Promise<void> => {
       if (settling || stopped) return
-      if (!registry.modules.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId)) {
+      if (!registry.live.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId)) {
         stopDeferredSourceMovePoll()
         return
       }
-      const targetOnline = registry.modules.machines.linkedHere(deferredSourceMove.targetMachineId)
+      const targetOnline = registry.live.machines.linkedHere(deferredSourceMove.targetMachineId)
       if (!targetOnline) return
       settling = true
       try {
-        await registry.modules.operations.engine.resumeDeferredAdoption(
+        await registry.live.operations.engine.resumeDeferredAdoption(
           deferredSourceMove.operationId,
           {
             journal: serverTransferOf(registry).status(),
@@ -1151,7 +1151,7 @@ export async function startLiveInstallation(
             now: Date.now(),
           },
         )
-        if (!registry.modules.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId))
+        if (!registry.live.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId))
           stopDeferredSourceMovePoll()
       } catch (error) {
         log.warn('deferred source server move adoption retry failed', {
@@ -1187,10 +1187,10 @@ export async function startLiveInstallation(
   const localDaemonLink: LocalDaemonLink = {
     attachPortableState: (control) => registry.attachLocalDaemonPortableState(control),
     attach: async ({ hello, deliver, deliverInput, signChallenge }) => {
-      const credentialCurrent = registry.modules.machines.credentialFence()
+      const credentialCurrent = registry.live.machines.credentialFence()
       let credentialLive = true
       const acceptor = createDaemonAcceptor({
-        machines: registry.modules.machines,
+        machines: registry.live.machines,
         connectionId: `local-daemon-${randomUUID()}`,
         verifyOnly: registry.recoveryOnly,
       })
@@ -1207,7 +1207,7 @@ export async function startLiveInstallation(
         return { established: false as const, reply }
       }
       const { principal } = outcome
-      const unregisterCredential = registry.modules.machines.registerCredentialConnection(
+      const unregisterCredential = registry.live.machines.registerCredentialConnection(
         principal.machine,
         () => {
           credentialLive = false
@@ -1230,7 +1230,7 @@ export async function startLiveInstallation(
         DEPLOYMENT,
       )
       if (!registry.recoveryOnly) {
-        await recordHelloBuild(registry.modules.machines, outcome.machineId, {
+        await recordHelloBuild(registry.live.machines, outcome.machineId, {
           build: outcome.build,
           caps: outcome.offeredCaps,
           at: new Date().toISOString(),
@@ -1288,8 +1288,8 @@ export async function startLiveInstallation(
       const linkOwner = {}
       registry.daemonLinks.connected(principal.machine, IN_PROCESS_DAEMON_LINK, linkOwner)
       if (registry.recoveryOnly) {
-        await registry.modules.machines.attach(principal.machine, send)
-        await registry.modules.machines.flushQueued(principal.machine)
+        await registry.live.machines.attach(principal.machine, send)
+        await registry.live.machines.flushQueued(principal.machine)
       } else {
         await registry.gateway.attachDaemon(principal, transport, outcome.acceptedCaps)
       }
@@ -1326,7 +1326,7 @@ export async function startLiveInstallation(
           credentialLive = false
           unregisterCredential()
           registry.daemonLinks.disconnected(principal.machine, linkOwner)
-          if (registry.recoveryOnly) registry.modules.machines.detach(principal.machine, send)
+          if (registry.recoveryOnly) registry.live.machines.detach(principal.machine, send)
           else registry.gateway.detachDaemon(principal, transport)
         },
       }
@@ -1343,11 +1343,11 @@ export async function startLiveInstallation(
     version: {
       // Straight through to the Authority, which delegates to the policy object it
       // was constructed with. No copy on the path (POD-376).
-      visibilityGrade: () => registry.modules.funnel.visibilityGrade(),
+      visibilityGrade: () => registry.services.funnel.visibilityGrade(),
       // A source checkout's HEAD is a RELEASE PROPOSAL, not an update target.
       // Only a manifest already published into the feed may become the normal
       // update offer returned here.
-      updateTarget: async () => registry.modules.updates.advertisedTarget(serverPlacement),
+      updateTarget: async () => registry.live.updates.advertisedTarget(serverPlacement),
       /**
        * THIS HOST's daemon, not "any daemon anywhere". The parent's handover
        * health gate (disposition 24) asks whether the LOCAL daemon reached the new
@@ -1356,7 +1356,7 @@ export async function startLiveInstallation(
        * a stack that is missing a child (review finding 7).
        */
       daemonConnected: () =>
-        hostMachine === null || registry.modules.machines.linkedHereIds().includes(hostMachine.id),
+        hostMachine === null || registry.live.machines.linkedHereIds().includes(hostMachine.id),
     },
     startServing: () => {
       if (!rehearsal) startDeferredSourceMovePoll()
@@ -1377,7 +1377,7 @@ export async function startLiveInstallation(
           }))
       // Recovery-only transfer boots must remain read-only. Normal boots recover
       // a lost settle sweep after operation adoption and target hydration.
-      if (!recoveryOnly) await registry.modules.updatesReconciler?.onBoot()
+      if (!recoveryOnly) await registry.live.updatesReconciler?.onBoot()
       // Only after the immediate resolve succeeds or records its per-channel
       // refusal do we expose health and arm the delayed retry. The delay remains
       // exactly the scheduler's 2–7 minute jitter; it is recovery, not boot.

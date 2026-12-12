@@ -7,8 +7,8 @@
  */
 
 import { asIssueId, asUserId, type MachineId } from '@podium/model'
+import type { SessionRegistry } from '../live/relay'
 import type { IssueService } from '../modules/issues/service'
-import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import type { EffectOnceDataContext, EffectOnceScenario } from './effect-once-scenarios'
 import { closeSessionIds, freesOf, seedCloseFixture, uniformParks } from './issue-close-once'
@@ -49,7 +49,7 @@ async function closeByRequest(store: SessionStore, context: EffectOnceDataContex
 /** The same close through the issue service, in one write transaction as the route runs it. */
 async function closeInProcess(registry: SessionRegistry) {
   const store = registry.sessionStore
-  const issues = registry.modules.issues
+  const issues = registry.services.issues
   const admin = await store.users.earliestAdmin()
   if (!admin) throw new Error('the close fixture needs an administrator')
   const issueId = await closeIssueId(store)
@@ -76,7 +76,7 @@ export const ISSUE_CLOSE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
       count: async (store) => await parks(store),
     },
     seed: async (registry, { machineId }) =>
-      await seed(registry.sessionStore, registry.modules.issues, machineId),
+      await seed(registry.sessionStore, registry.services.issues, machineId),
     trigger: closeInProcess,
     count: async (registry) => await parks(registry.sessionStore),
   },

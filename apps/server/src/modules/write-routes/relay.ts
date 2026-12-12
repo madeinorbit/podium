@@ -6,8 +6,8 @@ import { TRPCError } from '@trpc/server'
  *
  *  - A PLAIN registration whose declaration names the relay among its
  *    transports runs through the plain entry as the relay caller (the lock
- *    writes, the spec writes). Its handler gets the caller and the composed
- *    modules; there is no tRPC request on this transport.
+ *    writes, the spec writes). Its handler gets the caller, the api services and
+ *    the live services; there is no tRPC request on this transport.
  *  - A SYNC registration the relay reaches by its own name (`offer.set`,
  *    `sessions.sendText`, …) is submitted on the entry point as a relay call,
  *    the agent's `--outside-scope` riding as the envelope's confirmation.
@@ -21,9 +21,9 @@ import { TRPCError } from '@trpc/server'
  */
 
 import type { WorkspaceId } from '@podium/model'
+import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { IssueCaller } from '../issues/command-ctx'
 import { plainCommands } from '../plain-command/commands'
 import { submitPlaneCommand } from '../sessions/sync-write'
@@ -37,7 +37,7 @@ export interface RelayWriteCall {
   readonly input: unknown
   /** The relay caller, as issue authorization reads it. */
   readonly caller: IssueCaller
-  readonly modules: RegistryModules
+  readonly live: LiveBridgeServices
   readonly services: ApiServices
   /** The workspace of the registry the relay call reached (POD-7483). */
   readonly workspaceId: WorkspaceId
@@ -59,7 +59,7 @@ export async function relayPlainWrite(
     transport: 'relay',
     input: call.input,
     caller: call.caller,
-    modules: () => call.modules,
+    live: () => call.live,
     services: call.services,
   })
   if (reply.outcome === 'applied') return reply.result
@@ -77,10 +77,10 @@ export async function relayPlainWrite(
  * principal, or the session plane's for a session's own commands).
  */
 export async function relaySyncWrite(
-  call: Pick<RelayWriteCall, 'router' | 'proc' | 'input' | 'caller' | 'modules'>,
+  call: Pick<RelayWriteCall, 'router' | 'proc' | 'input' | 'caller' | 'services'>,
   principal: CommandPrincipal,
 ): Promise<unknown> {
-  return await submitPlaneCommand(call.modules, principal, 'relay', {
+  return await submitPlaneCommand(call.services, principal, 'relay', {
     command: `${call.router}.${call.proc}`,
     input: call.input,
     ...(call.caller.overrideScope === true ? { confirmed: true } : {}),

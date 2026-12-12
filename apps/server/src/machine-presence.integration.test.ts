@@ -73,7 +73,7 @@ describe('machine presence (live server, real daemon socket)', () => {
   })
 
   const listing = async () => {
-    const rows = await server.registry.modules.machines.listMachines()
+    const rows = await server.registry.live.machines.listMachines()
     const row = rows[0]
     if (rows.length !== 1 || row === undefined)
       throw new Error(`expected exactly one machine row, got ${rows.length}`)

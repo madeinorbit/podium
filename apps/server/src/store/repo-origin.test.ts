@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type ScanReposResult, SessionRegistry } from '../relay'
+import { type ScanReposResult, SessionRegistry } from '../live/relay'
 import { deriveRepoId } from '../repo-id'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
@@ -97,7 +97,7 @@ describe('repository origins belong to the repository machine', () => {
   it('a failed manual lookup inserts no origin and a later scan upgrades it through updateRepoOrigin', async () => {
     const w = await world()
     const scan = vi
-      .spyOn(w.registry.modules.machineQueries, 'ask')
+      .spyOn(w.registry.live.machineQueries, 'ask')
       .mockRejectedValueOnce(new Error('daemon disconnected'))
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
     expect(await w.row()).toMatchObject({
@@ -123,8 +123,8 @@ describe('repository origins belong to the repository machine', () => {
 
   it('an offline machine registers immediately without a daemon request or server origin', async () => {
     const w = await world()
-    w.registry.modules.machines.detach(MACHINE, w.daemon)
-    const scan = vi.spyOn(w.registry.modules.machineQueries, 'ask')
+    w.registry.live.machines.detach(MACHINE, w.daemon)
+    const scan = vi.spyOn(w.registry.live.machineQueries, 'ask')
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
     expect(scan).toHaveBeenCalledOnce()
     expect(w.daemon).not.toHaveBeenCalled()

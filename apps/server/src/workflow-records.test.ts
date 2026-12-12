@@ -121,7 +121,7 @@ describe('workflow records on the change log', () => {
     expect((await o.store.workflows.getBinding('global', ''))?.revisionId).toBe(created.revision.id)
     // A member may not set the instance default: the substrate arm's own words.
     const user = await member(o)
-    const reply = await o.reg.modules.syncWrite.submit(
+    const reply = await o.reg.services.syncWrite.submit(
       envelope('records.workflowBinding.edit', bind, 'mut_bind_member'),
       userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member'),
       'trpc',
@@ -147,7 +147,7 @@ describe('workflow records on the change log', () => {
       ),
     ).result as { revision: { id: string; workflowId: string } }
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/w' })
-    const run = await o.reg.modules.workflows.startRun({
+    const run = await o.reg.services.workflows.startRun({
       sessionId,
       cwd: '/w',
       revisionId: created.revision.id,
@@ -171,7 +171,7 @@ describe('workflow records on the change log', () => {
     const nested = await withWriteProvenance(
       { mutationId: asMutationId('mut_spawn_inside') },
       async () =>
-        await o.reg.modules.workflows.startRun({
+        await o.reg.services.workflows.startRun({
           sessionId: inside.sessionId,
           cwd: '/w',
           revisionId: created.revision.id,
@@ -228,7 +228,7 @@ describe('agent profile records', () => {
         mutationId,
       )
     const user = await member(o)
-    const asMember = await o.reg.modules.syncWrite.submit(
+    const asMember = await o.reg.services.syncWrite.submit(
       create('mut_p_member'),
       userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member'),
       'trpc',
@@ -237,10 +237,10 @@ describe('agent profile records', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/a' })
     const agent = await permissiveFixturePrincipalAsync(
       SELF_HOSTED_WORKSPACE_ID,
-      await o.reg.modules.sessions.capabilityForSession(sessionId),
+      await o.reg.live.sessions.capabilityForSession(sessionId),
       { parentSessionOf: async () => undefined, onBehalfOfFor: async () => firstAdminMemberId() },
     )
-    const asAgent = await o.reg.modules.syncWrite.submit(create('mut_p_agent'), agent, 'trpc')
+    const asAgent = await o.reg.services.syncWrite.submit(create('mut_p_agent'), agent, 'trpc')
     // The admin floor is the agent capability's: refused before the service's
     // people-only rule is asked (which refuses it too, `service.test.ts`).
     expect(asAgent.outcome).toBe('rejected')
@@ -280,7 +280,7 @@ describe('trigger subscription records', () => {
       subscriber: { kind: 'session', id: sessionId },
     })
     const user = await member(o)
-    const reply = await o.reg.modules.syncWrite.submit(
+    const reply = await o.reg.services.syncWrite.submit(
       envelope(
         'records.subscription.edit',
         { id: subscriptionRowId('session', sessionId, sub.id), patch: { enabled: false } },

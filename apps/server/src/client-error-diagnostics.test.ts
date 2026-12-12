@@ -13,7 +13,7 @@ import { getErrorShape } from '@trpc/server/unstable-core-do-not-import'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientErrorDiagnostics } from './client-error-diagnostics'
-import { attachWebSockets, serveNative } from './gateway/ws-server'
+import { attachWebSockets, serveNative } from './live/gateway/ws-server'
 import { registerMcpRoute } from './mcp-route'
 import { captureLogs } from './test-support/capture-logs'
 

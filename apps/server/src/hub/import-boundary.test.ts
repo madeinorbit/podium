@@ -26,7 +26,10 @@ describe('core→hub import boundary', () => {
     writeFileSync(join(dir, 'hub', 'pairing.ts'), 'export const x = 1\n')
     writeFileSync(join(dir, 'relay.ts'), "import { x } from './hub/pairing'\nexport const y = x\n")
     // hub importing core is FINE (one-directional rule).
-    writeFileSync(join(dir, 'hub', 'ok.ts'), "import { y } from '../relay'\nexport const z = y\n")
+    writeFileSync(
+      join(dir, 'hub', 'ok.ts'),
+      "import { y } from '../live/relay'\nexport const z = y\n",
+    )
     expect(findCoreToHubImports(dir)).toEqual(['relay.ts imports ./hub/pairing'])
   })
 

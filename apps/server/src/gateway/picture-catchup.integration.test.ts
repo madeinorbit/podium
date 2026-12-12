@@ -198,7 +198,7 @@ describe('viewer catch-up through a real server', () => {
 
   async function boot(): Promise<void> {
     handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
-    machineId = handle.registry.modules.machines.hostMachine!.id
+    machineId = handle.registry.live.machines.hostMachine!.id
     cookieHeader = (
       await loginTestClient({
         origin: `http://127.0.0.1:${handle.port}`,
@@ -230,7 +230,7 @@ describe('viewer catch-up through a real server', () => {
   })
 
   async function shellSession(): Promise<SessionId> {
-    const { sessionId } = await handle.registry.modules.sessions.createSession({
+    const { sessionId } = await handle.registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/repo',
       machineId,
@@ -362,7 +362,7 @@ describe('viewer catch-up through a real server', () => {
       CAP_MACHINE_REPORTS_V1,
     ])
     // The session now runs on the other machine; its new terminal binds there.
-    const session = handle.registry.modules.sessions.sessions.get(sid)
+    const session = handle.registry.live.sessions.sessions.get(sid)
     if (!session) throw new Error('no session')
     followed(session).machineId = other
     onOther.length = 0
@@ -466,14 +466,14 @@ describe('viewer catch-up through a real server', () => {
     // was down) and, right behind the bind on the same ordered link, the host's
     // reset picture arrives. The bind's durable write is held behind an earlier
     // write of this session, as a reattach storm holds it.
-    const session = handle.registry.modules.sessions.sessions.get(sid)
+    const session = handle.registry.live.sessions.sessions.get(sid)
     if (!session) throw new Error('session did not come back')
     let release!: () => void
     const held = new Promise<void>((resolve) => {
       release = resolve
     })
-    const blocker = handle.registry.modules.sessions.repository.persist(
-      handle.registry.modules.sessions.serverWriter,
+    const blocker = handle.registry.live.sessions.repository.persist(
+      handle.registry.live.sessions.serverWriter,
       session,
       () => held,
     )

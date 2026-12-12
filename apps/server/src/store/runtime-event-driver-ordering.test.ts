@@ -30,7 +30,7 @@ import {
   testHarnessContext,
   testSessionTerms,
 } from '../../../../packages/harness/src/driver/testing/index.js'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
@@ -80,7 +80,7 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
   await attachHostDaemon(registry, (message) => {
     commands.push(message)
   })
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind,
     cwd: '/ordering-fixture',
   })
@@ -114,7 +114,7 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
         answer: { sessionId, result: { snapshot } },
       })
       await expect
-        .poll(() => registry.modules.sessions.sessions.get(sessionId)?.contextBootstrapPending())
+        .poll(() => registry.live.sessions.sessions.get(sessionId)?.contextBootstrapPending())
         .toBe(false)
       let after = snapshot.cursor
       const forwarded: RuntimeEvent[] = []
@@ -175,7 +175,7 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
         async agree(phase: AgentRuntimeState['phase']) {
           const local = await handle.state()
           expect(local.phase).toBe(phase)
-          const visible = await registry.modules.sessions.sessionById(sessionId)
+          const visible = await registry.live.sessions.sessionById(sessionId)
           expect(visible?.agentState).toMatchObject(local)
         },
         async started(epoch: number, origin = 'human') {

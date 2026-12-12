@@ -69,7 +69,7 @@ async function makeFixture(): Promise<Fixture> {
   await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, issue.id, {
     worktreePath: worktree,
   })
-  const { sessionId } = await o.reg.modules.sessions.createSession({
+  const { sessionId } = await o.reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd: worktree,
     issueId: issue.id,
@@ -99,7 +99,7 @@ async function relay(f: Fixture, router: string, proc: string, input: unknown) {
 
 /** Which commands reached the entry point, and over which transport. */
 const entryCalls = (o: Oracle) => {
-  const spy = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+  const spy = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
   return () => spy.mock.calls.map(([env, , transport]) => [env.command, transport])
 }
 
@@ -120,7 +120,7 @@ describe('the mail writes are on the sync write entry point', () => {
       MAIL_WRITE_PROCS.map((proc) => MAIL_COMMANDS[proc].contract.name),
     )
     const { o } = await makeFixture()
-    const names = o.reg.modules.syncWrite.registry.names()
+    const names = o.reg.services.syncWrite.registry.names()
     for (const name of [...MAIL_SYNC_COMMANDS, MAIL_AWAIT_OBSERVED]) {
       expect(names, name).toContain(name)
       expect(FAMILY_COMMAND_NAMES, name).toContain(name)
@@ -164,11 +164,11 @@ describe('the mail writes are on the sync write entry point', () => {
 
     // A dead letter answered in the write is the send's own write, and the
     // dismissal of its notice is the dismissing command's.
-    const { sessionId: retired } = await f.o.reg.modules.sessions.createSession({
+    const { sessionId: retired } = await f.o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
     })
-    await sessionColumns(f.o.reg).setArchived(f.o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(f.o.reg).setArchived(f.o.reg.live.sessions.serverWriter, {
       sessionId: retired,
       archived: true,
     })
@@ -202,7 +202,7 @@ describe('the mail writes are on the sync write entry point', () => {
       startNow: false,
     })
     const calls = entryCalls(f.o)
-    const spy = vi.mocked(f.o.reg.modules.syncWrite.submitDetailed)
+    const spy = vi.mocked(f.o.reg.services.syncWrite.submitDetailed)
     const id = newMessageId()
     const first = await f.o.call.messages.send({ to: lonely.id, body: 'by route', messageId: id })
     const again = await f.o.call.messages.send({ to: lonely.id, body: 'by route', messageId: id })
@@ -450,7 +450,7 @@ describe("an agent's spawn is a session.launch record", () => {
       status: 'succeeded',
       target: { kind: 'session', id: first.sessionId },
     })
-    const child = await f.o.reg.modules.sessions.sessionById(first.sessionId as SessionId)
+    const child = await f.o.reg.live.sessions.sessionById(first.sessionId as SessionId)
     expect(child).toMatchObject({ issueId: f.issueId, spawnedBy: 'user' })
   })
 
@@ -547,16 +547,16 @@ describe("an await's claim retirement is its own write", () => {
     expect(awaited.result).toMatchObject({ result: 'working' })
     expect(calls()).toEqual([])
 
-    const retire = vi.spyOn(f.o.reg.modules.messageGate, 'retireParentNudge')
+    const retire = vi.spyOn(f.o.reg.services.messageGate, 'retireParentNudge')
     const principalOf = async (sessionId: SessionId) =>
       await permissiveFixturePrincipalAsync(
         SELF_HOSTED_WORKSPACE_ID,
-        await f.o.reg.modules.sessions.capabilityForSession(sessionId),
+        await f.o.reg.live.sessions.capabilityForSession(sessionId),
         {
           parentSessionOf: async () => undefined,
         },
       )
-    const asParent = await f.o.reg.modules.syncWrite.submit(
+    const asParent = await f.o.reg.services.syncWrite.submit(
       envelope(MAIL_AWAIT_OBSERVED, { sessionId: child }, 'm-observed'),
       await principalOf(f.agent),
       'relay',
@@ -564,11 +564,11 @@ describe("an await's claim retirement is its own write", () => {
     expect(asParent).toMatchObject({ outcome: 'applied' })
     expect(retire).toHaveBeenCalledWith(`sessionparentnudge:phase-reported:${child}`, f.agent)
 
-    const stranger = await f.o.reg.modules.sessions.createSession({
+    const stranger = await f.o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/issue-1-mail',
     })
-    const asStranger = await f.o.reg.modules.syncWrite.submit(
+    const asStranger = await f.o.reg.services.syncWrite.submit(
       envelope(MAIL_AWAIT_OBSERVED, { sessionId: child }, 'm-observed-stranger'),
       await principalOf(asSessionId(stranger.sessionId)),
       'relay',

@@ -64,7 +64,7 @@ export const UPDATE_PLAIN_HANDLERS = {
    */
   checkNow: async (ctx) => {
     assertServerUpdatesHere(ctx)
-    return await familyState(ctx).modules.updates.checkNow()
+    return await familyState(ctx).live.updates.checkNow()
   },
   /** Explicit byte repair: same target and same grant machinery, equality notwithstanding. */
   repairPayload: async (ctx, input) => {
@@ -77,12 +77,12 @@ export const UPDATE_PLAIN_HANDLERS = {
         code: 'PRECONDITION_FAILED',
         message: 'This server has no host machine to repair. Name a machine to repair its payload.',
       })
-    const outcome = await state.modules.updates.repairMachine(machineId, {
+    const outcome = await state.live.updates.repairMachine(machineId, {
       initiator: { kind: 'operator-repair' },
       eligibility: "a person asked for this machine's payload to be re-delivered",
     })
     const machineName =
-      (await state.modules.updates.fleet()).find((machine) => machine.id === machineId)?.name ??
+      (await state.live.updates.fleet()).find((machine) => machine.id === machineId)?.name ??
       machineId
     if (outcome.result !== 'granted' && outcome.result !== 'in-flight') {
       throw new TRPCError({

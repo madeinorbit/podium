@@ -72,7 +72,7 @@ const daemon = await startDaemon({
   serverUrl: `ws://localhost:${srv.port}`,
   launch: () => shellCommand({ cmd: 'node', args: [FIXTURE], cwd: '/tmp' }),
 })
-const { sessionId } = await srv.registry.modules.sessions.createSession({
+const { sessionId } = await srv.registry.live.sessions.createSession({
   agentKind: 'claude-code',
   cwd: '/tmp',
   title: 'bun-smoke',
@@ -101,7 +101,7 @@ try {
   client.send(encode({ type: 'requestControl', sessionId }))
   // The terminal's epoch is a live reading, not a record field (POD-6764):
   // read it off the running session.
-  const epoch = () => srv.registry.modules.sessions.sessions.get(sessionId)?.terminal.epoch ?? 0
+  const epoch = () => srv.registry.live.sessions.sessions.get(sessionId)?.terminal.epoch ?? 0
   await waitFor(async () => epoch() >= 1, 'epoch bump')
   await waitFor(async () => c.text.includes('cols=100 rows=30'), 'resize repaint')
   console.log('[smoke] ✓ resize + takeover: epoch bumped, repainted at cols=100 rows=30')

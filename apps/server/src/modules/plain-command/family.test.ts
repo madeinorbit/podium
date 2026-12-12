@@ -15,7 +15,7 @@ import { asIssueId, asSessionId, asUserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
@@ -185,14 +185,14 @@ describe('role floors on the plain path', () => {
 
   it("a member's harness sign-in reaches the login service, as that member", async () => {
     const { caller, registry } = await harness({ capability: MEMBER_CAPABILITY })
-    const start = vi.spyOn(registry.modules.nativeLogin, 'start').mockResolvedValue({} as never)
+    const start = vi.spyOn(registry.live.nativeLogin, 'start').mockResolvedValue({} as never)
     await caller.credentials.login({ harness: 'codex' })
     expect(start).toHaveBeenCalledWith({ harness: 'codex', ownerUserId: MEMBER })
   })
 
   it('an agent may not start a sign-in for its human', async () => {
     const { caller, registry } = await harness({ capability: AGENT_CAPABILITY })
-    const start = vi.spyOn(registry.modules.nativeLogin, 'start')
+    const start = vi.spyOn(registry.live.nativeLogin, 'start')
     const refusal = await refusalOf(caller.credentials.login({ harness: 'codex' }))
     expect(refusal.code).toBe('FORBIDDEN')
     expect(start).not.toHaveBeenCalled()

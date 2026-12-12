@@ -182,7 +182,7 @@ async function until(check: () => boolean, timeoutMs = 15_000): Promise<void> {
 }
 
 async function runArm(label: string): Promise<ArmReport> {
-  const { SessionRegistry } = await import('../apps/server/src/relay')
+  const { SessionRegistry } = await import('../apps/server/src/live/relay')
   // The process's own perf registry (POD-8164): no workspace registry holds one.
   const { perf } = await import('../apps/server/src/modules/perf/registry')
   const { SessionStore } = await import('../apps/server/src/store')
@@ -197,14 +197,14 @@ async function runArm(label: string): Promise<ArmReport> {
     for (let index = 0; index < SESSION_COUNT; index += 1) {
       sessionIds.push(
         (
-          await registry.modules.sessions.createSession({
+          await registry.live.sessions.createSession({
             agentKind: 'shell',
             cwd: `/switch-latency-bench/session-${index}`,
           })
         ).sessionId,
       )
     }
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
 
     const publications: string[] = []
     const clientId = registry.clientGateway.attachClient({
@@ -253,7 +253,7 @@ async function runArm(label: string): Promise<ArmReport> {
         const before = publications.length
         const startedAt = performance.now()
         registry.clientGateway.routeClientFrame(clientId, { type, sessionId: target })
-        registry.modules.sessions.flushBroadcasts()
+        registry.live.sessions.flushBroadcasts()
         await until(() => publications.length > before)
         interactionMs.push(performance.now() - startedAt)
       }

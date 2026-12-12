@@ -48,12 +48,12 @@ import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
 import { runSessionLaunchNow, sessionStartAsked } from '../sessions/launch-submit'
 import { NO_LONGER_ALLOWED } from '../sessions/lifecycle-wish'
 import { NO_TARGET } from '../sync-write/registry'
@@ -115,8 +115,7 @@ export const issueStartKind = defineEffectKind<IssueStartInput>({
   },
 })
 
-export interface IssueStartEffectDeps {
-  modules(): RegistryModules
+export interface IssueStartEffectDeps extends EffectRun {
   users: Pick<UsersRepository, 'get'>
   /** Whether the agent's start was asked for: its session row, or its `session.launch` record. */
   store: Pick<SessionStore, 'sessions' | 'effects'>
@@ -134,11 +133,11 @@ const failed = (code: string, message: string): EffectOutcome => ({
 })
 
 export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
-  const effects = deps.modules().effects
+  const effects = deps.live().effects
   if (effects === undefined) throw new Error('issue start: no effects module')
 
   const issueExists = async (id: string): Promise<boolean> => {
-    const row = await deps.modules().issues.reports.getMeta(id)
+    const row = await deps.services.issues.reports.getMeta(id)
     return row !== null && row.id === id
   }
   // The issue's start writes its agent's launch record in its transaction (POD-8400): the
@@ -150,7 +149,7 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     if (record.createdBy === null) return undefined
     const user = await deps.users.get(record.createdBy)
     if (!user || user.disabledAt) return undefined
-    const principal = userCommandPrincipal(deps.modules().workspaceId, asUserId(user.id), user.role)
+    const principal = userCommandPrincipal(deps.live().workspaceId, asUserId(user.id), user.role)
     return { capability: principal.capability, principal }
   }
 
@@ -158,7 +157,7 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     !checkMachineUse(
       caller.principal as CommandPrincipal,
       machineId,
-      await ownershipSnapshotFromMachines(deps.modules().machines),
+      await ownershipSnapshotFromMachines(deps.services.machines),
     )
 
   const run = async (record: EffectRow, input: IssueStartInput): Promise<EffectOutcome> => {
@@ -186,9 +185,8 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     })
     if (!parsed.success) return failed('invalid', parsed.error.message)
     try {
-      await deps
-        .modules()
-        .issueCommands.withoutDedup()
+      await deps.services.issueCommands
+        .withoutDedup()
         .forEffectRun()
         .run(caller, 'create', def, parsed.data)
     } catch (error) {
@@ -226,9 +224,8 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     const parsed = def.input.safeParse({ id: issueId, patch: { stage } })
     if (!parsed.success) return parsed.error.message
     try {
-      await deps
-        .modules()
-        .issueCommands.withoutDedup()
+      await deps.services.issueCommands
+        .withoutDedup()
         .forEffectRun()
         .run(caller, 'update', def, parsed.data)
       return undefined
@@ -242,7 +239,7 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     // Ready when its machine has a daemon attached to this (the machine) process, or any machine
     // does when it names none: the start's placement asks the daemon. Never asked in the request.
     ready: (_record, input) => {
-      const machines = deps.modules().machines
+      const machines = deps.live().machines
       return input.machineId !== undefined
         ? machines.linkedHere(input.machineId)
         : machines.linkedHereIds().length > 0
@@ -265,6 +262,6 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
   }
   effects.executors.register(executor)
   deps
-    .modules()
+    .live()
     .bus.on('machine.connected', () => effects.runner.poke(ISSUE_START_KIND).catch(() => undefined))
 }

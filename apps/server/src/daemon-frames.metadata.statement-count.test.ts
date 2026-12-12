@@ -12,7 +12,7 @@
  */
 import { asMachineId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -46,7 +46,7 @@ async function fixture(size: number): Promise<Fixture> {
   await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
-  await reg.modules.sessions.runtimeGateway.replayBoardProjection()
+  await reg.live.sessions.runtimeGateway.replayBoardProjection()
   const owner = await firstAdminMemberId(store)
   for (let i = 0; i < size; i++) {
     await settledCommand(() =>
@@ -63,7 +63,7 @@ async function fixture(size: number): Promise<Fixture> {
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
     const { sessionId } = await settledCommand(() =>
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: `/w${i}`,
       }),
@@ -91,7 +91,7 @@ async function fixture(size: number): Promise<Fixture> {
 /** Let unawaited bus reactions and the coalesced broadcast finish (as in daemon-frames). */
 async function settle(reg: SessionRegistry): Promise<void> {
   await reg.changeLedger.authority.settled()
-  await settledOperation(() => reg.modules.sessions.flushBroadcasts())
+  await settledOperation(() => reg.live.sessions.flushBroadcasts())
   await reg.changeLedger.authority.settled()
 }
 

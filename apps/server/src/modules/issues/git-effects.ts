@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import type { IssueProjection } from '@podium/model'
 import { asMutationId, mintDeviceId } from '@podium/model'
 import type { IssueGitCommandResult } from '@podium/protocol/daemon'
-import type { RegistryModules } from '../../relay'
+import type { ApiServices } from '../../api-services'
 import type { EffectRow } from '../../store/effects'
 import type { IssueCaller } from './command-ctx'
 import { ISSUE_GIT_KIND, type IssueGitAction } from './issue-git-commands'
@@ -49,13 +49,13 @@ export interface IssueGitEffectPort {
 }
 
 /**
- * What a run of the port reads: the request's services (an api process's, or a machine
- * process's modules, which carry the same members).
+ * What a run of the port reads: the workspace's api services, in whichever process the request
+ * arrives.
  */
 export interface IssueEffectRunServices {
-  readonly effects?: Pick<NonNullable<RegistryModules['effects']>, 'awaitSettled'>
-  readonly issues: RegistryModules['issues']
-  readonly syncWrite: RegistryModules['syncWrite']
+  readonly effects?: Pick<ApiServices['effects'], 'awaitSettled'>
+  readonly issues: ApiServices['issues']
+  readonly syncWrite: ApiServices['syncWrite']
   /** The fleet's machines, for a run that checks machine use; who is connected from rows. */
   readonly machines: import('../../machine-access').AsyncMachineRowSource &
     Pick<
@@ -66,19 +66,19 @@ export interface IssueEffectRunServices {
 
 export function issueGitEffectPort(deps: {
   /** The services, read per call (the port is built before they are assembled). */
-  modules(): IssueEffectRunServices
+  services(): IssueEffectRunServices
 }): IssueGitEffectPort {
   return {
     run: async (caller, action, ref) => {
-      const modules = deps.modules()
-      const effects = modules.effects
+      const services = deps.services()
+      const effects = services.effects
       const principal = caller.principal
       if (effects === undefined || principal === undefined) {
         throw new Error(`issues.${action}: the effect path is not wired`)
       }
-      const issueId = await modules.issues.reports.resolveRef(ref)
+      const issueId = await services.issues.reports.resolveRef(ref)
       const id = mintDeviceId('eff_')
-      const { reply, cause } = await modules.syncWrite.submitDetailed(
+      const { reply, cause } = await services.syncWrite.submitDetailed(
         {
           mutationId: asMutationId(`mut_${action}_${randomUUID()}`),
           command: 'effects.create',
@@ -108,10 +108,10 @@ export function issueGitEffectPort(deps: {
       const settled = await effects.awaitSettled(id, ISSUE_GIT_WAIT_MS)
       const machineName = async (row: EffectRow): Promise<string> => {
         if (row.machineId === undefined) return 'its machine'
-        return await modules.machines.machineName(row.machineId).catch(() => row.machineId!)
+        return await services.machines.machineName(row.machineId).catch(() => row.machineId!)
       }
       const answer = await answerOf(action, id, settled, machineName)
-      const issue = await modules.issues.gitWorkflow.projectionNow(issueId)
+      const issue = await services.issues.gitWorkflow.projectionNow(issueId)
       return { ...answer, issue, recordId: id }
     },
   }

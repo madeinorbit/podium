@@ -11,7 +11,7 @@ import type { IssueReport } from '@podium/model'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { Capability } from './issue-authz'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { followingCaller } from './test-support/following-caller'
@@ -375,7 +375,7 @@ describe('proposed lane bypass paths are closed (B1-B4)', () => {
         'daemon',
       )
       await attachHostDaemon(reg)
-      const actor = await reg.modules.sessions.createSession({
+      const actor = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/r',
         issueId: proposal.id,
@@ -396,7 +396,7 @@ describe('proposed lane bypass paths are closed (B1-B4)', () => {
       // Inert: never auto-started, never board-facing.
       expect(sub.audience).toBe('agent')
       expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc')).filter(
+        (await reg.live.sessions.listSessions(undefined, 'rpc')).filter(
           (session) => session.issueId === sub.id,
         ),
       ).toHaveLength(0)

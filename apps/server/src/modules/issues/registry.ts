@@ -1385,7 +1385,8 @@ const defs = {
   refreshAssistant: def('refreshAssistant', {
     kind: 'mutation',
     target: targetId,
-    handler: async (ctx, input) => await ctx.gitWorkflow.refreshAssistant(input.id),
+    handler: async (ctx, input) =>
+      await ctx.gitWorkflow.refreshAssistant(input.id, ctx.deps.complete),
   }),
   setLabels: def('setLabels', {
     kind: 'mutation',
@@ -1628,6 +1629,16 @@ const defs = {
           code: 'PRECONDITION_FAILED',
           message:
             'question has no asking session recorded — reply in the session, then clearNeedsHuman',
+        })
+      }
+      if (
+        ctx.deps.mayAnswerSession &&
+        !(await ctx.deps.mayAnswerSession(ctx.caller, issue.humanQuestionAskedBy))
+      ) {
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message:
+            'answer not delivered: only the person this agent works for can answer its question',
         })
       }
       if (!ctx.deps.answerSessionQuestion) {

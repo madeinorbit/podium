@@ -1,7 +1,7 @@
 /** The spawn guard's two-process races, with one saved session per external spawn call. */
 import { asIssueId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { spawnedSessionCount, spawnFixture, spawnMessage } from './message-spawn'
 

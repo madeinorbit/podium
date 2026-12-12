@@ -50,7 +50,7 @@ import { vaultFamilyProcedures } from './modules/vault/trpc'
 // The request Context, the shared `t` instance, and the ctx accessors live in
 // ./trpc so the derived issues router (modules/issues/trpc.ts) shares them
 // without a runtime cycle. Re-exported for existing import sites.
-export { type Context, mods } from './trpc'
+export type { Context } from './trpc'
 
 import type { AnyCommandContract } from '@podium/commands'
 /**

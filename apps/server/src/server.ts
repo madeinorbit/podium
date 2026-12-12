@@ -91,13 +91,6 @@ import { createServerFileStorage } from './file-storage'
 import { daemonLinkFactsOf } from './gateway/daemon-link-kind'
 import { stripRelayFactHeaders } from './gateway/relay-facts'
 import { SYNC_PIPE_GOING_AWAY_CLOSE, withSyncPipe } from './gateway/sync-pipe'
-import {
-  attachWebSockets,
-  HTTP_IDLE_TIMEOUT_S,
-  type NativeServer,
-  serveNative,
-  type WsHandle,
-} from './gateway/ws-server'
 import type { HostMachine } from './host-machine'
 import { podiumCors } from './http-cors'
 import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
@@ -117,10 +110,18 @@ import {
   startLiveInstallation,
   syncChildPlacementOf,
 } from './installation'
+import {
+  attachWebSockets,
+  HTTP_IDLE_TIMEOUT_S,
+  type NativeServer,
+  serveNative,
+  type WsHandle,
+} from './live/gateway/ws-server'
 import { HolderCheck } from './live/holder-check'
 import { installLiveLookup, liveOf, liveProxy, MachineRoleRequired } from './live/live-bridge'
 import { type LiveCensus, liveCensus } from './live/live-census'
 import { composeLive, type LiveComposition } from './live/live-composition'
+import { SessionRegistry } from './live/relay'
 import { registerLocateProofRoute } from './locate-proof-route'
 import { registerMcpRoute } from './mcp-route'
 import { memberLinks } from './member-links'
@@ -167,7 +168,6 @@ import {
   readinessBoundary,
 } from './readiness-boundary'
 import { registerReadinessRoute } from './readiness-route'
-import { SessionRegistry } from './relay'
 import { inferRepoFromRoots } from './repo-registry'
 import { clientAddressForRequest } from './request-scheme'
 import { compressHttpResponse } from './response-compression'
@@ -1080,7 +1080,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // holds none and passes every query to the link holder. A process without the `machine` role
   // reaches no session object for it.
   const jobQueries = createJobMachineQueries({
-    live: (id) => liveHost?.loaded(id)?.registry.modules.machineQueries,
+    live: (id) => liveHost?.loaded(id)?.registry.live.machineQueries,
     withoutLinks: (store) => machineQueriesWithoutLinks(store, serverProcess.machineQueryPipe),
   })
   // A WORKSPACE THAT LEAVES THE PROCESS LEAVES NOTHING (POD-8103): its write figures, its local
@@ -1164,7 +1164,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       async (call, signal) => {
         const live = lookup.loaded(asWorkspaceId(call.workspaceId))
         if (!live) return { held: false }
-        return await live.registry.modules.machineQueries.answerRelayed(call, signal)
+        return await live.registry.live.machineQueries.answerRelayed(call, signal)
       },
       // `holds` (POD-8180): this process's id, and whether the workspace is in its live host,
       // also while it loads or drains: until its close ended it may still act on it.
@@ -1494,7 +1494,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   ): DesktopStreamTransport | undefined => {
     const known = desktopStreamsByLive.get(liveComposition)
     if (known !== undefined) return known ?? undefined
-    const service = liveComposition.registry.modules.desktop
+    const service = liveComposition.registry.services.desktop
     const transport = service
       ? new DesktopStreamTransport({
           service,
@@ -1508,7 +1508,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
               : { sameMachine: true as const, memberId, role }
             return {
               mayDrive: (sessionId) =>
-                liveComposition.registry.modules.sessions.mayReachSession(
+                liveComposition.registry.live.sessions.mayReachSession(
                   principal.capability,
                   sessionId,
                 ),
@@ -1744,7 +1744,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // selection the tRPC context's `machineQueries` makes. One service per data composition.
   const assetQueriesWithoutLinks = new WeakMap<DataComposition, MachineQueryService>()
   const assetQueriesOf = (data: DataComposition): MachineQueryService => {
-    const linked = liveHost?.loaded(data.id)?.registry.modules.machineQueries
+    const linked = liveHost?.loaded(data.id)?.registry.live.machineQueries
     if (linked) return linked
     let relayed = assetQueriesWithoutLinks.get(data)
     if (relayed === undefined) {
@@ -1941,13 +1941,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           loginRequired: () => credentialsRequiredOf(data),
           loginPolicy: () => loginPolicyOf(data),
           hostLocalRequest: isHostLocal(request),
-          modules: liveProxy(() => liveOf(request).registry.modules),
+          live: liveProxy(() => liveOf(request).live),
           // A MEMBER'S MACHINE QUERY (POD-8102): through the live composition when the workspace
           // is live here, else checked on stored facts and relayed to the link holder (POD-8030),
           // so an `api` process answers it with no registry.
           machineQueries: () =>
-            liveHost?.loaded(data.id)?.registry.modules.machineQueries ??
-            storedMachineQueriesOf(data),
+            liveHost?.loaded(data.id)?.registry.live.machineQueries ?? storedMachineQueriesOf(data),
           // Absent at profile level `off`, and absent until the level resolves
           // during listen — `perf.snapshot` then omits its `loop` section, which
           // is what "nothing was measured" has to look like.
@@ -1955,7 +1954,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           answeringProcess,
           // The daemons linked to THIS process, when it holds the workspace live; none else.
           linkedLoopMinutes: () =>
-            liveHost?.loaded(data.id)?.registry.modules.hostMetrics.loopMinutes() ?? {},
+            liveHost?.loaded(data.id)?.registry.live.hostMetrics.loopMinutes() ?? {},
           // Only so telemetry.preview can show the REAL report;
           // consent lives in config.json and is never read through the context.
           ...(live ? { telemetry: live.telemetry } : {}),

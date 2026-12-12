@@ -9,15 +9,15 @@ import {
   type UpdateGrantMessage,
   type UpdateTarget,
 } from '@podium/protocol'
-import { attachWebSockets, serveNative } from '../../apps/server/src/gateway/ws-server'
+import { attachWebSockets, serveNative } from '../../apps/server/src/live/gateway/ws-server'
+import { SessionRegistry } from '../../apps/server/src/live/relay'
 import type { UpdateOperationContext } from '../../apps/server/src/modules/updates/operation'
-import { SessionRegistry } from '../../apps/server/src/relay'
 import { bindToRegistry, registryHosts } from '../../apps/server/src/test-support/ws-binding'
 
 console.error('[machine-events] constructing registry')
 const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'blue' })
 console.error('[machine-events] registry ready')
-const { machines, updates, operations } = registry.modules
+const { machines, updates, operations } = registry.live
 const machineId = asMachineId(randomUUID())
 const token = randomUUID()
 registry.sessionStore.machines.upsertMachine({

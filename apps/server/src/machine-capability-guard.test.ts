@@ -22,7 +22,7 @@ import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { probeStatements } from './store/executor/statement-probe'
@@ -37,7 +37,7 @@ async function fleet() {
   const store = await openTestStore(':memory:')
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   // The coordinator row, stamped `server` by boot exactly as production does.
-  const coordinator = asMachineId(await registry.modules.machines.ensureHostMachine('source'))
+  const coordinator = asMachineId(await registry.live.machines.ensureHostMachine('source'))
   await store.machines.upsertMachine({
     id: 'laptop',
     name: 'mango',
@@ -57,8 +57,8 @@ async function fleet() {
     laptopMessages.push(message)
   }
   await registry.gateway.attachDaemon(laptop, laptopSocket, [CAP_MACHINE_QUERIES_V1])
-  const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
-  vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+  const actualQueryAsk = registry.live.machineQueries.ask.bind(registry.live.machineQueries)
+  vi.spyOn(registry.live.machineQueries, 'ask').mockImplementation(
     async (kind, machineId, request, options) =>
       kind.kind === 'checkout.scan'
         ? { repositories: [], diagnostics: [] }
@@ -74,7 +74,7 @@ async function fleet() {
     laptopMessages,
     /** Take the laptop's daemon offline WITHOUT retracting its component. */
     dropLaptopDaemon: (): void => {
-      registry.modules.machines.detach(laptop, laptopSocket)
+      registry.live.machines.detach(laptop, laptopSocket)
     },
     call: appRouter.createCaller({
       registry,
@@ -106,14 +106,12 @@ describe('the component fact', () => {
     const { registry, coordinator } = await fleet()
     await registry.sessionStore.machines.addMachineComponent(coordinator, 'daemon')
     await registry.gateway.attachDaemon(coordinator, () => {})
-    const machine = (await registry.modules.machines.listMachines()).find(
-      (m) => m.id === coordinator,
-    )
+    const machine = (await registry.live.machines.listMachines()).find((m) => m.id === coordinator)
     expect(machine?.components).toEqual(['server', 'daemon'])
     // And it is then perfectly able to host a repo — the fact is about the box,
     // not about being the coordinator.
     await expect(
-      registry.modules.machines.requireRepoHostStructure(coordinator),
+      registry.live.machines.requireRepoHostStructure(coordinator),
     ).resolves.toBeUndefined()
   })
 })
@@ -142,7 +140,7 @@ describe('repo actions refuse a machine that runs no daemon', () => {
     // The gate that matters is DURABLE, not live: dropping the socket must not
     // retract a repo host, or "offline" and "incapable" have been collapsed again.
     dropLaptopDaemon()
-    expect(registry.modules.machines.linkedHere(laptop)).toBe(false)
+    expect(registry.live.machines.linkedHere(laptop)).toBe(false)
     await call.repos.add({ path: '/home/mgw/src/other', machineId: laptop })
     expect(await registry.sessionStore.repos.listRepoPaths(laptop)).toContain('/home/mgw/src/other')
   })
@@ -156,7 +154,7 @@ describe('repo actions refuse a machine that runs no daemon', () => {
 
   it('dir.browse refuses the coordinator at once instead of timing out on a daemon that is not there', async () => {
     const { call, coordinator, registry } = await fleet()
-    const send = vi.spyOn(registry.modules.machines, 'toMachine')
+    const send = vi.spyOn(registry.live.machines, 'toMachine')
     const result = await call.machineQueries.ask({
       machineId: coordinator,
       kind: 'dir.browse',
@@ -202,8 +200,8 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
     { kind: 'dir.browse', request: { path: '/work/projects' } },
   ])('rejects input without machineId before any machine lookup or send: %j', async (input) => {
     const { call, registry } = await fleet()
-    const capabilityRejection = vi.spyOn(registry.modules.machines, 'capabilityRejection')
-    const send = vi.spyOn(registry.modules.machines, 'toMachine')
+    const capabilityRejection = vi.spyOn(registry.live.machines, 'capabilityRejection')
+    const send = vi.spyOn(registry.live.machines, 'toMachine')
     // A cached client or a raw request can omit fields the current types require.
     await expect(call.machineQueries.ask(input as never)).rejects.toMatchObject({
       code: 'BAD_REQUEST',
@@ -243,7 +241,7 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
       answer: listing,
     })
     await expect(asked).resolves.toEqual({ ok: true, answer: listing })
-    expect(registry.modules.machineQueries.inFlight).toBe(0)
+    expect(registry.live.machineQueries.inFlight).toBe(0)
   })
 
   it('answers the daemon failure with its own sentence', async () => {
@@ -287,7 +285,7 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
     })
     expect(performance.now() - started).toBeLessThan(200)
     expect(result).toMatchObject({ ok: false, reason: 'machine-offline' })
-    expect(registry.modules.machineQueries.inFlight).toBe(0)
+    expect(registry.live.machineQueries.inFlight).toBe(0)
     const later: ControlMessage[] = []
     await registry.gateway.attachDaemon(laptop, (m) => later.push(m), [CAP_MACHINE_QUERIES_V1])
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -370,7 +368,7 @@ describe('issue homing refuses a machine that can never hold the worktree', () =
     const { registry, coordinator, repos } = await fleet()
     await repos.add(repos.serverWriter, '/work/project', asMachineId('laptop'))
     await expect(
-      registry.modules.issues.crud.create(registry.modules.issues.reports.store.serverWriter, {
+      registry.services.issues.crud.create(registry.services.issues.reports.store.serverWriter, {
         title: 'homed wrongly',
         repoPath: '/work/project',
         machineId: coordinator,
@@ -387,7 +385,7 @@ describe('offline is not incapable', () => {
       const { registry, laptop, coordinator, dropLaptopDaemon } = await fleet()
       dropLaptopDaemon()
       vi.advanceTimersByTime(30_001)
-      const machines = registry.modules.machines
+      const machines = registry.live.machines
       // Same requirement, same call, two machines — and two different sentences.
       let offlineMessage = ''
       let incapableMessage = ''

@@ -19,8 +19,8 @@ import {
   type TurnReceipt,
 } from '@podium/protocol/daemon'
 import type { DaemonControlPeer } from '../gateway/daemon-ports'
+import type { SessionRegistry } from '../live/relay'
 import { answerCommandFileRead } from '../modules/machine-commands/command-file-reads'
-import type { SessionRegistry } from '../relay'
 import { reportToServer } from './machine-reports'
 
 const realSetTimeout = globalThis.setTimeout

@@ -366,7 +366,7 @@ export function coreTestApiAlone(deps: {
       case 'notRunning':
         // WRONG ON PURPOSE: a service closure over this process's resident sessions answers
         // "not running" in a process that holds none, instead of failing.
-        return live?.registry.modules.sessions.sessions.has(sessionId) ? 'running' : 'not running'
+        return live?.registry.live.sessions.sessions.has(sessionId) ? 'running' : 'not running'
       case 'rowRead': {
         // The same answer from the row: the same in every process.
         const row = await store.sessions.getSession(sessionId)
@@ -396,7 +396,7 @@ export function coreTestApiAlone(deps: {
     switch (op.op) {
       case 'settle': {
         await store.effectsSettled()
-        const runner = live?.registry.modules.effects?.runner
+        const runner = live?.registry.live.effects?.runner
         if (runner !== undefined) {
           await runner.sweep()
           await runner.idle()
@@ -473,7 +473,7 @@ export function coreTestApiAlone(deps: {
       case 'concertmaster':
         return await markConcertmaster(op.sessionId)
       case 'resident': {
-        const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
+        const session = live?.registry.live.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined
           ? { resident: false }
           : { resident: true, name: session.name ?? null, nameSource: session.nameSource ?? null }

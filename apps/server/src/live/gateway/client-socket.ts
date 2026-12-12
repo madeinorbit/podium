@@ -5,7 +5,7 @@
  * upgrade request, the frames in, the backpressure, the close. It holds NO
  * routing table and NO feature logic — it hands the connection to
  * client frame router (`live/gateway/client-mux.ts`) and stops. Before this extraction the equivalent code called
- * `registry.modules.sessions.attachClient/onClientMessage/detachClient`, which
+ * `registry.live.sessions.attachClient/onClientMessage/detachClient`, which
  * made one feature the multiplexer — and the socket owner — for every other
  * feature's client traffic.
  *
@@ -25,13 +25,13 @@ import { createLogger } from '@podium/logger'
 import type { UserId, UserRole } from '@podium/model'
 import { ClientPtyInputMetadata, decodeBinaryEnvelope, parseClientMessage } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
-import { perfPrincipal } from '../modules/perf/principal'
-import { perf } from '../modules/perf/registry'
+import { feedPrincipalOf } from '../../gateway/client-principal'
+import { OrderedClientSend, type OrderedSendBudget } from '../../gateway/ordered-client-send'
+import { CLIENT_PLANE_LIVENESS } from '../../gateway/plane-liveness'
+import { type GatewaySocket, warnDroppedFrame } from '../../gateway/ws-send'
+import { perfPrincipal } from '../../modules/perf/principal'
+import { perf } from '../../modules/perf/registry'
 import type { SessionRegistry } from '../relay'
-import { feedPrincipalOf } from './client-principal'
-import { OrderedClientSend, type OrderedSendBudget } from './ordered-client-send'
-import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
-import { type GatewaySocket, warnDroppedFrame } from './ws-send'
 
 const log = createLogger('server:gateway')
 

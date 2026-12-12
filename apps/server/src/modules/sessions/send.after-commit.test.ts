@@ -24,13 +24,13 @@ import { join } from 'node:path'
 import { asMachineId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
+import { sessionCommandCtx } from '../../live/session-command-ctx'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { runRegistryDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { deliverCommandsSent, deliveredTurns } from '../../test-support/session-deliver'
-import { sessionCommandCtx } from './command-ctx'
 import { dispatchSessionCommand } from './command-plane'
 import { disposeOracles, makeOracle } from './oracle-support'
 
@@ -39,7 +39,7 @@ afterEach(() => disposeOracles())
 type Oracle = Awaited<ReturnType<typeof makeOracle>>
 
 async function liveSession(o: Oracle): Promise<SessionId> {
-  const { sessionId } = await o.reg.modules.sessions.createSession({
+  const { sessionId } = await o.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/w',
   })
@@ -87,7 +87,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
  * after it. The attempt itself can: it is what talks to the machine.
  */
 function watchDeliveryAttempts(o: Oracle) {
-  const messages = o.reg.modules.messages as unknown as {
+  const messages = o.reg.services.messages as unknown as {
     attemptDelivery: (...args: unknown[]) => Promise<unknown>
   }
   return vi.spyOn(messages, 'attemptDelivery')
@@ -105,13 +105,7 @@ async function planeSend(
   input: { sessionId: SessionId; text: string; mutationId?: string },
 ): Promise<unknown> {
   return await dispatchSessionCommand(
-    await sessionCommandCtx(
-      o.reg.modules,
-      OPERATOR,
-      false,
-      'trpc',
-      o.reg.modules.sessions.serverWriter,
-    ),
+    await sessionCommandCtx(o.reg, OPERATOR, false, 'trpc', o.reg.live.sessions.serverWriter),
     key,
     input,
   )
@@ -226,14 +220,14 @@ describe('chat send delivers after the commit (POD-6349)', () => {
     const regA = await SessionRegistry.create(storeA, undefined, { instanceId: 'default' })
     const daemonA: ControlMessage[] = []
     await attachHostDaemon(regA, (m) => daemonA.push(m))
-    const { sessionId } = await regA.modules.sessions.createSession({
+    const { sessionId } = await regA.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
     await regA.gateway.routeDaemonFrame(storeA.hostMachine!.id, bind(sessionId))
     // The crash: every piece of in-process work after the commit is lost — the after-commit
     // attempt; the target's delivery job is a saved row (POD-7917) and outlives the process.
-    const messagesA = regA.modules.messages as unknown as {
+    const messagesA = regA.services.messages as unknown as {
       attemptDelivery: (...args: unknown[]) => Promise<unknown>
     }
     vi.spyOn(messagesA, 'attemptDelivery').mockImplementation(
@@ -242,13 +236,7 @@ describe('chat send delivers after the commit (POD-6349)', () => {
     const mutationId = newMessageId()
     await storeA.transact(async () => {
       await dispatchSessionCommand(
-        await sessionCommandCtx(
-          regA.modules,
-          OPERATOR,
-          false,
-          'trpc',
-          regA.modules.sessions.serverWriter,
-        ),
+        await sessionCommandCtx(regA, OPERATOR, false, 'trpc', regA.live.sessions.serverWriter),
         'sendText',
         {
           sessionId,

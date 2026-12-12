@@ -3,7 +3,7 @@ import { asMachineId, firstAdminMemberId } from '@podium/model'
 import type { ServerMessage } from '@podium/protocol'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachTestClient } from './test-support/client-transport'
 import { openTestStore } from './test-support/open-test-store'
 import { relayFeed } from './test-support/relay-feed'
@@ -59,7 +59,7 @@ describe('bind-storm regression', () => {
     for (let i = 0; i < opts.sessions; i++) {
       const machineId = i % 2 ? 'm2' : 'm1'
       const cwd = `/repo/w${i}`
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd,
         machineId: asMachineId(machineId),
@@ -67,7 +67,7 @@ describe('bind-storm regression', () => {
       bound.push({ sessionId, cwd, machineId })
     }
     // Settle setup: run any coalesced broadcast so the storm below starts clean.
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const inbox: ServerMessage[] = []
     const clientId = attachTestClient(registry.clientGateway, (m) => inbox.push(m))
     await registry.clientGateway.routeClientFrame(clientId, {
@@ -94,12 +94,12 @@ describe('bind-storm regression', () => {
   it('a 50-bind storm stays off SQLite for machine names and coalesces the pipeline', async () => {
     const { registry, store, bound, inbox } = await makeStorm({ sessions: 50, issues: 30 })
     const listMachines = vi.spyOn(store.machines, 'listMachines')
-    const listSessions = vi.spyOn(registry.modules.sessions, 'listSessions')
+    const listSessions = vi.spyOn(registry.live.sessions, 'listSessions')
 
     await Promise.all(
       bound.map((s) => registry.gateway.routeDaemonFrame(s.machineId, bind(s.sessionId, s.cwd))),
     )
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
 
     await expect
       .poll(
@@ -162,10 +162,10 @@ describe('bind-storm regression', () => {
     await Promise.all(
       bound.map((s) => registry.gateway.routeDaemonFrame(s.machineId, bind(s.sessionId, s.cwd))),
     )
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const cursor = await registry.changeLedger.cursor()
-    await registry.modules.machines.renameMachine(asMachineId('m1'), 'renamed-one')
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.machines.renameMachine(asMachineId('m1'), 'renamed-one')
+    await registry.live.sessions.flushBroadcasts()
     const changes = await registry.changeLedger.changesSince(cursor)
     expect(changes?.filter((row) => row.entity === 'session')).toEqual([])
     expect(changes?.filter((row) => row.entity === 'machine')).toEqual([
@@ -174,7 +174,7 @@ describe('bind-storm regression', () => {
         value: expect.objectContaining({ name: 'renamed-one' }),
       }),
     ])
-    expect((await registry.modules.machines.listMachines()).find((m) => m.id === 'm1')?.name).toBe(
+    expect((await registry.live.machines.listMachines()).find((m) => m.id === 'm1')?.name).toBe(
       'renamed-one',
     )
     await registry.dispose()

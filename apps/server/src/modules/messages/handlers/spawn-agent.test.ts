@@ -47,7 +47,7 @@ it.each([
   if (caller === 'person') {
     result = await o.call.messages.spawnAgent(input)
   } else {
-    const parent = await o.reg.modules.sessions.createSession({
+    const parent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd,
       issueId: issue.id,

@@ -29,6 +29,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { workspaceQueries } from '../../store/executor/sync-drizzle'
 import { InteractionsRepository } from '../../store/interactions'
+import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { stageASeam } from '../../test-support/stage-a-seam'
 import { SYSTEM_INBOX_PRINCIPAL } from '../sessions/inbox'
@@ -61,7 +62,7 @@ function harness(opts: { structured?: boolean } = {}): Harness {
   const delivered: Harness['delivered'] = []
   const keystrokes: Harness['keystrokes'] = []
   const published: string[] = []
-  const service = new InteractionService({
+  const aggregate = new InteractionService({
     // A REAL migrated database, like every sibling suite: the aggregate's
     // idempotence comes from the row's own `status = 'asked'` guard, and a fake
     // store would prove the test's guard rather than the aggregate's.
@@ -74,16 +75,6 @@ function harness(opts: { structured?: boolean } = {}): Harness {
     now: () => '2026-08-14T00:00:01.000Z',
     publish: async (row) => {
       published.push(row.id)
-    },
-    deliver: async (input) => {
-      keystrokes.push({ sessionId: input.sessionId, answer: input.answer })
-      // `choices` is REQUIRED on the menu arm of `AnswerDeliveryResult` — it is
-      // what the digit path actually pressed, and the audit trail reads it. An
-      // earlier version of this fake omitted it and took the epic's whole-graph
-      // typecheck red (caught by POD-2059's review); a per-package run had gone
-      // green because the fake's inferred type only meets the real one at this
-      // seam.
-      return { ok: true, via: 'menu', choices: [] }
     },
     readTranscript: async () => ({ items: [] }),
     policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
@@ -104,6 +95,19 @@ function harness(opts: { structured?: boolean } = {}): Harness {
             },
           },
         }),
+  })
+  // The machine process's delivery, passed to each call that may type an answer (POD-8167).
+  const service = deliveringThrough(aggregate, {
+    deliver: async (input) => {
+      keystrokes.push({ sessionId: input.sessionId, answer: input.answer })
+      // `choices` is REQUIRED on the menu arm of `AnswerDeliveryResult` — it is
+      // what the digit path actually pressed, and the audit trail reads it. An
+      // earlier version of this fake omitted it and took the epic's whole-graph
+      // typecheck red (caught by POD-2059's review); a per-package run had gone
+      // green because the fake's inferred type only meets the real one at this
+      // seam.
+      return { ok: true, via: 'menu', choices: [] }
+    },
   })
   return { service, delivered, keystrokes, published }
 }

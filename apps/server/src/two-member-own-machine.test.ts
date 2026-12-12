@@ -41,7 +41,7 @@ afterAll(async () => {
 })
 
 const store = () => f.handle.registry.sessionStore
-const machines = () => f.handle.registry.modules.machines
+const machines = () => f.handle.registry.live.machines
 // biome-ignore lint/suspicious/noExplicitAny: tRPC procedures addressed by one loose shape
 const trpc = async (who: MemberName): Promise<any> => (await f.as(who)).trpc
 

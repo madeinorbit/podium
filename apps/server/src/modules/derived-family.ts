@@ -2,15 +2,16 @@ import type { AnyCommandContract, TransportTag } from '@podium/commands'
 import type { UserId } from '@podium/model'
 import type { TRPCMutationProcedure, TRPCQueryProcedure } from '@trpc/server'
 import type { z } from 'zod'
+import type { LiveBridgeServices } from '../api-ports'
 import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
 import { type PrivateResourceAccess, privateResourceAccess } from '../private-resources'
-import type { RegistryModules, SessionRegistry } from '../relay'
 import type { RepoRegistry } from '../repo-registry'
 import type { ServerCapabilities } from '../server-mode'
+import type { SessionStore } from '../store'
 import type { UsersRepository } from '../store/users'
 import { syncFeedPrincipal } from '../sync/route-support'
-import { type Context, mods, t } from '../trpc'
+import { type Context, liveBridge, t } from '../trpc'
 import type { MachineQueryService } from './machine-queries/service'
 import { sessionStatePrincipalFor } from './sessions/session-state/registry'
 
@@ -18,10 +19,10 @@ import { sessionStatePrincipalFor } from './sessions/session-state/registry'
  * THE STATE A FAMILY MAY SELECT FROM — the whole of it, and deliberately a
  * closed list rather than the request context.
  *
- * `modules` is the composed service seam. `repos` is the repo registry, which is
+ * `services` is the composed service seam. `repos` is the repo registry, which is
  * ALSO an api service (`ApiServices.repos`, POD-8196, built once per workspace and
- * put on every context) that never made it onto `RegistryModules`. Two families here — `files` and `hosts` — need it for the
- * repo-root allowlist, and the honest options were to widen `RegistryModules`
+ * put on every context) that never made it onto `ApiServices`. Two families here — `files` and `hosts` — need it for the
+ * repo-root allowlist, and the honest options were to widen `ApiServices`
  * for everyone or to name it here. Naming it here is the smaller claim: it does
  * not change the seam eight other issues depend on, and it keeps the property
  * that matters, which is that a handler is handed STATE and never a `ctx`.
@@ -35,10 +36,10 @@ import { sessionStatePrincipalFor } from './sessions/session-state/registry'
 export interface FamilyState {
   /**
    * THE LIVE BRIDGE'S SERVICES (POD-8101): read lazily, they answer 503
-   * `machine_role_required` in a process without the machine role. POD-8187 moves their
-   * database half to {@link FamilyState.services}; POD-8190 deletes this member.
+   * `machine_role_required` in a process without the machine role. Their database half is
+   * {@link FamilyState.services} (POD-8187, POD-8167); POD-8190 deletes this member.
    */
-  readonly modules: RegistryModules
+  readonly live: LiveBridgeServices
   /**
    * WHAT A REQUEST MAY REACH (POD-8186): the workspace's database services, in every process
    * that serves the request (`api-services.ts`).
@@ -51,7 +52,7 @@ export interface FamilyState {
    * The opt-in telemetry emitter, present only when the server was
    * assembled with one. On the bundle for the same reason as `repos`: exactly one
    * family (`telemetry.preview`) needs it, and naming it here is a smaller claim
-   * than widening `RegistryModules`. Optional, so contexts without one — tests,
+   * than widening `ApiServices`. Optional, so contexts without one — tests,
    * the in-process MCP caller — simply have no preview, which is the shipped
    * behaviour.
    *
@@ -63,7 +64,7 @@ export interface FamilyState {
   /**
    * The durable store. On the bundle because four families genuinely read it —
    * `accounts` (the credential rows), and the per-user `pins` / `snoozes` /
-   * `tabs` lists — and because `RegistryModules` composes SERVICES while these
+   * `tabs` lists — and because `ApiServices` composes SERVICES while these
    * are store tables with no service in front of them.
    *
    * THIS IS THE ONE MEMBER THAT COULD BECOME A BACK DOOR, so it is worth saying
@@ -76,11 +77,11 @@ export interface FamilyState {
    * of these tables is the right end state and is POD-1071's ownership work, not
    * a router cutover's.
    */
-  readonly store: SessionRegistry['sessionStore']
+  readonly store: SessionStore
   /**
    * The machine query service a member's ask goes through (POD-8102): the live composition's
    * when the workspace is live in this process, else one that checks access from stored facts
-   * and relays every ask to the link holder. Absent: the registry's (`modules.machineQueries`).
+   * and relays every ask to the link holder. Absent: the registry's (`live.machineQueries`).
    */
   readonly machineQueries?: MachineQueryService | undefined
   /**
@@ -145,7 +146,7 @@ export interface FamilyState {
    * THIS PROCESS's event-loop accounting rings (loop design §7.2), for
    * `perf.snapshot`. On the bundle for the same reason as `repos` and
    * `telemetry`: exactly one family reads it, and naming it here is a smaller
-   * claim than widening `RegistryModules` — the handle is a property of the
+   * claim than widening `ApiServices` — the handle is a property of the
    * PROCESS, not a composed service, and the registry composes services.
    *
    * Optional, and absence is a real state rather than a missing wire: at profile
@@ -440,8 +441,8 @@ export const privateResourceAccessFor = (ctx: Context): PrivateResourceAccess =>
 // workspace is not live, `ctx.registry` answers 503 on first use, so a query that needs none of
 // it (a member's machine query, a write of the api services) runs there.
 export const familyState = (ctx: Context): FamilyState => ({
-  get modules() {
-    return mods(ctx)
+  get live() {
+    return liveBridge(ctx)
   },
   get services() {
     return ctx.workspace?.services ?? ctx.registry.services

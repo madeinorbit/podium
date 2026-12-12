@@ -140,7 +140,7 @@ describe('two members on independent machine processes', () => {
       children.push(child)
       const { machineId } = loadIdentity({ dir: state })
       await expect
-        .poll(() => f!.handle.registry.modules.machines.linkedHere(machineId), { timeout: 25_000 })
+        .poll(() => f!.handle.registry.live.machines.linkedHere(machineId), { timeout: 25_000 })
         .toBe(true)
       machines.set(who, { id: machineId, root, home, pid: child.pid })
       await f.handle.registry.sessionStore.repos.addRepo(root, asMachineId(machineId))
@@ -148,7 +148,7 @@ describe('two members on independent machine processes', () => {
         f.members[who].id,
       )
       expect(
-        f.handle.registry.modules.machines.daemonSupports(
+        f.handle.registry.live.machines.daemonSupports(
           asMachineId(machineId),
           CAP_CREDENTIAL_IDENTITY_GUARD,
         ),

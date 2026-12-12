@@ -37,9 +37,9 @@ export const LIVE_BRIDGE_ALLOWLIST: readonly LiveBridgeRow[] = [
   {
     kind: 'debt',
     file: 'server.ts',
-    caller: 'the tRPC context getters ctx.registry and ctx.modules',
+    caller: 'the tRPC context getters ctx.registry and ctx.live',
     why:
-      'tRPC procedures read the registry and its modules; which procedure ' +
+      'tRPC procedures read the registry and its live services; which procedure ' +
       'needs which is POD-8105’s list',
     replacement:
       'per procedure: rows read through the data composition, a machine command, or a ' +

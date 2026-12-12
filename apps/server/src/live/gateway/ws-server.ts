@@ -22,7 +22,7 @@ import {
   type DesktopStreamSocket,
   type DesktopStreamTransport,
   isDesktopViewPath,
-} from '../modules/desktop/stream-transport'
+} from '../../modules/desktop/stream-transport'
 
 export {
   HTTP_IDLE_TIMEOUT_S,
@@ -33,22 +33,8 @@ export {
   type NativeServerWebSocket,
   type NativeWebSocketHandler,
   serveNative,
-} from './native-socket'
+} from '../../gateway/native-socket'
 
-import type { LiveComposition } from '../live/live-composition'
-import { runWithQueryRoute } from '../store/executor/query-tags'
-import { recordWorkspaceEntry } from '../workspace-activity'
-import type { DataComposition } from '../workspace-composition'
-import { routedPath } from '../workspace-edge'
-import {
-  type HeldElsewhere,
-  type HoldReason,
-  HostRefusal,
-  type WorkspaceHold,
-  type WorkspaceHost,
-} from '../workspace-host'
-import { runInWorkspaceLog } from '../workspace-log-context'
-import { wireClientSocket } from './client-socket'
 import {
   admitClientUpgrade,
   bindingOf,
@@ -61,29 +47,43 @@ import {
   type WsClientRefusal,
   type WsWorkspaceBinding,
   wireVersionRefusal,
-} from './client-upgrade'
-import { admitDaemonFrame, DAEMON_ADMISSION_TIMEOUT_MS } from './daemon-admission'
+} from '../../gateway/client-upgrade'
+import { admitDaemonFrame, DAEMON_ADMISSION_TIMEOUT_MS } from '../../gateway/daemon-admission'
 import {
   ACCEPT_PLAIN_DAEMON_LINKS,
   type DaemonLinkFacts,
   daemonLinkKind,
   PLAIN_DAEMON_LINK_REFUSAL,
-} from './daemon-link-kind'
-import { MAX_QUEUED_PREAUTH_FRAMES, wireDaemonSocket, wireMachineSocket } from './daemon-socket'
+} from '../../gateway/daemon-link-kind'
 import {
   NATIVE_BACKPRESSURE_LIMIT_BYTES,
   NativeGatewaySocket,
   type NativeServer,
   type NativeServerWebSocket,
   type NativeWebSocketHandler,
-} from './native-socket'
+} from '../../gateway/native-socket'
 import {
   CLIENT_PLANE_LIVENESS,
   DAEMON_PLANE_LIVENESS,
   type HeartbeatSocket,
   type SweepTimers,
-} from './plane-liveness'
-import { WS_MAX_PAYLOAD_BYTES } from './ws-send'
+} from '../../gateway/plane-liveness'
+import { WS_MAX_PAYLOAD_BYTES } from '../../gateway/ws-send'
+import { runWithQueryRoute } from '../../store/executor/query-tags'
+import { recordWorkspaceEntry } from '../../workspace-activity'
+import type { DataComposition } from '../../workspace-composition'
+import { routedPath } from '../../workspace-edge'
+import {
+  type HeldElsewhere,
+  type HoldReason,
+  HostRefusal,
+  type WorkspaceHold,
+  type WorkspaceHost,
+} from '../../workspace-host'
+import { runInWorkspaceLog } from '../../workspace-log-context'
+import type { LiveComposition } from '../live-composition'
+import { wireClientSocket } from './client-socket'
+import { MAX_QUEUED_PREAUTH_FRAMES, wireDaemonSocket, wireMachineSocket } from './daemon-socket'
 
 const log = createLogger('server:gateway:ws')
 
@@ -107,7 +107,7 @@ export interface WsHandle {
 
 // The socket principal's shapes and the Origin check live with the client app's upgrade
 // (`client-upgrade.ts`, POD-7766), which the Sync process shares; their names stay here too.
-import type { OriginVerdict } from './client-upgrade'
+import type { OriginVerdict } from '../../gateway/client-upgrade'
 
 export {
   type HeldRole,
@@ -117,7 +117,7 @@ export {
   type WsClientRefusal,
   type WsWorkspaceBinding,
   wsOriginVerdict,
-} from './client-upgrade'
+} from '../../gateway/client-upgrade'
 
 export interface WsAuthOptions {
   /**
@@ -148,7 +148,7 @@ export interface WsAuthOptions {
     | Promise<WsClientPrincipal | WsClientRefusal | undefined>
 }
 
-export { CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS } from './workspace-sockets'
+export { CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS } from '../../gateway/workspace-sockets'
 
 export interface WsTransportDeps {
   /** The desktop stream of a live composition (registry state: one transport per composition). */

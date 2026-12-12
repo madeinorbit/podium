@@ -28,8 +28,8 @@
  * resume-keyed read returns the conversation rather than an empty page.
  */
 
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gateOpencodeVersion, OPENCODE_VERSION_PROBE_TIMEOUT_MS } from '@podium/harness/driver/host'
@@ -115,13 +115,13 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
       agentRelay: { port: 0 },
     })
 
-    const sessions = srv.registry.modules.sessions
+    const sessions = srv.registry.live.sessions
     const gateway = sessions.runtimeGateway
 
     try {
       await waitFor(
         () =>
-          srv.registry.modules.machines.listMachines().find((m) => m.id === hostMachineId())
+          srv.registry.live.machines.listMachines().find((m) => m.id === hostMachineId())
             ?.online === true,
         30_000,
         'machine online',
@@ -170,11 +170,11 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
       // ---- THE READ THAT WAS EMPTY ----------------------------------------
       //
       // `readToolkit.read` is exactly what the `sessions.read` procedure calls
-      // (queries.ts: `s.modules.readToolkit.read(input, …)`), so this is the
+      // (queries.ts: `s.services.readToolkit.read(input, …)`), so this is the
       // reported surface rather than a near neighbour of it. Polled, because the
       // lake mirror and the daemon round-trip are both asynchronous with respect
       // to the turn ending.
-      const readToolkit = srv.registry.modules.readToolkit
+      const readToolkit = srv.registry.services.readToolkit
       let lastRead: Awaited<ReturnType<typeof readToolkit.read>> | undefined
       const start = Date.now()
       while (Date.now() - start < 120_000) {
@@ -190,7 +190,9 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
       console.log('[pod-2114] sessions.read   :', JSON.stringify(lastRead))
       console.log(
         '[pod-2114] transcriptFor  :',
-        JSON.stringify(sessions.transcriptFor(sessionId).map((i) => ({ r: i.role, t: i.text?.slice(0, 60) }))),
+        JSON.stringify(
+          sessions.transcriptFor(sessionId).map((i) => ({ r: i.role, t: i.text?.slice(0, 60) })),
+        ),
       )
       try {
         const direct = await srv.registry.services.transcripts.read(

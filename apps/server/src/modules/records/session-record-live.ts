@@ -5,18 +5,18 @@
  * process with the machine role.
  */
 import type { MachineId, SessionId } from '@podium/model'
-import type { RegistryModules } from '../../relay'
+import type { SessionLifecycle } from '../sessions/lifecycle'
 import type { SessionRecordLive } from './session-lifecycle-record'
 
-/** The registry's half of the session record, read per call (composed after the entry). */
+/** The live half of the session record, read per call (composed after the entry). */
 export function sessionRecordLiveFor(
-  modules: () => RegistryModules,
+  sessions: () => Pick<SessionLifecycle, 'killSession'>,
   linkedHere: (machineId: MachineId) => boolean,
 ): SessionRecordLive {
   return {
     linkedHere,
     kill: async (ctx, sessionId: SessionId) => {
-      await modules().sessions.killSession(ctx.ledger, { sessionId })
+      await sessions().killSession(ctx.ledger, { sessionId })
     },
   }
 }

@@ -1,7 +1,7 @@
 /** The hop row ends in the same transaction as the agent's non-replayed idle edge. */
 import { asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { applySessionAgentState } from '../../test-support/machine-reports'
 import {
   countHopStatements,
@@ -39,7 +39,7 @@ async function fixture() {
 describe('the state report ends a message-triggered turn', () => {
   it('rolls back the idle state and the hop delete together, then commits both', async () => {
     const f = await fixture()
-    const reports = f.registry.modules.sessions.machineReports
+    const reports = f.registry.live.sessions.machineReports
     try {
       await expect(
         reports.hold(
@@ -137,7 +137,7 @@ describe('the state report ends a message-triggered turn', () => {
   it('removing the session deletes its hop row', async () => {
     const f = await fixture()
     try {
-      await f.registry.modules.sessions.killSession(hopWriter(f.store), { sessionId: HOP_SESSION })
+      await f.registry.live.sessions.killSession(hopWriter(f.store), { sessionId: HOP_SESSION })
       expect((await f.store.sessions.loadSession(HOP_SESSION))?.deletedAt).toBeTruthy()
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBeUndefined()
     } finally {

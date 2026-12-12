@@ -23,6 +23,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composeWorkspaceLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
+import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
@@ -88,26 +89,29 @@ interface Harness {
 
 let h: Harness
 
-/** The api role's wiring of the service (`api-services.ts`), rows only. */
+/** The api role's wiring of the service (`api-services.ts`), rows only, as the machine process calls it. */
 function interactionService(store: SessionStore, clock: () => number): InteractionService {
-  return new InteractionService({
+  const service = new InteractionService({
     store: store.interactions,
     ...storedSessionDeps(store),
     now: () => new Date(clock()).toISOString(),
-    deliver: async () => {
-      throw new Error('a driver answer must not reach the server keystroke path')
-    },
     readTranscript: async () => ({ items: [] }),
     policyPrincipal: () => POLICY,
     transact: async (work) => await store.transact(work),
-    // Every session here runs a driver that holds its menus (`hasBoundDriver`).
-    contractRouted: () => true,
     driverAnswers: {
       machineOf: async (sessionId) => await answerMachineOf(store, sessionId),
       order: async (input) => {
         await orderAnswerCommand(store, { ...input, now: clock() })
       },
     },
+  })
+  // The machine process's delivery (POD-8167): every session here runs a driver that holds its
+  // menus (`hasBoundDriver`), so nothing reaches the server keystroke path.
+  return deliveringThrough(service, {
+    deliver: async () => {
+      throw new Error('a driver answer must not reach the server keystroke path')
+    },
+    contractRouted: () => true,
   })
 }
 

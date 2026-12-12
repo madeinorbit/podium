@@ -2,8 +2,8 @@ import { asIssueId, asSessionId, subscriptionRowIdOf } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { firstAdminMemberId } from './command-principal'
 import type { Capability } from './issue-authz'
+import { SessionRegistry } from './live/relay'
 import { issueRegistry } from './modules/issues/registry'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
@@ -340,11 +340,11 @@ describe('SessionRegistry.capabilityForSession (P1b)', () => {
     })
     const wt = (await registry.issues.reports.get(i.id))!.worktreePath as string
 
-    const { sessionId: sid } = await registry.modules.sessions.createSession({
+    const { sessionId: sid } = await registry.live.sessions.createSession({
       cwd: wt,
       agentKind: 'shell',
     })
-    const cap = await registry.modules.sessions.capabilityForSession(sid)
+    const cap = await registry.live.sessions.capabilityForSession(sid)
     // actorSessionId is stamped so close/unblock events can name their causer (#116).
     expect(cap).toEqual({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
@@ -354,11 +354,11 @@ describe('SessionRegistry.capabilityForSession (P1b)', () => {
       onBehalfOf: firstAdminMemberId(),
     })
 
-    const { sessionId: sid2 } = await registry.modules.sessions.createSession({
+    const { sessionId: sid2 } = await registry.live.sessions.createSession({
       cwd: '/unowned',
       agentKind: 'shell',
     })
-    expect(await registry.modules.sessions.capabilityForSession(sid2)).toEqual({
+    expect(await registry.live.sessions.capabilityForSession(sid2)).toEqual({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
       role: 'worker',
       scope: { kind: 'none' },
@@ -368,7 +368,7 @@ describe('SessionRegistry.capabilityForSession (P1b)', () => {
 
     // No session behind the id → no actor to name.
     expect(
-      await registry.modules.sessions.capabilityForSession(asSessionId('no-such-session')),
+      await registry.live.sessions.capabilityForSession(asSessionId('no-such-session')),
     ).toEqual({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
       role: 'worker',

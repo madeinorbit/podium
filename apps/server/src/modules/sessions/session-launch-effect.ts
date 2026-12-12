@@ -44,18 +44,19 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import { isClientRefusal } from '../../client-error-diagnostics'
 import { userCommandPrincipal } from '../../command-principal'
+import type { LiveServices, MachineServices } from '../../live/live-services'
+import { sessionCommandCtx } from '../../live/session-command-ctx'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import { asSystemWrite } from '../../plain-command-scope'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { credentialRefusalIn } from '../credentials/refusal-error'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import { applyIssueWorktreeEnd } from '../issues/issue-worktree-end'
-import { sessionCommandCtx } from './command-ctx'
 import { type CreateInput, createSessionNow, resumeSessionNow } from './command-plane'
 import { LAUNCH_FAULT, LAUNCH_REFUSED } from './launch-error'
 import type { HeldDraftArtifact } from './launch-submit'
@@ -64,7 +65,9 @@ import { resumeInputOf, SESSION_LAUNCH_KIND, type SessionLaunchInput } from './s
 import type { SessionSpawnResult } from './session-start'
 
 export interface SessionLaunchEffectDeps {
-  modules(): RegistryModules
+  readonly services: ApiServices
+  /** The machine process's live services, read per call (registered before they are complete). */
+  live(): LiveServices
   /** The writer's account as it is now. */
   users: Pick<UsersRepository, 'get'>
   /** Where an issue's session that did not start puts its issue back (POD-8400). */
@@ -72,15 +75,15 @@ export interface SessionLaunchEffectDeps {
 }
 
 export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('session launch: no effects module')
+  const effects = deps.live().effects
+  const parts = (): MachineServices => ({ services: deps.services, live: deps.live() })
 
   const sessionExists = async (id: string) =>
-    await deps.modules().sessions.sessionRowExists(id as SessionId)
+    await deps.live().sessions.sessionRowExists(id as SessionId)
 
   /** The launch's machine has a daemon attached here (any machine, when it names none). */
   const reachable = (machineId: MachineId | undefined) => {
-    const machines = deps.modules().machines
+    const machines = deps.live().machines
     return machineId === undefined
       ? machines.linkedHereIds().length > 0
       : machines.linkedHere(machineId)
@@ -105,11 +108,11 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     machineId: MachineId,
     role: Parameters<typeof userCommandPrincipal>[2],
   ) => {
-    const ownership = await ownershipSnapshotFromMachines(deps.modules().machines)
+    const ownership = await ownershipSnapshotFromMachines(deps.live().machines)
     if (record.createdBy === null) return false
     if (
       checkMachineUse(
-        userCommandPrincipal(deps.modules().workspaceId, record.createdBy, role),
+        userCommandPrincipal(deps.live().workspaceId, record.createdBy, role),
         machineId,
         ownership,
       )
@@ -134,25 +137,25 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
       try {
         return {
           status: 'succeeded',
-          result: await spawnAgentNow(deps.modules(), sessionId, input, input.spawnAgent),
+          result: await spawnAgentNow(parts(), sessionId, input, input.spawnAgent),
         }
       } catch (error) {
         return launchFailed(error)
       }
     }
     const capability = userCommandPrincipal(
-      deps.modules().workspaceId,
+      deps.live().workspaceId,
       asUserId(writer.id),
       writer.role,
     ).capability
     // The start is the server acting for the record's writer, after its
     // commit: its issue writes (the draft, its files) are `sessions.lifecycle`.
     const ctx = await sessionCommandCtx(
-      deps.modules(),
+      parts(),
       capability,
       false,
       'trpc',
-      deps.modules().sessions.serverWriter,
+      deps.live().sessions.serverWriter,
     )
     const resumed = resumeInputOf(input)
     try {
@@ -168,7 +171,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
       const draftArtifacts =
         draftArtifactUploads === undefined
           ? undefined
-          : await heldDraftArtifacts(deps.modules(), asUserId(writer.id), draftArtifactUploads)
+          : await heldDraftArtifacts(deps.services, asUserId(writer.id), draftArtifactUploads)
       if (draftArtifacts === null) return refused('a file for the new task is no longer held')
       const parsed: CreateInput = sessionCommandPlaneInputs.create.parse({
         ...create,
@@ -178,7 +181,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
       const result: SessionSpawnResult = await createSessionNow(ctx, parsed)
       // Attached to the draft now: the held copies have done their job.
       for (const held of draftArtifactUploads ?? []) {
-        await deps.modules().pendingUploads.discard(held.uploadId, asUserId(writer.id))
+        await deps.services.pendingUploads.discard(held.uploadId, asUserId(writer.id))
       }
       return { status: 'succeeded', result }
     } catch (error) {
@@ -206,9 +209,11 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     if (reason === undefined) return outcome
     const messageId = input.spawnAgent?.wakeMessageId
     if (messageId !== undefined) {
-      await deps
-        .modules()
-        .messages.onWakeSpawnFailed(messageId, record.target.id as SessionId, reason)
+      await deps.services.messages.onWakeSpawnFailed(
+        messageId,
+        record.target.id as SessionId,
+        reason,
+      )
     }
     // An issue's session always names its machine: the issue's start placed it.
     const issueWorktree = input.spawnAgent?.issueSession?.issueWorktree
@@ -218,7 +223,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
       machineId !== undefined &&
       !(await sessionExists(record.target.id))
     ) {
-      const writer = deps.modules().sessions.serverWriter
+      const writer = deps.live().sessions.serverWriter
       await asSystemWrite(
         async () =>
           await writer.commit({
@@ -276,7 +281,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
   // A machine attached: its waiting launches (and those that name no machine)
   // can start now rather than at the next sweep.
   deps
-    .modules()
+    .live()
     .bus.on('machine.connected', () =>
       effects.runner.poke(SESSION_LAUNCH_KIND).catch(() => undefined),
     )
@@ -290,13 +295,13 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
  * wake's spawn queues the message that woke it in the start (POD-8388).
  */
 async function spawnAgentNow(
-  modules: RegistryModules,
+  { services, live }: MachineServices,
   sessionId: SessionId,
   input: SessionLaunchInput,
   spawn: NonNullable<SessionLaunchInput['spawnAgent']>,
 ): Promise<SessionSpawnResult> {
   const issue = spawn.issueSession
-  return await modules.sessions.createSession({
+  return await live.sessions.createSession({
     requestTerminalDriver: true,
     sessionId,
     ownerUserId: asUserId(spawn.ownerUserId),
@@ -341,7 +346,7 @@ async function spawnAgentNow(
     ...(spawn.wakeMessageId !== undefined
       ? {
           withStart: async () => {
-            const refused = await modules.messages.handOnToSpawned(spawn.wakeMessageId!, sessionId)
+            const refused = await services.messages.handOnToSpawned(spawn.wakeMessageId!, sessionId)
             if (refused !== undefined) throw new Error(refused)
           },
         }
@@ -376,7 +381,7 @@ function launchFailed(error: unknown): EffectOutcome {
  * any is gone (the day-old sweep took it) or is not theirs.
  */
 async function heldDraftArtifacts(
-  modules: RegistryModules,
+  modules: Pick<ApiServices, 'pendingUploads'>,
   ownerUserId: UserId,
   held: readonly HeldDraftArtifact[],
 ): Promise<DraftIssueArtifactInput[] | null> {

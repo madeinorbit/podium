@@ -75,8 +75,8 @@ describe('startServer plugin seam', () => {
             seen = hooks
             // @ts-expect-error `register` offers no registry: a plugin acts per workspace.
             void hooks.bus
-            // @ts-expect-error `register` offers no registry modules either.
-            void hooks.modules
+            // @ts-expect-error `register` offers no live services either.
+            void hooks.live
             registered.push('test-cloud')
             hooks.hono.get('/cloud/ping', (c) =>
               c.json({ pong: true, workspace: workspaceOf<DataComposition>(c.req.raw).id }),
@@ -130,8 +130,9 @@ describe('startServer plugin seam', () => {
     expect(workspaces[0]?.services).toBe(data?.services)
     expect(workspaces[0]?.events).toBe(data?.events)
     expect(machineWorkspaces).toHaveLength(1)
-    expect(machineWorkspaces[0]?.modules).toBe(handle.registry.modules)
-    expect(machineWorkspaces[0]?.bus).toBe(handle.registry.bus)
+    expect(machineWorkspaces[0]?.services).toBe(data?.services)
+    expect(machineWorkspaces[0]?.live).toBe(handle.registry.live)
+    expect(machineWorkspaces[0]?.bus).toBe(handle.registry.live.bus)
   })
 
   it('plugins register in list order, awaited', () => {

@@ -25,8 +25,8 @@ import {
   IDENTITY_SEPARATE_INVITATION_EXPIRY,
 } from './identity/change-notice-refs'
 import type { IdentitySeamDeps } from './identity/server-identity'
+import { SessionRegistry } from './live/relay'
 import { scheduleJob } from './modules/jobs/schedule'
-import { SessionRegistry } from './relay'
 import { startServer } from './server'
 import { DATABASE_URL_ENV, type SessionStore } from './store'
 import { openTestStore, testStoreLocation } from './test-support/open-test-store'

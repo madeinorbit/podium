@@ -41,7 +41,7 @@ import {
   freeWorktreeIfUnused,
 } from '../worktree-free-command'
 import { cleanupRefusal, orderWorktreeRemoval } from '../worktree-remove-command'
-import { IssueAssistantDigestModule } from './assistant'
+import { IssueAssistantDigestModule, type ModelCall } from './assistant'
 import type { IssueStore } from './core'
 import type { IssueCrudModule } from './crud'
 import type { IssueCommentsMailModule } from './mail'
@@ -1200,8 +1200,8 @@ export class IssueGitWorkflowModule {
   /** Debounced LLM activity digest — see {@link IssueAssistantDigestModule} for why
    *  it is not part of this module's git debounce. Delegated so the registry, the
    *  session-wiring port and every caller keep the same method on the same object. */
-  onSessionActivity(sessionId: SessionId): void | Promise<void> {
-    return this.assistant.onSessionActivity(sessionId)
+  onSessionActivity(sessionId: SessionId, modelCall?: ModelCall): void | Promise<void> {
+    return this.assistant.onSessionActivity(sessionId, modelCall)
   }
 
   // ── git-state probes [POD-98] ─────────────────────────────────────────────
@@ -1406,8 +1406,8 @@ export class IssueGitWorkflowModule {
   }
 
   /** The LLM activity digest — see {@link IssueAssistantDigestModule}. */
-  async refreshAssistant(id: string): Promise<IssueProjection> {
-    return await this.assistant.refreshAssistant(id)
+  async refreshAssistant(id: string, modelCall?: ModelCall): Promise<IssueProjection> {
+    return await this.assistant.refreshAssistant(id, modelCall)
   }
 
   /**

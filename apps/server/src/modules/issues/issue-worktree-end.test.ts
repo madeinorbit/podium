@@ -14,7 +14,7 @@ import {
 import type { SessionRunCommandBody } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
@@ -68,10 +68,10 @@ async function makeRegistry() {
 
 type Reg = Awaited<ReturnType<typeof makeRegistry>>
 
-const writerOf = (r: Reg) => r.reg.modules.issues.reports.store.serverWriter
+const writerOf = (r: Reg) => r.reg.services.issues.reports.store.serverWriter
 
 async function newIssue(r: Reg, title = 'Planned'): Promise<IssueId> {
-  const issue = await r.reg.modules.issues.crud.create(writerOf(r), {
+  const issue = await r.reg.services.issues.crud.create(writerOf(r), {
     repoPath: '/r',
     title,
     startNow: false,
@@ -84,8 +84,8 @@ async function newIssue(r: Reg, title = 'Planned'): Promise<IssueId> {
 
 /** Start the issue: the row write, the session's launch record run (POD-8400), and its run. */
 async function start(r: Reg, id: IssueId): Promise<{ sessionId: SessionId; runId: string }> {
-  const started = await r.reg.modules.issues.gitWorkflow.start(id)
-  await settledEffects(r.store, r.reg.modules.effects?.runner)
+  const started = await r.reg.services.issues.gitWorkflow.start(id)
+  await settledEffects(r.store, r.reg.live.effects?.runner)
   const sessionId = asSessionId(String((started as { agentId?: string }).agentId))
   return { sessionId, runId: firstStartRunId(sessionId) }
 }
@@ -131,7 +131,7 @@ describe('around a planned worktree', () => {
     const r = await makeRegistry()
     const id = await newIssue(r)
     await start(r, id)
-    const { sessionId } = await r.reg.modules.sessions.createSession({
+    const { sessionId } = await r.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: PATH,
       issueId: id,
@@ -214,7 +214,7 @@ describe('the end table, by session.run', () => {
   it('failed in the work-folder step with the branch already there: only the path is put back', async () => {
     const r = await makeRegistry()
     const id = await newIssue(r)
-    await r.reg.modules.issues.crud.update(writerOf(r), id, { branch: BRANCH })
+    await r.reg.services.issues.crud.update(writerOf(r), id, { branch: BRANCH })
     const { sessionId, runId } = await start(r, id)
     await endCommandAsMachine(r.store, runId, {
       state: 'failed',
@@ -274,7 +274,7 @@ describe('the end table, by session.run', () => {
     const r = await makeRegistry()
     const id = await newIssue(r)
     const { runId } = await start(r, id)
-    await r.reg.modules.issues.crud.update(writerOf(r), id, { stage: 'review' })
+    await r.reg.services.issues.crud.update(writerOf(r), id, { stage: 'review' })
     await cancelMachineCommand(r.store, runId)
     const row = await issueRow(r, id)
     expect(row.stage).toBe('review')
@@ -444,13 +444,13 @@ describe('worktree.ensure (B8)', () => {
     })
     // Freed: the worktree is gone, the branch and the session stay; the session runs in the
     // repository's checkout now.
-    await r.reg.modules.issues.crud.update(writerOf(r), id, { worktreePath: null })
+    await r.reg.services.issues.crud.update(writerOf(r), id, { worktreePath: null })
     await seedRows(
       r.store,
       async () =>
         await r.store.sessions.updateColumns(fixtureWriteScope(), sessionId, { cwd: '/r' }, {}),
     )
-    await r.reg.modules.issues.gitWorkflow.start(id)
+    await r.reg.services.issues.gitWorkflow.start(id)
     const ensure = (await r.store.machineCommands.openOfKindInPartition(
       worktreePartition(PATH),
       'worktree.ensure',

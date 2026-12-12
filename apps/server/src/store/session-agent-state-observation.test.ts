@@ -20,8 +20,8 @@ import { collectRecords } from '@podium/sync/record-builders'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from '../live/relay'
 import { sourceFor } from '../modules/interactions/synthesis'
-import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { type RecordReads, serverRecordBuilders } from '../sync/record-builders'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
@@ -48,7 +48,7 @@ async function serverWithSession(store?: SessionStore) {
   registries.push(reg)
   const machineId = opened.hostMachine!.id
   await attachHostDaemon(reg, () => {})
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/agent-state-observation',
   })
@@ -60,7 +60,7 @@ async function serverWithSession(store?: SessionStore) {
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
-  const session = () => reg.modules.sessions.sessions.get(sessionId as SessionId)!
+  const session = () => reg.live.sessions.sessions.get(sessionId as SessionId)!
   return { store: opened, reg, machineId, sessionId: sessionId as SessionId, session }
 }
 
@@ -211,7 +211,7 @@ describe('a session row stored with the observation (POD-8052, 10)', () => {
     registries.splice(registries.indexOf(s.reg), 1)
     const again = await SessionRegistry.create(s.store, undefined, { instanceId: 'default' })
     registries.push(again)
-    expect(again.modules.sessions.sessions.get(sessionId)?.agentState).toEqual(readBack)
+    expect(again.live.sessions.sessions.get(sessionId)?.agentState).toEqual(readBack)
     const after = (await records(s.store)).get(sessionId)!
     expect(after['agentState']).toEqual(before['agentState'])
     expect(after['lastActiveAt']).toEqual(before['lastActiveAt'])

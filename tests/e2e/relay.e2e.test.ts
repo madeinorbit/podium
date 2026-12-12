@@ -85,7 +85,7 @@ describe('e2e: daemon -> server -> client', () => {
     const traces: ReturnType<typeof collect>[] = []
     try {
       const machineId = asMachineId(hostMachineId())
-      await srv.registry.modules.machines.changeAssignment(
+      await srv.registry.live.machines.changeAssignment(
         machineId,
         { server: true, agentExecution: true },
         'relay-fixture',
@@ -111,7 +111,7 @@ describe('e2e: daemon -> server -> client', () => {
       })
       // Create a session after the daemon is connected — the server will immediately
       // send a spawn control message that the daemon picks up.
-      const { sessionId } = await srv.registry.modules.sessions.createSession({
+      const { sessionId } = await srv.registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/tmp',
         title: 'e2e-test',

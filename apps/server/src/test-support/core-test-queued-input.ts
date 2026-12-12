@@ -5,11 +5,11 @@
  */
 import { asMutationId, asSessionId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import { jobKinds } from '../modules/jobs/kinds'
 import { localRefreshOf } from '../modules/local-refresh'
 import { SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
 import { QUEUED_INPUT_JOB, scheduleQueuedInputRetry } from '../modules/sessions/queued-input-retry'
-import type { SessionRegistry } from '../relay'
 import { runJobNow } from './jobs'
 
 export type CoreQueuedInputOp =
@@ -33,7 +33,7 @@ export function coreTestQueuedInput(registry: SessionRegistry) {
     if (op.action === 'queue') {
       const composition = composedLedgerOf(store)
       if (!composition) throw new Error('the queued input fixture needs the writing composition')
-      const sessions = registry.modules.sessions
+      const sessions = registry.live.sessions
       const sessionId = asSessionId(op.sessionId)
       // Entered as a send enters it: resident here for the call, held by its own machine's
       // process or not.

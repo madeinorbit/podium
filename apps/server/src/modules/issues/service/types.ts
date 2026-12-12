@@ -15,7 +15,6 @@ import type { PodiumSettings } from '@podium/runtime'
 import type { LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
 import type { LinearIssue } from '../../../linear'
 import type { IssueRow, SessionStore } from '../../../store'
-import type { CompleteInput, CompleteResult } from '../../inference/complete'
 import type { SessionFacts, SessionSeatFacts } from '../../sessions/facts'
 import type { SeatFactsQuery } from '../../sessions/records'
 import type { PendingUploadStore } from '../pending-uploads'
@@ -368,12 +367,6 @@ export interface IssueDeps {
    *  the relay; optional so existing test deps literals stay valid. */
   onWorktreesChanged?(repoPath: string, machineId?: MachineId): void
   defaultRepoBranch?(repoPath: string): Promise<string>
-  /**
-   * Podium's own model calls (credential management §9): the composition root
-   * binds `complete` with the machine transport. Absent, calls run over HTTP
-   * credentials only, on this store.
-   */
-  complete?(i: CompleteInput): Promise<CompleteResult>
   linearSearch?(key: string, q: string): Promise<LinearIssue[]>
   /**
    * Called on a closed-predicate flip, inside the close's transaction (`update`'s

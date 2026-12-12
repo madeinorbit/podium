@@ -12,7 +12,7 @@
  *   and subscription a composition starts carries its workspace;
  * - the workspace edge's HTTP middleware, for a bound request (workspace-edge.ts);
  * - the socket plane's `open`, `message` and `close` of a socket bound to a workspace, its
- *   upgrade once bound, and the heartbeat's per-composition member check (gateway/ws-server.ts);
+ *   upgrade once bound, and the heartbeat's per-composition member check (live/gateway/ws-server.ts);
  * - a job run of a workspace, in every lane and in the background worker
  *   (modules/jobs/runner.ts);
  * - a wake-up listener, fixed to the context it subscribed in with `bindLogContext`

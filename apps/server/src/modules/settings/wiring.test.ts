@@ -39,7 +39,7 @@ import { asUserId, firstAdminMemberId, type UserId, type UserRole } from '@podiu
 import { describe, expect, it, vi } from 'vitest'
 import { PairingManager } from '../../hub/pairing'
 
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
@@ -56,7 +56,7 @@ async function harness(role: UserRole | undefined) {
     instanceId: 'default',
     pairing: new PairingManager({ store }),
   })
-  await registry.modules.machines.ensureHostMachine('machine-under-test')
+  await registry.live.machines.ensureHostMachine('machine-under-test')
 
   // Override only after boot has loaded the real migration account. The command
   // gate must see the requested role (including unreadable), while unrelated

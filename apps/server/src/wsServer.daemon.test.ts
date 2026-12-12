@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { wireDaemonSocket } from './gateway/daemon-socket'
 import { PairingManager } from './hub/pairing'
-import { SessionRegistry } from './relay'
+import { wireDaemonSocket } from './live/gateway/daemon-socket'
+import { SessionRegistry } from './live/relay'
 import { captureLogs } from './test-support/capture-logs'
 import { settleLocalRefresh } from './test-support/local-refresh'
 import { openTestStore } from './test-support/open-test-store'
@@ -232,7 +232,7 @@ describe('daemon socket auth', () => {
       pairing: new PairingManager({ store }),
     })
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')
-    const code = await reg.modules.machines.mintPairingCode()
+    const code = await reg.live.machines.mintPairingCode()
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
 
@@ -321,7 +321,7 @@ describe('revoked daemon connection', () => {
     )
     expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
     const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
-    await reg.modules.machines.revokeMachine(id)
+    await reg.live.machines.revokeMachine(id)
     await settleLocalRefresh(store)
     expect(ws.terminate).toHaveBeenCalledOnce()
     await ws.emit(

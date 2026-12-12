@@ -1268,7 +1268,7 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Writes optional crash-boundary evidence markers for the isolated transfer probe; the underlying transfer journal and database retain their own existing classifications.',
     },
     {
-      file: 'apps/server/src/relay.ts',
+      file: 'apps/server/src/live/relay.ts',
       reason:
         'Writes optional crash-boundary evidence markers for the isolated transfer probe; the underlying transfer journal and database retain their own existing classifications.',
     },

@@ -8,11 +8,15 @@ import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
+import {
+  createJobKinds,
+  type JobKinds,
+  type JobMachineParts,
+  NO_PAYLOAD,
+} from '../modules/jobs/kinds'
 import { JobRunner, type JobRunResult } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
 import { currentReaction, type ReactionScope, runInsideReaction } from '../modules/reactions/depth'
-import type { RegistryModules } from '../relay'
 import type { SessionStore, StoreDatabase } from '../store'
 import { crashBetweenEffectAndFinish, linkedTo, runJobNow, runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
@@ -1238,12 +1242,12 @@ describe('a machine-link runner serves the set of workspaces it is given (POD-80
   /** A fake host: a workspace in `set` is live with a link; a run holds it until it ends. */
   const fakeHost = {
     workspaces: () => set,
-    modulesOf: (id: WorkspaceId) => {
+    machineOf: (id: WorkspaceId) => {
       if (!set.includes(id)) return undefined
       const hold = { workspace: id, released: 0 }
       holds.push(hold)
       return {
-        modules: { workspaceId: id } as unknown as RegistryModules,
+        machine: { workspaceId: id } as unknown as JobMachineParts,
         release: () => {
           hold.released += 1
         },
@@ -1272,7 +1276,7 @@ describe('a machine-link runner serves the set of workspaces it is given (POD-80
         runs.push({
           job: ctx.workspaceId,
           store: ctx.store?.workspaceId,
-          modules: ctx.modules?.workspaceId ?? 'none',
+          modules: ctx.machine?.workspaceId ?? 'none',
           key: ctx.key,
         })
         await then(ctx.signal)
@@ -1407,10 +1411,10 @@ describe('a machine-link runner serves the set of workspaces it is given (POD-80
 
   it('refuses rather than falls back: no set, no modules, an install row, another workspace', async () => {
     expect(() => new JobRunner({ database: shared, kinds, lane: 'machine-link' })).toThrow(
-      /needs `workspaces` and `modulesOf`/,
+      /needs `workspaces` and `machineOf`/,
     )
     expect(
-      () => new JobRunner({ database: shared, kinds, lane: 'worker', modulesOf: () => undefined }),
+      () => new JobRunner({ database: shared, kinds, lane: 'worker', machineOf: () => undefined }),
     ).toThrow(/handed no modules/)
     await flagged(B, 'theirs')
     await flagged('', 'install')
@@ -1422,10 +1426,10 @@ describe('a machine-link runner serves the set of workspaces it is given (POD-80
     expect(runs).toEqual([])
     expect(await shared.jobs.get(B, 'test.flagged', 'theirs')).toMatchObject({ attempt: 0 })
     expect(await shared.jobs.get('', 'test.flagged', 'install')).toMatchObject({ attempt: 0 })
-    // Modules of another workspace than the job's: the run refuses to use them.
+    // Machine parts of another workspace than the job's: the run refuses to use them.
     const crossed = linkedRunner({
-      modulesOf: () => ({
-        modules: { workspaceId: B } as unknown as RegistryModules,
+      machineOf: () => ({
+        machine: { workspaceId: B } as unknown as JobMachineParts,
         release: () => {},
       }),
     })
@@ -1556,7 +1560,7 @@ describe('the due scan of a set plans on idx_jobs_due_workspace (POD-8092)', () 
       kinds,
       lane: 'machine-link',
       workspaces: () => set,
-      modulesOf: () => undefined,
+      machineOf: () => undefined,
     })
     const statements: string[] = []
     const detach = probeStatements(store as unknown as StatementProbeHolder, (observation) => {

@@ -14,7 +14,7 @@ import {
   testHarnessContext,
   testSessionTerms,
 } from '../../../../packages/harness/src/driver/testing/index.js'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { openTestStore } from '../test-support/open-test-store'
 
@@ -43,7 +43,7 @@ async function fixture() {
     assignment: { server: true, agentExecution: true },
   })
   await registry.gateway.attachDaemon(store.hostMachine!.id, (message) => commands.push(message))
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/claude-state-fixture',
   })
@@ -153,7 +153,7 @@ async function fixture() {
     const state = await handle.state()
     expect(state.phase).toBe(phase)
     if (workingMsTotal !== undefined) expect(state.workingMsTotal).toBe(workingMsTotal)
-    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState).toEqual(state)
+    expect((await registry.live.sessions.sessionById(sessionId))?.agentState).toEqual(state)
     const row = (await store.sessions.loadSessions()).find((session) => session.id === sessionId)
     expect(row?.workingMsTotal).toBe(state.workingMsTotal)
     expect(await store.events.listRuntimeEvents(sessionId)).toEqual(

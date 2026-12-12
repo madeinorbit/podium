@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { ControlSend } from './gateway/daemon-ports'
 
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -45,7 +45,7 @@ async function settle(reg: SessionRegistry): Promise<void> {
   await reg.machineNudges.settled()
   await reg.machineCommands.settled()
   await reg.changeLedger.authority.settled()
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await reg.changeLedger.authority.settled()
   // POD-7681: finish retained setting notifications, including their machine-routing read.
   await reg.sessionStore.database.effectsSettled()
@@ -127,7 +127,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     })
     issueId ??= issue.id
     const cwd = `/repo/w${i}`
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd,
       issueId: issue.id,
@@ -148,7 +148,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
   })
   await settle(reg)
   if (followEffects) {
-    await settledEffects(store, reg.modules.effects?.runner)
+    await settledEffects(store, reg.live.effects?.runner)
     await settle(reg)
   }
   await finishParkingRefreshes()
@@ -180,7 +180,7 @@ const pin = (
     await nextRunCommand(f.frames, created.sessionId)
     await settle(f.reg)
     if (f.followEffects) {
-      await settledEffects(f.store, f.reg.modules.effects?.runner)
+      await settledEffects(f.store, f.reg.live.effects?.runner)
       await settle(f.reg)
     }
     await f.finishParkingRefreshes()
@@ -206,7 +206,7 @@ const pin = (
 
 /** Plant a read per existing session of the fixture where creation reads the machine list. */
 const plantPerSession = (f: Fixture): (() => void) => {
-  const machines = f.reg.modules.machines
+  const machines = f.reg.live.machines
   const original = machines.listMachines.bind(machines)
   const spy = vi.spyOn(machines, 'listMachines').mockImplementation(async (...args) => {
     for (const id of f.others) await f.store.sessions.getSession(id as never)
@@ -223,7 +223,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     async (f) =>
       await withOperation(
         async () =>
-          await f.reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/repo/new' }),
+          await f.reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/repo/new' }),
       ),
   )
 
@@ -321,7 +321,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
         async (f) =>
           await withOperation(
             async () =>
-              await f.reg.modules.sessions.createSession({
+              await f.reg.live.sessions.createSession({
                 agentKind: 'codex',
                 cwd: '/repo/w0',
                 issueId: f.issueId,

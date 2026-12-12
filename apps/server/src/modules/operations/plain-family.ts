@@ -120,7 +120,7 @@ const dispatchAs =
     await assertActionAuthorized(source.services.machines, ctx.principal, row)
     if (!row?.operation) return { handled: false, refused: 'not-found' }
     if (isTerminalOperationState(row.state)) return { handled: false, refused: 'already-finished' }
-    const { engine } = source.modules.operations
+    const { engine } = source.live.operations
     return await asSystemWrite(
       async () => await engine.dispatchAction(id, actionId, ctx.principal, { settleAsk }),
     )
@@ -136,7 +136,7 @@ export const OPERATION_PLAIN_REGISTRATIONS: readonly PlainDefRegistration[] = [
       if (!row) return { canceled: false, refused: 'not-found' }
       if (isTerminalOperationState(row.state))
         return { canceled: false, refused: 'already-finished' }
-      const { engine } = source.modules.operations
+      const { engine } = source.live.operations
       return await asSystemWrite(async () => await engine.cancel(id))
     },
   },

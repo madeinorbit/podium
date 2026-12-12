@@ -2,14 +2,14 @@
 import { describeError } from '@podium/logger'
 import type { UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import type { ApiServices } from '../../api-services'
 import { onBehalfOfUser } from '../../command-principal'
-import type { mods } from '../../trpc'
 import { redactErrorMessage } from './audit'
 import { type SettingsAuthzDeps, settingsAuthzFailure } from './authz'
 import { SETTINGS_COMMANDS_TRPC, type SettingsCommandName } from './registry'
 
 /** The settings service as the gate, the handler and the trail use it. */
-export type SettingsCommandService = ReturnType<typeof mods>['settings']
+export type SettingsCommandService = ApiServices['settings']
 
 /** {@link runSettingsCommand} over resolved dependencies, without a request context. */
 export async function settingsCommandWith(

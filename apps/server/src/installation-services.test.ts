@@ -15,6 +15,7 @@ import type { ServerMessage, UpdateTarget } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { SERVER_MOVE_EFFECT_KIND } from './modules/fleet/server-move-effect'
 import { NOT_AVAILABLE_ON_THIS_SERVER } from './modules/operations/instance-effect-kinds'
@@ -22,7 +23,6 @@ import { disposeOracles, makeOracle, type Oracle } from './modules/sessions/orac
 import { appliedReply, envelope, submit } from './modules/sync-write/outbox-test-support'
 import { UPDATE_EFFECT_KIND, updateEffectTarget } from './modules/updates/update-effect'
 import { openProcessLogWriters, type ProcessLogWriters } from './process-log-writers'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { servedEffectKinds } from './server'
@@ -114,19 +114,19 @@ async function settled(o: Oracle, id: string) {
     if (status !== undefined && status !== 'pending' && status !== 'running') break
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
-  await settledEffects(o.store, o.reg.modules.effects?.runner)
+  await settledEffects(o.store, o.reg.live.effects?.runner)
   return await o.store.effects.get(id)
 }
 
 describe('a registry built without the installation’s services', () => {
   it('serves every published effect kind, and has no server move, reconciler or their operations', async () => {
     const o = await withoutInstallation()
-    const kinds = o.reg.modules.effects?.executors.kinds() ?? []
+    const kinds = o.reg.live.effects?.executors.kinds() ?? []
     expect([...kinds].sort()).toEqual([...SERVED_EFFECT_KINDS].sort())
-    expect(o.reg.modules.serverTransfer).toBeUndefined()
-    expect(o.reg.modules.updatesReconciler).toBeUndefined()
-    expect(o.reg.modules.operations.kinds.get('update')).toBeUndefined()
-    expect(o.reg.modules.operations.kinds.get('server-move')).toBeUndefined()
+    expect(o.reg.live.serverTransfer).toBeUndefined()
+    expect(o.reg.live.updatesReconciler).toBeUndefined()
+    expect(o.reg.live.operations.kinds.get('update')).toBeUndefined()
+    expect(o.reg.live.operations.kinds.get('server-move')).toBeUndefined()
   })
 
   it('fails a server.update record with not_available_on_this_server instead of leaving it pending', async () => {
@@ -197,15 +197,15 @@ describe('a registry built without the installation’s services', () => {
     })
     const daemon: unknown[] = []
     await registry.gateway.attachDaemon(machineId, (message) => daemon.push(message))
-    await registry.modules.machines.setMachineBuild(
+    await registry.live.machines.setMachineBuild(
       machineId,
       { appVersion: '0.4.1' },
       ['update.delivery.feed', 'update.delivery.bundle'],
       '2026-12-09T00:00:00.000Z',
     )
     // The release feed is the network: the target is set here instead.
-    vi.spyOn(registry.modules.updates.targets, 'refreshTarget').mockResolvedValue(true)
-    await registry.modules.updates.targets.setTarget('dev', target())
+    vi.spyOn(registry.live.updates.targets, 'refreshTarget').mockResolvedValue(true)
+    await registry.live.updates.targets.setTarget('dev', target())
     const caller = appRouter.createCaller({
       serverPlacement: { kind: 'external' },
       registry,
@@ -230,9 +230,9 @@ describe('a registry built without the installation’s services', () => {
       version: '0.4.1',
       state: 'downloading',
     })
-    expect(
-      (await registry.modules.updates.fleet()).find((row) => row.id === machineId),
-    ).toMatchObject({ state: 'downloading' })
+    expect((await registry.live.updates.fleet()).find((row) => row.id === machineId)).toMatchObject(
+      { state: 'downloading' },
+    )
   })
 
   it('starts a session and attaches its terminal', async () => {
@@ -243,7 +243,7 @@ describe('a registry built without the installation’s services', () => {
     registries.push(registry)
     const daemon: ControlMessage[] = []
     await attachHostDaemon(registry, (message) => daemon.push(message))
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
     })
@@ -310,16 +310,16 @@ describe('the log writers are the process’s', () => {
     expect(counted).toEqual({ logs: 1, fleetLogs: 1, mobileVersions: 1 })
     expect(writerTimers).toHaveLength(1)
     // Each through its own workspace's door, which files its machines in its folder (POD-8104).
-    expect(a.modules.fleetLogs.shared).toBe(shared.fleetLogs)
-    expect(b.modules.fleetLogs.shared).toBe(shared.fleetLogs)
-    expect(a.modules.fleetLogs.workspaceId).toBe(storeA.workspaceId)
-    expect(b.modules.fleetLogs.workspaceId).toBe(storeB.workspaceId)
+    expect(a.live.fleetLogs.shared).toBe(shared.fleetLogs)
+    expect(b.live.fleetLogs.shared).toBe(shared.fleetLogs)
+    expect(a.live.fleetLogs.workspaceId).toBe(storeA.workspaceId)
+    expect(b.live.fleetLogs.workspaceId).toBe(storeB.workspaceId)
 
     const onA = vi.fn()
     const onB = vi.fn()
     a.dataEvents.on('client.crashed', onA)
     b.dataEvents.on('client.crashed', onB)
-    b.modules.logs.crash({
+    b.services.logs.crash({
       origin: { role: 'web', v: '0.1.3' },
       err: { name: 'TypeError', message: 'boom' },
       snapshot: [],
@@ -338,9 +338,7 @@ describe('the served effect kinds are the build’s', () => {
     const withInstallation = await makeOracle()
     const without = await withoutInstallation()
     const sorted = [...servedEffectKinds()].sort()
-    expect([...(withInstallation.reg.modules.effects?.executors.kinds() ?? [])].sort()).toEqual(
-      sorted,
-    )
-    expect([...(without.reg.modules.effects?.executors.kinds() ?? [])].sort()).toEqual(sorted)
+    expect([...(withInstallation.reg.live.effects?.executors.kinds() ?? [])].sort()).toEqual(sorted)
+    expect([...(without.reg.live.effects?.executors.kinds() ?? [])].sort()).toEqual(sorted)
   })
 })

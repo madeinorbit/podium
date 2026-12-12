@@ -1,7 +1,7 @@
 import type { ConversationSummaryWire } from '@podium/model'
 import { asMachineId, asMutationId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { openTestStore } from '../../test-support/open-test-store'
 import type { WriteContexts } from '../../write-contexts'
 
@@ -45,7 +45,7 @@ describe('the memory conversation list waits for the outermost commit (POD-3366)
     return {
       store,
       registry,
-      memory: registry.modules.memory,
+      memory: registry.services.memory,
       writer: () => commandWriter(registry),
     }
   }

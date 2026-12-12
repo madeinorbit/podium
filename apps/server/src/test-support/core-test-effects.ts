@@ -2,13 +2,13 @@
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { EffectsRunner } from '../live/effects-runner'
+import type { SessionRegistry } from '../live/relay'
 import { awaitEffectSettled } from '../modules/effects/await'
 import { effectKinds } from '../modules/effects/kind-table'
 import { defineEffectKind, type EffectKind } from '../modules/effects/kinds'
 import { EffectExecutorRegistry } from '../modules/effects/registry'
 import { localRefreshOf } from '../modules/local-refresh'
 import { NO_TARGET } from '../modules/sync-write/registry'
-import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 
 export const TEST_EFFECT_KIND = 'test.core-effect'
@@ -50,7 +50,7 @@ export async function createCoreTestEffect(
  */
 export async function coreTestEffects(registry: SessionRegistry, execute: boolean) {
   const store = registry.sessionStore
-  await registry.modules.effects?.runner.stop()
+  await registry.live.effects?.runner.stop()
   const refreshed: string[] = []
   const offRefresh = localRefreshOf(store).on(['effect'], (change) => {
     if (!('all' in change)) refreshed.push(...change.ids)

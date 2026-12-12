@@ -682,13 +682,13 @@ describe('POD-1081 agent control drops at next apply (no reaper)', () => {
 })
 
 it('attaches, transfers control, and delivers input through the real async ownership wiring', async () => {
-  const { SessionRegistry } = await import('../../relay')
+  const { SessionRegistry } = await import('../../live/relay')
   const { attachTestClient } = await import('../../test-support/client-transport')
   const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
   try {
     await attachHostDaemon(reg, (message) => daemon.push(message))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/tmp',
     })

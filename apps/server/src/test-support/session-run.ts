@@ -15,9 +15,9 @@ import {
   type SessionStartMaterialMessage,
 } from '@podium/protocol/daemon'
 import { vi } from 'vitest'
+import type { SessionRegistry } from '../live/relay'
 import { cancelMachineCommand, getMachineCommand } from '../modules/machine-commands'
 import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-kind'
-import type { SessionRegistry } from '../relay'
 import type { EffectRow } from '../store/effects'
 import { reportToServer } from './machine-reports'
 
@@ -651,7 +651,7 @@ export function runningSessionRuns(
   }
 
   const statusOf = async (sessionId: string): Promise<string | undefined> =>
-    (await registry.modules.sessions.desiredStateOf(sessionId as SessionId))?.status
+    (await registry.live.sessions.desiredStateOf(sessionId as SessionId))?.status
 
   const run = async (command: MachineCommandMessage): Promise<void> => {
     const body = command.body as SessionRunCommandBody

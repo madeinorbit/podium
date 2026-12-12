@@ -30,6 +30,7 @@ import { TRPCError } from '@trpc/server'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import { authorize, type Capability, type IssueAccessReader } from '../../issue-authz'
 import type { IssueRow } from '../../store/types'
+import type { CompleteInput, CompleteResult } from '../inference/complete'
 import {
   type MessageSender,
   type MessageSendInput,
@@ -222,16 +223,23 @@ export interface IssueCommandDeps {
   /** What a send's hand-on after its commit found (POD-6525,
    *  `MessageDeliveryService.handOnOf`): `mailSend`'s old doors answer with it. */
   mailHandOnOf?(messageId: string): Promise<MailHandOn | undefined>
+  /** Whether the caller may answer this session's question (design §2.3, POD-6283): only the
+   *  session's own human, read from rows. Absent in bare tests: anyone may. */
+  mayAnswerSession?(caller: IssueCaller, sessionId: SessionId): Promise<boolean>
   /** Deliver a Tray answer to the asking agent session (issue #53): the shared
    *  answer_question matching path (modules/interactions/answer-delivery) with
-   *  text fallback for sessions without a live menu. Injected by the relay;
-   *  optional so existing test deps literals stay valid. */
+   *  text fallback for sessions without a live menu. The machine process's own: an effect
+   *  record's run hands it over ({@link IssueCommandDispatcher.forEffectRun}, POD-8167). */
   answerSessionQuestion?(
     writer: IssueWriter,
     sessionId: SessionId,
     answer: string,
     caller: IssueCaller,
   ): Promise<{ ok: true; via: 'menu' | 'text' } | { ok: false; message: string }>
+  /** Podium's own model call through the machine process's credential keeper and machine
+   *  transport (the assistant's digest): an effect record's run hands it over (POD-8167).
+   *  Absent, the call runs over HTTP credentials only. */
+  complete?(i: CompleteInput): Promise<CompleteResult>
   /** Whether the session is a Concertmaster right now (POD-7211): its `seat`
    *  then refuses a harness's own ask-the-user tool. Optional in bare tests. */
   isConcertmaster?(sessionId: SessionId): Promise<boolean>

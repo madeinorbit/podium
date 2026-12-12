@@ -50,12 +50,9 @@ const server = await startServer({
 })
 // The transport fixture's enrollment (`enrolled-server.ts`), inlined because
 // the token must be the SAME one across restarts, not a fresh uuid.
-await server.registry.modules.machines.ensureHostMachine(
-  'delivery-outage-host',
-  config.machineToken,
-)
+await server.registry.live.machines.ensureHostMachine('delivery-outage-host', config.machineToken)
 // Enrolled as a server only; the agents run here too.
-await server.registry.modules.machines.changeAssignment(
+await server.registry.live.machines.changeAssignment(
   asMachineId(readOrCreateLocalMachineId()),
   { server: true, agentExecution: true },
   'delivery-outage-lane',

@@ -22,9 +22,9 @@ import { machineMoveServerInput } from '@podium/commands'
 import { asMachineId, type UserId, type UserRole } from '@podium/model'
 import type { z } from 'zod'
 import { checkMachineVerb } from '../../machine-access'
-import type { RegistryModules } from '../../relay'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutorRegistry } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
 import { OPERATION_EFFECT_DEADLINE_MS, operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
 import { NOT_AVAILABLE_REFUSAL, SERVER_MOVE_EFFECT_KIND } from '../operations/instance-effect-kinds'
@@ -68,8 +68,8 @@ export const serverMoveKind = defineEffectKind<ServerMoveEffectInput>({
 export function registerServerMoveEffect(deps: {
   readonly executors: EffectExecutorRegistry
   readonly engine: OperationEngine
-  /** The composed modules, read per call (registered before they exist). */
-  modules(): RegistryModules
+  /** The machine process's live part, read per call (registered before it is complete). */
+  live: EffectRun['live']
   roleOf(userId: UserId): Promise<UserRole | undefined>
 }): void {
   // The server move is the installation's (POD-8148): absent on a server without its own
@@ -79,7 +79,7 @@ export function registerServerMoveEffect(deps: {
       kind: SERVER_MOVE_EFFECT_KIND,
       operationKind: SERVER_MOVE_OPERATION_KIND,
       prepare: async (record, input) => {
-        const modules = deps.modules()
+        const modules = deps.live()
         const serverTransfer = modules.serverTransfer
         if (serverTransfer === undefined) return { refused: NOT_AVAILABLE_REFUSAL }
         if (!modules.machines.hostMachine)

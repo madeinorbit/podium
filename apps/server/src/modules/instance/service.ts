@@ -9,7 +9,7 @@ import type { UserAccountRow } from '../../store/users'
  *
  * The eight instance commands (`setup.*`, `auth.*`, `telemetry.*`) are the only
  * family in this cutover whose implementation is NOT a method on a service in
- * `RegistryModules`. They call module-level functions in `@podium/runtime/setup`,
+ * `ApiServices`. They call module-level functions in `@podium/runtime/setup`,
  * `@podium/telemetry` and `apps/server/src/auth-store` — process-wide functions
  * over `config.json` and the password store, with no instance to inject.
  *

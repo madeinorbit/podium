@@ -10,9 +10,13 @@ import { registerMachineHousekeeping } from './modules/housekeeping/machine-work
 import { housekeepingJob, scheduleHousekeeping } from './modules/housekeeping/schedule'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
-import { createJobKinds, type JobKindDefinition, type JobKinds } from './modules/jobs/kinds'
+import {
+  createJobKinds,
+  type JobKindDefinition,
+  type JobKinds,
+  type JobMachineParts,
+} from './modules/jobs/kinds'
 import { JobRunner } from './modules/jobs/runner'
-import type { RegistryModules } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { type StewardDeps, StewardService } from './steward'
 import type { SessionStore } from './store'
@@ -117,7 +121,7 @@ describe('the steward poll job hold', () => {
     }
     defineHousekeepingJobs(fast)
     registerMachineHousekeeping(store, {
-      modules: {} as RegistryModules,
+      machine: {} as JobMachineParts,
       // Each invocation has a fresh service, as after a process restart.
       stewardTick: async () => await new StewardService(deps).tick({ owner: 'job' }),
       connectScan: async () => {},

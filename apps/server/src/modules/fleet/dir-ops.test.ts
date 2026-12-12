@@ -23,7 +23,7 @@ import { strandedRefusal } from './folder-effects'
 afterEach(() => disposeOracles())
 const kinds = ['folder.create', 'folder.rename', 'repo.create'] as const
 const submit = async (o: Oracle, command: string, input: unknown) =>
-  o.reg.modules.syncWrite.submit(
+  o.reg.services.syncWrite.submit(
     {
       mutationId: asMutationId(mintDeviceId('mut_')),
       command,
@@ -66,7 +66,7 @@ describe('saved folder commands', () => {
       onBehalfOf: firstAdminMemberId(),
       partition: `path:${o.store.hostMachine!.id}:/projects`,
     })
-    expect(o.reg.modules.effects!.executors.get(kind)).toBeUndefined()
+    expect(o.reg.live.effects.executors.get(kind)).toBeUndefined()
     await endCommandAsMachine(o.store, asked.commandId, {
       state: 'succeeded',
       result: { path: '/projects/new' },

@@ -13,7 +13,7 @@
  */
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -58,11 +58,11 @@ async function scenario(evict: boolean) {
   })
   registries.push(reg)
   await attachHostDaemon(reg)
-  const sessions = reg.modules.sessions
+  const sessions = reg.live.sessions
   const machine = store.hostMachine!.id
   const admin = firstAdminMemberId()
-  const issue = await reg.modules.issues.crud.create(
-    reg.modules.issues.reports.store.serverWriter,
+  const issue = await reg.services.issues.crud.create(
+    reg.services.issues.reports.store.serverWriter,
     { repoPath: '/r', title: 'T', startNow: false },
   )
 
@@ -150,7 +150,7 @@ async function scenario(evict: boolean) {
     ).items.map((item) => item.text),
   )
   await step('resurrect', async () => {
-    const result = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: s7! })
+    const result = await reg.live.issueSessionLifecycle.resurrectSession({ sessionId: s7! })
     return { ok: result.ok }
   })
   await step('lateExit', () =>

@@ -37,12 +37,12 @@ import {
   onBehalfOfUser,
   userCommandPrincipal,
 } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
 import { commandEndedContext } from '../machine-commands'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET } from '../sync-write/registry'
@@ -96,8 +96,7 @@ export function errorOfRecord(row: Pick<EffectRow, 'error'>): Error {
   return new TRPCError({ code: 'PRECONDITION_FAILED', message })
 }
 
-export interface SessionHandoffEffectDeps {
-  modules(): RegistryModules
+export interface SessionHandoffEffectDeps extends Pick<EffectRun, 'live'> {
   /** The writer's account as it is now. */
   users: Pick<UsersRepository, 'get'>
   /** The workspace's store: the move's rows. */
@@ -156,8 +155,7 @@ export const sessionHandoffKind = defineEffectKind<SessionHandoffEffectInput>({
 })
 
 export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('session handoff: no effects module')
+  const effects = deps.live().effects
 
   /**
    * The writer as they are NOW, as the coordinator's caller: a person's active
@@ -170,14 +168,10 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
     if (!user || user.disabledAt) return undefined
     const agent = agentOf(record)
     if (agent === undefined) {
-      const principal = userCommandPrincipal(
-        deps.modules().workspaceId,
-        asUserId(user.id),
-        user.role,
-      )
+      const principal = userCommandPrincipal(deps.live().workspaceId, asUserId(user.id), user.role)
       return { capability: principal.capability, principal }
     }
-    const sessions = deps.modules().sessions
+    const sessions = deps.live().sessions
     if (!(await sessions.sessionRowExists(agent))) return undefined
     const capability = await sessions.capabilityForSession(agent)
     const principal = await sessions.principalFor(capability)
@@ -209,7 +203,7 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
       }
     },
     recover: async (ctx) => {
-      const row = await deps.modules().sessions.sessionById(ctx.record.target.id as SessionId)
+      const row = await deps.live().sessions.sessionById(ctx.record.target.id as SessionId)
       if (row?.machineId === ctx.input.machineId) {
         return { status: 'succeeded', result: { ok: true, newCwd: row.cwd } }
       }

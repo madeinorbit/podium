@@ -19,9 +19,9 @@ import {
 import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { RecordServices } from '../effects/record-services'
+import type { EffectRun } from '../effects/run-parts'
 import type { PendingUploadStore } from '../issues/pending-uploads'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import type { CreateInput, ResumeInput } from './command-plane'
@@ -308,10 +308,9 @@ export async function sessionLaunchOf(
  * order in every process.
  */
 export async function runSessionLaunchNow(
-  deps: { modules(): RegistryModules; store: Pick<SessionStore, 'effects'> },
+  deps: Pick<EffectRun, 'live'> & { store: Pick<SessionStore, 'effects'> },
   sessionId: string,
 ): Promise<void> {
-  const runner = deps.modules().effects?.runner
   const launch = await sessionLaunchOf(deps.store, sessionId)
-  if (runner !== undefined && launch !== undefined) await runner.runNow(launch)
+  if (launch !== undefined) await deps.live().effects.runner.runNow(launch)
 }

@@ -25,7 +25,7 @@ import { createTerminalRuntime, type TerminalHostPorts } from '../../apps/daemon
 import { terminalProfileFor } from '../../apps/daemon/src/runtime/registry'
 import { driverSlotsOver } from '../../apps/daemon/src/session/driver-slots.js'
 import { SessionRegistry as DaemonSessionRegistry } from '../../apps/daemon/src/session/registry.js'
-import { SessionRegistry } from '../../apps/server/src/relay'
+import { SessionRegistry } from '../../apps/server/src/live/relay'
 import { openTestStore } from '../../apps/server/src/test-support/open-test-store'
 import { pageHistory } from '../../packages/harness/src/driver/history'
 
@@ -81,7 +81,7 @@ async function fixture(): Promise<Fixture> {
   await registry.gateway.attachDaemon(machineId, (msg) => {
     if (msg.type === 'runtimeEventAck') acks.push(msg)
   })
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'codex',
     cwd: '/project',
   })
@@ -277,7 +277,7 @@ async function turnEndArm() {
       .slice(emittedBefore)
       .filter((event) => event.t === 'item' && event.item.kind === 'complete').length
     const events = await f.store.events.listRuntimeEvents(f.sessionId, 10_000)
-    const transcript = f.registry.modules.sessions.sessions
+    const transcript = f.registry.live.sessions.sessions
       .get(f.sessionId)!
       .terminal.transcriptItems()
     assert.ok(f.acks.every((ack) => ack.outcome === 'committed'))

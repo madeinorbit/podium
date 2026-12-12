@@ -1,10 +1,10 @@
 import type { MachineId } from '@podium/model'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
+import type { JobMachineParts } from '../jobs/kinds'
 
 /** Temporary adapters to the process holding this workspace's daemon links. */
 export interface MachineHousekeeping {
-  readonly modules: RegistryModules
+  readonly machine: JobMachineParts
   readonly localMachineId?: MachineId
   stewardTick(): Promise<void>
   connectScan(machineId: MachineId, signal: AbortSignal): Promise<void>

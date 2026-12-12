@@ -50,8 +50,8 @@ const VIEWER: Capability = {
 describe('lock writes on the plain path', () => {
   it('a tRPC acquire and release run inside the plain scope', async () => {
     const o = await lockOracle()
-    const acquire = scopeOf(o.reg.modules.locks, 'acquire')
-    const release = scopeOf(o.reg.modules.locks, 'release')
+    const acquire = scopeOf(o.reg.services.locks, 'acquire')
+    const release = scopeOf(o.reg.services.locks, 'release')
     const got = (await o.call.lock.acquire({ repoPath: REPO, name: 'plain' })) as {
       granted: boolean
     }
@@ -63,11 +63,11 @@ describe('lock writes on the plain path', () => {
 
   it("an agent's relayed acquire runs inside the plain scope too", async () => {
     const o = await lockOracle()
-    const { sessionId } = await o.reg.modules.sessions.createSession({
+    const { sessionId } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: `${REPO}/.worktrees/a`,
     })
-    const acquire = scopeOf(o.reg.modules.locks, 'acquire')
+    const acquire = scopeOf(o.reg.services.locks, 'acquire')
     const reply = await o.relay({
       requestId: 'r-lock',
       sessionId,
@@ -81,7 +81,7 @@ describe('lock writes on the plain path', () => {
 
   it('a viewer is refused at the front door, before the handler, in the old words', async () => {
     const o = await lockOracle()
-    const acquire = vi.spyOn(o.reg.modules.locks, 'acquire')
+    const acquire = vi.spyOn(o.reg.services.locks, 'acquire')
     const viewer = appRouter.createCaller({
       registry: o.reg,
       capability: VIEWER,
@@ -97,7 +97,7 @@ describe('lock writes on the plain path', () => {
 
   it('bad input is refused as a validation error, before the handler', async () => {
     const o = await lockOracle()
-    const acquire = vi.spyOn(o.reg.modules.locks, 'acquire')
+    const acquire = vi.spyOn(o.reg.services.locks, 'acquire')
     await expect(o.call.lock.acquire({ repoPath: REPO, name: 'bad\nname' })).rejects.toMatchObject({
       code: 'BAD_REQUEST',
     })
@@ -106,20 +106,20 @@ describe('lock writes on the plain path', () => {
 
   it("a release that grants the next waiter still mails it: the server's own write", async () => {
     const o = await lockOracle()
-    const issue = await o.reg.modules.issues.crud.create(
-      o.reg.modules.issues.reports.store.serverWriter,
+    const issue = await o.reg.services.issues.crud.create(
+      o.reg.services.issues.reports.store.serverWriter,
       {
         repoPath: REPO,
         title: 'waiting for the lock',
         startNow: false,
       },
     )
-    await o.reg.modules.issues.crud.update(
-      o.reg.modules.issues.reports.store.serverWriter,
+    await o.reg.services.issues.crud.update(
+      o.reg.services.issues.reports.store.serverWriter,
       issue.id,
       { worktreePath: `${REPO}/.worktrees/w` },
     )
-    const { sessionId: waiter } = await o.reg.modules.sessions.createSession({
+    const { sessionId: waiter } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: `${REPO}/.worktrees/w`,
     })
@@ -132,7 +132,7 @@ describe('lock writes on the plain path', () => {
       input: { repoPath: REPO, name: 'handoff' },
     } as never)
     expect(queued).toMatchObject({ ok: true, result: { granted: false } })
-    const send = vi.spyOn(o.reg.modules.messages, 'send')
+    const send = vi.spyOn(o.reg.services.messages, 'send')
     await o.call.lock.release({ repoPath: REPO, name: 'handoff' })
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     await expect(send.mock.results[0]?.value).resolves.toBeDefined()
@@ -142,14 +142,14 @@ describe('lock writes on the plain path', () => {
 describe('host and update panel commands on the plain path', () => {
   it('hosts.reclaimInventory runs inside the plain scope', async () => {
     const o = await makeOracle()
-    const estimate = scopeOf(o.reg.modules.hosts, 'reclaimDiskEstimate')
+    const estimate = scopeOf(o.reg.services.hosts, 'reclaimDiskEstimate')
     await o.call.hosts.reclaimInventory(undefined).catch(() => undefined)
     expect(estimate).toEqual(['hosts.reclaimInventory'])
   })
 
   it('updates.checkNow runs inside the plain scope', async () => {
     const o = await makeOracle()
-    const check = scopeOf(o.reg.modules.updates, 'checkNow')
+    const check = scopeOf(o.reg.live.updates, 'checkNow')
     await o.call.updates.checkNow()
     expect(check).toEqual(['updates.checkNow'])
   })
@@ -171,7 +171,7 @@ describe('host and update panel commands on the plain path', () => {
         parentSessionOf: () => undefined,
       }),
     } as never)
-    const repair = vi.spyOn(o.reg.modules.updates, 'repairMachine')
+    const repair = vi.spyOn(o.reg.live.updates, 'repairMachine')
     await expect(caller.updates.repairPayload({ id: asSessionId('m') })).rejects.toThrow(
       'Only an administrator can update Podium.',
     )

@@ -55,7 +55,7 @@ const submitAs = async (
   mutationId = `mut_${command}_${Math.random()}`,
   transport: 'trpc' | 'relay' = 'trpc',
 ) =>
-  await o.reg.modules.syncWrite.submit(envelope(command, input, mutationId), principal, transport)
+  await o.reg.services.syncWrite.submit(envelope(command, input, mutationId), principal, transport)
 
 const nightly = (name: string) => ({
   name,
@@ -98,7 +98,7 @@ describe('automations on the entry point', () => {
 
   it('a replay runs nothing: the service is called once for two submits', async () => {
     const o = await makeOracle()
-    const create = vi.spyOn(o.reg.modules.automations, 'create')
+    const create = vi.spyOn(o.reg.services.automations, 'create')
     const env = envelope('automations.create', nightly('once-only'), 'mut_aut_replay')
     appliedReply(await submit(o, env))
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
@@ -134,7 +134,7 @@ describe('automations on the entry point', () => {
       await submit(o, envelope('automations.create', nightly('admins'), 'mut_aut_admin')),
     ).result as { id: string }
     const user = await member(o)
-    const update = vi.spyOn(o.reg.modules.automations, 'update')
+    const update = vi.spyOn(o.reg.services.automations, 'update')
 
     const reply = await submitAs(
       o,
@@ -203,7 +203,7 @@ describe('automations on the entry point', () => {
 
   it('the four old routes are thin adapters onto the entry point, with the old errors', async () => {
     const o = await makeOracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const created = await o.call.automations.create(nightly('via-route'))
     await o.call.automations.update({ id: created.id, patch: { name: 'via-route 2' } })
     await o.call.automations.setEnabled({ id: created.id, enabled: true })
@@ -257,7 +257,7 @@ describe('automation rows are written only inside their commit (ADR 12 D9)', () 
       // @ts-expect-error a run row too
       await o.store.automations.addRun(run)
       // @ts-expect-error a command writes through the writer it is given
-      await o.reg.modules.automations.create(nightly('x'), undefined as never)
+      await o.reg.services.automations.create(nightly('x'), undefined as never)
     }
     void typeOnly
   })
@@ -266,7 +266,7 @@ describe('automation rows are written only inside their commit (ADR 12 D9)', () 
 describe('workflows on the entry point', () => {
   it('create applies once with a receipt; the replay runs nothing', async () => {
     const o = await makeOracle()
-    const execute = vi.spyOn(o.reg.modules.workflows, 'execute')
+    const execute = vi.spyOn(o.reg.services.workflows, 'execute')
     const { result } = await expectAppliedOnPath(
       o,
       envelope(
@@ -390,7 +390,7 @@ describe('workflows on the entry point', () => {
     const o = await makeOracle()
     const { workflow } = await adminWorkflow(o, 'admins-own')
     const user = await member(o)
-    const execute = vi.spyOn(o.reg.modules.workflows, 'execute')
+    const execute = vi.spyOn(o.reg.services.workflows, 'execute')
 
     const reply = await submitAs(
       o,
@@ -463,7 +463,7 @@ describe('workflows on the entry point', () => {
 
   it('the ten old routes are thin adapters onto the entry point', async () => {
     const o = await makeOracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const created = await o.call.workflows.create({
       name: 'via-route',
       description: '',
@@ -485,12 +485,12 @@ describe("a worker's checkpoint and its coordinator notice", () => {
   async function runWithWorker(o: Oracle) {
     const { revision } = await adminWorkflow(o, `run ${Math.random()}`, 'global')
     const coordinator = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
+      await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
     ).sessionId
     const worker = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
+      await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
     ).sessionId
-    const run = await o.reg.modules.workflows.startRun({
+    const run = await o.reg.services.workflows.startRun({
       sessionId: coordinator,
       cwd: '/w',
       revisionId: revision.id,
@@ -499,7 +499,7 @@ describe("a worker's checkpoint and its coordinator notice", () => {
     await seedRows(o.store, async () => await o.store.workflows.assignStep(run.id, 'build', worker))
     const principal = await permissiveFixturePrincipalAsync(
       SELF_HOSTED_WORKSPACE_ID,
-      await o.reg.modules.sessions.capabilityForSession(worker),
+      await o.reg.live.sessions.capabilityForSession(worker),
       { parentSessionOf: async () => undefined, onBehalfOfFor: async () => firstAdminMemberId() },
     )
     // The coordinator's notices, as saved: a message row each (POD-8188).
@@ -521,13 +521,13 @@ describe("a worker's checkpoint and its coordinator notice", () => {
     const o = await makeOracle()
     const { run, principal, notices } = await runWithWorker(o)
     const next = vi
-      .spyOn(o.reg.modules.workflows, 'nextPacket')
+      .spyOn(o.reg.services.workflows, 'nextPacket')
       .mockRejectedValueOnce(new Error('forced failure after the notice was registered'))
 
     await expect(
       submitAs(o, principal, 'workflows.checkpoint', checkpoint(run.id), 'mut_cp_fail', 'relay'),
     ).rejects.toThrow('forced failure')
-    await o.reg.modules.sessions.flushBroadcasts()
+    await o.reg.live.sessions.flushBroadcasts()
     // The notice was saved in the checkpoint's transaction, and rolled back with it.
     expect(await notices()).toEqual([])
     const untouched = await o.store.workflows.getRunSteps(run.id)
@@ -557,15 +557,15 @@ describe("a worker's checkpoint and its coordinator notice", () => {
       'relay',
     )
     expect(appliedReply(replay).replayed).toBe(true)
-    await o.reg.modules.sessions.flushBroadcasts()
+    await o.reg.live.sessions.flushBroadcasts()
     expect(await notices()).toHaveLength(1)
   })
 
   it("an older CLI's relay call goes onto the entry point as the relay", async () => {
     const o = await makeOracle()
     const { run, principal, notices } = await runWithWorker(o)
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
-    const write = workflowRelayWrite(o.reg.modules.syncWrite, async () => principal, false)
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
+    const write = workflowRelayWrite(o.reg.services.syncWrite, async () => principal, false)
 
     const mutationId = asMutationId('mut_cp_relay_old')
     await write('checkpoint', { ...checkpoint(run.id), mutationId })
@@ -612,15 +612,15 @@ describe('the agent relay', () => {
     const o = await makeOracle()
     const { revision } = await adminWorkflow(o, 'relay run', 'global')
     const coordinator = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
+      await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
     ).sessionId
-    const run = await o.reg.modules.workflows.startRun({
+    const run = await o.reg.services.workflows.startRun({
       sessionId: coordinator,
       cwd: '/w',
       revisionId: revision.id,
       onBehalfOf: firstAdminMemberId(),
     })
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const old = await relay(o, coordinator, 'r-old', 'workflows', 'checkpoint', {
       runId: run.id,
@@ -647,16 +647,15 @@ describe('the agent relay', () => {
   it('lock.acquire on the relay runs on the plain command path, not the sync write entry point', async () => {
     const o = await makeOracle()
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id)
-    const agent = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/r' })
-    ).sessionId
+    const agent = (await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/r' }))
+      .sessionId
     const scopes: (string | undefined)[] = []
-    const acquire = o.reg.modules.locks.acquire.bind(o.reg.modules.locks)
-    vi.spyOn(o.reg.modules.locks, 'acquire').mockImplementation(async (caller, input) => {
+    const acquire = o.reg.services.locks.acquire.bind(o.reg.services.locks)
+    vi.spyOn(o.reg.services.locks, 'acquire').mockImplementation(async (caller, input) => {
       scopes.push(currentPlainCommand())
       return await acquire(caller, input)
     })
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const r = await relay(o, agent, 'r-lock', 'lock', 'acquire', {
       repoPath: '/r',
@@ -677,8 +676,8 @@ describe('the agent relay', () => {
     const o = await makeOracle()
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id)
     const scopes: (string | undefined)[] = []
-    const acquire = o.reg.modules.locks.acquire.bind(o.reg.modules.locks)
-    vi.spyOn(o.reg.modules.locks, 'acquire').mockImplementation(async (caller, input) => {
+    const acquire = o.reg.services.locks.acquire.bind(o.reg.services.locks)
+    vi.spyOn(o.reg.services.locks, 'acquire').mockImplementation(async (caller, input) => {
       scopes.push(currentPlainCommand())
       return await acquire(caller, input)
     })

@@ -9,8 +9,8 @@ import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { type ParentRequest, setParentControlLink } from '@podium/runtime/parent-control'
 import { confirmSetupEnrollment, prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { desktopUpdaterEndpoint, InstanceService } from './modules/instance/service'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { HostedModeRefusal, type ServerMode, serverCapabilities } from './server-mode'
@@ -204,7 +204,7 @@ describe('setup tRPC', () => {
 
   it('has no host row before setup and confirms the enrolled key only after completion', async () => {
     const api = await caller()
-    const machines = harness!.registry.modules.machines
+    const machines = harness!.registry.live.machines
     expect(
       await harness!.registry.sessionStore.machines.getMachine(machines.hostMachine!.id),
     ).toBeUndefined()
@@ -223,7 +223,7 @@ describe('setup tRPC', () => {
    */
   it('connect to a host mode enrolls this machine and grants it to the caller', async () => {
     const api = await caller()
-    const machines = harness!.registry.modules.machines
+    const machines = harness!.registry.live.machines
     await api.setup.connect({ mode: 'all-in-one' })
     expect(loadSupervisorState(dir).enrolledPublicKey).toBeTruthy()
     expect(await harness!.registry.sessionStore.machines.custodian(machines.hostMachine!.id)).toBe(
@@ -638,7 +638,7 @@ describe('setup tRPC', () => {
       const beforeOther = await other.settings.getSettings()
       const beforeConfig = readFileSync(join(dir, 'config.json'), 'utf8')
       const refresh = vi
-        .spyOn(harness!.registry.modules.updates.targets, 'refreshTarget')
+        .spyOn(harness!.registry.live.updates.targets, 'refreshTarget')
         .mockResolvedValue(true)
       vi.stubEnv('PODIUM_UPDATE_CHANNEL', 'dev')
       expect(await harness!.caller.setup.setChannel({ channel: 'edge' })).toEqual({

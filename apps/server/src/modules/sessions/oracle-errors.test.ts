@@ -76,7 +76,7 @@ describe('oracle: not-found shape, per write', () => {
     ).resolves.toEqual({ outcome: 'rejected', refusal: { kind: 'unauthorized' } })
 
     expect(await o.store.sessions.loadSessions()).toEqual([])
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
   })
 
   it(`${SESSION_STATE_CLOSED_DEFAULT}: snooze writes on an unknown session are silent no-ops with no row`, async () => {
@@ -165,14 +165,14 @@ describe('oracle: not-found shape, per write', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, b.id, {
       worktreePath: '/r/.worktrees/b',
     })
-    const agent = await o.reg.modules.sessions.createSession({
+    const agent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
     await runStarted(o.reg, agent.sessionId)
     // A session that EXISTS but is outside the caller's subtree — the invisible
     // case's closest present-day analogue.
-    const stranger = await o.reg.modules.sessions.createSession({
+    const stranger = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/b',
       issueId: b.id,
@@ -229,7 +229,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
       }),
     )
     expect(await o.store.effects.get(answer.effectId)).toMatchObject({ status: 'pending' })
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
     const read = await o.callAtOnce.effects.wait({ id: answer.effectId, waitMs: 0 })
     expect(read).toMatchObject({ record: { effect: { status: 'pending' } }, machineName: 'Gone' })
   })
@@ -247,7 +247,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
       }),
     )
     expect(await o.store.effects.get(answer.effectId)).toMatchObject({ status: 'pending' })
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
     expect(o.daemon.filter((m) => m.type === 'spawn')).toEqual([])
   })
 
@@ -280,7 +280,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     // here lost a message sent during a 3-second daemon restart without a word.
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     expect((await o.meta(sessionId)).status).toBe('live')
-    expect(o.reg.modules.machines.linkedHere(o.reg.sessionStore.hostMachine!.id)).toBe(false)
+    expect(o.reg.live.machines.linkedHere(o.reg.sessionStore.hostMachine!.id)).toBe(false)
     o.daemon.length = 0
 
     const sent = await o.call.sessions.sendText({ sessionId, text: 'anyone there' })

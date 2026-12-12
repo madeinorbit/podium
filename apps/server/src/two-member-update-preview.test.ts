@@ -22,7 +22,7 @@ describe('informational update previews respect machine visibility', () => {
   async function previews() {
     const alice = (await f.as('alice')).trpc
     const bob = (await f.as('bob')).trpc
-    const modules = registry().modules
+    const modules = registry().live
     vi.spyOn(modules.updates, 'target').mockImplementation(
       (channel) =>
         ({
@@ -160,7 +160,7 @@ describe('informational update previews respect machine visibility', () => {
           ownerUserId: MEMBERS.alice.id,
         })
       for (const id of ids) await store.machines.setUpdateChannel(id, 'dev')
-      vi.spyOn(registry().modules.updates, 'fleetDefaultChannel').mockResolvedValue('stable')
+      vi.spyOn(registry().live.updates, 'fleetDefaultChannel').mockResolvedValue('stable')
       const answer = await h.bob.updates.checkSpace.query()
       expect(answer.machines.map((machine) => [machine.machineId, machine.targetVersion])).toEqual([
         [f.machines.bob, 'preview-dev'],

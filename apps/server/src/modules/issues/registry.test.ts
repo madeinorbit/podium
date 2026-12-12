@@ -9,7 +9,7 @@ import {
 } from '@podium/model'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { INLINE_BODY_MAX } from '../../store/messages'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
@@ -608,18 +608,18 @@ describe('issues.get session membership', () => {
         startNow: false,
       })
       await attachHostDaemon(registry, () => {})
-      const first = await registry.modules.sessions.createSession({
+      const first = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/r',
         issueId: issue.id,
         model: 'gpt-5.7',
       })
-      const second = await registry.modules.sessions.createSession({
+      const second = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/r',
         issueId: issue.id,
       })
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/r',
         issueId: issue.id,
@@ -755,7 +755,7 @@ describe('issue spawn provenance', () => {
       // The initiating session is a real member: the effect record re-reads its
       // writer at run time (POD-6414), and a session that does not exist is no writer.
       const parent = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           cwd: '/r/.worktrees/issue-1-a',
           agentKind: 'shell',
           issueId: asIssueId(issue.id),
@@ -941,14 +941,14 @@ describe('issue mail read state is per reading session [POD-1379]', () => {
       // The ids are the sessions' own; the arrangement (two agents, one issue,
       // one shared mailbox) is unchanged.
       const sA = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           agentKind: 'codex',
           cwd: '/r',
           issueId: issue.id,
         })
       ).sessionId
       const sB = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/r',
           issueId: issue.id,
@@ -1011,7 +1011,7 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
     registries.push(registry)
     const dispatcher = new IssueCommandDispatcher({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      principalFor: async (capability) => await registry.modules.sessions.principalFor(capability),
+      principalFor: async (capability) => await registry.live.sessions.principalFor(capability),
       issues: registry.issues,
       directWriter: registry.issues.reports.store.serverWriter,
       arbitration: { run: (_input, operation) => operation() },
@@ -1021,7 +1021,7 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
       },
       deleteIssue: () => undefined,
       restoreIssue: () => undefined,
-      mutations: registry.modules.mutations,
+      mutations: registry.services.mutations,
       sessionById: async () => undefined,
       listSessionsForIssue: async () => [
         {

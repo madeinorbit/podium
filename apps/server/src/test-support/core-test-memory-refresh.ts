@@ -3,10 +3,10 @@ import { type AgentRuntimeState, asMachineId, asSessionId, asUserId } from '@pod
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { AutoContinueController, AutoContinueDeps } from '../auto-continue'
 import type { DaemonLinks } from '../gateway/daemon-link-kind'
+import type { SessionRegistry } from '../live/relay'
 import { localRefreshOf } from '../modules/local-refresh'
 import type { SessionRepository } from '../modules/sessions/repository'
 import type { AutoContinueSettingsRefresh } from '../modules/sessions/settings-refresh'
-import type { SessionRegistry } from '../relay'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import { seedSessionRow } from './session-row-seed'
 
@@ -45,13 +45,13 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
   const store = registry.sessionStore
   const feed = localRefreshOf(store)
   const links = (registry as unknown as { daemonLinks: DaemonLinks }).daemonLinks
-  const life = registry.modules.sessions
+  const life = registry.live.sessions
   const controls = life as unknown as {
     repository: SessionRepository
     autoContinue: AutoContinueController
     autoContinueSettings: AutoContinueSettingsRefresh
   }
-  const workflow = registry.modules.issues.gitWorkflow
+  const workflow = registry.services.issues.gitWorkflow
   const activity = workflow as unknown as {
     gitCommitsBySession: Map<string, string[]>
     gitTouchedBySession: Map<string, Set<string>>
@@ -69,7 +69,7 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
     state.networksChanged++
     settingsChanged()
   }
-  const offCondition = registry.modules.bus.on('machine.conditionChanged', ({ machineId }) => {
+  const offCondition = registry.live.bus.on('machine.conditionChanged', ({ machineId }) => {
     state.conditions.push(machineId)
   })
   const onSettingsChanged = controls.autoContinue.onSettingsChanged.bind(controls.autoContinue)

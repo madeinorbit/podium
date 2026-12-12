@@ -335,7 +335,7 @@ describe('MU-27: Alice’s ticked login reaches every machine she holds custody 
 describe('a machine paired with copying off keeps its own logins', () => {
   it('asks no login install at enrollment despite a ticked donor login', async () => {
     expect((await codexRow('alice', ALICE))?.useOnMyMachines).toBe(true)
-    const { modules, sessionStore } = f.handle.registry
+    const { live: modules, sessionStore } = f.handle.registry
     const propagation = vi.spyOn(modules.loginPropagation, 'schedule')
     try {
       const target = await pairMachine('alice', 'alice-keeps-own', {
@@ -372,7 +372,7 @@ describe('a machine paired with copying off keeps its own logins', () => {
 
   it('asks no login install on a later tick while other managed machines still receive the login', async () => {
     await choose('alice', ALICE, false)
-    const propagation = vi.spyOn(f.handle.registry.modules.loginPropagation, 'schedule')
+    const propagation = vi.spyOn(f.handle.registry.live.loginPropagation, 'schedule')
     try {
       const managed = await pairMachine('alice', 'alice-managed-after-copy-off')
       await until(
@@ -440,7 +440,7 @@ it('refuses an in-flight transfer if the target starts keeping its own logins du
   const fingerprint = 'fp-copy-mode'
   await addMachine(donor, 'alice', fingerprint)
   await addMachine(target, 'alice', undefined)
-  const { modules, sessionStore } = f.handle.registry
+  const { live: modules, sessionStore } = f.handle.registry
   await sessionStore.nativeLogins.setOptIn(
     MEMBERS.alice.id,
     'codex',
@@ -485,7 +485,7 @@ it.each([
   const target = `alice-late-${role}-target`
   await addMachine(donor, 'alice', fingerprint)
   await addMachine(target, 'alice', undefined)
-  const { modules, sessionStore } = f.handle.registry
+  const { live: modules, sessionStore } = f.handle.registry
   await sessionStore.nativeLogins.setOptIn(
     MEMBERS.alice.id,
     'codex',

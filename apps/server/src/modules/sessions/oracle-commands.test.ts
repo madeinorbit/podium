@@ -59,9 +59,7 @@ const inputs = (daemon: ControlMessage[]) =>
  * stop sends none: it is one stored `session.park` machine command ({@link parksOf}).
  */
 const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter(
-    (m) => m.type === 'kill' && m.sessionId === sessionId,
-  )
+  daemon.filter((m) => m.type === 'kill' && m.sessionId === sessionId)
 
 /** The session's park commands that have not ended (POD-7756). */
 const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
@@ -197,22 +195,26 @@ async function openAsk(
   }[],
 ): Promise<string> {
   const id = `ask:${sessionId}:${questions.length}`
-  await o.reg.modules.interactions.onInteractionResolved({
-    sessionId,
-    ev: {
-      ev: 'asked',
-      interaction: {
-        id,
-        sessionId,
-        kind: 'question',
-        payload: { v: 1, questions },
-        askedAt: new Date().toISOString(),
-        source: 'screen-classifier',
-        answerable: 'keystroke-emulated',
+  await o.reg.services.interactions.onInteractionResolved(
+    {
+      sessionId,
+      ev: {
+        ev: 'asked',
+        interaction: {
+          id,
+          sessionId,
+          kind: 'question',
+          payload: { v: 1, questions },
+          askedAt: new Date().toISOString(),
+          source: 'screen-classifier',
+          answerable: 'keystroke-emulated',
+        },
       },
     },
-  })
-  expect((await o.reg.modules.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([id])
+    // As the machine process reports it: with its delivery (POD-8167).
+    o.reg.live.answers,
+  )
+  expect((await o.reg.services.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([id])
   return id
 }
 
@@ -357,11 +359,7 @@ describe('oracle: create', () => {
     })
     const other: ControlMessage[] = []
     // Finish attachment (including machine-cache invalidation) before authorizing a command.
-    await attachCommandDaemon(
-      o.reg,
-      'other',
-      (m) => other.push(m),
-    )
+    await attachCommandDaemon(o.reg, 'other', (m) => other.push(m))
 
     const { sessionId } = await o.call.sessions.create({
       agentKind: 'shell',
@@ -411,7 +409,7 @@ describe('oracle: resume', () => {
     })
 
     expect(second.sessionId).toBe(first.sessionId)
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
   })
 })
 
@@ -731,7 +729,7 @@ describe('oracle: kill', () => {
     // the request does no teardown).
     expect(await o.store.sessions.loadSessions()).toEqual([])
     await vi.waitFor(async () =>
-      expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([]),
+      expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([]),
     )
     const tombstone = (await o.store.sessions.loadDeletedSessions()).find((r) => r.id === sessionId)
     expect(tombstone?.deletionSource).toBe('standalone')
@@ -745,11 +743,7 @@ describe('oracle: kill', () => {
     // broadcast to everyone, which is a different behaviour.
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
     const otherSeen: ControlMessage[] = []
-    await attachCommandDaemon(
-      o.reg,
-      'other',
-      (m) => otherSeen.push(m),
-    )
+    await attachCommandDaemon(o.reg, 'other', (m) => otherSeen.push(m))
     const { sessionId } = await o.call.sessions.create({
       agentKind: 'shell',
       cwd: '/p',
@@ -791,8 +785,8 @@ it(`${MUST_NOT_CHANGE}: coalesces resurrection into one session.run command`, as
 
   // Two wakes at once ask for one `session.run` command (POD-7680): the second is answered
   // with the open one, and the daemon starts one process.
-  const first = o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
-  const second = o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+  const first = o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
+  const second = o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
   const [a, b] = await Promise.all([first, second])
   expect(a).toMatchObject({ ok: true, requested: true })
   expect(b).toMatchObject({ ok: true, requested: true, commandId: a.commandId })
@@ -1006,9 +1000,7 @@ describe('oracle: sendText / resumeAndSend', () => {
     })
     for (const sessionId of [agent.sessionId, shell.sessionId]) {
       await o.reg.clientGateway.routeClientFrame(controllerId, { type: 'attach', sessionId })
-      expect(o.reg.modules.sessions.sessions.get(sessionId)?.terminal.controllerId).toBe(
-        controllerId,
-      )
+      expect(o.reg.live.sessions.sessions.get(sessionId)?.terminal.controllerId).toBe(controllerId)
     }
     o.daemon.length = 0
 
@@ -1328,7 +1320,7 @@ describe('oracle: answerAskUserQuestion', () => {
     expect(inputs(o.daemon)).toEqual([])
     // Settled on the aggregate as a HUMAN's answer (the typed script's 'human'
     // stamp, carried by the row now).
-    const row = (await o.reg.modules.interactions.listForSession(sessionId)).find(
+    const row = (await o.reg.services.interactions.listForSession(sessionId)).find(
       (candidate) => candidate.id === interactionId,
     )
     expect(row).toMatchObject({ status: 'answered', answeredBy: 'human' })
@@ -1397,7 +1389,7 @@ describe('oracle: answerAskUserQuestion', () => {
     ).toEqual({ ok: false, reason: 'unknown-interaction' })
     expect(answerRequests(o.daemon)).toEqual([])
     expect(inputs(o.daemon)).toEqual([])
-    expect(await o.reg.modules.interactions.listOpen(sessionId)).toHaveLength(1)
+    expect(await o.reg.services.interactions.listOpen(sessionId)).toHaveLength(1)
   })
 
   it(`${MUST_NOT_CHANGE}: answering a session that is not live is refused with ok:false and types nothing`, async () => {
@@ -1456,7 +1448,7 @@ describe('oracle: answerAskUserQuestion', () => {
       'question 2: a preview question cannot be multi-select',
     )
     expect(inputs(o.daemon)).toEqual([])
-    expect((await o.reg.modules.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([
+    expect((await o.reg.services.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([
       interactionId,
     ])
   })
@@ -1609,7 +1601,7 @@ describe('oracle: stop (clean end, keep the branch)', () => {
     expect(retirements(o.daemon, sessionId)).toEqual([])
     // The row survives — stop keeps the branch, the transcript and the session.
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
     ).toEqual([sessionId])
   })
 })

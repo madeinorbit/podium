@@ -22,7 +22,8 @@
  *    is not listed: a `Map`/`Set` declared `ReadonlyMap`/`ReadonlySet`, or one built from a
  *    non-empty argument that is not exported and that its file never calls `add`, `set`,
  *    `delete` or `clear` on.
- * 4. `api-event-bus`. No constructor of a member of `ApiServices` takes an `EventBus`, as a
+ * 4. `api-event-bus`. No constructor of a member of `ApiServices` (its members' interface,
+ *    `ApiServiceMembers`) takes an `EventBus`, as a
  *    parameter or as a property of its parameter's declared type: a listener that must hear an
  *    api process's change hears it from the change log in the machine process.
  *
@@ -563,15 +564,15 @@ export function checkApiEventBus(tree: SourceTree): ApiBoundaryViolation[] {
   const sf = parse(API_SERVICES_FILE, source)
   const services = sf.statements.find(
     (statement): statement is ts.InterfaceDeclaration =>
-      ts.isInterfaceDeclaration(statement) && statement.name.text === 'ApiServices',
+      ts.isInterfaceDeclaration(statement) && statement.name.text === 'ApiServiceMembers',
   )
   if (services === undefined) {
     return [
       {
         rule: API_EVENT_BUS_RULE,
         file: API_SERVICES_FILE,
-        key: '(no ApiServices)',
-        message: `${API_SERVICES_FILE} declares no interface ApiServices, so the EventBus rule checks nothing.`,
+        key: '(no ApiServiceMembers)',
+        message: `${API_SERVICES_FILE} declares no interface ApiServiceMembers (the members of ApiServices), so the EventBus rule checks nothing.`,
       },
     ]
   }

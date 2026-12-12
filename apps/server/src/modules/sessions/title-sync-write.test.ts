@@ -45,7 +45,7 @@ async function relay(
 }
 
 async function agent(o: Oracle): Promise<SessionId> {
-  return (await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' }))
+  return (await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' }))
     .sessionId
 }
 
@@ -56,7 +56,7 @@ const nameOf = async (o: Oracle, sessionId: SessionId) =>
 describe('sessions.title on the entry point', () => {
   it('is a registered sync write', async () => {
     const o = await makeOracle()
-    expect(o.reg.modules.syncWrite.registry.names()).toContain('sessions.title')
+    expect(o.reg.services.syncWrite.registry.names()).toContain('sessions.title')
     expect(API_SYNC_REGISTRATIONS).toContain('sessions.title')
   })
 
@@ -86,7 +86,7 @@ describe('sessions.title on the entry point', () => {
   it("the CLI's sessions.title arm is a thin adapter onto the entry point", async () => {
     const o = await makeOracle()
     const sessionId = await agent(o)
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const titled = await relay(o, sessionId, 'r-arm', 'sessions', 'title', { name: 'Lease expiry' })
     expect(titled).toMatchObject({ ok: true, result: { ok: true, name: 'Lease expiry' } })
     expect(entry.mock.calls.map(([env, , transport]) => [env.command, transport])).toEqual([

@@ -97,7 +97,7 @@ describe('the update offer', () => {
       capability: OPERATOR,
       serverPlacement: { kind: 'fleet', machineId: 'vps' },
       registry: {
-        modules: {
+        live: {
           updates: svc,
           operations: {
             engine: {

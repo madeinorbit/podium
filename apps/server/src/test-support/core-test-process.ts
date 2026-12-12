@@ -20,6 +20,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import { jobKinds } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
@@ -37,7 +38,6 @@ import { MessageDeliveryService } from '../modules/messages/service'
 import { currentReaction } from '../modules/reactions/depth'
 import { SessionFactsReader } from '../modules/sessions/facts'
 import { SessionRecords } from '../modules/sessions/records'
-import type { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import {
@@ -344,7 +344,7 @@ const delivery = onLive(coreTestDelivery)
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
 // with the session's tool token, nothing when this process knows no URL.
 if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1' && live) {
-  server.registry.modules.sessionToolMounts.register({
+  server.registry.live.sessionToolMounts.register({
     source: 'test:server-mcp',
     mountName: 'podium',
     mount: async (context) =>
@@ -378,7 +378,7 @@ let stopWatching: (() => void) | undefined
 // Which sessions message delivery re-checked (POD-7843). The relay's local refresh calls the
 // service's method at call time, so wrapping the instance's method records every call.
 const eligibilityChecked: string[] = []
-const messagesService = live?.registry.modules.messages
+const messagesService = live?.registry.services.messages
 if (messagesService) {
   const onSessionsEligibilityChanged =
     messagesService.onSessionsEligibilityChanged.bind(messagesService)
@@ -519,7 +519,7 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.op === 'queuedInput') return await queuedInput(command.input)
       if (command.op === 'delivery') return await delivery(command.input)
       if (command.op === 'lockMail') {
-        const locks = server.registry.modules.locks
+        const locks = server.registry.services.locks
         const input = { repoPath: '/core-test', name: command.name }
         const holder = {
           sessionId: asSessionId('system:core-lock-holder'),
@@ -574,7 +574,7 @@ process.on('message', (command: CoreTestCommand) => {
         }
       }
       if (command.op === 'create') {
-        const { sessionId } = await server.registry.modules.sessions.createSession({
+        const { sessionId } = await server.registry.live.sessions.createSession({
           agentKind: command.agentKind as never,
           ...(command.issueId ? { issueId: asIssueId(command.issueId) } : {}),
           cwd: '/proj',
@@ -588,7 +588,7 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.op === 'pairingCode') {
         const owner = await store.users.earliestAdmin()
         if (!owner) throw new Error('the pairing fixture needs its administrator')
-        const machines = server.registry.modules.machines
+        const machines = server.registry.live.machines
         const ownerUserId = asUserId(owner.id)
         const generation = await machines.ownerAuthzGeneration(ownerUserId)
         return {
@@ -609,8 +609,8 @@ process.on('message', (command: CoreTestCommand) => {
         return null
       }
       if (command.op === 'stopAfterCwdCommit') {
-        const reports = server.registry.modules.sessions.machineReports as {
-          cwd: typeof server.registry.modules.sessions.machineReports.cwd
+        const reports = server.registry.live.sessions.machineReports as {
+          cwd: typeof server.registry.live.sessions.machineReports.cwd
         }
         const cwd = reports.cwd.bind(reports)
         reports.cwd = async (machineId, body) => {
@@ -625,19 +625,17 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.op === 'eligibilityChecked') return [...eligibilityChecked]
       if (command.op === 'localRefreshTold') return [...localRefreshTold]
       if (command.op === 'toolToken') {
-        return await server.registry.modules.sessionToolTokens.tokenFor(
-          asSessionId(command.sessionId),
-        )
+        return await server.registry.live.sessionToolTokens.tokenFor(asSessionId(command.sessionId))
       }
       if (command.op === 'toolTokenSession') {
-        return (await server.registry.modules.sessionToolTokens.sessionOf(command.token)) ?? null
+        return (await server.registry.live.sessionToolTokens.sessionOf(command.token)) ?? null
       }
       if (command.op === 'effect') return (await store.effects.get(command.effectId)) ?? null
       if (command.op === 'worktreeIssue') {
         const machineId = asMachineId(command.machineId)
         const repoPath = `/repo-${command.slug}`
         await store.repos.addRepo(repoPath, machineId, `git@example.com:test/${command.slug}.git`)
-        const { crud, reports } = server.registry.modules.issues
+        const { crud, reports } = server.registry.services.issues
         const writer = reports.store.serverWriter
         const issue = await crud.create(writer, {
           repoPath,
@@ -655,7 +653,7 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.op === 'setHibernation') {
         const owner = await store.users.earliestAdmin()
         if (!owner) throw new Error('Core fixture has no administrator')
-        const settings = server.registry.modules.settings
+        const settings = server.registry.services.settings
         const current = await settings.getSettings()
         await settings.setSettingsFor(asUserId(owner.id), {
           ...current,
@@ -665,7 +663,7 @@ process.on('message', (command: CoreTestCommand) => {
       }
       if (command.op === 'hibernate') {
         const sessionId = asSessionId(command.sessionId)
-        const answer = await server.registry.modules.sessions.hibernateSession({ sessionId })
+        const answer = await server.registry.live.sessions.hibernateSession({ sessionId })
         const machineId = (await store.sessions.getSession(sessionId))?.machineId
         const parks = machineId
           ? (await store.machineCommands.openOfKind(asMachineId(machineId), 'session.park'))
@@ -677,8 +675,8 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.op === 'messages') {
         const sessionId = command.sessionId as SessionId
         return {
-          resident: server.registry.modules.sessions.sessionById
-            ? ((await server.registry.modules.sessions.sessionById(sessionId))?.status ?? null)
+          resident: server.registry.live.sessions.sessionById
+            ? ((await server.registry.live.sessions.sessionById(sessionId))?.status ?? null)
             : null,
           ledger: (await store.messages.listLedger({ sessionId, limit: 20 })).map((row) => {
             const { body: _body, ...rest } = row as unknown as Record<string, unknown>
@@ -696,19 +694,19 @@ process.on('message', (command: CoreTestCommand) => {
         )
       }
       if (command.op === 'restart') {
-        return await server.registry.modules.issueSessionLifecycle.resurrectSession({
+        return await server.registry.live.issueSessionLifecycle.resurrectSession({
           sessionId: asSessionId(command.sessionId),
           replace: true,
           ...(command.fromAccount ? { move: { fromAccount: command.fromAccount } } : {}),
         })
       }
       if (command.op === 'reconcile') {
-        return await server.registry.modules.sessionLifecycleController.reconcile(
+        return await server.registry.live.sessionLifecycleController.reconcile(
           command.sessionId as SessionId,
         )
       }
       const sessionId = command.sessionId as SessionId
-      const session = await server.registry.modules.sessions.sessionById(sessionId)
+      const session = await server.registry.live.sessions.sessionById(sessionId)
       const lease = await store.observationCheckpoints.get(sessionId)
       return {
         status: session?.status,
@@ -758,7 +756,7 @@ process.on('message', (command: CoreTestCommand) => {
       let result: string
       try {
         await writeTestSetting(store, TEST_MACHINE_SETTING, command.machineId, command.entry)
-        const settings = server.registry.modules.machineSettings
+        const settings = server.registry.live.machineSettings
         if (!settings) throw new Error('the server has no machine settings service')
         result = await settings.changed('machine', command.machineId, TEST_MACHINE_SETTING)
       } catch (error) {
@@ -1212,7 +1210,7 @@ process.on('message', (command: CoreTestCommand) => {
     registry: live?.registry,
     services: server.permanent?.data.services,
     queries:
-      live?.registry.modules.machineQueries ??
+      live?.registry.live.machineQueries ??
       machineQueriesWithoutLinks(store, server.machineQueryPipe),
   })
   void machineQueries(command).then(
@@ -1231,7 +1229,7 @@ process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'savedReadings') return
   savedReadings ??= coreTestSavedReadings(
     store,
-    (id) => live?.registry.modules.machines.linkedHere(id) ?? false,
+    (id) => live?.registry.live.machines.linkedHere(id) ?? false,
   )
   void savedReadings(command).then(
     (value) =>

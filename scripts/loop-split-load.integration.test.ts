@@ -3,8 +3,8 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { startLoopMetrics } from '@podium/runtime/loop-metrics'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
+import { SessionRegistry } from '../apps/server/src/live/relay'
 import { perf } from '../apps/server/src/modules/perf/registry'
-import { SessionRegistry } from '../apps/server/src/relay'
 import type { IssueRow } from '../apps/server/src/store'
 import { attachHostDaemon } from '../apps/server/src/test-support/host-daemon'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
@@ -96,16 +96,16 @@ describe('loop split representative load', () => {
       for (let index = 0; index < SESSION_COUNT; index += 1) {
         sessionIds.push(
           (
-            await registry.modules.sessions.createSession({
+            await registry.live.sessions.createSession({
               agentKind: 'shell',
               cwd: `/representative-load/session-${index}`,
             })
           ).sessionId,
         )
       }
-      registry.modules.sessions.flushBroadcasts()
-      expect(await registry.modules.sessions.readSessionFacts()).toHaveLength(SESSION_COUNT)
-      expect(await registry.modules.issues.reports.list()).toHaveLength(ISSUE_COUNT)
+      registry.live.sessions.flushBroadcasts()
+      expect(await registry.live.sessions.readSessionFacts()).toHaveLength(SESSION_COUNT)
+      expect(await registry.services.issues.reports.list()).toHaveLength(ISSUE_COUNT)
 
       const clients: Array<{
         id: string
@@ -178,7 +178,7 @@ describe('loop split representative load', () => {
             type,
             sessionId: targetSession,
           })
-          await registry.modules.sessions.flushBroadcasts()
+          await registry.live.sessions.flushBroadcasts()
           if (type === 'attach') {
             expect(client.attached.length).toBe(attachedBefore + 1)
             expect(client.attached.at(-1)).toBe(targetSession)

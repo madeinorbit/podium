@@ -44,9 +44,9 @@ import { getTableColumns, getTableName, is, sql } from 'drizzle-orm'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../command-principal'
+import { SessionRegistry } from '../live/relay'
 import * as schema from '../migrations/schema'
 import { effectPublication } from '../modules/effects/published-input'
-import { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import type { SessionStore } from '../store'
 import type { DriverSession } from '../store/executor/driver'
@@ -113,7 +113,7 @@ function chat(id: string, sessionId: SessionId, sender: UserId, n: number): Mess
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
 }
 
@@ -161,16 +161,16 @@ async function buildCorpus(): Promise<Corpus> {
     path: 'review.html',
   })
   await reg.issues.crud.setState(writer, first, 'Where things stand')
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'codex',
     cwd: '/other/w1',
   })
-  await reg.modules.sessions.userState.markRead(
-    reg.modules.sessions.serverWriter,
-    await reg.modules.sessions.view.principalForTrustedUser(owner),
+  await reg.live.sessions.userState.markRead(
+    reg.live.sessions.serverWriter,
+    await reg.live.sessions.view.principalForTrustedUser(owner),
     sessionId,
   )
-  await reg.modules.interactions.ask({
+  await reg.services.interactions.ask({
     interaction: {
       id: 'ixn_open',
       sessionId,
@@ -207,7 +207,7 @@ async function buildCorpus(): Promise<Corpus> {
     await store.sync.markQueuedRetract('msg_open', 'waiting')
   })
   const writes = (reg as unknown as { writes: WriteContexts }).writes
-  await reg.modules.automations.create(
+  await reg.services.automations.create(
     writes.sync(asMutationId('m-6920-automation')),
     {
       name: 'Nightly sweep',
@@ -219,7 +219,7 @@ async function buildCorpus(): Promise<Corpus> {
     },
     userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   )
-  await reg.modules.layout.set(
+  await reg.services.layout.set(
     writes.sync(asMutationId('m-6920-layout')),
     owner,
     { dockTab: 'chat' },
@@ -284,9 +284,10 @@ async function buildCorpus(): Promise<Corpus> {
   })
   await settle(reg)
   // The server stops here, so nothing writes between the checks' reads.
-  const effects = reg.modules.effects
+  const effects = reg.services.effects
+  const liveEffects = reg.live.effects
   if (effects === undefined) throw new Error('the registry has no effects module')
-  const effectExecutors = effects.executors
+  const effectExecutors = liveEffects.executors
   await reg.dispose()
   return { store, reads: { store, effectExecutors, now: () => Date.parse(AT) } }
 }

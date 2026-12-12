@@ -19,18 +19,16 @@
 import { randomBytes } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import net from 'node:net'
-import {
-  type FeedDeltaMessage,
-} from '@podium/protocol'
+import type { FeedDeltaMessage } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
+import { NativeGatewaySocket, serveNative } from '../live/gateway/ws-server'
 import {
-  OrderedSendBudget,
   OrderedClientSend,
+  OrderedSendBudget,
   type OrderedSendOptions,
   type OrderedSendStats,
   type SendSequenceSource,
 } from './ordered-client-send'
-import { NativeGatewaySocket, serveNative } from './ws-server'
 import { WS_MAX_PAYLOAD_BYTES } from './ws-send'
 
 /** Small marks so the 50 MB world is many times the socket's capacity. */
@@ -310,7 +308,12 @@ function firstEntityId(frame: Frame, decode: boolean): string {
 /** Peak socket bytes, peak application bytes and the shared budget, separately.
  * Also appended to `PODIUM_TRANSPORT_TEST_REPORT` when set, because the
  * reporter elides console output of passing tests. */
-function report(name: string, stats: OrderedSendStats, budget: OrderedSendBudget, extra: Record<string, unknown> = {}) {
+function report(
+  name: string,
+  stats: OrderedSendStats,
+  budget: OrderedSendBudget,
+  extra: Record<string, unknown> = {},
+) {
   const line =
     `[transport] ${name}: sentFrames=${stats.sentFrames} sentBytes=${stats.sentBytes} pauses=${stats.pauses} ` +
     `peakSocketBufferedBytes=${stats.peakSocketBufferedBytes} peakQueuedBytes=${stats.peakQueuedBytes} ` +
@@ -341,7 +344,8 @@ describe('send pump over a real Bun socket', () => {
     const pending = server.nextConnection()
     const client = rawClient(server.port, throttle)
     cleanups.push(client.destroy)
-    if (process.env.PODIUM_TRANSPORT_TEST_TRACE === '1') process.stderr.write('[trace] awaiting open\n')
+    if (process.env.PODIUM_TRANSPORT_TEST_TRACE === '1')
+      process.stderr.write('[trace] awaiting open\n')
     const connection = await pending
     if (process.env.PODIUM_TRANSPORT_TEST_TRACE === '1') process.stderr.write('[trace] open\n')
     const sink = new OrderedClientSend(connection.socket, LIMITS, budget, {
@@ -426,7 +430,9 @@ describe('send pump over a real Bun socket', () => {
     report('lossy-pressure', sink.stats(), budget, { admitted, refused })
     expect(refused).toBeGreaterThan(0)
     expect(sink.stats().failure).toBeUndefined()
-    const bootstraps = client.frames.filter((f) => f.payload.subarray(0, 24).toString().includes('feedDelta'))
+    const bootstraps = client.frames.filter((f) =>
+      f.payload.subarray(0, 24).toString().includes('feedDelta'),
+    )
     expect(bootstraps.map((f) => firstEntityId(f, false))).toEqual(world.chunks)
   }, 60_000)
 
@@ -474,7 +480,10 @@ describe('send pump over a real Bun socket', () => {
       await new Promise((r) => setTimeout(r, 20))
     }
     expect(await outcome).toEqual({ ok: true })
-    report('fast-client-latency', slow.sink.stats(), slow.budget, { probes, worstMs: worst.toFixed(1) })
+    report('fast-client-latency', slow.sink.stats(), slow.budget, {
+      probes,
+      worstMs: worst.toFixed(1),
+    })
     expect(probes).toBeGreaterThan(5)
     expect(worst).toBeLessThan(500)
   }, 120_000)

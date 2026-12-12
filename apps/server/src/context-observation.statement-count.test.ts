@@ -13,7 +13,7 @@ import {
   type SessionSnapshot,
 } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
@@ -131,7 +131,7 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
     const ids: SessionId[] = []
     for (let i = 0; i < size; i++) {
       const { sessionId } = await settledCommand(() =>
-        reg.modules.sessions.createSession({ agentKind, cwd: '/tmp/invented-context' }),
+        reg.live.sessions.createSession({ agentKind, cwd: '/tmp/invented-context' }),
       )
       // Since POD-7758 (2195f57c6c), the first-start hand-over creates the lease.
       // Run it before the invented bind, without a fixture daemon's background polling.
@@ -146,7 +146,7 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
       )
       const command = await nextRunCommand(commands, sessionId)
       await settledOperation(() => completeRun(reg, machineId, commands, command, { bind: false }))
-      const session = reg.modules.sessions.sessions.get(sessionId)
+      const session = reg.live.sessions.sessions.get(sessionId)
       if (!session) throw new Error('No live invented session')
       // Confirmation precedes the metadata fold; wait for its full completion.
       const finish = session.finishContextBootstrap.bind(session)
@@ -161,7 +161,7 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
     // POD-7681 (9cebd713b6) added parking-facts refreshes to session creation/bind.
     // Finish their queued work before measuring telemetry, which changes no parking fact.
     await reg.parkingFacts.refresh(ids)
-    await settledOperation(() => reg.modules.sessions.flushBroadcasts())
+    await settledOperation(() => reg.live.sessions.flushBroadcasts())
     await reg.changeLedger.authority.settled()
     const sessionId = ids[0] ?? asSessionId('missing-test-session')
     if (bootstrap) await vi.waitFor(() => expect(completedSnapshots).toBe(size))
@@ -242,14 +242,11 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
   target: (f) => f.store,
   run: async (f) => {
     await settledOperation(() => f.reg.gateway.routeDaemonFrame(f.store.hostMachine!.id, f.frame))
-    await settledOperation(() => f.reg.modules.sessions.flushBroadcasts())
+    await settledOperation(() => f.reg.live.sessions.flushBroadcasts())
   },
   check: async (_, f) => {
     const sessionId = f.frame.sessionId
-    const condition = await f.reg.modules.sessions.liveTopics.snapshot(
-      'session.condition',
-      sessionId,
-    )
+    const condition = await f.reg.live.sessions.liveTopics.snapshot('session.condition', sessionId)
     expect(condition).toMatchObject({
       context: { status: 'available', sample: { id: 'invented-context-sample' } },
       contextUsagePercent: 42,
@@ -351,7 +348,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
           const event = f.frame.event
           if (event.t !== 'metadata' || event.change.kind !== 'context-observation')
             throw new Error('Expected invented context metadata')
-          const observation = f.reg.modules.sessions.sessions.get(
+          const observation = f.reg.live.sessions.sessions.get(
             f.frame.sessionId,
           )?.contextObservation
           expect(observation).toEqual({ ...event.change.source, context: event.change.context })
@@ -399,8 +396,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
         check: async (_, f) => {
           expect(f.acknowledgements.get(f.frame.deliveryId ?? '')).toBe('rejected')
           expect(
-            f.reg.modules.sessions.sessions.get(f.frame.sessionId)?.contextObservation?.context
-              .status,
+            f.reg.live.sessions.sessions.get(f.frame.sessionId)?.contextObservation?.context.status,
           ).toBe('unavailable')
           expect(await f.store.sessions.getSession(f.frame.sessionId)).toEqual(f.stored)
         },
@@ -420,7 +416,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
       {
         ...base,
         check: async (_, f) => {
-          const condition = await f.reg.modules.sessions.liveTopics.snapshot(
+          const condition = await f.reg.live.sessions.liveTopics.snapshot(
             'session.condition',
             f.frame.sessionId,
           )
@@ -447,10 +443,10 @@ describe('context telemetry stays live and uses a constant lease read', () => {
         run: (f) =>
           settledOperation(async () => {
             await f.replay()
-            await f.reg.modules.sessions.flushBroadcasts()
+            await f.reg.live.sessions.flushBroadcasts()
           }),
         check: async (_, f) => {
-          const condition = await f.reg.modules.sessions.liveTopics.snapshot(
+          const condition = await f.reg.live.sessions.liveTopics.snapshot(
             'session.condition',
             f.frame.sessionId,
           )
@@ -515,7 +511,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
         throw new Error('No invented context event')
       const { t: _type, change, ...causal } = event
       const observation = { ...causal, context: change.context }
-      const session = f.reg.modules.sessions.sessions.get(f.frame.sessionId)
+      const session = f.reg.live.sessions.sessions.get(f.frame.sessionId)
       expect(session?.markContextOffline()).toBe(true)
       await f.replay({ ...f.snapshot, context: observation })
       expect(session?.contextObservation).toEqual(observation)
@@ -578,7 +574,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
       )
         throw new Error('No invented context event')
       const originalContext = event.change.context
-      const session = f.reg.modules.sessions.sessions.get(f.frame.sessionId)
+      const session = f.reg.live.sessions.sessions.get(f.frame.sessionId)
       const original = session?.contextObservation
       if (priorHead) await admitGeneration(f, 1)
       f.holdSnapshots({ ...f.snapshot, observerGeneration: 2 })
@@ -645,7 +641,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
     const base = contextPin('opencode', false)
     const f = await base.setup(1)
     try {
-      const session = f.reg.modules.sessions.sessions.get(f.frame.sessionId)
+      const session = f.reg.live.sessions.sessions.get(f.frame.sessionId)
       f.holdSnapshots({ ...f.snapshot, observerGeneration: 2 })
       await admitGeneration(f, 2)
       const event = f.frame.event
@@ -674,7 +670,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
     const f = await base.setup(1)
     try {
       await base.run(f, 1)
-      const session = f.reg.modules.sessions.sessions.get(f.frame.sessionId)
+      const session = f.reg.live.sessions.sessions.get(f.frame.sessionId)
       const original = session?.contextObservation
       if (!session || !original) throw new Error('No invented context')
       const snapshot = { ...f.snapshot, context: original }
@@ -716,7 +712,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
       )
       f.frame = measurement(f, 1, 2, 'new-binding-native')
       await base.run(f, 1)
-      const session = f.reg.modules.sessions.sessions.get(f.frame.sessionId)
+      const session = f.reg.live.sessions.sessions.get(f.frame.sessionId)
       expect(session?.contextObservation?.context).toMatchObject({
         status: 'available',
         sample: { id: 'new-binding-native', bindingVersion: 2, observerGeneration: 1 },
@@ -757,7 +753,7 @@ describe('context telemetry stays live and uses a constant lease read', () => {
         binding: { ...f.snapshot.binding, bindingVersion: 2 },
         context: unsupported,
       })
-      const session = f.reg.modules.sessions.sessions.get(f.frame.sessionId)
+      const session = f.reg.live.sessions.sessions.get(f.frame.sessionId)
       expect(session?.contextObservation).toEqual(unsupported)
       expect(session?.contextObservation?.context).not.toHaveProperty('sample')
       expect(session?.contextObservation?.context).not.toHaveProperty('revision')

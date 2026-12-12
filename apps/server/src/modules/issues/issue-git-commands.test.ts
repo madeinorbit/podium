@@ -28,7 +28,7 @@ import { issueMergeStatus, issuePrStatus, issueRebaseStatus } from '@podium/prot
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { IssueRow, SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
@@ -132,7 +132,7 @@ async function ask(
   as: { user: UserId; role: 'admin' | 'member' } = { user: s.owner, role: 'admin' },
 ) {
   const id = mintDeviceId('eff_')
-  const reply = await s.reg.modules.syncWrite.submit(
+  const reply = await s.reg.services.syncWrite.submit(
     {
       mutationId: asMutationId(mintDeviceId('mut_')),
       command: 'effects.create',
@@ -156,7 +156,7 @@ const runCloseJob = async (s: { store: SessionStore; reg: SessionRegistry }, iss
     kind: ISSUE_FINISH_LANDING.kind,
     workspace: s.store.workspaceId,
     key: issueId,
-    modules: s.reg.modules,
+    machine: s.reg,
   })
 
 const merged = {
@@ -403,7 +403,7 @@ describe('the close job', () => {
       kind: ISSUE_FINISH_LANDING.kind,
       workspace: s.store.workspaceId,
       key: s.id,
-      modules: s.reg.modules,
+      machine: s.reg,
     })
     expect(first?.outcome).toBe('done')
     expect(second?.outcome).toBe('done')

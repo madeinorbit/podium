@@ -9,7 +9,7 @@ import {
 import type { ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { openTestStore } from './test-support/open-test-store'
@@ -51,7 +51,7 @@ async function setup() {
   await attachDaemonWithInventory(registry, 'm1', (message) => m1.push(message), inventory)
   await attachDaemonWithInventory(registry, 'm2', (message) => m2.push(message), inventory)
   const sessionId = (
-    await registry.modules.sessions.createSession({
+    await registry.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/repo',
       machineId: asMachineId('m1'),

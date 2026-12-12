@@ -288,8 +288,8 @@ describe('a park that ends in trouble', () => {
       kindContext: () => {
         throw new Error('a machine command record asks no effect kind')
       },
-      modules: () => {
-        throw new Error('an api process holds no session objects')
+      services: () => {
+        throw new Error('a machine command record reads no service')
       },
     }
     const machineRead = vi.spyOn(store.machines, 'getMachine')

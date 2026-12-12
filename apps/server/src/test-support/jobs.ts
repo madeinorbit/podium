@@ -8,9 +8,8 @@
 
 import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
-import type { JobKinds } from '../modules/jobs/kinds'
+import type { JobKinds, JobMachineParts } from '../modules/jobs/kinds'
 import { DEFAULT_LOOP_BUDGET_MS, JobRunner, type JobRunResult } from '../modules/jobs/runner'
-import type { RegistryModules } from '../relay'
 import type { StoreDatabase } from '../store'
 import { GLOBAL_CONTEXT } from '../store/executor/transaction-context'
 import { INSTALL_JOB_SCOPE, type ScheduleJobRow } from '../store/jobs'
@@ -24,46 +23,46 @@ export interface RunJobTarget {
   readonly holder?: string
   /** Lane `identity`: the workspace's identity seam (POD-7947). */
   readonly identity?: WorkspaceIdentity
-  /** Lane `machine-link`: the workspace's live modules. Default: none (any use throws). */
-  readonly modules?: RegistryModules
+  /** Lane `machine-link`: the workspace's api and live services. Default: none (any use throws). */
+  readonly machine?: JobMachineParts
 }
 
 /**
- * Modules for a test runner on lane `machine-link` that holds no live composition: they name the
+ * The parts of a test runner on lane `machine-link` that holds no live composition: they name the
  * workspace and throw at any other use, so a kind that reaches them says so.
  */
-function noModules(workspace: string): RegistryModules {
-  return new Proxy({ workspaceId: workspace } as unknown as RegistryModules, {
+function noMachine(workspace: string): JobMachineParts {
+  return new Proxy({ workspaceId: workspace } as unknown as JobMachineParts, {
     get: (target, property) => {
       if (property === 'workspaceId' || property === 'then') return Reflect.get(target, property)
-      throw new Error(`this test runner holds no live composition: ctx.modules.${String(property)}`)
+      throw new Error(`this test runner holds no live composition: ctx.machine.${String(property)}`)
     },
   })
 }
 
 /**
  * A machine-link runner's options for one workspace live in the test (POD-8092): it serves that
- * workspace, and a run gets `modules` (default: {@link noModules}) and holds nothing.
+ * workspace, and a run gets `machine` (default: {@link noMachine}) and holds nothing.
  */
 export function linkedTo(
   workspace: string,
-  modules?: RegistryModules,
+  machine?: JobMachineParts,
 ): {
   workspaces: () => readonly WorkspaceId[]
-  modulesOf: (id: WorkspaceId) => { modules: RegistryModules; release(): void } | undefined
+  machineOf: (id: WorkspaceId) => { machine: JobMachineParts; release(): void } | undefined
 } {
   return {
     workspaces: () => [workspace as WorkspaceId],
-    modulesOf: (id) =>
+    machineOf: (id) =>
       id === workspace
-        ? { modules: modules ?? noModules(workspace), release: () => undefined }
+        ? { machine: machine ?? noMachine(workspace), release: () => undefined }
         : undefined,
   }
 }
 
 /** What a runner of `lane` needs to serve the job's workspace (POD-8092, POD-7947). */
 function bound(lane: string, workspace: string, target: RunJobTarget) {
-  if (lane === 'machine-link') return linkedTo(workspace, target.modules)
+  if (lane === 'machine-link') return linkedTo(workspace, target.machine)
   if (lane !== 'identity') return {}
   const identity = target.identity
   if (!identity) throw new Error(`job ${target.kind} runs on lane identity: pass identity`)
@@ -193,7 +192,7 @@ export async function crashBetweenEffectAndFinish(
       workspaceId: store?.workspaceId,
       store,
       database,
-      modules: undefined,
+      machine: undefined,
       machineQueries: undefined,
       identity: kind.lane === 'identity' ? target.identity : undefined,
       payload: parsed.data,

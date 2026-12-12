@@ -21,9 +21,9 @@ import {
 } from '@podium/model'
 import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
 import { sealCredentialSecret } from './modules/credentials/vault'
-import { SessionRegistry } from './relay'
 import type { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -173,7 +173,7 @@ async function setDefault(f: Fixture, id: CredentialId): Promise<void> {
 
 /** The agent capability production mints for a session (the relay path). */
 async function agentOf(f: Fixture, issueId: IssueId) {
-  const parent = await f.reg.modules.sessions.createSession({
+  const parent = await f.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/r',
     issueId,
@@ -181,14 +181,14 @@ async function agentOf(f: Fixture, issueId: IssueId) {
     credentialId: null,
   })
   await runStarted(f.reg, parent.sessionId)
-  return await f.reg.modules.sessions.capabilityForSession(parent.sessionId)
+  return await f.reg.live.sessions.capabilityForSession(parent.sessionId)
 }
 
 /** An agent's spawn, followed to its start (it answers before the start runs, POD-8365). */
 const spawnAs = async (f: Fixture, capability: unknown, input: Record<string, unknown>) =>
   await followStart(
     f.reg,
-    (await f.reg.modules.messageGate.dispatch(
+    (await f.reg.services.messageGate.dispatch(
       capability as never,
       undefined,
       'spawnAgent',
@@ -432,7 +432,7 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
       identity: { fingerprint: 'fp-work' },
     })
     expect(await sealCredentialSecret(f.store, record, FAKE_WORK, 0)).toBe(1)
-    const created = await f.reg.modules.sessions.createSession({
+    const created = await f.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
       ownerUserId: f.admin,
@@ -494,12 +494,12 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
       },
     })
     // The flag is on the client's view of the session too.
-    const meta = await f.reg.modules.sessions.sessionById(sessionId)
+    const meta = await f.reg.live.sessions.sessionById(sessionId)
     expect(meta?.credentialMismatch?.chosen.credentialId).toBe(credentialId)
 
     // A restart: parked, woken, and this time the harness answers as chosen.
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-    await f.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     const cleared = await report(f, sessionId, {
       method: 'api-key',
       source: 'ANTHROPIC_API_KEY',

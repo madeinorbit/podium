@@ -6,8 +6,8 @@
  */
 import { asSessionId, asThreadId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import { MESSAGE_DELIVERY_JOB } from '../modules/messages/delivery-job-schedule'
-import type { SessionRegistry } from '../relay'
 import type { MessageRow } from '../store'
 import { seedMessage } from './seed-message'
 import { seedSessionRow } from './session-row-seed'

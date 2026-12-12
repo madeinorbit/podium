@@ -79,8 +79,8 @@ function tokenOf(machineId: MachineId): string {
   return `${machineId}-hello-token`
 }
 
-const machines = () => f.handle.registry.modules.machines
-const sessions = () => f.handle.registry.modules.sessions
+const machines = () => f.handle.registry.live.machines
+const sessions = () => f.handle.registry.live.sessions
 // biome-ignore lint/suspicious/noExplicitAny: tRPC procedures addressed by one loose handle
 const trpc = async (who: 'alice' | 'bob'): Promise<any> => (await f.as(who)).trpc
 const UNKNOWN = { owner: null, machineId: null, closed: false }

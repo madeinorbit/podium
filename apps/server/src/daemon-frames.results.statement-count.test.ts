@@ -10,9 +10,9 @@
  */
 import type { ConversationDiscoveryWire, IssueId, MachineId, SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import type { MachineReportPorts } from './modules/machine-reports/definitions'
 import { foundConversationReport } from './modules/machine-reports/definitions'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
@@ -51,7 +51,7 @@ async function fixture(size: number): Promise<Fixture> {
   await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
-  await reg.modules.sessions.runtimeGateway.replayBoardProjection()
+  await reg.live.sessions.runtimeGateway.replayBoardProjection()
   const host = store.hostMachine!.id
   const issue = await settledCommand(() =>
     reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
@@ -64,7 +64,7 @@ async function fixture(size: number): Promise<Fixture> {
   for (let i = 0; i < size; i++) {
     const cwd = i === 0 ? '/repo/w' : `/other/w${i}`
     const { sessionId } = await settledCommand(() =>
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd,
         ...(i === 0 ? { issueId: issue.id } : {}),
@@ -90,7 +90,7 @@ async function fixture(size: number): Promise<Fixture> {
 
 async function settle(reg: SessionRegistry): Promise<void> {
   await reg.changeLedger.authority.settled()
-  await settledOperation(() => reg.modules.sessions.flushBroadcasts())
+  await settledOperation(() => reg.live.sessions.flushBroadcasts())
   await reg.changeLedger.authority.settled()
 }
 
@@ -138,7 +138,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       seq: size,
       now: Date.now(),
       later: [],
-      ports: { memory: f.reg.modules.memory } as unknown as MachineReportPorts,
+      ports: { memory: f.reg.services.memory } as unknown as MachineReportPorts,
     })
   const scan = (rescan: boolean) =>
     pin(
@@ -189,7 +189,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
 
   it('foundConversation pin is armed', async () => {
     await expectArmed(scan(true), 5, (f) => {
-      const memory = f.reg.modules.memory
+      const memory = f.reg.services.memory
       const original = memory.indexConversations.bind(memory)
       const spy = vi.spyOn(memory, 'indexConversations').mockImplementation(async (...args) => {
         for (const id of f.ids) await f.store.sessions.getSession(id)

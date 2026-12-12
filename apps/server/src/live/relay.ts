@@ -1,6 +1,6 @@
-import './modules/checkouts/setting'
-import './modules/git/queries'
-import './modules/checkouts/query'
+import '../modules/checkouts/setting'
+import '../modules/git/queries'
+import '../modules/checkouts/query'
 import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { LocalBlobStorage } from '@podium/blob-store/local'
@@ -66,234 +66,237 @@ import {
   type MutationLedger,
   type WriteScope,
 } from '@podium/sync'
-import { type ApiPortGroups, releaseApiPorts } from './api-ports'
-import { type ApiServices, composeApiServices } from './api-services'
-import { bootStage } from './boot-timing'
-import { serverBuildVersion } from './build-version'
-import { capabilityPrincipalResolver } from './capability-principal'
-import { codexAuthorizerFor } from './codex-machine'
-import { onBehalfOfUser, systemPrincipal, userCommandPrincipal } from './command-principal'
-import { LifecyclePort } from './composition/lifecycle-port'
-import { composeReactions, REACTIONS, type ReactionDefinition } from './composition/reactions'
-import { DataEvents } from './data-events'
-import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
-import { ActivityFeed } from './gateway/activity-feed'
-import { activityFeedSources } from './gateway/activity-feed-sources'
-import { ClientRegistry } from './gateway/client-registry'
-import { DaemonLinks } from './gateway/daemon-link-kind'
-import type { FeedPosition } from './gateway/feed-position'
-import { MemberAccessFollower } from './gateway/member-access-follower'
-import { PresenceRouting } from './gateway/presence-routing'
-import { createDaemonTopicIngress } from './gateway/topic-ingress'
-import { daemonTopicProducer, type TopicProducers, TopicRouting } from './gateway/topic-routing'
-import type { MemberCredentials } from './identity/member-credentials'
-import { type BuildInstallationServices, buildInstallationServices } from './installation-services'
-import { composeWorkspaceLedger, type WorkspaceLedger } from './ledger-composition'
-import { registerEffectExecutors } from './live/effect-executors'
-import { EffectsRunner } from './live/effects-runner'
-import { ClientMux } from './live/gateway/client-mux'
-import { DaemonMux } from './live/gateway/daemon-mux'
-import { HostMetrics } from './live/host-metrics'
-import { SettingsFollower } from './live/settings-follower'
-import { checkMachineUse, checkMachineVerb, ownershipSnapshotFromMachines } from './machine-access'
-import type { AgentProfileService } from './modules/agent-profiles/service'
-import type { ApprovalService } from './modules/approvals/service'
-import type { AutomationsService } from './modules/automations/service'
-import { EventBus, type EventMap } from './modules/bus'
-import { scanCheckouts } from './modules/checkouts/query'
-import { CheckoutsService } from './modules/checkouts/service'
-import { ConcertmasterAttention } from './modules/concertmaster/attention'
-import { MurmurLabelTopic } from './modules/concertmaster/labels/murmur-labels'
-import { ConcertmasterService } from './modules/concertmaster/service'
-import { CostService } from './modules/cost/service'
-import type { AttachAccessDeps } from './modules/credentials/attach-access'
+import { type ApiPortGroups, releaseApiPorts } from '../api-ports'
+import { type ApiServices, composeApiServices } from '../api-services'
+import { bootStage } from '../boot-timing'
+import { serverBuildVersion } from '../build-version'
+import { capabilityPrincipalResolver } from '../capability-principal'
+import { codexAuthorizerFor } from '../codex-machine'
+import { onBehalfOfUser, systemPrincipal, userCommandPrincipal } from '../command-principal'
+import { LifecyclePort } from '../composition/lifecycle-port'
+import { composeReactions, REACTIONS, type ReactionDefinition } from '../composition/reactions'
+import { DataEvents } from '../data-events'
+import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from '../features'
+import { ActivityFeed } from '../gateway/activity-feed'
+import { activityFeedSources } from '../gateway/activity-feed-sources'
+import { ClientRegistry } from '../gateway/client-registry'
+import { DaemonLinks } from '../gateway/daemon-link-kind'
+import type { FeedPosition } from '../gateway/feed-position'
+import { MemberAccessFollower } from '../gateway/member-access-follower'
+import { PresenceRouting } from '../gateway/presence-routing'
+import { createDaemonTopicIngress } from '../gateway/topic-ingress'
+import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
+import type { MemberCredentials } from '../identity/member-credentials'
+import { type BuildInstallationServices, buildInstallationServices } from '../installation-services'
+import { composeWorkspaceLedger, type WorkspaceLedger } from '../ledger-composition'
+import { checkMachineUse, checkMachineVerb, ownershipSnapshotFromMachines } from '../machine-access'
+import type { AgentProfileService } from '../modules/agent-profiles/service'
+import type { ApprovalService } from '../modules/approvals/service'
+import type { AutomationsService } from '../modules/automations/service'
+import { EventBus, type EventMap } from '../modules/bus'
+import { scanCheckouts } from '../modules/checkouts/query'
+import { CheckoutsService } from '../modules/checkouts/service'
+import { ConcertmasterAttention } from '../modules/concertmaster/attention'
+import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
+import { ConcertmasterService } from '../modules/concertmaster/service'
+import { CostService } from '../modules/cost/service'
+import type { AttachAccessDeps } from '../modules/credentials/attach-access'
 import {
   type ChatgptPlanService,
   composeChatgptPlan,
-} from './modules/credentials/chatgpt-plan/service'
+} from '../modules/credentials/chatgpt-plan/service'
 import {
   PlanSessionRenewal,
   realTimer,
   SESSION_TOKEN_MIN_LEFT_MS,
-} from './modules/credentials/chatgpt-plan/session-renewal'
-import { DurableStops } from './modules/credentials/durable-stops'
-import { recordFoundLogins } from './modules/credentials/found-logins'
+} from '../modules/credentials/chatgpt-plan/session-renewal'
+import { DurableStops } from '../modules/credentials/durable-stops'
+import { recordFoundLogins } from '../modules/credentials/found-logins'
 import {
   CREDENTIAL_TURN_BOUNDARY,
   type FetchLike as CredentialFetch,
   CredentialHealth,
   classifyCredentialFailure,
   standingOf,
-} from './modules/credentials/health'
+} from '../modules/credentials/health'
 import {
   NATIVE_LOGIN_REPORT_NUDGE,
   NativeLoginService,
   nativeLoginInventoryReported,
-} from './modules/credentials/native-login'
-import { Placements } from './modules/credentials/placements'
-import { judgeSessionAccess } from './modules/credentials/session-judgment'
+} from '../modules/credentials/native-login'
+import { Placements } from '../modules/credentials/placements'
+import { judgeSessionAccess } from '../modules/credentials/session-judgment'
 import {
   SIGN_IN_REPORT_NUDGE,
   signInInventoryReported,
-} from './modules/credentials/sign-in-attempts'
-import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
-import { desktopFrameRead } from './modules/desktop/live-control'
-import type { DesktopService } from './modules/desktop/service'
-import { DesktopTopic } from './modules/desktop/topic'
-import type { awaitEffectSettled } from './modules/effects/await'
-import type { EffectExecutorRegistry } from './modules/effects/registry'
-import type { WriteFunnel } from './modules/funnel'
-import { createGitReader, type GitReader, resolveGitMachine } from './modules/git/read'
-import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/parking-facts'
-import { memoryBreakdownRoots } from './modules/hosts/memory-roots'
-import { MachineProcessesTopic } from './modules/hosts/processes-topic'
-import { HOST_COMMANDS_TRPC, type HostState } from './modules/hosts/registry'
-import type { HostsService, MemoryBreakdown } from './modules/hosts/service'
+} from '../modules/credentials/sign-in-attempts'
+import { ownerLeftFlagText, withdrawnFlagText } from '../modules/credentials/stop-flags'
+import { desktopFrameRead } from '../modules/desktop/live-control'
+import type { DesktopService } from '../modules/desktop/service'
+import { DesktopTopic } from '../modules/desktop/topic'
+import type { awaitEffectSettled } from '../modules/effects/await'
+import type { EffectExecutorRegistry } from '../modules/effects/registry'
+import type { WriteFunnel } from '../modules/funnel'
+import { createGitReader, type GitReader, resolveGitMachine } from '../modules/git/read'
+import { ParkingFacts, type ParkingFactsSession } from '../modules/hibernation/parking-facts'
+import { memoryBreakdownRoots } from '../modules/hosts/memory-roots'
+import { MachineProcessesTopic } from '../modules/hosts/processes-topic'
+import { HOST_COMMANDS_TRPC, type HostState } from '../modules/hosts/registry'
+import type { HostsService, MemoryBreakdown } from '../modules/hosts/service'
 import {
   type CompleteInput,
   type CompleteResult,
   complete,
   InferenceNotConfigured,
-} from './modules/inference/complete'
-import { onMachineTransport } from './modules/inference/on-machine'
-import { deliverToNativeMenu } from './modules/interactions/native-menu-delivery'
-import type { InteractionService } from './modules/interactions/service'
-import { interactionFingerprint } from './modules/interactions/synthesis'
-import { IssueSessionLifecycle } from './modules/issue-session-lifecycle'
-import { DurableIssueAccessIndex } from './modules/issues/access-index'
-import type { IssueArtifactStore } from './modules/issues/artifact-store'
-import type { IssueCommandDispatcher } from './modules/issues/dispatcher'
-import './modules/fleet/dir-browse'
-import './modules/files/machine-queries'
-import './modules/machines/refresh-query'
-import './modules/machines/small-queries'
-import './modules/machines/login-queries'
-import './modules/hibernation/settings'
-import { SessionLifecycleController } from './live/lifecycle-controller'
-import { countLiveConstruction, liveConstructions } from './live/live-census'
-import { SessionFollower } from './live/session-follower'
-import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
-import { GitRefWatch } from './modules/issues/git-ref-watch'
-import { GitRefWatchRefresh } from './modules/issues/git-ref-watch-refresh'
-import type { PendingUploadStore } from './modules/issues/pending-uploads'
-import { makeAgentRelayDispatch } from './modules/issues/relay-dispatch'
-import { AgentRelayGate } from './modules/issues/relay-gate'
-import type { IssueService } from './modules/issues/service'
-import { IssueRefusal } from './modules/issues/service/refusal'
-import { seatText } from './modules/issues/service/seat'
-import { finishSelfStop } from './modules/issues/work-effects'
-import type { LayoutService } from './modules/layout/service'
-import { SavedReadings } from './modules/live-readings'
-import { localRefreshOf } from './modules/local-refresh'
-import type { LockCommandDispatcher } from './modules/lock/registry'
-import type { LockService } from './modules/lock/service'
-import type { WorkspaceFleetLogs } from './modules/logs/fleet-store'
-import { ClientLogLevelHolder } from './modules/logs/level-director'
-import type { WorkspaceLogIngest } from './modules/logs/service'
+} from '../modules/inference/complete'
+import { onMachineTransport } from '../modules/inference/on-machine'
+import { deliverToNativeMenu } from '../modules/interactions/native-menu-delivery'
+import type { InteractionService } from '../modules/interactions/service'
+import { interactionFingerprint } from '../modules/interactions/synthesis'
+import { IssueSessionLifecycle } from '../modules/issue-session-lifecycle'
+import { DurableIssueAccessIndex } from '../modules/issues/access-index'
+import type { IssueArtifactStore } from '../modules/issues/artifact-store'
+import type { IssueCommandDispatcher } from '../modules/issues/dispatcher'
+import { registerEffectExecutors } from './effect-executors'
+import { EffectsRunner } from './effects-runner'
+import { ClientMux } from './gateway/client-mux'
+import { DaemonMux } from './gateway/daemon-mux'
+import { HostMetrics } from './host-metrics'
+import { type LiveServices, liveServices } from './live-services'
+import { SettingsFollower } from './settings-follower'
+import '../modules/fleet/dir-browse'
+import '../modules/files/machine-queries'
+import '../modules/machines/refresh-query'
+import '../modules/machines/small-queries'
+import '../modules/machines/login-queries'
+import '../modules/hibernation/settings'
+import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
+import type { LiveAnswers } from '../modules/interactions/live-answers'
+import { GitRefWatch } from '../modules/issues/git-ref-watch'
+import { GitRefWatchRefresh } from '../modules/issues/git-ref-watch-refresh'
+import type { PendingUploadStore } from '../modules/issues/pending-uploads'
+import { makeAgentRelayDispatch } from '../modules/issues/relay-dispatch'
+import { AgentRelayGate } from '../modules/issues/relay-gate'
+import type { IssueService } from '../modules/issues/service'
+import type { ModelCall } from '../modules/issues/service/assistant'
+import { IssueRefusal } from '../modules/issues/service/refusal'
+import { seatText } from '../modules/issues/service/seat'
+import { finishSelfStop } from '../modules/issues/work-effects'
+import type { LayoutService } from '../modules/layout/service'
+import { SavedReadings } from '../modules/live-readings'
+import { localRefreshOf } from '../modules/local-refresh'
+import type { LockCommandDispatcher } from '../modules/lock/registry'
+import type { LockService } from '../modules/lock/service'
+import type { WorkspaceFleetLogs } from '../modules/logs/fleet-store'
+import { ClientLogLevelHolder } from '../modules/logs/level-director'
+import type { WorkspaceLogIngest } from '../modules/logs/service'
 import {
   answerCommandFileRead,
   answerCommandFileWrite,
   cancelMachineCommand,
   commandEndedContext,
   MachineCommandService,
-} from './modules/machine-commands'
-import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
-import { MachineQueryRefused, MachineQueryService } from './modules/machine-queries'
-import { LinkRows } from './modules/machine-queries/link-rows'
-import type { LinkHolderPipe } from './modules/machine-queries/pipe'
+} from '../modules/machine-commands'
+import { MachineNudges, nudgeMachine } from '../modules/machine-nudges'
+import { MachineQueryRefused, MachineQueryService } from '../modules/machine-queries'
+import { LinkRows } from '../modules/machine-queries/link-rows'
+import type { LinkHolderPipe } from '../modules/machine-queries/pipe'
 import {
   type MachineReportPorts,
   MachineReportService,
   machineReportKinds,
-} from './modules/machine-reports'
-import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from './modules/machine-settings'
-import { MachineConditionTopic } from './modules/machines/condition-topic'
-import { LoginPropagationService } from './modules/machines/login-propagation'
-import { type MachineRecordsDeps, storeCheckoutReach } from './modules/machines/records'
-import { MachinesService, type PairingCodes } from './modules/machines/service'
-import { MACHINE_ASSIGNMENT_NUDGE } from './modules/machines/writes'
-import type { TranscriptLake, TranscriptLakeStorage } from './modules/memory/lake'
-import { type MemoryService, transcriptLakeOf } from './modules/memory/service'
-import type { MessageGate } from './modules/messages/gate'
-import { QueuedMessageApply } from './modules/messages/queued-apply'
-import type { MessageDeliveryService } from './modules/messages/service'
-import type { MessageWriter } from './modules/messages/writer'
-import type { NoticeService } from './modules/notices/emit'
+} from '../modules/machine-reports'
+import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from '../modules/machine-settings'
+import { MachineConditionTopic } from '../modules/machines/condition-topic'
+import { LoginPropagationService } from '../modules/machines/login-propagation'
+import { type MachineRecordsDeps, storeCheckoutReach } from '../modules/machines/records'
+import { MachinesService, type PairingCodes } from '../modules/machines/service'
+import { MACHINE_ASSIGNMENT_NUDGE } from '../modules/machines/writes'
+import type { TranscriptLake, TranscriptLakeStorage } from '../modules/memory/lake'
+import { type MemoryService, transcriptLakeOf } from '../modules/memory/service'
+import type { MessageGate } from '../modules/messages/gate'
+import { QueuedMessageApply } from '../modules/messages/queued-apply'
+import type { MessageDeliveryService } from '../modules/messages/service'
+import type { MessageWriter } from '../modules/messages/writer'
+import type { NoticeService } from '../modules/notices/emit'
 import {
   DEFAULT_NOTIFICATION_PUSHERS,
   type NotificationPushers,
   NotifyService,
   type SessionNoticeInfo,
-} from './modules/notify/service'
-import { createOperations, type OperationsModule } from './modules/operations'
-import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
-import type { MemoryPrompt } from './modules/person-memory/prompt'
-import type { PersonMemoryService } from './modules/person-memory/service'
-import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
-import { QuotaReports } from './modules/quota-history/reports'
-import { sessionRecordLiveFor } from './modules/records/session-record-live'
-import { serverMoveLegs as createServerMoveLegs } from './modules/server-transfer/legs'
-import { PortableStateFence } from './modules/server-transfer/portable-fence'
-import type { ServerTransferService } from './modules/server-transfer/service'
-import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
-import { AccessStopHolds } from './modules/sessions/access-stop-holds'
-import { endStartWait } from './modules/sessions/clone-start'
-import { ensureDeliverCommands } from './modules/sessions/deliver-command'
-import { SessionInstructionRegistry } from './modules/sessions/instructions'
-import { credentialNamedBy } from './modules/sessions/launch-config'
-import { SessionLifecycle } from './modules/sessions/lifecycle'
+} from '../modules/notify/service'
+import { createOperations, type OperationsModule } from '../modules/operations'
+import { LIFECYCLE_EXCLUSION_GROUP } from '../modules/operations/lifecycle'
+import type { MemoryPrompt } from '../modules/person-memory/prompt'
+import type { PersonMemoryService } from '../modules/person-memory/service'
+import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
+import { QuotaReports } from '../modules/quota-history/reports'
+import { sessionRecordLiveFor } from '../modules/records/session-record-live'
+import { serverMoveLegs as createServerMoveLegs } from '../modules/server-transfer/legs'
+import { PortableStateFence } from '../modules/server-transfer/portable-fence'
+import type { ServerTransferService } from '../modules/server-transfer/service'
+import { accessStopOf, registerAccessStopHandlers } from '../modules/sessions/access-stop-command'
+import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
+import { endStartWait } from '../modules/sessions/clone-start'
+import { ensureDeliverCommands } from '../modules/sessions/deliver-command'
+import { SessionInstructionRegistry } from '../modules/sessions/instructions'
+import { credentialNamedBy } from '../modules/sessions/launch-config'
+import { SessionLifecycle } from '../modules/sessions/lifecycle'
 import {
   type LifecycleWishes,
   NO_LONGER_ALLOWED,
   snapshotOf,
-} from './modules/sessions/lifecycle-wish'
-import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
-import { registerParkHandOver } from './modules/sessions/park-command'
-import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
-import { scheduleQueuedInputRetry } from './modules/sessions/queued-input-retry'
-import type { SessionReadToolkit } from './modules/sessions/read-toolkit'
-import { readSessionRefs } from './modules/sessions/refs'
-import { registerSessionRunHandlers } from './modules/sessions/run-command'
-import { registerSessionRunFollowUps } from './modules/sessions/run-end'
-import { restartOwed } from './modules/sessions/run-request'
-import type { Session } from './modules/sessions/session'
-import { SESSION_LIFECYCLE_NUDGE } from './modules/sessions/session-rows'
-import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
-import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
-import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
-import type { ShellImageUploads } from './modules/sessions/upload-submit'
-import { bridgeConfigChanged, type SettingsService } from './modules/settings/service'
-import { type DockShellService, resolveSampledShellOwners } from './modules/shells/service'
-import type { SyncWriteEntry } from './modules/sync-write/entry'
-import { type ChannelTargets, openChannelTargets } from './modules/updates/channel-targets'
-import { GRANT_EVENT_KIND } from './modules/updates/grant-cause'
-import { createUpdateFleetBridge, exclusiveUpdateVersion } from './modules/updates/operation'
-import { updateOperationObserver } from './modules/updates/operation-observer'
-import type { UpdateReconciler } from './modules/updates/reconciler'
-import type { ChannelFeed } from './modules/updates/release-target'
-import type { ServerPlacement } from './modules/updates/service'
-import { UpdatesService } from './modules/updates/service'
-import type { UpdateEffects } from './modules/updates/update-effect'
-import { readUsageSummary } from './modules/usage-summary'
-import type { WorkflowService } from './modules/workflows/service'
-import { asSystemWrite } from './plain-command-scope'
-import type { WorkspaceLimitsOf } from './plan-limits'
-import { privateResourceAccess } from './private-resources'
-import { openProcessLogWriters, type ProcessLogWriters } from './process-log-writers'
-import { MachineRepoDiscovery } from './repo-discovery'
-import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
-import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
-import { SessionStore } from './store'
-import type { EffectRow, EffectsRepository } from './store/effects'
-import { afterCommit, followUpAfterCommit } from './store/executor/executor'
-import { NotificationArbiter } from './store/notification-facts'
-import type { SyncDeltaPorts } from './sync/route-support'
-import { autoContinueSender } from './system-notices'
-import { workspaceFeedPosition } from './workspace-composition'
-import { selfCallUrl } from './workspace-edge'
-import type { WriteContexts } from './write-contexts'
+} from '../modules/sessions/lifecycle-wish'
+import type { SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
+import { registerParkHandOver } from '../modules/sessions/park-command'
+import { runtimeEventSetAsideNotice } from '../modules/sessions/projection-failure'
+import { scheduleQueuedInputRetry } from '../modules/sessions/queued-input-retry'
+import type { SessionReadToolkit } from '../modules/sessions/read-toolkit'
+import { readSessionRefs } from '../modules/sessions/refs'
+import { registerSessionRunHandlers } from '../modules/sessions/run-command'
+import { registerSessionRunFollowUps } from '../modules/sessions/run-end'
+import { restartOwed } from '../modules/sessions/run-request'
+import type { Session } from '../modules/sessions/session'
+import { SESSION_LIFECYCLE_NUDGE } from '../modules/sessions/session-rows'
+import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
+import { CredentialSwitcher, type SwitchSession } from '../modules/sessions/switch-credential'
+import { SessionToolMountRegistry } from '../modules/sessions/tool-mounts'
+import type { ShellImageUploads } from '../modules/sessions/upload-submit'
+import { bridgeConfigChanged, type SettingsService } from '../modules/settings/service'
+import { type DockShellService, resolveSampledShellOwners } from '../modules/shells/service'
+import type { SyncWriteEntry } from '../modules/sync-write/entry'
+import { type ChannelTargets, openChannelTargets } from '../modules/updates/channel-targets'
+import { GRANT_EVENT_KIND } from '../modules/updates/grant-cause'
+import { createUpdateFleetBridge, exclusiveUpdateVersion } from '../modules/updates/operation'
+import { updateOperationObserver } from '../modules/updates/operation-observer'
+import type { UpdateReconciler } from '../modules/updates/reconciler'
+import type { ChannelFeed } from '../modules/updates/release-target'
+import type { ServerPlacement } from '../modules/updates/service'
+import { UpdatesService } from '../modules/updates/service'
+import type { UpdateEffects } from '../modules/updates/update-effect'
+import { readUsageSummary } from '../modules/usage-summary'
+import type { WorkflowService } from '../modules/workflows/service'
+import { asSystemWrite } from '../plain-command-scope'
+import type { WorkspaceLimitsOf } from '../plan-limits'
+import { privateResourceAccess } from '../private-resources'
+import { openProcessLogWriters, type ProcessLogWriters } from '../process-log-writers'
+import { MachineRepoDiscovery } from '../repo-discovery'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from '../server-mode'
+import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from '../steward'
+import { SessionStore } from '../store'
+import type { EffectRow, EffectsRepository } from '../store/effects'
+import { afterCommit, followUpAfterCommit } from '../store/executor/executor'
+import { NotificationArbiter } from '../store/notification-facts'
+import type { SyncDeltaPorts } from '../sync/route-support'
+import { autoContinueSender } from '../system-notices'
+import { workspaceFeedPosition } from '../workspace-composition'
+import { selfCallUrl } from '../workspace-edge'
+import type { WriteContexts } from '../write-contexts'
+import { SessionLifecycleController } from './lifecycle-controller'
+import { countLiveConstruction, liveConstructions } from './live-census'
+import { SessionFollower } from './session-follower'
 
-export type { ScanReposResult } from './modules/checkouts/query'
+export type { ScanReposResult } from '../modules/checkouts/query'
 
 // result shapes from './relay'.
 
@@ -512,217 +515,6 @@ interface SessionRegistryOptions {
   credentialProviderFetch?: CredentialFetch
 }
 
-/** One-shot effects as data (ADR 12 D5 E2, POD-6357): where a kind registers
- *  its executor, and how an old route waits for a record to settle. */
-export interface EffectsModule {
-  readonly executors: EffectExecutorRegistry
-  readonly runner: EffectsRunner
-  /** One record as the Authority holds it now, tombstones included. */
-  get(id: string): Promise<EffectRow | undefined>
-  awaitSettled(
-    id: string,
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ): ReturnType<typeof awaitEffectSettled>
-  /** One kind's newest record on a target that is still running, or that succeeded. */
-  newestOnTarget: EffectsRepository['newestOnTarget']
-  /**
-   * A record the server itself asks for (the connect-scan job, POD-6396):
-   * no caller, so no `sync.submit`; the kind's schema and deadline still apply,
-   * and the trigger runs it after the commit like any other.
-   */
-  createAsSystem(effect: {
-    readonly id: string
-    readonly kind: string
-    readonly target: EffectTarget
-    readonly input: unknown
-    readonly job: string
-  }): Promise<EffectRow>
-  /**
-   * A record a write creates in its OWN unit of work, attributed to whoever the
-   * write names (an approval's `approval.execute`, POD-6415). Only inside a
-   * unit: the record commits or rolls back with the write.
-   */
-  createInUnit(writer: Pick<LedgerWriter, 'commit'>, effect: NewEffectInUnit): Promise<EffectRow>
-}
-
-interface NewEffectInUnit {
-  readonly id: string
-  readonly kind: string
-  readonly target: EffectTarget
-  readonly input: unknown
-  readonly createdBy: UserId | null
-  readonly actor: string
-}
-
-export interface RegistryModules {
-  /** The workspace these modules serve: their store's. A principal made from
-   *  them names it (POD-7483). */
-  readonly workspaceId: WorkspaceId
-  bus: EventBus
-  funnel: WriteFunnel
-  sessions: SessionLifecycle
-  /**
-   * Saved readings (POD-8050): the last-known value of each live reading the server keeps,
-   * read and delivered as live, last known or never. Optional for a module set assembled by
-   * hand, which serves no saved reading.
-   */
-  savedReadings?: SavedReadings
-  machines: MachinesService
-  /** Each machine's checkouts as synced records (POD-6644). */
-  checkouts: CheckoutsService
-  updates: UpdatesService
-  /**
-   * Durable long-running operations (POD-2097) — the generic engine plus its
-   * kind registry. The registry is named here, not hidden behind the engine, so
-   * that a feature registering a new kind does it in a diff a reviewer sees.
-   */
-  operations: OperationsModule
-  /**
-   * One-shot effects (POD-6357). OPTIONAL for the reason `updatesReconciler`
-   * gives: a module set assembled by hand without it serves no effect kinds.
-   */
-  effects?: EffectsModule
-  /**
-   * Background convergence for machines that were asleep when an update ran
-   * (POD-2105, spec §3.6). OPTIONAL because it is pure choreography: a registry
-   * assembled without it (every fixture that builds a module set by hand) is a
-   * server that simply does not converge stragglers, not a broken one.
-   */
-  updatesReconciler?: UpdateReconciler
-  /**
-   * TELLING A RUNNING OPERATION THAT THE FLEET MOVED (POD-2741).
-   *
-   * The daemon path already does this: `onUpdateStatus` in this file calls the
-   * service and then this, because "the same frame is the running operation's
-   * progress event". The COORDINATOR's own participant reports through
-   * `startLocalUpdateParticipant`, which is handed a bare `updates` service and
-   * therefore updated the service and told the operation nothing — so the
-   * coordinator could refuse a target in 264 ms while its place in the wave sat
-   * at `granted` until the step spent its whole silence budget. Exposed so the
-   * composition root can give the local participant the same seam.
-   *
-   * OPTIONAL for the same reason as the reconciler above: a hand-built module
-   * set without it is a server whose operations do not learn from local status,
-   * not a broken one.
-   */
-  updateFleetBridge?: { onFleetChanged(): Promise<void> }
-  /** Asking a machine (POD-8022): the one door, `ask`, for server code and the tRPC query. */
-  machineQueries: MachineQueryService
-  readRepo: GitReader
-  costs: CostService
-  /** Credential verification, attention, expiry, renewal and removal (§7, §8; Task 13). */
-  credentialHealth: CredentialHealth
-  /** `sessions.switchCredential` (§9; Task 11). */
-  credentialSwitch: CredentialSwitcher
-  /** Sign in with ChatGPT, and the keeper of those sign-ins (§11; Task 14). */
-  chatgptPlan: ChatgptPlanService
-  /**
-   * The server move (POD-8148): the installation's, so OPTIONAL. Present only on a server with
-   * its own machine, whose installation built it on this registry's parts.
-   */
-  serverTransfer?: ServerTransferService
-  loginPropagation: LoginPropagationService
-  nativeLogin: NativeLoginService
-  memory: MemoryService
-  /** The transcript lake's mirror (PDM-26): its paced loops follow this process's daemons. */
-  transcriptLake: TranscriptLake
-  /** Host health a request asks for (the reclaim estimate): the api service's. */
-  hosts: HostsService
-  /** The host samples daemons push over this process's links (POD-8187 split them off). */
-  hostMetrics: HostMetrics
-  settings: SettingsService
-  /** Per-user sidebar/tab layout (POD-1350) — store + feed publish behind one service. */
-  layout: LayoutService
-  /**
-   * THE SYNC WRITE ENTRY POINT (ADR 12 D2, POD-6273): every write to synced data
-   * from a transport goes through `syncWrite.submit`. Families register their
-   * commands on `syncWrite.registry`.
-   */
-  syncWrite: SyncWriteEntry
-  /** A session's lifecycle wish, by row (POD-8158): the api services' own. */
-  lifecycleWishes: LifecycleWishes
-  shellImageUploads: ShellImageUploads
-  /** Server-owned dock-shell mapping (POD-4436) — per user, per worktree → shell session. */
-  dockShells: DockShellService
-  /** Per-user event-stream read positions (POD-1380) — same shape, monotonic merge. */
-
-  issueSessionLifecycle: IssueSessionLifecycle
-  /** Makes each session's desired state true (ADR 12 D5 E1, POD-6356). */
-  sessionLifecycleController: SessionLifecycleController
-  /**
-   * Settings held by the daemon (POD-7689): a feature calls `changed` after the commit that
-   * changed its setting's value. Optional only for module sets assembled by hand.
-   */
-  machineSettings?: MachineSettingsService
-  /** Software update as an effect record, and the ports it runs with (POD-6358). */
-  updateEffects?: UpdateEffects
-  notify: NotifyService
-  /** Each person's notice inbox (POD-6881, credential management spec §13). */
-  notices: NoticeService
-  /**
-   * Concertmaster sessions' curated conversations and the mark (POD-7211).
-   * OPTIONAL for the reason `effects` gives: a module set assembled by hand
-   * without it is a server with no Concertmasters, not a broken one.
-   */
-  concertmaster?: ConcertmasterService
-  /** Concertmaster desktops (POD-7526); optional for the reason `concertmaster` gives. */
-  desktop?: DesktopService
-  /**
-   * Facts about each person (POD-7745): write, forget, recall, the memory section's
-   * read and the Memory screen's edits. Optional for the reason `concertmaster` gives.
-   */
-  personMemory?: PersonMemoryService
-  /**
-   * The memory section of the prompt (POD-7747): what the launch instructions,
-   * `prime` and the Concertmaster's marking message carry. Optional for the
-   * reason `concertmaster` gives.
-   */
-  memoryPrompt?: MemoryPrompt
-  issues: IssueService
-  /** Named agent setups (POD-6107): the library and the launch resolver. */
-  agentProfiles: AgentProfileService
-  issueCommands: IssueCommandDispatcher
-  approvals: ApprovalService
-  /** The PendingInteraction aggregate (POD-2020) — every blocking ask, durable
-   *  and answerable from any surface. */
-  interactions: InteractionService
-  workflows: WorkflowService
-  /** Advisory named lease locks. */
-  locks: LockService
-  lockCommands: LockCommandDispatcher
-  /** Scheduled automations (#470) — the Automations tab's cron half. */
-  automations: AutomationsService
-  /** Unified agent messaging (#237). */
-  messages: MessageDeliveryService
-  /** `podium mail` command surface over the substrate (#237). */
-  messageGate: MessageGate
-  /** Read toolkit tiers 1–2 — session status/read (#237). */
-  readToolkit: SessionReadToolkit
-  /** Permanent artifact snapshot store (#441). */
-  issueArtifacts: IssueArtifactStore
-  /** Composer uploads awaiting the send that claims them (POD-2148). */
-  pendingUploads: PendingUploadStore
-  /** Total operational contract for every semantically asynchronous reaction. */
-  reactions: readonly ReactionDefinition[]
-  /** Client log + crash ingestion (chunk 3 of the logging strategy) — the
-   *  door behind `logs.forward` / `logs.crash` to the process's one service (POD-8148). */
-  logs: WorkspaceLogIngest
-  /** Where a raised REMOTE DAEMON's records land (POD-3156). A separate store
-   *  from `logs` above, deliberately — see `modules/logs/fleet-store.ts`. This
-   *  workspace's door to the process's one store, which names it (POD-8104). */
-  fleetLogs: WorkspaceFleetLogs
-  /** Framework idempotency (POD-382) — the ONE mutationId dedup, exposed on the
-   *  module seam so a transport wires the framework's implementation rather than
-   *  reaching into a service for it. */
-  mutations: MutationLedger
-  /** Tool mount providers (POD-7776): MCP servers a session's agent starts with, resolved beside
-   *  the instructions at every start and resume. A feature registers its provider here. */
-  sessionToolMounts: SessionToolMountRegistry
-  /** Each session's tool token (POD-7776): made for a provider, resolved by the `/mcp` route. */
-  sessionToolTokens: SessionToolTokens
-}
-
 /** Projection of a Session to the fields an attention notice needs. */
 function noticeInfo(
   session: Pick<Session, 'sessionId' | 'status' | 'name' | 'title' | 'cwd' | 'agentKind'>,
@@ -829,8 +621,11 @@ export class SessionRegistry {
   readonly memberCredentials: MemberCredentials | undefined
   /** Typed in-process event bus — modules subscribe here (issue #13 Phase 2). */
   readonly bus = new EventBus()
-  /** Typed accessor to the composed services — the one seam callers use. */
-  readonly modules: RegistryModules
+  /**
+   * THE LIVE SERVICES (POD-8167): what this process holds for the workspace. The request services
+   * are {@link services}, the data composition's.
+   */
+  readonly live: LiveServices
   /**
    * Tiered per-machine repo discovery (POD-787). Built here, not
    * at the server's composition, because the `machine.scan` effect runs it and
@@ -976,19 +771,19 @@ export class SessionRegistry {
     // can inspect their targets. Recovery-only serves operations, history, action
     // and health, so it neither needs nor may run session restoration's writers.
     if (!this.recoveryOnly || rehearseBoot) {
-      await this.modules.sessions.loadFromStore()
-      this.sessionFollower.bind(this.modules.sessions.repository)
-      this.modules.sessions.residency.followWith(this.sessionFollower)
+      await this.live.sessions.loadFromStore()
+      this.sessionFollower.bind(this.live.sessions.repository)
+      this.live.sessions.residency.followWith(this.sessionFollower)
     }
     bootStage('sessions recovery', stageStarted)
     stageStarted = performance.now()
     // Bootstrap streams model tables. Migrations invalidate the kinds they
     // rewrite with sync_kind generations. Only the session passes still rebuild
     // log records; their source-write replacement belongs to POD-6789.
-    await this.modules.machines.storeRecordChannel()
+    await this.live.machines.storeRecordChannel()
     // The update checkpoint follows the process's targets (POD-8192): a workspace loading after
     // they moved on resets what it planned against the older ones, in one write, here.
-    if (!this.recoveryOnly && !rehearseBoot) await this.modules.updates.followProcessTargets()
+    if (!this.recoveryOnly && !rehearseBoot) await this.live.updates.followProcessTargets()
     // Historical evidence and copied approvals are repaired by the
     // sync-without-boot-reconcile migration, which bumps their kind generations.
     bootStage('feeds memory automations', stageStarted)
@@ -1053,7 +848,7 @@ export class SessionRegistry {
         this.recoveryPasses += 1
         log.info('recovery pass', { workspaceId: this.store.workspaceId })
         await this.effectsRunner.recoverLeftRunning()
-        await this.modules.sessions.runtimeGateway
+        await this.live.sessions.runtimeGateway
           .replayBoardProjection()
           .catch((err: unknown) =>
             log.warn('runtime board replay paused before cursor advance', { err }),
@@ -1142,6 +937,7 @@ export class SessionRegistry {
             ...(options.credentialProviderFetch
               ? { credentialProviderFetch: options.credentialProviderFetch }
               : {}),
+            channelTargets,
           })
     const data: RegistryData = {
       ...ledgerPart,
@@ -1213,7 +1009,7 @@ export class SessionRegistry {
     const workflowCallerForCapability = async (
       capability: import('@podium/model').Capability,
       overrideScope?: boolean,
-    ): Promise<import('./modules/workflows/service').WorkflowCaller> => {
+    ): Promise<import('../modules/workflows/service').WorkflowCaller> => {
       const principal = await principalForCapability(capability)
       const human = onBehalfOfUser(principal)
       const role = human === null ? undefined : await this.store.users.roleOf(human)
@@ -2469,18 +2265,21 @@ export class SessionRegistry {
       queries: machineQueries,
       linked: (id) => machines.linkedHere(id),
     })
-    // Podium's own model calls outside the issue service (activity labels, POD-7528).
-    topicLate.complete = async (input) =>
+    // Podium's own model call: the credential keeper and the machine transport of this
+    // process. The issue assistant's digest takes it as an argument; activity labels (POD-7528)
+    // call it through the topics.
+    const modelCall: ModelCall = async (input) =>
       await complete(
         {
           store: this.store,
           onMachine,
           chatgptPlan: chatgptPlan.keeper,
+          // A provider that rejects the credential, or reports a limit (§7).
           onCredentialFailure: async (failure) => await planHealth.read().noteFailure(failure),
         },
         input,
       )
-
+    topicLate.complete = modelCall
     const issues = data.services.issues
     // THE BRANCHES THE DAEMONS WATCH (POD-7677; ADR 15 D2, D6): no server timer asks a machine
     // about branches. Each machine holds the refs to watch as its `git-watched-refs` setting and
@@ -2513,7 +2312,7 @@ export class SessionRegistry {
         // A cleared Concertmaster mark (POD-8161): its desktop stops here, where it runs. The
         // desktop service is composed later; a reaction runs once the modules exist.
         desktopCleared: async (session) => {
-          await this.modules.desktop?.markCleared(session.sessionId).catch(() => {})
+          await this.services.desktop.markCleared(session.sessionId).catch(() => {})
         },
       },
     })
@@ -2528,7 +2327,7 @@ export class SessionRegistry {
     const applySessionDerived = async (event: EventMap['issue.sessionDerived']): Promise<void> => {
       switch (event.kind) {
         case 'activity':
-          await issues.gitWorkflow.onSessionActivity(event.sessionId)
+          await issues.gitWorkflow.onSessionActivity(event.sessionId, modelCall)
           break
         case 'attention':
           await issues.gitWorkflow.onSessionAttention(event.sessionId)
@@ -3250,7 +3049,7 @@ export class SessionRegistry {
     this.issues = issues
     this.issueCommands = issueCommands
     // Layout service is composed here (not reached from tRPC via sessionStore) so
-    // the transport only names familyState(ctx).modules.layout — router-triple-access.
+    // the transport only names familyState(ctx).services.layout — router-triple-access.
     const layout = data.services.layout
     // ONE-SHOT EFFECTS AS DATA (ADR 12 D5 E2, POD-6357). Every write to the
     // effects table reaches the feed inside its own transaction; the runner is
@@ -3376,205 +3175,16 @@ export class SessionRegistry {
      * module exists, which is what makes "the aggregate observes; existing UI
      * behavior is unchanged" structural rather than careful.
      */
-    const interactions = data.services.interactions
-    interactionsRef = interactions
-    /**
-     * THE PROTOCOL ASK INGRESS, BOUND (POD-2023).
-     *
-     * A server-family driver's asks arrive as `runtimeInteractionAsked` frames
-     * and land in the aggregate with the DRIVER's own id, `source: 'protocol'`
-     * and `answerable: 'structured'` — the fields the driver already set,
-     * carried rather than re-derived. Nothing here synthesizes: a protocol ask
-     * has a real request id, which is the identity `hasReliableIdentity`
-     * branches on when it decides whether to dedupe by fingerprint.
-     */
-    sessionsSvc.interactionAnswer = (input) => interactions.answerChoices(input)
-    sessionsSvc.pendingQuestion = async (sessionId) =>
-      (await interactions.listOpen(sessionId)).find((row) => row.kind === 'question') ?? null
-    sessionsSvc.interactionAsk = (msg) => {
-      // LOGGED, NOT SWALLOWED (POD-2023 review, 7.2). This frame is classified
-      // `control.entity` on the argument that "a dropped one would leave a
-      // session blocked with nothing on any surface saying so" — so a write that
-      // REJECTS is exactly the case the classification is about, and dropping it
-      // into an unhandled rejection would make the aggregate's own failure the
-      // one thing nobody is told about.
-      void interactions
-        .ask({ interaction: { ...msg.interaction, sessionId: msg.sessionId } })
-        .catch((err: unknown) => {
-          log.error('protocol interaction ask failed to reach the aggregate', {
-            err,
-            sessionId: msg.sessionId,
-            kind: msg.interaction.kind,
-          })
-        })
-    }
-    /**
-     * THE FAILURE SINK, BOUND (POD-2414).
-     *
-     * Every coarse turn boundary the runtime event gate commits reaches the
-     * aggregate: a `needs-human` failure opens an ask, and a turn that starts or
-     * completes closes the stale login/recovery row it left behind. AWAITED by
-     * the gate's projector — its durable cursor does not advance until this
-     * resolves — which is what makes a failure survive a crash between the
-     * event's commit and its materialization.
-     *
-     * The provider hint is the session's own harness, so a `login` ask names the
-     * credential a person actually has to refresh instead of echoing a failure
-     * reason back at them.
-     */
-    sessionsSvc.interactionTurn = async (msg) => {
-      const provider = (await sessionsSvc.sessionById(msg.sessionId))?.agentKind
-      return await interactions.onTurnEvent({
-        sessionId: msg.sessionId,
-        ev: msg.ev,
-        at: msg.at,
-        ...(provider ? { provider } : {}),
-      })
-    }
-    /**
-     * THE RESOLUTION SINK, BOUND (POD-2414). A protocol ask answered inside the
-     * harness's own UI retires here; without it the aggregate could only ever
-     * open one of those rows.
-     */
-    sessionsSvc.interactionResolved = async (msg) => {
-      await interactions.onInteractionResolved(msg)
-    }
-    /**
-     * A RUNTIME EVENT THE BOARD PROJECTION SET ASIDE (POD-7763), told to the
-     * person the session's machine runs for (its owner when the machine has
-     * nobody), as the server's own write. The notice's key makes a repeat a
-     * no-op.
-     */
-    sessionsSvc.runtimeProjectionParked = async (parked) => {
-      const session = await this.store.sessions.loadSession(parked.sessionId)
-      if (!session) return
-      const recipient =
-        (await this.store.machines.custodian(session.machineId)) ?? session.ownerUserId
-      if (!recipient) return
-      await asSystemWrite(
-        async () => await notices.emitNotice(runtimeEventSetAsideNotice(parked, recipient)),
-      )
-    }
-    // Retain the interaction reaction in the frame's operation, including its async reads and writes.
-    this.bus.on('session.stateChanged', async (e) => {
-      await interactions.onStateChanged({ sessionId: e.sessionId, prev: e.prev, next: e.next })
-    })
-    // CREDENTIAL HEALTH ON THE SESSION STREAM (§7, §8). An error that names the
-    // credential (a rejection, a limit) is noted; a turn boundary runs a restart
-    // or stop that was waiting for it.
-    this.bus.on('session.stateChanged', ({ sessionId, prev, next, ownerUserId }) => {
-      const boundary = CREDENTIAL_TURN_BOUNDARY.has(next.phase)
-      const enteredError = next.phase === 'errored' && next.error && prev?.phase !== 'errored'
-      if (!(boundary && !CREDENTIAL_TURN_BOUNDARY.has(prev?.phase ?? 'unknown')) && !enteredError) {
-        return
-      }
-      void (async () => {
-        // Facts, not the projected view: the credential is all this needs.
-        const session = await sessionsSvc.readSessionFactsById(sessionId)
-        const credentialId = session ? credentialNamedBy(session) : null
-        if (enteredError && next.error && credentialId) {
-          const failure = classifyCredentialFailure({ errorClass: next.error.class })
-          if (failure !== 'other') {
-            await credentialHealth.noteFailure({
-              credentialId,
-              failure,
-              reason: formatAgentError(next.error),
-              ...(ownerUserId ? { actorUserId: ownerUserId } : {}),
-              sessionId,
-            })
-          }
-        }
-        if (boundary) await credentialHealth.onTurnBoundary(sessionId, credentialId)
-      })().catch((err: unknown) => {
-        log.warn('credential health on a session state change failed', { sessionId, err })
-      })
-    })
-    this.modules = {
-      workspaceId: this.store.workspaceId,
-      // The records are created and read by the api services (the static kinds, POD-8161); this
-      // process adds what only it holds: the executors and the runner that claims records.
-      effects: {
-        ...data.services.effects,
-        executors: effectExecutors,
-        runner: this.effectsRunner,
-      },
-      bus: this.bus,
-      funnel,
-      sessions: sessionsSvc,
-      savedReadings,
-      machines,
-      checkouts: this.checkouts,
-      updates: updatesService,
-      operations: operationsModule,
-      ...(installation ? { updatesReconciler: installation.updatesReconciler } : {}),
-      updateFleetBridge,
-      machineQueries,
-      readRepo,
-      costs: new CostService(this.store, machineQueries),
-      credentialHealth,
-      credentialSwitch,
-      chatgptPlan,
-      ...(installation ? { serverTransfer: installation.serverTransfer } : {}),
-      loginPropagation,
-      nativeLogin,
-      memory,
-      transcriptLake,
-      hosts,
-      hostMetrics,
-      settings,
-      layout,
-      syncWrite,
-      lifecycleWishes: this.services.lifecycleWishes,
-      shellImageUploads: this.services.shellImageUploads,
-      dockShells,
-
-      reactions,
-      notify,
-      notices,
-      concertmaster,
-      personMemory,
-      memoryPrompt,
-      desktop,
-      issues,
-      agentProfiles,
-      issueSessionLifecycle,
-      sessionLifecycleController,
-      issueCommands,
-      approvals,
-      interactions,
-      workflows,
-      locks,
-      lockCommands,
-      messages: messagesSvc,
-      messageGate,
-      readToolkit,
-      issueArtifacts,
-      pendingUploads,
-      automations: automationService,
-      logs,
-      sessionToolMounts,
-      sessionToolTokens,
-      fleetLogs,
-      mutations,
-    }
-    // THE API SERVICES' PORTS, BOUND TO THIS PROCESS'S LIVE PARTS (POD-8187; `api-ports.ts`).
-    // Each closure is the one this registry built its services with before; each owner in the
-    // port table replaces a group with rows and removes it here. Released at dispose.
-    const ports = data.ports
-    this.apiPorts = ports
-    data.services.machineQueries.bindLive(machineQueries)
-    ports.sessionRuns.bind({
-      findRepoOnMachine: async (repoPath, machineId) =>
-        await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
-    })
-    ports.answers.bind({
+    // AN ANSWER TYPED INTO A RESIDENT SESSION (POD-8167, `LiveAnswers`): passed to the api
+    // services' calls that type one, never bound into them.
+    const liveAnswers: LiveAnswers = {
       deliver: async (input) =>
         await deliverAnswerToSession(
           {
             getSession: async (id) => await sessionsSvc.sessionById(id),
             sessions: sessionsSvc,
             messages: messagesSvc,
-            writer: writes.system('messages.server'),
+            writer: this.writes.system('messages.server'),
             transcripts: {
               read: async (readInput) =>
                 await data.services.transcripts.read(readInput, {
@@ -3632,26 +3242,214 @@ export class SessionRegistry {
         )
         return r.ok ? { ok: true, via: r.via } : r
       },
+    }
+    const interactions = data.services.interactions
+    interactionsRef = interactions
+    /**
+     * THE PROTOCOL ASK INGRESS, BOUND (POD-2023).
+     *
+     * A server-family driver's asks arrive as `runtimeInteractionAsked` frames
+     * and land in the aggregate with the DRIVER's own id, `source: 'protocol'`
+     * and `answerable: 'structured'` — the fields the driver already set,
+     * carried rather than re-derived. Nothing here synthesizes: a protocol ask
+     * has a real request id, which is the identity `hasReliableIdentity`
+     * branches on when it decides whether to dedupe by fingerprint.
+     */
+    sessionsSvc.interactionAnswer = (input) => interactions.answerChoices(input, liveAnswers)
+    sessionsSvc.pendingQuestion = async (sessionId) =>
+      (await interactions.listOpen(sessionId)).find((row) => row.kind === 'question') ?? null
+    sessionsSvc.interactionAsk = (msg) => {
+      // LOGGED, NOT SWALLOWED (POD-2023 review, 7.2). This frame is classified
+      // `control.entity` on the argument that "a dropped one would leave a
+      // session blocked with nothing on any surface saying so" — so a write that
+      // REJECTS is exactly the case the classification is about, and dropping it
+      // into an unhandled rejection would make the aggregate's own failure the
+      // one thing nobody is told about.
+      void interactions
+        .ask({
+          interaction: { ...msg.interaction, sessionId: msg.sessionId },
+          delivery: liveAnswers,
+        })
+        .catch((err: unknown) => {
+          log.error('protocol interaction ask failed to reach the aggregate', {
+            err,
+            sessionId: msg.sessionId,
+            kind: msg.interaction.kind,
+          })
+        })
+    }
+    /**
+     * THE FAILURE SINK, BOUND (POD-2414).
+     *
+     * Every coarse turn boundary the runtime event gate commits reaches the
+     * aggregate: a `needs-human` failure opens an ask, and a turn that starts or
+     * completes closes the stale login/recovery row it left behind. AWAITED by
+     * the gate's projector — its durable cursor does not advance until this
+     * resolves — which is what makes a failure survive a crash between the
+     * event's commit and its materialization.
+     *
+     * The provider hint is the session's own harness, so a `login` ask names the
+     * credential a person actually has to refresh instead of echoing a failure
+     * reason back at them.
+     */
+    sessionsSvc.interactionTurn = async (msg) => {
+      const provider = (await sessionsSvc.sessionById(msg.sessionId))?.agentKind
+      return await interactions.onTurnEvent(
+        {
+          sessionId: msg.sessionId,
+          ev: msg.ev,
+          at: msg.at,
+          ...(provider ? { provider } : {}),
+        },
+        liveAnswers,
+      )
+    }
+    /**
+     * THE RESOLUTION SINK, BOUND (POD-2414). A protocol ask answered inside the
+     * harness's own UI retires here; without it the aggregate could only ever
+     * open one of those rows.
+     */
+    sessionsSvc.interactionResolved = async (msg) => {
+      await interactions.onInteractionResolved(msg, liveAnswers)
+    }
+    /**
+     * A RUNTIME EVENT THE BOARD PROJECTION SET ASIDE (POD-7763), told to the
+     * person the session's machine runs for (its owner when the machine has
+     * nobody), as the server's own write. The notice's key makes a repeat a
+     * no-op.
+     */
+    sessionsSvc.runtimeProjectionParked = async (parked) => {
+      const session = await this.store.sessions.loadSession(parked.sessionId)
+      if (!session) return
+      const recipient =
+        (await this.store.machines.custodian(session.machineId)) ?? session.ownerUserId
+      if (!recipient) return
+      await asSystemWrite(
+        async () => await notices.emitNotice(runtimeEventSetAsideNotice(parked, recipient)),
+      )
+    }
+    // Retain the interaction reaction in the frame's operation, including its async reads and writes.
+    this.bus.on('session.stateChanged', async (e) => {
+      await interactions.onStateChanged(
+        { sessionId: e.sessionId, prev: e.prev, next: e.next },
+        liveAnswers,
+      )
     })
-    ports.modelCalls.bind({
-      complete: async (input) =>
-        await complete(
-          {
-            store: this.store,
-            onMachine,
-            chatgptPlan: chatgptPlan.keeper,
-            // A provider that rejects the credential, or reports a limit (§7).
-            onCredentialFailure: async (failure) => await planHealth.read().noteFailure(failure),
-          },
-          input,
-        ),
+    // CREDENTIAL HEALTH ON THE SESSION STREAM (§7, §8). An error that names the
+    // credential (a rejection, a limit) is noted; a turn boundary runs a restart
+    // or stop that was waiting for it.
+    this.bus.on('session.stateChanged', ({ sessionId, prev, next, ownerUserId }) => {
+      const boundary = CREDENTIAL_TURN_BOUNDARY.has(next.phase)
+      const enteredError = next.phase === 'errored' && next.error && prev?.phase !== 'errored'
+      if (!(boundary && !CREDENTIAL_TURN_BOUNDARY.has(prev?.phase ?? 'unknown')) && !enteredError) {
+        return
+      }
+      void (async () => {
+        // Facts, not the projected view: the credential is all this needs.
+        const session = await sessionsSvc.readSessionFactsById(sessionId)
+        const credentialId = session ? credentialNamedBy(session) : null
+        if (enteredError && next.error && credentialId) {
+          const failure = classifyCredentialFailure({ errorClass: next.error.class })
+          if (failure !== 'other') {
+            await credentialHealth.noteFailure({
+              credentialId,
+              failure,
+              reason: formatAgentError(next.error),
+              ...(ownerUserId ? { actorUserId: ownerUserId } : {}),
+              sessionId,
+            })
+          }
+        }
+        if (boundary) await credentialHealth.onTurnBoundary(sessionId, credentialId)
+      })().catch((err: unknown) => {
+        log.warn('credential health on a session state change failed', { sessionId, err })
+      })
     })
-    ports.updateTarget.bind({
-      refreshTarget: async (channel) => await channelTargets.refreshTarget(channel),
+    // SETTINGS HELD BY THE DAEMON (POD-7689). Sends only over a link of this process that
+    // accepted machine.settings.v1, and never queues: the daemon's held list after its next
+    // connect repairs whatever did not arrive.
+    const machineSettings = new MachineSettingsService({
+      store: this.store,
+      link: {
+        connected: (machineId) => machines.linkedHere(machineId),
+        supports: (machineId, cap) => machines.daemonSupports(machineId, cap),
+        send: (machineId, frame) => {
+          if (!machines.linkedHere(machineId)) return
+          void machines.toMachine(machineId, frame).catch((err: unknown) => {
+            log.warn('a settings frame was not sent', { machineId, type: frame.type, err })
+          })
+        },
+      },
+      // A daemon on another process (POD-7688): that process delivers the change.
+      nudge: async (machineId) => await nudgeMachine(this.store, machineId, MACHINE_SETTINGS_NUDGE),
     })
+    machineSettingsChanges.install(machineSettings)
+    // THE LIVE SERVICES (POD-8167; `live/live-services.ts`): only what this process holds for the
+    // workspace. The request services are the data composition's (`data.services`), not here.
+    // The parts built further down are read through getters: a family registered below may read
+    // the bag while this constructor still runs.
+    const registry = this
+    let updateEffects: UpdateEffects | undefined
+    this.live = liveServices({
+      workspaceId: this.store.workspaceId,
+      recoveryOnly,
+      bus: this.bus,
+      get gateway() {
+        return registry.gateway
+      },
+      get clientGateway() {
+        return registry.clientGateway
+      },
+      daemonLinks: this.daemonLinks,
+      openDaemonLinks: this.openDaemonLinks,
+      get memberAccess() {
+        return registry.memberAccess
+      },
+      // The run half (POD-8161): the executors this process registers and the runner that claims
+      // records. Creating and reading a record is the api services' (`data.services.effects`).
+      effects: { executors: effectExecutors, runner: this.effectsRunner },
+      sessions: sessionsSvc,
+      savedReadings,
+      machines,
+      checkouts: this.checkouts,
+      updates: updatesService,
+      operations: operationsModule,
+      ...(installation ? { updatesReconciler: installation.updatesReconciler } : {}),
+      updateFleetBridge,
+      get updateEffects() {
+        return updateEffects
+      },
+      machineQueries,
+      readRepo,
+      credentialHealth,
+      credentialSwitch,
+      chatgptPlan,
+      ...(installation ? { serverTransfer: installation.serverTransfer } : {}),
+      loginPropagation,
+      nativeLogin,
+      transcriptLake,
+      hostMetrics,
+      issueSessionLifecycle,
+      sessionLifecycleController,
+      machineSettings,
+      notify,
+      concertmaster,
+      answers: liveAnswers,
+      modelCall,
+      reactions,
+      fleetLogs,
+      sessionToolMounts,
+      sessionToolTokens,
+    })
+    // THE API SERVICES' PORTS, BOUND TO THIS PROCESS'S LIVE PARTS (POD-8187; `api-ports.ts`).
+    // Each closure is the one this registry built its services with before; each owner in the
+    // port table replaces a group with rows and removes it here. Released at dispose.
+    const ports = data.ports
+    this.apiPorts = ports
+    data.services.machineQueries.bindLive(machineQueries)
     // THE SYNCED WRITES are the api services' registrations (POD-8187); a family that still
-    // reads the registry's services reaches them through this port.
-    ports.registry.bind({ modules: () => this.modules })
+    // reads live services reaches them through this port (POD-8190 deletes it).
+    ports.liveBridge.bind({ live: () => this.live })
     const processReadState: HostState = { hosts, issues }
     processTopic.installReaders({
       roots: (id) => memoryBreakdownRoots(this.store, id),
@@ -3663,8 +3461,8 @@ export class SessionRegistry {
     // registry (archived, work state, kill) is installed for as long as the registry lives.
     this.uninstallSessionRecordLive = data.services.sessionRecordLive.install(
       sessionRecordLiveFor(
-        () => this.modules,
-        (machineId) => this.modules.machines.linkedHere(machineId),
+        () => this.live.sessions,
+        (machineId) => this.live.machines.linkedHere(machineId),
       ),
     )
     // Scans and clones on a machine (POD-6396).
@@ -3688,7 +3486,7 @@ export class SessionRegistry {
       // answer, thrown, which the caller treats as "cannot tell" and declines to heal.
       pathExists: async (path, machineId) => {
         try {
-          await this.modules.machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, { path })
+          await this.live.machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, { path })
           return true
         } catch (error) {
           if (error instanceof MachineQueryRefused && error.reason === 'failed') return false
@@ -3696,13 +3494,14 @@ export class SessionRegistry {
         }
       },
       scanRepos: async (roots, opts, machineId) =>
-        await scanCheckouts(this.modules.machineQueries, machineId, { roots, ...opts }),
-      machineNames: async (ids) => await this.modules.machines.machineNames(ids),
+        await scanCheckouts(this.live.machineQueries, machineId, { roots, ...opts }),
+      machineNames: async (ids) => await this.live.machines.machineNames(ids),
       log: (message) => repoDiscoveryLog.info(message),
     })
     // The executors: only this live part registers them (POD-8161, `live/effect-executors.ts`).
-    this.modules.updateEffects = registerEffectExecutors({
-      modules: () => this.modules,
+    updateEffects = registerEffectExecutors({
+      services: data.services,
+      live: () => this.live,
       store: this.store,
       executors: effectExecutors,
       runner: this.effectsRunner,
@@ -3753,10 +3552,9 @@ export class SessionRegistry {
         listRepos: async () => await this.store.repos.listRepos(),
         lockCommands,
         messageGate,
-        // A getter, not `this.modules`: the field is filled just above and the
-        // arm only runs per request, long after — but the arm is BUILT here, so
-        // it must not capture the value.
-        modules: () => this.modules,
+        // A getter, not `this.live`: the arm only runs per request, long after, but it is
+        // BUILT here, so it reads the field when it runs.
+        live: () => this.live,
         services: data.services,
         readToolkit,
         sessionsSvc,
@@ -3777,12 +3575,12 @@ export class SessionRegistry {
         // session running: its `desired: stopped` now, as itself.
         const self = result as { selfStopPending?: boolean; force?: boolean }
         if (msg.router === 'issues' && self.selfStopPending === true) {
-          void finishSelfStop(this.modules, msg.sessionId, self.force === true).catch(() => {})
+          void finishSelfStop(this.live, msg.sessionId, self.force === true).catch(() => {})
           return
         }
         // `sessions.stop` of its own session (POD-8158 D): the wish was written under the
         // controller's self-stop mark; the reply is out, so it is stopped now.
-        void this.modules.sessionLifecycleController
+        void this.live.sessionLifecycleController
           .finishSelfStop(msg.sessionId)
           .catch((err: unknown) => log.warn('a self-stop could not be finished', { err }))
       },
@@ -3868,13 +3666,13 @@ export class SessionRegistry {
         try {
           return await readUsageSummary({
             queries: this.services.machineQueries,
-            linkedHere: (machineId) => this.modules.machines.linkedHere(machineId),
+            linkedHere: (machineId) => this.live.machines.linkedHere(machineId),
             store: this.store,
             privateAccess: privateResourceAccess(
               {
                 sessionOwnerUserId: async (sessionId) =>
                   (await this.store.sessions.getSession(sessionId))?.ownerUserId,
-                machines: this.modules.machines,
+                machines: this.live.machines,
               },
               userCommandPrincipal(this.store.workspaceId, user, role),
             ),
@@ -3975,25 +3773,6 @@ export class SessionRegistry {
       connectedHere: () => machines.linkedHereIds(),
     })
     this.machineNudges = machineNudges
-    // SETTINGS HELD BY THE DAEMON (POD-7689). Sends only over a link of this process that
-    // accepted machine.settings.v1, and never queues: the daemon's held list after its next
-    // connect repairs whatever did not arrive.
-    const machineSettings = new MachineSettingsService({
-      store: this.store,
-      link: {
-        connected: (machineId) => machines.linkedHere(machineId),
-        supports: (machineId, cap) => machines.daemonSupports(machineId, cap),
-        send: (machineId, frame) => {
-          if (!machines.linkedHere(machineId)) return
-          void machines.toMachine(machineId, frame).catch((err: unknown) => {
-            log.warn('a settings frame was not sent', { machineId, type: frame.type, err })
-          })
-        },
-      },
-      // A daemon on another process (POD-7688): that process delivers the change.
-      nudge: async (machineId) => await nudgeMachine(this.store, machineId, MACHINE_SETTINGS_NUDGE),
-    })
-    machineSettingsChanges.install(machineSettings)
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
@@ -4004,7 +3783,7 @@ export class SessionRegistry {
     // A LIFECYCLE WISH, written in any process (POD-8158): the machine's pending sessions, from
     // the rows. The only trigger besides the machine's attach.
     machineNudges.on(SESSION_LIFECYCLE_NUDGE, async (machineId) => {
-      await this.modules.sessionLifecycleController.reconcileMachine(machineId)
+      await this.live.sessionLifecycleController.reconcileMachine(machineId)
     })
     // A sign-in or a native login whose terminal exited 0 waits for the machine's inventory
     // (POD-8117): asked for here, where the machine's link is, as each waiting attempt's person.
@@ -4030,7 +3809,6 @@ export class SessionRegistry {
         })
       }
     })
-    this.modules.machineSettings = machineSettings
     // MACHINE COMMANDS (POD-7688; ADR 15 D5). Sent only over this process's own socket of a
     // daemon that accepted machine.commands.v1, and never queued: the database holds every
     // command, and the next mark sends what is missing.
@@ -4209,7 +3987,7 @@ export class SessionRegistry {
           },
         },
         machineQueries: {
-          onAnswer: (machineId, msg) => this.modules.machineQueries.onAnswer(machineId, msg),
+          onAnswer: (machineId, msg) => this.live.machineQueries.onAnswer(machineId, msg),
         },
         serverMove: { onResult: (machineId, msg) => serverMoveLegs.onResult(machineId, msg) },
         machineReports: {
@@ -4273,7 +4051,7 @@ export class SessionRegistry {
   private async commitServerRepoWrite<T>(write: () => Promise<T>): Promise<T> {
     return await asSystemWrite(
       async () =>
-        await this.modules.issues.reports.store.commitRepoWrite(
+        await this.services.issues.reports.store.commitRepoWrite(
           this.writes.system('repos.registry'),
           write,
         ),
@@ -4290,7 +4068,7 @@ export class SessionRegistry {
     this.stopping = true
     // FIRST: the workspace stops following the process's update targets (POD-8192), so a target
     // change in another workspace never writes into this one's closing store.
-    this.modules.updates.dispose()
+    this.live.updates.dispose()
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()
     this.closeClientLogLevels?.()
@@ -4301,14 +4079,14 @@ export class SessionRegistry {
     // keep writing to the store on later turns. Left running they woke after the
     // handle closed and logged their own failure, so a clean stop was
     // indistinguishable from a broken one (POD-1390).
-    this.modules.transcriptLake.dispose()
+    this.live.transcriptLake.dispose()
     // Effect runs write their outcome to the store this shutdown closes.
     await this.effectsRunner.stop()
     // The executors close over this registry's modules; the executor registry may be the data
     // composition's, which a later live load of the workspace registers on again (POD-8102).
-    this.modules.effects?.executors.clear()
+    this.live.effects.executors.clear()
     await this.machineCommands.close()
-    this.modules.machineQueries.close()
+    this.live.machineQueries.close()
     // A clean stop deletes this process's rows of `machine_links` before the store closes.
     await this.machineLinkRows.stop()
     await this.machineNudges.close()
@@ -4325,11 +4103,11 @@ export class SessionRegistry {
     releaseApiPorts(this.apiPorts)
     this.services.machineQueries.release()
     await localRefreshOf(this.store).settled()
-    this.modules.machines.dispose()
+    this.live.machines.dispose()
     // Also drains any coalesced session broadcast + pending delta batch (the
     // durable change log is already complete — commits happen at persist time).
     this.configChangedBridge()
-    await this.modules.sessions.dispose()
+    await this.live.sessions.dispose()
     // POD-7585: last, once nothing else commits: the next start has no tail to replay.
     await this.ledger.authority.flushAccessMoves()
     // The log writers of a registry built alone; a process closes its own (POD-8148).
