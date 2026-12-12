@@ -8,12 +8,14 @@
  * answers `operator-routes.test.ts`; who may import the system write pass
  * `workspace-lifecycle-system-write.test.ts`.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { createJobKinds, NO_PAYLOAD } from './modules/jobs/kinds'
+import { JobRunner } from './modules/jobs/runner'
 import type { SessionStore } from './store'
 import { WorkspaceSuspendedError } from './store/executor/errors'
 import { systemWriteQueries } from './store/executor/sync-drizzle'
@@ -301,3 +303,249 @@ describe(`the workspace lifecycle (${engine})`, () => {
     })
   })
 })
+
+describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engine})`, () => {
+  const due = (store: SessionStore, kind: string, workspace: string) =>
+    store.database.jobs.schedule({
+      workspace: workspace as never,
+      kind,
+      key: '',
+      lane: 'worker',
+      dueAt: 0,
+      payloadJson: null,
+    })
+  const plain = 'test.suspension-plain'
+  const anytime = 'test.suspension-anytime'
+
+  it("answers a host's admission from the state: suspended with the kind, deleted, or served", async () => {
+    const store = await storeOf('ws_admission_a')
+    const lifecycle = store.database.workspaceLifecycle
+    const id = store.workspaceId
+    expect(await lifecycle.admission(id)).toBe(true)
+    await lifecycle.suspend(id, { kind: 'billing', level: 'read_only', reason: 'r', by: 'test' })
+    // Read-only is POD-8493's: the hosts still load it.
+    expect(await lifecycle.admission(id)).toBe(true)
+    await lifecycle.suspend(id, { kind: 'abuse', level: 'suspended', reason: 'spam', by: 'test' })
+    expect(await lifecycle.admission(id)).toEqual({
+      refused: 'workspace_suspended',
+      suspension: { kind: 'abuse', message: 'spam' },
+    })
+    await store.database.queries.rootDb.run(
+      sql.raw(
+        `INSERT INTO workspace_suspensions (workspace_id, kind, level, reason, set_by, set_at) VALUES ('${id}', 'deletion', 'deleting', 'purge', 'purge', 1)`,
+      ),
+    )
+    expect(await lifecycle.admission(id)).toEqual({ refused: 'workspace_deleted' })
+    expect(await lifecycle.admission(asWorkspaceId('ws_admission_nobody'))).toBe(false)
+  })
+
+  it("passes over a suspended workspace's due rows, keeps the install's and the flagged kinds', and the lift brings them back", async () => {
+    const [a, b] = await openWorkspaceStores(['ws_jobs_suspended_a', 'ws_jobs_suspended_b'])
+    opened.push(a)
+    const jobs = a.database.jobs
+    const A = a.workspaceId
+    const B = b.workspaceId
+    for (const [kind, workspace] of [
+      [plain, A],
+      [anytime, A],
+      [plain, B],
+      [plain, ''],
+    ] as const)
+      await due(a, kind, workspace)
+    await suspend(a.database.workspaceLifecycle, A, 'billing')
+    const ours = (rows: readonly { kind: string; workspaceId: string }[]) =>
+      rows
+        .filter((row) => row.kind === plain || row.kind === anytime)
+        .map((row) => `${row.workspaceId || 'install'} ${row.kind}`)
+        .sort()
+    const expected = [`${A} ${anytime}`, `${B} ${plain}`, `install ${plain}`].sort()
+    expect(ours(await jobs.due('worker', 100, undefined, [], [anytime]))).toEqual(expected)
+    expect(ours(await jobs.due('worker', 100, [A, B, ''], [], [anytime]))).toEqual(expected)
+    // Without the flag, A's row of that kind waits too.
+    expect(ours(await jobs.due('worker', 100, [A], [], []))).toEqual([])
+    // The look-ahead and the lag see none of A's waiting rows.
+    expect((await jobs.nextDue('worker', [A], [])).dueAt).toBeNull()
+    expect(
+      (await jobs.lag('worker', [A], [])).filter(
+        (row) => row.kind === plain || row.kind === anytime,
+      ),
+    ).toEqual([])
+    await a.database.workspaceLifecycle.lift(A, 'billing', 'test')
+    expect(ours(await jobs.due('worker', 100, [A], [], []))).toEqual(
+      [`${A} ${anytime}`, `${A} ${plain}`].sort(),
+    )
+    expect((await jobs.nextDue('worker', [A], [])).dueAt).not.toBeNull()
+  })
+
+  it('names workspace_suspensions in the due scan, the look-ahead and the lag', () => {
+    const source = readFileSync(join(__dirname, 'store/jobs.ts'), 'utf8')
+    const filter = source.slice(source.indexOf('function notSuspended('))
+    expect(filter.slice(0, filter.indexOf('\n}\n'))).toContain('t.workspaceSuspensions')
+    // Each statement's body, up to the next definition, applies the filter.
+    for (const name of [
+      'dueScan',
+      'dueScanOfSet',
+      'lagOfLane',
+      'lagOfSet',
+      'nextDueOfLane',
+      'nextDueOfSet',
+    ]) {
+      const body = source.slice(source.indexOf(`const ${name} = preparedGlobal(`))
+      const end = body.indexOf('\nconst ', 1)
+      expect(body.slice(0, end), name).toContain('notSuspended(db, t,')
+    }
+  })
+
+  /** Postpone every due row of `workspaces` a fixture seeded, so only a test's own rows are due. */
+  async function onlyOwnRowsDue(store: SessionStore, workspaces: readonly string[]) {
+    for (const row of await store.database.jobs.due('worker', 500, [...workspaces, ''])) {
+      if (row.kind === plain || row.kind === anytime) continue
+      const claimed = await store.database.jobs.claim({
+        workspace: row.workspaceId,
+        kind: row.kind,
+        key: row.key,
+        lane: 'worker',
+        holder: 'fixture',
+        holdMs: 1_000,
+      })
+      if (claimed)
+        await store.database.jobs.finish(
+          {
+            workspaceId: row.workspaceId,
+            kind: row.kind,
+            key: row.key,
+            holder: 'fixture',
+            attempt: claimed.attempt,
+          },
+          { kind: 'again', delayMs: 86_400_000 },
+        )
+    }
+  }
+
+  it('a sleeping runner stays asleep over a suspended workspace, and runs its row within 2 s of the lift', async () => {
+    const [a, b] = await openWorkspaceStores(['ws_jobs_sleep_a', 'ws_jobs_sleep_b'])
+    opened.push(a)
+    const kinds = createJobKinds(new Map())
+    const ran: string[] = []
+    kinds.define({
+      kind: plain,
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async (ctx) => {
+        ran.push(String(ctx.workspaceId))
+        return 'done'
+      },
+    })
+    const A = a.workspaceId
+    const B = b.workspaceId
+    await onlyOwnRowsDue(a, [A, B])
+    await suspend(a.database.workspaceLifecycle, A, 'abuse')
+    await due(a, plain, A)
+    const runner = new JobRunner({
+      database: a.database,
+      kinds,
+      lane: 'worker',
+      sleepUntilDue: true,
+      pollMs: 60_000,
+      workspaces: () => [A, B],
+    })
+    runner.start()
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      const scans = runner.diagnostics().scans
+      await new Promise((resolve) => setTimeout(resolve, 5_000))
+      expect(runner.diagnostics().scans).toBe(scans)
+      expect(ran).toEqual([])
+      // B is untouched: its row runs at once while A sleeps.
+      await due(a, plain, B)
+      a.database.wakeUps.publishJob(B)
+      await waitFor(() => ran.includes(String(B)), 2_000, "B's row")
+      const lifted = Date.now()
+      await a.database.workspaceLifecycle.lift(A, 'abuse', 'test')
+      await waitFor(() => ran.includes(String(A)), 2_000, "A's row after the lift")
+      expect(Date.now() - lifted).toBeLessThan(2_000)
+    } finally {
+      await runner.close(0)
+    }
+  }, 20_000)
+
+  it('a flagged kind runs and writes while its workspace is suspended; a plain run that is refused backs off, never parks', async () => {
+    const store = await storeOf('ws_jobs_flagged')
+    const id = store.workspaceId
+    const kinds = createJobKinds(new Map())
+    kinds.define({
+      kind: anytime,
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      runsWhileSuspended: true,
+      run: async (ctx) => {
+        const system = systemWriteQueries(ctx.database.queries, id, systemWrite)
+        return await system.createOrJoinTransaction(
+          async () =>
+            await ctx.commit(async () => {
+              await ctx.store?.sync.appendChanges(
+                [
+                  {
+                    entity: 'agentProfile',
+                    entityId: 'ap_flagged_job',
+                    op: 'upsert',
+                    payload: '{}',
+                  },
+                ],
+                Date.now(),
+              )
+            }, 'done'),
+        )
+      },
+    })
+    kinds.define({
+      kind: plain,
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      retry: { limit: 1 },
+      run: async (ctx) =>
+        await ctx.commit(async () => {
+          await ctx.store?.sync.appendChanges(
+            [{ entity: 'agentProfile', entityId: 'ap_plain_job', op: 'upsert', payload: '{}' }],
+            Date.now(),
+          )
+        }, 'done'),
+    })
+    await suspend(store.database.workspaceLifecycle, id, 'billing')
+    const runner = new JobRunner({
+      database: store.database,
+      kinds,
+      lane: 'worker',
+      pollMs: 60_000,
+    })
+    try {
+      await due(store, anytime, id)
+      expect((await runner.runNow(anytime, id))?.outcome).toBe('done')
+      expect(
+        await rowsOf(
+          store,
+          `SELECT entity_id FROM changes WHERE workspace_id = '${id}' AND entity_id = 'ap_flagged_job'`,
+        ),
+      ).toHaveLength(1)
+      // A run already in progress when the suspension landed: its write is refused, and the row
+      // backs off with its attempts reset, at its retry limit of 1 included.
+      await due(store, plain, id)
+      const refused = await runner.runNow(plain, id)
+      expect(refused?.outcome).toBe('failed')
+      expect(refused?.error).toMatch(/suspended/)
+      const row = await store.database.jobs.get(id, plain, '')
+      expect(row?.parkedAt ?? null).toBeNull()
+      expect(row?.dueAt).not.toBeNull()
+    } finally {
+      await runner.close(0)
+    }
+  })
+})
+
+async function waitFor(check: () => boolean, ms: number, what: string): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
