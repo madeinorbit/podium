@@ -1195,9 +1195,10 @@ export class JobRunner {
       if (this.pollTimer) clearTimeout(this.pollTimer)
       if (this.summaryTimer) clearInterval(this.summaryTimer)
       this.logSummary()
-      // A scan in progress may still claim a row it had read: that run joins the wait.
+      // A scan in progress may still claim a row it had read: that run joins the wait. Even
+      // with no grace the claim in flight lands first, so its run is handed back below.
       const deadline = performance.now() + graceMs
-      await within(this.scanning ?? Promise.resolve(), graceMs)
+      await within(this.scanning ?? Promise.resolve(), Math.max(graceMs, settleMs))
       await within(this.settled(), deadline - performance.now())
       const rest = [...this.active]
       if (rest.length === 0) return
