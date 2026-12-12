@@ -74,6 +74,28 @@ export interface Isolation {
 
 type Frame = { type: string; [key: string]: unknown }
 
+/** The answer to one request the harness sent: its status, code and (shortened) text. */
+export interface CallOutcome {
+  readonly ok: boolean
+  readonly status: number
+  readonly code: string
+  readonly text: string
+  /** Markers of another workspace in the text. */
+  readonly foreign: number
+  /** The whole answer of a call that succeeded. */
+  readonly value?: unknown
+}
+
+/** Rejects with the socket's close (`closed <code> <reason>`); never resolves. */
+function closedBeforeWelcome(socket: WebSocket): Promise<never> {
+  return new Promise<never>((_, reject) => {
+    const fail = (code: number, reason: string) =>
+      reject(new Error(`closed ${code} ${reason}`.trim()))
+    if (socket.readyState === WebSocket.CLOSED) fail(1006, 'closed before the welcome')
+    else socket.once('close', (code, reason) => fail(code, reason.toString()))
+  })
+}
+
 /** Frames received on a socket, with waiters that wake when one arrives (no polling). */
 class FrameLog<T extends { type: string }> {
   readonly frames: T[] = []
@@ -126,6 +148,16 @@ class FrameLog<T extends { type: string }> {
   }
 }
 
+/**
+ * The header that names a caller's address to the test router (its `callerHeader`): each driver
+ * stands for a computer of its own (router.ts, "Many callers on one computer").
+ */
+export const CALLER_HEADER = 'x-harness-caller'
+
+/** The caller address of driver `index`: one per workspace, from a test range (198.18.0.0/15). */
+export const callerAddressOf = (index: number) =>
+  `198.18.${Math.floor(index / 250)}.${(index % 250) + 1}`
+
 const wsUrl = (routerUrl: string, path: string) => `${routerUrl.replace(/^http/, 'ws')}${path}`
 
 /** How a socket the server ended was closed. */
@@ -161,6 +193,12 @@ export class FakeDaemon {
   links = 0
   /** When the last link was established. */
   linkedAt = 0
+  /** The highest report number the server confirmed saved (`machineReportsSaved`). */
+  confirmedReport = 0
+  /** The caller address it dials from (the router's `callerHeader`). */
+  caller: string
+  /** Headers added to every dial (a dial straight to a process: what the router would add). */
+  extraHeaders: Record<string, string> = {}
 
   constructor(
     private readonly workspace: ProvisionedWorkspace,
@@ -168,6 +206,7 @@ export class FakeDaemon {
     private readonly isolation: Isolation,
   ) {
     this.reports = daemonReportHistory(`mw-database-${workspace.marker}`)
+    this.caller = callerAddressOf(workspace.index)
   }
 
   get linked(): boolean {
@@ -179,7 +218,11 @@ export class FakeDaemon {
     const dialer = createHandshakeDialer({ ...options, peerRole: 'machine' })
     const hello = dialer.hello()
     const socket = new WebSocket(wsUrl(this.routerUrl(), '/daemon'), {
-      headers: { [WORKSPACE_ID_HEADER]: this.workspace.id },
+      headers: {
+        [WORKSPACE_ID_HEADER]: this.workspace.id,
+        [CALLER_HEADER]: this.caller,
+        ...this.extraHeaders,
+      },
       perMessageDeflate: false,
     })
     const frames: string[] = []
@@ -292,7 +335,8 @@ export class FakeDaemon {
       ) => this.log.waitFor(matches, timeoutMs, from),
     }
     await this.reports.attach(link)
-    await this.reports.send(inventoryValueItems(fixtureInventory()))
+    const saved = await this.reports.send(inventoryValueItems(fixtureInventory()))
+    this.confirmedReport = Math.max(this.confirmedReport, saved.through)
     link.send({
       type: 'machineCommandsReceived',
       databaseId: `mw-database-${this.workspace.marker}`,
@@ -405,6 +449,19 @@ export class FakeDaemon {
       .catch(() => undefined)
   }
 
+  /**
+   * One write through the machine process that holds the link: the inventory report again, with
+   * the next number. Resolves once the server confirmed it saved (`machineReportsSaved`), with
+   * the time that took and the number confirmed.
+   */
+  async report(): Promise<{ ms: number; through: number }> {
+    if (!this.linked) throw new Error(`the daemon of ${this.workspace.id} is not linked`)
+    const started = performance.now()
+    const saved = await this.reports.send(inventoryValueItems(fixtureInventory()))
+    this.confirmedReport = Math.max(this.confirmedReport, saved.through)
+    return { ms: performance.now() - started, through: saved.through }
+  }
+
   /** Print one marked line to the session's terminal. */
   print(): void {
     this.printed += 1
@@ -421,6 +478,14 @@ export class FakeDaemon {
         Buffer.from(text, 'latin1'),
       ),
     )
+  }
+
+  /**
+   * End the link at once, as a daemon whose heartbeat timed out does (scenario l): with
+   * `keepLinked` it redials.
+   */
+  drop(): void {
+    this.socket?.terminate()
   }
 
   /** Close the link, as a daemon that stops does; no redial. */
@@ -460,15 +525,30 @@ export class FakeClient {
   signInWaitMs = 0
   /** Socket opens answered "come back" (503 `server_not_ready` or `workspace_loading`). */
   retriedOpens = 0
+  /** Socket opens that failed for good (what a person would see as an error), with the answer. */
+  readonly failedOpens: string[] = []
+  /** The caller address it comes from (the router's `callerHeader`). */
+  caller: string
+  /** Headers added to every request (a dial straight to a process: what the router would add). */
+  extraHeaders: Record<string, string> = {}
+  /** Where `/feed` goes when the client dials a process straight (only the Sync pool serves it). */
+  feedUrl: (() => string) | undefined
 
   constructor(
     private readonly workspace: ProvisionedWorkspace,
     private readonly routerUrl: () => string,
     private readonly isolation: Isolation,
-  ) {}
+  ) {
+    this.caller = callerAddressOf(workspace.index)
+  }
 
   private headers(): Record<string, string> {
-    return { [WORKSPACE_ID_HEADER]: this.workspace.id, cookie: this.cookie }
+    return {
+      [WORKSPACE_ID_HEADER]: this.workspace.id,
+      cookie: this.cookie,
+      [CALLER_HEADER]: this.caller,
+      ...this.extraHeaders,
+    }
   }
 
   private countForeign(text: string, into: 'foreignRecords' | 'foreignBytes'): void {
@@ -485,7 +565,11 @@ export class FakeClient {
     for (;;) {
       const response = await fetch(`${this.routerUrl()}/auth/login`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', [WORKSPACE_ID_HEADER]: this.workspace.id },
+        headers: {
+          'content-type': 'application/json',
+          [WORKSPACE_ID_HEADER]: this.workspace.id,
+          [CALLER_HEADER]: this.caller,
+        },
         body: JSON.stringify({ email: this.workspace.email, password: this.workspace.password }),
       })
       const body = await response.text()
@@ -522,6 +606,7 @@ export class FakeClient {
       } catch (error) {
         const message = (error as Error).message
         if (!/ 503 .*(server_not_ready|workspace_loading)/.test(message) || Date.now() > deadline) {
+          this.failedOpens.push(message.slice(0, 300))
           throw error
         }
         this.retriedOpens += 1
@@ -531,7 +616,8 @@ export class FakeClient {
   }
 
   private async openOnce(path: string, log: FrameLog<Frame>, caps: string[]): Promise<WebSocket> {
-    const socket = new WebSocket(wsUrl(this.routerUrl(), `${path}?cap=${CAP_SYNC_HTTP_V1}`), {
+    const base = path === '/feed' && this.feedUrl ? this.feedUrl() : this.routerUrl()
+    const socket = new WebSocket(wsUrl(base, `${path}?cap=${CAP_SYNC_HTTP_V1}`), {
       headers: this.headers(),
       perMessageDeflate: false,
     })
@@ -590,7 +676,12 @@ export class FakeClient {
     ])
     this.socket = client
     this.watchClose(client)
-    await this.log.waitFor((frame): frame is Frame => frame.type === 'welcome', 20_000, clientFrom)
+    // A socket accepted and closed at once (4504 held elsewhere, 4503, 4429) fails the open
+    // with its close, as a client app reads it, rather than waiting out the welcome.
+    await Promise.race([
+      this.log.waitFor((frame): frame is Frame => frame.type === 'welcome', 20_000, clientFrom),
+      closedBeforeWelcome(client),
+    ])
     const feedFrom = this.feedLog.frames.length
     const feed = await this.open('/feed', this.feedLog, [CAP_SYNC_HTTP_V1, CAP_METADATA_DELTA])
     this.feed = feed
@@ -727,7 +818,7 @@ export class FakeClient {
   async bootstrap(): Promise<string> {
     const response = await fetch(
       `${this.routerUrl()}/sync/bootstrap?${WORKSPACE_QUERY}=${this.workspace.id}`,
-      { headers: { cookie: this.cookie } },
+      { headers: { cookie: this.cookie, [CALLER_HEADER]: this.caller } },
     )
     const body = await response.text()
     this.countForeign(body, 'foreignRecords')
@@ -735,6 +826,130 @@ export class FakeClient {
       throw new Error(`/sync/bootstrap of ${this.workspace.id}: ${response.status} ${body}`)
     }
     return body
+  }
+
+  /**
+   * Any tRPC procedure through the api pool, with this client's workspace and cookie (or the
+   * `selector` and `cookie` given, for cross use). Never throws: the answer or the refusal, and
+   * whether its text holds another workspace's marker.
+   */
+  async call(
+    path: string,
+    input: unknown,
+    kind: 'query' | 'mutation',
+    as: { selector?: string; cookie?: string; sent?: readonly string[] } = {},
+  ): Promise<CallOutcome> {
+    const headers = {
+      ...this.headers(),
+      ...(as.selector === undefined ? {} : { [WORKSPACE_ID_HEADER]: as.selector }),
+      ...(as.cookie === undefined ? {} : { cookie: as.cookie }),
+    }
+    const client = createTRPCClient<AppRouter>({
+      links: [httpBatchLink({ url: `${this.routerUrl()}/trpc`, headers: () => headers })],
+    })
+    let target: unknown = client
+    for (const part of path.split('.')) target = (target as Record<string, unknown>)[part]
+    const procedure = target as Record<'query' | 'mutate', (input: unknown) => Promise<unknown>>
+    try {
+      const answer = await (kind === 'query' ? procedure.query(input) : procedure.mutate(input))
+      const text = JSON.stringify(answer ?? null)
+      return {
+        ok: true,
+        status: 200,
+        code: 'OK',
+        text: text.slice(0, 400),
+        foreign: this.foreignIn(text, as.sent),
+        value: answer,
+      }
+    } catch (error) {
+      const data = (error as { data?: { code?: string; httpStatus?: number } }).data
+      const text = (error as Error).message
+      return {
+        ok: false,
+        status: data?.httpStatus ?? 0,
+        code: data?.code ?? 'UNKNOWN',
+        text: text.slice(0, 400),
+        foreign: this.foreignIn(text, as.sent),
+      }
+    }
+  }
+
+  /** An HTTP request through the router with this client's selector and cookie (or others). */
+  async http(
+    path: string,
+    init: {
+      method?: string
+      body?: unknown
+      selector?: string
+      cookie?: string
+      sent?: readonly string[]
+    } = {},
+  ): Promise<CallOutcome> {
+    const response = await fetch(`${this.routerUrl()}${path}`, {
+      method: init.method ?? 'GET',
+      headers: {
+        ...this.headers(),
+        ...(init.selector === undefined ? {} : { [WORKSPACE_ID_HEADER]: init.selector }),
+        ...(init.cookie === undefined ? {} : { cookie: init.cookie }),
+        ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    })
+    const text = await response.text()
+    let code = String(response.status)
+    try {
+      const parsed = JSON.parse(text) as { error?: unknown }
+      if (typeof parsed.error === 'string') code = parsed.error
+    } catch {
+      // Not JSON.
+    }
+    return {
+      ok: response.status < 400,
+      status: response.status,
+      code,
+      text: text.slice(0, 400),
+      foreign: this.foreignIn(text, init.sent),
+    }
+  }
+
+  /** Other workspaces' markers in `text`, not counting the ids the caller sent itself. */
+  private foreignIn(text: string, sent: readonly string[] = []): number {
+    let rest = text
+    for (const id of sent) rest = rest.split(id).join('')
+    return markersIn(rest).filter((index) => index !== this.workspace.index).length
+  }
+
+  /**
+   * Subscribe a topic key on the `/client` socket: the server's first answer for that key
+   * (`topicSnapshot`, or `topicClosed` with its reason).
+   */
+  async topic(key: string, timeoutMs = 10_000): Promise<Frame> {
+    const from = this.log.frames.length
+    this.socket?.send(JSON.stringify({ type: 'topicSubscribe', key }))
+    return await this.log.waitFor(
+      (frame): frame is Frame =>
+        (frame.type === 'topicSnapshot' || frame.type === 'topicClosed') && frame.key === key,
+      timeoutMs,
+      from,
+    )
+  }
+
+  /**
+   * Ask to attach `sessionId` on the `/client` socket, once: the first answer that names it
+   * (`attached`, or any refusal or error frame), or none within the time.
+   */
+  async attachOnce(sessionId: string, timeoutMs = 5_000): Promise<Frame | undefined> {
+    const from = this.log.frames.length
+    this.socket?.send(JSON.stringify({ type: 'attach', sessionId }))
+    return await this.log
+      .waitFor(
+        (frame): frame is Frame =>
+          JSON.stringify(frame).includes(sessionId) &&
+          /attach|error|refus|outcome|denied|gone|closed/i.test(frame.type),
+        timeoutMs,
+        from,
+      )
+      .catch(() => undefined)
   }
 
   /** Resolve once the feed brought a change whose text holds `text`. */
@@ -749,6 +964,14 @@ export class FakeClient {
     for (const socket of [this.socket, this.feed]) {
       if (socket && socket.readyState !== WebSocket.CLOSED) socket.terminate()
     }
+  }
+
+  /**
+   * End both sockets at once, as a client app whose heartbeat timed out does (scenario l): with
+   * `keepOpen` it reopens them.
+   */
+  drop(): void {
+    this.closeSockets()
   }
 
   /** Close both sockets, as a client app that is closed does; no reopen. */
@@ -778,9 +1001,11 @@ export class WorkspaceDriver {
   constructor(
     readonly workspace: ProvisionedWorkspace,
     routerUrl: () => string,
+    /** Where the client goes, when not where the daemon goes (scenario l). */
+    clientUrl: () => string = routerUrl,
   ) {
     this.daemon = new FakeDaemon(workspace, routerUrl, this.isolation)
-    this.client = new FakeClient(workspace, routerUrl, this.isolation)
+    this.client = new FakeClient(workspace, clientUrl, this.isolation)
   }
 
   /**

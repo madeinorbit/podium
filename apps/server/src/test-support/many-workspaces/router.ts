@@ -22,8 +22,16 @@
  * - Every other HTTP path goes to the `api` processes in round robin, never sticky; `/feed` goes
  *   to the Sync process.
  *
- * The harness controls the table and the pools (`setPools`, `forget`, `table`). A process that
+ * The harness controls the table and the pools (`setPools`, `pin`, `table`). A process that
  * died is taken out of the pool, which removes its entries (R8).
+ *
+ * MANY CALLERS ON ONE COMPUTER (POD-8096). Every client and daemon of the harness reaches the
+ * router from 127.0.0.1, but a server keys its sign-in limit and its failed-admission counts by
+ * the caller's address (`admission-refusals.ts`): ten refused dials of one caller would block
+ * every other one. With `callerHeader` set, the router takes the caller's address from that
+ * request header (each driver sends its own, from a test range) instead of the socket's peer,
+ * and removes the header. A real router never trusts such a header: it is the harness's stand-in
+ * for many computers, and nothing else changes.
  *
  * `single` mode (the self-hosted control): every request to the one server, nothing rewritten but
  * the caller's address.
@@ -79,6 +87,10 @@ interface SocketData {
   /** Whether this dial made the table entry (and must remove it if it is refused). */
   madeEntry: boolean
   admitted: boolean
+  /** The dial as sent upstream (path, query, headers): a 4504 is asked again with it. */
+  dial: { url: string; headers: Record<string, string> }
+  /** The table correction of a close that came before the caller's socket opened. */
+  corrected?: Promise<void>
 }
 
 const PASSED_CLOSE = (code: number) =>
@@ -103,6 +115,8 @@ export class TestRouter {
       readonly single?: RouterTarget
       /** The platform's slug table: slug → workspace id. */
       readonly slugs?: ReadonlyMap<string, string>
+      /** The request header that names the caller's address (the harness's many callers). */
+      readonly callerHeader?: string
     } = {},
   ) {}
 
@@ -137,8 +151,12 @@ export class TestRouter {
           for (const frame of data.pending.splice(0)) send(socket, frame)
           if (data.closedEarly) {
             const { code, reason } = data.closedEarly
-            if (PASSED_CLOSE(code)) socket.close(code, reason)
-            else socket.terminate()
+            // The table is corrected before the caller reads the close, so its redial goes
+            // where the correction points (as a router in front of the processes would).
+            void (data.corrected ?? Promise.resolve()).finally(() => {
+              if (PASSED_CLOSE(code)) socket.close(code, reason)
+              else socket.terminate()
+            })
             return
           }
           data.upstream.on('message', (raw, binary) => {
@@ -146,9 +164,11 @@ export class TestRouter {
             send(socket, binary ? (raw as Buffer) : raw.toString())
           })
           data.upstream.on('close', (code, reason) => {
-            void this.upstreamClosed(data, code, reason.toString())
-            if (PASSED_CLOSE(code)) socket.close(code, reason.toString())
-            else socket.terminate()
+            const why = reason.toString()
+            void this.upstreamClosed(data, code, why).finally(() => {
+              if (PASSED_CLOSE(code)) socket.close(code, why)
+              else socket.terminate()
+            })
           })
         },
         message: (socket, message) => {
@@ -187,6 +207,15 @@ export class TestRouter {
     }
   }
 
+  /**
+   * Send the workspace's next live dials to `machine`, whatever the table said (scenario l: a
+   * router that is wrong about the holder). Its answers then correct the entry as usual.
+   */
+  pin(workspaceId: string, machine: string): void {
+    this.entries.set(workspaceId, machine)
+    this.movedOff.delete(workspaceId)
+  }
+
   /** The table, workspace → machine process name. */
   table(): ReadonlyMap<string, string> {
     return new Map(this.entries)
@@ -220,6 +249,7 @@ export class TestRouter {
   private forwardHeaders(request: Request, peer: string, workspaceId: string | undefined): Headers {
     const headers = new Headers(request.headers)
     headers.delete('host')
+    if (this.options.callerHeader) headers.delete(this.options.callerHeader)
     headers.delete(WORKSPACE_HEADER)
     headers.delete(WORKSPACE_ID_HEADER)
     headers.delete('x-forwarded-for')
@@ -331,22 +361,24 @@ export class TestRouter {
       return
     }
     if (code === 4504) {
-      // The close names no holder: the same path as a plain request answers with its id.
+      // The close names no holder: the same dial as a plain request (the caller's own
+      // credential, so it passes admission and reaches the live hold) answers with its id.
       const machine = this.machineByName(target)
       if (!machine) return
-      const probe = await fetch(new URL('/client', machine.url), {
-        headers: {
-          [WORKSPACE_ID_HEADER]: workspaceId,
-          'x-forwarded-proto': 'https',
-          'x-forwarded-for': '127.0.0.1',
-        },
+      const url = new URL(data.dial.url)
+      url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
+      const probe = await fetch(url, {
+        headers: data.dial.headers,
       }).catch(() => undefined)
       const body = (await probe?.text()) ?? ''
       this.applyAnswer(workspaceId, target, false, probe?.status ?? 0, body)
       return
     }
-    if (!data.admitted && data.madeEntry && reason !== '') {
-      this.applyAnswer(workspaceId, target, true, 0, '')
+    // A dial that ended before it was admitted leaves no entry it made, whoever ended it: a
+    // caller that hangs up on a refusal (a daemon whose key was refused) is no holder either
+    // (POD-8096 scenario j: one entry per unauthenticated dial otherwise).
+    if (!data.admitted && data.madeEntry) {
+      this.applyAnswer(workspaceId, target, true, 0, reason)
     }
   }
 
@@ -357,7 +389,8 @@ export class TestRouter {
     server: NativeServer<SocketData>,
   ): Promise<Response | undefined> {
     const url = new URL(request.url)
-    const peer = server.requestIP?.(request)?.address ?? '127.0.0.1'
+    const named = this.options.callerHeader ? request.headers.get(this.options.callerHeader) : null
+    const peer = named || (server.requestIP?.(request)?.address ?? '127.0.0.1')
     const single = this.options.single
     const workspaceId = single ? undefined : this.workspaceOf(request, url)
     const headers = this.forwardHeaders(request, peer, workspaceId)
@@ -445,6 +478,7 @@ export class TestRouter {
       target: route.target,
       madeEntry: route.made,
       admitted: false,
+      dial: { url: upstreamUrl.toString(), headers: forwarded },
     }
     // Frames the upstream sends before the caller's socket is open wait here.
     const early = (raw: WebSocket.RawData, binary: boolean) => {
@@ -483,7 +517,7 @@ export class TestRouter {
     upstream.once('close', (code, reason) => {
       if (data.open) return
       data.closedEarly = { code, reason: reason.toString() }
-      void this.upstreamClosed(data, code, reason.toString())
+      data.corrected = this.upstreamClosed(data, code, reason.toString()).catch(() => undefined)
     })
     if (server.upgrade(request, { data })) {
       upstream.off('message', early)

@@ -64,6 +64,12 @@ export interface HarnessProcess {
   /** SIGTERM, then SIGKILL after `graceMs`. Answers how it ended. */
   stop(graceMs?: number): Promise<{ code: number | null; signal: string | null; killed: boolean }>
   readonly running: () => boolean
+  /** Send a signal as it is (`SIGKILL`, `SIGSTOP`, `SIGCONT`): no grace, no wait. */
+  signal(name: NodeJS.Signals): void
+  /** Resolves when the process has exited, however. */
+  readonly exited: Promise<{ code: number | null; signal: string | null }>
+  /** Arm the scenario-k fault (server-root.ts, `MANY_WORKSPACES_FAULTS=1`); resolves once armed. */
+  faultCommit(workspaceId: string): Promise<void>
 }
 
 export interface ClusterOptions {
@@ -275,7 +281,28 @@ export class Cluster {
       ended = true
     })
     const pid = child.pid as number
+    let killedHard = false
     const entry: HarnessProcess = {
+      exited,
+      signal: (signalName) => {
+        if (signalName === 'SIGKILL') killedHard = true
+        child.kill(signalName)
+      },
+      faultCommit: (workspaceId) =>
+        new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error(`${name}: the fault was not armed`)),
+            10_000,
+          )
+          const onMessage = (message: { type?: string; workspaceId?: string }) => {
+            if (message?.type !== 'fault-armed' || message.workspaceId !== workspaceId) return
+            clearTimeout(timer)
+            child.off('message', onMessage)
+            resolve()
+          }
+          child.on('message', onMessage)
+          child.send({ type: 'fault-commit', workspaceId })
+        }),
       name,
       kind,
       pid,
@@ -283,7 +310,7 @@ export class Cluster {
       startMs: ready.startMs,
       spawnToReadyMs,
       logFile,
-      running: () => !ended && stopping === undefined,
+      running: () => !ended && !killedHard && stopping === undefined,
       records: () =>
         readFileSync(logFile, 'utf8')
           .split('\n')

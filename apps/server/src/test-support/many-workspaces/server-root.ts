@@ -10,10 +10,18 @@
  * (SQLite, no role named), as `podium server` starts one.
  *
  * It tells its parent its port over IPC once it serves, and stops on SIGTERM.
+ *
+ * ONE FAULT, AND ONLY WHERE A SCENARIO ASKS FOR IT (POD-8096, scenario k). With
+ * `MANY_WORKSPACES_FAULTS=1` the process accepts one IPC message from the harness,
+ * `{ type: 'fault-commit', workspaceId }`: the next committed transaction of that workspace in
+ * this process gets a first commit application that throws, as a broken one would. The rest is
+ * the server's own path: the workspace is marked unhealthy and drained (`StoreUnhealthyError`,
+ * `onWorkspaceUnhealthy`). Without the setting nothing is wrapped.
  */
 import { addSink } from '@podium/logger'
 import { createStdoutSink } from '@podium/logger/node'
 import { startServerProcess } from '../../server-process'
+import { type PostCommitRegistry, PostCommitRunner } from '../../store/executor/post-commit'
 
 /** Set to `1`: an ordinary self-hosted server, not a hosted process. */
 export const SELF_HOSTED_ENV = 'MANY_WORKSPACES_SELF_HOSTED'
@@ -26,6 +34,46 @@ export const IDLE_DROP_MS_ENV = 'MANY_WORKSPACES_IDLE_DROP_MS'
  */
 export const START_PROBE_ENV = 'MANY_WORKSPACES_START_PROBE'
 
+/** Set to `1`: the process accepts the harness's fault messages (see the file comment). */
+export const FAULTS_ENV = 'MANY_WORKSPACES_FAULTS'
+
+/** The harness's fault message: the next commit applications of `workspaceId` throw. */
+export interface FaultCommitMessage {
+  readonly type: 'fault-commit'
+  readonly workspaceId: string
+}
+
+/**
+ * Wrap the post-commit drain once, so a `fault-commit` message can make one commit application
+ * throw: the next committed transaction of that workspace in this process gets a first commit
+ * application that throws (every committed write passes the drain, also one with no step of its
+ * own).
+ */
+function acceptFaults(): void {
+  const runner = PostCommitRunner.prototype as unknown as {
+    drain(this: unknown, registry: PostCommitRegistry): Promise<void>
+  }
+  const original = runner.drain
+  let armed: string | undefined
+  runner.drain = function (this: unknown, registry: PostCommitRegistry) {
+    const context = registry.context as { kind?: string; workspaceId?: string } | undefined
+    if (armed !== undefined && context?.kind === 'workspace' && context.workspaceId === armed) {
+      armed = undefined
+      registry.applyCommit(() => {
+        throw new Error('harness fault: a commit application made to throw (POD-8096 scenario k)')
+      }, 'harness fault')
+      // Ahead of the transaction's own applications, as the first one failing would be.
+      registry.commitApplications.unshift(registry.commitApplications.pop() as never)
+    }
+    return original.call(this, registry)
+  }
+  process.on('message', (message: FaultCommitMessage) => {
+    if (message?.type !== 'fault-commit') return
+    armed = message.workspaceId
+    process.send?.({ type: 'fault-armed', workspaceId: armed })
+  })
+}
+
 /** What the process tells its parent once it serves. */
 export interface ServerRootReady {
   readonly type: 'ready'
@@ -36,6 +84,7 @@ export interface ServerRootReady {
 
 if (import.meta.main) {
   addSink(createStdoutSink({ minLevel: 'info' }))
+  if (process.env[FAULTS_ENV] === '1') acceptFaults()
   const selfHosted = process.env[SELF_HOSTED_ENV] === '1'
   const probe = selfHosted && process.env[START_PROBE_ENV] === '1'
   const idleDropMs = Number(process.env[IDLE_DROP_MS_ENV])

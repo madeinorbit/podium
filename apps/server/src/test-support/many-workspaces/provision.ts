@@ -11,6 +11,12 @@
  *
  * Every name a workspace owns carries its MARKER, `mwmark-<index>-`: a client that ever receives
  * another workspace's marker has seen that workspace's data. The workspace ids carry no marker.
+ *
+ * Two variants (POD-8096): `sameIds` gives every workspace the SAME machine id, session id,
+ * member id and checkout path (scenario d: ids are unique only inside a workspace), while every
+ * name, title and address still carries the workspace's marker; `bare` provisions only the
+ * workspace's row and its machine, enrolled without an owner (scenario j's many workspaces that
+ * nobody uses).
  */
 import { randomBytes } from 'node:crypto'
 import {
@@ -47,6 +53,14 @@ export interface ProvisionedWorkspace {
 
 export const markerOf = (index: number) => `mwmark-${String(index).padStart(3, '0')}-`
 
+/** The ids every workspace of a `sameIds` provisioning has. */
+export const SAME_IDS = {
+  machineId: 'mw-same-machine',
+  sessionId: 'mw-same-session',
+  memberId: 'mw-same-member',
+  cwd: '/work/mw-same-checkout',
+} as const
+
 /** Every marker in `text`, by its index. */
 export function markersIn(text: string): number[] {
   return [...text.matchAll(/mwmark-(\d{3})-/g)].map((match) => Number(match[1]))
@@ -60,23 +74,63 @@ export function markersIn(text: string): number[] {
 export async function provisionWorkspaces(
   location: string,
   ids: readonly string[],
-  options: { readonly selfHosted?: boolean } = {},
+  options: {
+    readonly selfHosted?: boolean
+    readonly sameIds?: boolean
+    readonly bare?: boolean
+    /** The first workspace's index (markers), when several provisionings share a database. */
+    readonly firstIndex?: number
+  } = {},
 ): Promise<ProvisionedWorkspace[]> {
   const selfHosted = options.selfHosted === true
+  const sameIds = options.sameIds === true
+  const firstIndex = options.firstIndex ?? 0
   const database = await StoreDatabase.open(location, null, {
     ...(selfHosted ? { bootWorkspace: asWorkspaceId(ids[0] as string), migrateAtBoot: true } : {}),
     wakeUp: storeWakeUpOptions(),
   })
   const provisioned: ProvisionedWorkspace[] = []
   try {
-    for (const [index, raw] of ids.entries()) {
+    for (const [position, raw] of ids.entries()) {
+      const index = firstIndex + position
       const id = asWorkspaceId(raw)
       const marker = markerOf(index)
       if (!selfHosted) await database.provisionWorkspace(id)
       const store = await database.workspace(id)
       await store.attachChangeLog()
       composeWorkspaceLedger(store, { now: Date.now })
-      const identity = (await openServerIdentity(store)).workspace
+      if (options.bare === true) {
+        const machineId = asMachineId(`${marker}machine`)
+        const key = mintSigningKeyPair()
+        await store.machines.enrollMachine({
+          id: machineId,
+          name: `${marker}box`,
+          hostname: `${marker}host`,
+          tokenHash: '',
+          credentialKind: 'ed25519',
+          publicKey: machinePublicKeyWire(key),
+          ownerUserId: null,
+          podiumManaged: false,
+          assignment: { server: false, agentExecution: true },
+          assignmentEvidence: { version: 1, source: 'enrollment', requestId: `${marker}enroll` },
+        })
+        if (!selfHosted) await database.releaseWorkspace(id)
+        provisioned.push({
+          index,
+          id,
+          marker,
+          email: '',
+          password: '',
+          machineId,
+          key,
+          sessionId: asSessionId(`${marker}session`),
+          cwd: `/work/${marker}checkout`,
+        })
+        continue
+      }
+      const identity = (
+        await openServerIdentity(store, sameIds ? { newMemberId: () => SAME_IDS.memberId } : {})
+      ).workspace
       const email = `${marker}owner@example.com`
       const password = randomBytes(12).toString('hex')
       const { invitation } = await identity.memberships.invite({
@@ -94,7 +148,7 @@ export async function provisionWorkspaces(
       if (!(await store.users.get(ownerUserId))) {
         throw new Error(`workspace ${id}: the accepted member ${memberId} has no member row`)
       }
-      const machineId = asMachineId(`${marker}machine`)
+      const machineId = asMachineId(sameIds ? SAME_IDS.machineId : `${marker}machine`)
       const key = mintSigningKeyPair()
       await store.machines.enrollMachine({
         id: machineId,
@@ -108,8 +162,8 @@ export async function provisionWorkspaces(
         assignment: { server: false, agentExecution: true },
         assignmentEvidence: { version: 1, source: 'enrollment', requestId: `${marker}enroll` },
       })
-      const sessionId = asSessionId(`${marker}session`)
-      const cwd = `/work/${marker}checkout`
+      const sessionId = asSessionId(sameIds ? SAME_IDS.sessionId : `${marker}session`)
+      const cwd = sameIds ? SAME_IDS.cwd : `/work/${marker}checkout`
       await seedSessionRow(store, fixtureWriteScope(), {
         id: sessionId,
         ownerUserId,
@@ -147,7 +201,7 @@ export async function provisionWorkspaces(
   } finally {
     await database.close()
   }
-  await checkProvisioned(location, provisioned, selfHosted)
+  if (options.bare !== true) await checkProvisioned(location, provisioned, selfHosted)
   return provisioned
 }
 

@@ -17,7 +17,11 @@
  * - e. Load and drop: half the workspaces disconnect; after the idle time each machine process's
  *   `/version` and operator route show them gone; they come back and work; no recovery pass ran.
  * - the full restart of the machine pool: every daemon and client redials; time until all are
- *   served again.
+ *   served again. Scenario i of POD-8096 rides it (run it with `--workspaces=200`): the loads
+ *   running at once on each new process (sampled from `/version`) never exceed its gate; no
+ *   workspace was loaded twice (the database's audit, audit.ts); every `workspace_loading`
+ *   answer was retried and none ended in an error a person sees; the longest event-loop stall of
+ *   each process against POD-8180's bounds (4 s: two timed-out holder calls; 30 s: a take-over).
  *
  * `self-hosted` is scenario m: one ordinary self-hosted server (SQLite, no role named) through the
  * same driver with one workspace, and the start time as POD-8101's report measured it.
@@ -27,136 +31,34 @@
  * exit code is 0 when every check passed.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { cpus, tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { OperatorWorkspaceFigures } from '../../operator-routes'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import type { LoopDelay } from '../../workspace-activity'
+import { DatabaseAudit, liveLoads } from './audit'
 import { Cluster, type HarnessProcess, startDatabase } from './cluster'
-import { WorkspaceDriver } from './driver'
+import { CALLER_HEADER, WorkspaceDriver } from './driver'
+import {
+  check,
+  checks,
+  hardware,
+  inBatches,
+  loopMinutes,
+  number,
+  type OperatorView,
+  operatorOf,
+  recoveryPasses,
+  round,
+  spread,
+  versionOf,
+  waitUntil,
+  writeResult,
+} from './figures'
 import { type ProvisionedWorkspace, provisionWorkspaces } from './provision'
 import { TestRouter } from './router'
 import { START_PROBE_ENV } from './server-root'
-
-// ---- output --------------------------------------------------------------------------------
-
-interface Check {
-  readonly scenario: string
-  readonly pass: boolean
-  readonly detail: string
-}
-
-const checks: Check[] = []
-const numbers: Record<string, unknown> = {}
-
-function check(scenario: string, pass: boolean, detail: string): boolean {
-  checks.push({ scenario, pass, detail })
-  console.log(`${pass ? 'PASS' : 'FAIL'} ${scenario}: ${detail}`)
-  return pass
-}
-
-function number(name: string, value: unknown): void {
-  numbers[name] = value
-  console.log(`NUMBER ${name} ${JSON.stringify(value)}`)
-}
-
-const round = (value: number) => Math.round(value * 10) / 10
-
-function percentile(values: readonly number[], p: number): number {
-  if (values.length === 0) return Number.NaN
-  const sorted = [...values].sort((a, b) => a - b)
-  const at = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)
-  return sorted[Math.max(0, at)] as number
-}
-
-const spread = (values: readonly number[]) => ({
-  n: values.length,
-  median: round(percentile(values, 50)),
-  p95: round(percentile(values, 95)),
-  max: round(Math.max(...values)),
-})
-
-/** Run `work` over `items`, at most `limit` at a time. */
-async function inBatches<T, R>(
-  items: readonly T[],
-  limit: number,
-  work: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) {
-        const at = next++
-        results[at] = await work(items[at] as T)
-      }
-    }),
-  )
-  return results
-}
-
-async function waitUntil(
-  test: () => Promise<boolean> | boolean,
-  what: string,
-  timeoutMs: number,
-  everyMs = 500,
-): Promise<number> {
-  const started = Date.now()
-  while (!(await test())) {
-    if (Date.now() - started > timeoutMs) throw new Error(`timed out waiting until ${what}`)
-    await delay(everyMs)
-  }
-  return Date.now() - started
-}
-
-// ---- process figures -----------------------------------------------------------------------
-
-interface VersionTotals {
-  process: {
-    holderId: string
-    dataHost: { loaded: number; loads: number; drops: number }
-    liveHost: { loaded: number; loads: number; drops: number; loadsQueued: number } | null
-    registriesConstructed: number
-  }
-}
-
-async function versionOf(process: HarnessProcess): Promise<VersionTotals> {
-  const response = await fetch(`${process.url}/version`)
-  return (await response.json()) as VersionTotals
-}
-
-interface OperatorView {
-  process: { holderId: string; loopDelayMs: LoopDelay | null }
-  workspaces: OperatorWorkspaceFigures[]
-}
-
-async function operatorOf(process: HarnessProcess, token: string): Promise<OperatorView> {
-  const response = await fetch(`${process.url}/operator/workspaces`, {
-    headers: { authorization: `Bearer ${token}` },
-  })
-  if (response.status !== 200) {
-    throw new Error(`${process.name} operator route: ${response.status} ${await response.text()}`)
-  }
-  return (await response.json()) as OperatorView
-}
-
-/** `recovery pass` lines in the machine processes' logs, for the given workspaces. */
-function recoveryPasses(processes: readonly HarnessProcess[], ids: ReadonlySet<string>): number {
-  let passes = 0
-  for (const process of processes) {
-    for (const record of process.records()) {
-      if (record.msg === 'recovery pass' && ids.has(String(record.workspaceId))) passes += 1
-    }
-  }
-  return passes
-}
-
-function hardware(): Record<string, unknown> {
-  const list = cpus()
-  return { cpus: list.length, model: list[0]?.model ?? 'unknown', platform: process.platform }
-}
 
 // ---- the hosted run ------------------------------------------------------------------------
 
@@ -174,6 +76,7 @@ async function hostedRun(options: HostedOptions): Promise<void> {
   number('hardware', hardware())
   const database = await startDatabase()
   number('migrate_ms', round(database.migrateMs))
+  const audit = await DatabaseAudit.install(database.url)
   const cluster = new Cluster(
     {
       root: options.root,
@@ -182,7 +85,8 @@ async function hostedRun(options: HostedOptions): Promise<void> {
     },
     database.url,
   )
-  const router = new TestRouter()
+  // One caller address per driver (router.ts): the sign-in limit per address waits no more.
+  const router = new TestRouter({ callerHeader: CALLER_HEADER })
   const run = Date.now().toString(36)
   const ids = Array.from(
     { length: options.workspaces },
@@ -584,12 +488,43 @@ async function hostedRun(options: HostedOptions): Promise<void> {
         await delay(1_000)
       }
     })()
+    const retriedBefore = drivers.reduce((sum, driver) => sum + driver.client.retriedOpens, 0)
+    const failedBefore = drivers.reduce((sum, driver) => sum + driver.client.failedOpens.length, 0)
     const stopAt = Date.now()
     const oldMachines = cluster.of('machine')
     const ends = await Promise.all(oldMachines.map((machine) => machine.stop()))
     const stoppedAt = Date.now()
     router.setPools(await pools())
-    for (let index = 0; index < options.machines; index++) await cluster.start('machine')
+    // All machine processes start at once, as a deploy of the whole pool does.
+    await Promise.all(Array.from({ length: options.machines }, () => cluster.start('machine')))
+    // The gate, sampled from each new process's `/version` while the pool loads (i).
+    const gate = new Map<
+      string,
+      { limit: number; maxRunning: number; maxQueued: number; samples: number }
+    >()
+    let gateSampling = true
+    const gateSampler = (async () => {
+      while (gateSampling) {
+        await Promise.all(
+          cluster.of('machine').map(async (machine) => {
+            const totals = await versionOf(machine).catch(() => undefined)
+            const live = totals?.process.liveHost
+            if (!live) return
+            const entry = gate.get(machine.name) ?? {
+              limit: totals.process.limits?.loadConcurrency ?? Number.NaN,
+              maxRunning: 0,
+              maxQueued: 0,
+              samples: 0,
+            }
+            entry.maxRunning = Math.max(entry.maxRunning, live.loadsRunning)
+            entry.maxQueued = Math.max(entry.maxQueued, live.loadsQueued)
+            entry.samples += 1
+            gate.set(machine.name, entry)
+          }),
+        )
+        await delay(50)
+      }
+    })()
     router.setPools(await pools())
     const readyAt = Date.now()
     const parked = new Set(commanded.map((driver) => driver.workspace.id))
@@ -622,6 +557,8 @@ async function hostedRun(options: HostedOptions): Promise<void> {
     ).catch(() => Number.NaN)
     sampling = false
     await sampler
+    gateSampling = false
+    await gateSampler
     const servedCount = drivers.filter(served).length
     number(
       'restart_unserved',
@@ -677,6 +614,90 @@ async function hostedRun(options: HostedOptions): Promise<void> {
       servedCount === drivers.length,
       `${servedCount}/${drivers.length} workspaces served again after the machine pool restarted`,
     )
+    // SCENARIO I: the thundering start.
+    number('i_gate', Object.fromEntries(gate))
+    check(
+      'i',
+      gate.size === options.machines &&
+        [...gate.values()].every((entry) => entry.maxRunning <= entry.limit),
+      `loads running at once on each new machine process, sampled every 50 ms: ` +
+        [...gate]
+          .map(
+            ([name, entry]) =>
+              `${name} max ${entry.maxRunning} (gate ${entry.limit}, ` +
+              `queued max ${entry.maxQueued}, ${entry.samples} samples)`,
+          )
+          .join('; '),
+    )
+    const restartLoads = liveLoads(await audit.rows(stopAt))
+    const twice = ids.filter((id) => (restartLoads.get(id) ?? 0) > 1)
+    const never = ids.filter((id) => (restartLoads.get(id) ?? 0) === 0)
+    check(
+      'i',
+      twice.length === 0 && never.length === 0,
+      `live loads per workspace after the restart (the database's audit): ${ids.length - twice.length - never.length} ` +
+        `loaded once, ${twice.length} twice or more, ${never.length} never` +
+        (twice.length ? ` (twice: ${twice.slice(0, 5).join(', ')})` : ''),
+    )
+    // "Come back": a 503 workspace_loading or server_not_ready on the upgrade (retried by the
+    // open), or a socket accepted and closed 4503 workspace_loading (the app redials at once).
+    const loadingCloses = drivers.reduce(
+      (sum, driver) =>
+        sum +
+        driver.client.closes.filter(
+          (close) =>
+            close.at >= stopAt && close.code === 4503 && close.reason === 'workspace_loading',
+        ).length,
+      0,
+    )
+    const retried =
+      drivers.reduce((sum, driver) => sum + driver.client.retriedOpens, 0) - retriedBefore
+    const sinceRestart = drivers.flatMap((driver) => driver.client.failedOpens).slice(failedBefore)
+    // No machine process at all: the window of a full restart between the old pool's stop and
+    // the new pool's start, answered by the router (a client app's dial fails and it redials).
+    const noProcess = sinceRestart.filter((text) => /\b502\b.*no_process/.test(text))
+    const shown = sinceRestart.filter((text) => !/\b502\b.*no_process/.test(text))
+    number('i_opens', {
+      retriedUpgrades: retried,
+      loadingCloses,
+      noProcessWhilePoolDown: noProcess.length,
+      otherFailures: shown.length,
+      failures: shown.slice(0, 5),
+    })
+    check(
+      'i',
+      shown.length === 0 && servedCount === drivers.length,
+      `"come back" answers (workspace_loading, server_not_ready) retried: ${retried} upgrades, ` +
+        `${loadingCloses} sockets closed 4503 workspace_loading and redialled; dials while no machine ` +
+        `process ran (router 502 no_process, redialled): ${noProcess.length}; any other open that ended ` +
+        `in an error a person would see: ${shown.length}`,
+    )
+    const stalls = cluster.of('machine').map((machine) => {
+      const minutes = loopMinutes(machine, stopAt, Date.now() + 60_000)
+      const longest = Math.max(0, ...minutes.map((minute) => Number(minute.stallMaxMs) || 0))
+      return { name: machine.name, longestStallMs: longest, minutes }
+    })
+    number('i_stalls', stalls)
+    const restartLoop = Object.fromEntries(
+      restartViews.map(([name, view]) => [name, view.process.loopDelayMs]),
+    )
+    const worst = Math.max(
+      ...stalls.map((entry) => entry.longestStallMs),
+      ...Object.values(restartLoop).map((delay) => delay?.max ?? 0),
+    )
+    check(
+      'i',
+      worst < 4_000,
+      `longest event-loop stall per machine process during the restart: ` +
+        stalls
+          .map(
+            (entry) =>
+              `${entry.name} ${round(entry.longestStallMs)} ms (minute records), ` +
+              `${round(restartLoop[entry.name]?.max ?? Number.NaN)} ms (probe max)`,
+          )
+          .join('; ') +
+        `; POD-8180's bounds: 4,000 ms (two timed-out holder calls), 30,000 ms (a take-over)`,
+    )
     const queries: Record<string, number> = {}
     for (const driver of drivers) {
       for (const [kind, count] of Object.entries(driver.daemon.queries)) {
@@ -704,6 +725,7 @@ async function hostedRun(options: HostedOptions): Promise<void> {
       `stopped: ${stops.filter((stop) => stop.clean).length}/${stops.length} exited 0 on SIGTERM; ` +
         `processes left: ${left.length}`,
     )
+    await audit.close()
     await database.drop()
   }
 }
@@ -820,9 +842,9 @@ if (import.meta.main) {
     check(mode, false, `the run stopped: ${(error as Error).stack ?? String(error)}`)
   }
   number('run_ms', Date.now() - started)
-  writeFileSync(join(out, 'result.json'), JSON.stringify({ mode, checks, numbers }, null, 2))
+  const passed = writeResult(out, mode)
   // The run's logs stay only when something failed.
-  const ok = crashed === undefined && checks.every((entry) => entry.pass)
+  const ok = crashed === undefined && passed
   if (ok) rmSync(root, { recursive: true, force: true })
   else console.log(`logs kept in ${root}`)
   console.log(
