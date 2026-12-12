@@ -6,7 +6,8 @@
  * so the picker offers what a launch or a switch will accept: not removed, of
  * a type the harness (and its driver) accepts, reaching the machine (a login
  * signed in there; a stored secret on its owner's machines or one it was sent
- * to). A credential that needs attention is offered disabled, with why. The
+ * to). A stored secret that needs attention is offered disabled, with why; a login
+ * on the machine that needs attention is offered, since only a launch can check it. The
  * server still decides: what a client cannot know (an unknown custodian) is
  * left to it rather than hidden.
  */
@@ -85,7 +86,8 @@ export function sessionCredentialChoices(i: {
         reachesMachine(view, i.machineId, i.custodianOf),
     )
     .map((view) =>
-      view.status === 'attention'
+      // A login on the machine still launches: the launch is its check (POD-8420).
+      view.status === 'attention' && typeSpecOf(view.type)?.store !== 'home'
         ? { view, disabled: `Needs attention: ${view.statusReason ?? 'it stopped working.'}` }
         : { view },
     )

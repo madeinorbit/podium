@@ -61,7 +61,7 @@ import {
 } from '@podium/model'
 import type { SessionStore } from '../../store'
 import type { CredentialRecord, CredentialRemovalCursor } from '../../store/credentials'
-import { type AccessRefusal, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
+import { type AccessRefusal, launchJudgesLogin, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
 import { MEMBERSHIP_ACTOR, recordCredentialEvent, type SystemCredentialActor } from './events'
 import { EXPIRY_NOTICE_MS } from './expiry'
 import { CREDENTIAL_RESOURCE_KIND } from './may-use'
@@ -88,6 +88,8 @@ export const CREDENTIAL_TURN_BOUNDARY: ReadonlySet<string> = new Set([
   'errored',
   'ended',
 ])
+/** The phases a `working` turn ends in when it ran to its end without an error (POD-8420). */
+export const TURN_RAN: ReadonlySet<string> = new Set(['idle', 'needs_user'])
 /** A reason is cut to this length before it is stored or shown. */
 const REASON_MAX = 300
 /**
@@ -503,6 +505,30 @@ export class CredentialHealth {
     const actor = i.actorUserId ?? (await this.store.credentials.get(i.credentialId))?.ownerUserId
     if (!actor) return
     await this.markAttention(i.credentialId, cleanReason(i.reason), actor, i.sessionId)
+  }
+
+  /**
+   * A TURN RAN TO ITS END ON THIS CREDENTIAL (POD-8420): a login on the machine that needed
+   * attention works again, so it returns to `ok` and its notice resolves. Only a login on the
+   * machine: it launches while it needs attention (`launchJudgesLogin`), and nothing else ever
+   * clears it. A stored secret returns to `ok` by renewal.
+   */
+  async noteTurnRan(i: {
+    credentialId: CredentialId
+    actorUserId?: UserId
+    sessionId?: SessionId
+  }): Promise<void> {
+    const record = await this.store.credentials.get(i.credentialId)
+    if (!record || !launchJudgesLogin(record)) return
+    if (!(await this.store.credentials.clearAttention(record.id))) return
+    await recordCredentialEvent(this.store, {
+      kind: 'renew',
+      credentialId: record.id,
+      actorUserId: i.actorUserId ?? record.ownerUserId,
+      ...(i.sessionId ? { sessionId: i.sessionId } : {}),
+      detail: 'a turn ran on it again',
+    })
+    await this.safeResolve(attentionNoticeKey(record.id))
   }
 
   /** Move to `attention` with an event and one notice; nothing if it already needs it. */

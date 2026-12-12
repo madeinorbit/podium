@@ -149,6 +149,7 @@ import {
   type FetchLike as CredentialFetch,
   CredentialHealth,
   classifyCredentialFailure,
+  TURN_RAN,
 } from './modules/credentials/health'
 import { placementRemovers } from './modules/credentials/home-removers'
 import { NativeLoginService } from './modules/credentials/native-login'
@@ -5421,6 +5422,14 @@ export class SessionRegistry {
               sessionId,
             })
           }
+        }
+        // A turn that worked to its end proves a login on the machine works again (POD-8420).
+        if (credentialId && prev?.phase === 'working' && TURN_RAN.has(next.phase)) {
+          await credentialHealth.noteTurnRan({
+            credentialId,
+            ...(ownerUserId ? { actorUserId: ownerUserId } : {}),
+            sessionId,
+          })
         }
         if (boundary) await credentialHealth.onTurnBoundary(sessionId, credentialId)
       })().catch((err: unknown) => {

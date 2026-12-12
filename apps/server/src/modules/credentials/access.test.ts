@@ -296,6 +296,24 @@ describe('resolveSessionAccess', () => {
     })
   })
 
+  it('still launches a login on the machine that needs attention: the launch checks it (POD-8420)', async () => {
+    const s = await open()
+    const id = await loginCredential(s, 'fp-claude')
+    await s.credentials.markAttention(id, 'oauth org not allowed')
+    const result = await resolveSessionAccess(s, {
+      harness: 'claude-code',
+      credentialId: id,
+      actingUserId: OWNER,
+      machineId: OWN_MACHINE,
+    })
+    expect(result).toEqual({
+      ok: true,
+      credentialId: id,
+      delivery: { kind: 'home', homeId: 'default' },
+    })
+    expect(await refusalsRecorded(s)).toEqual([])
+  })
+
   it('delivers a second subscription to the Podium home that holds it (Task 9)', async () => {
     const s = await open()
     const id = await loginCredential(s, 'fp-claude-second')

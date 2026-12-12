@@ -167,6 +167,18 @@ async function homeOnMachine(
   )?.homeId
 }
 
+/**
+ * A LOGIN ON THE MACHINE IN `attention` STILL LAUNCHES (POD-8420). Podium holds no secret for
+ * it and has nothing to check it with: the person fixes it outside Podium (a payment made, a
+ * `/login` in a terminal), and only a launch can tell. Refusing it kept a working login refused
+ * for good. The launch is the check: a rejection fails the turn with the provider's own words,
+ * and a turn that runs to its end returns it to `ok` (`CredentialHealth.noteTurnRan`).
+ * A stored secret in `attention` is still refused: renewing it is the way back.
+ */
+export function launchJudgesLogin(credential: Pick<CredentialRecord, 'status' | 'type'>): boolean {
+  return credential.status === 'attention' && storedIn(credential.type) === 'home'
+}
+
 /** Exists, not removed, and the acting person may use it. */
 async function usableBy(
   deps: AccessDeps,
@@ -224,7 +236,9 @@ export async function resolveSessionAccess(
   ) {
     return await refuse(deps, 'machine-not-allowed', context)
   }
-  if (credential.status !== 'ok') return await refuse(deps, 'needs-attention', context)
+  if (credential.status !== 'ok' && !launchJudgesLogin(credential)) {
+    return await refuse(deps, 'needs-attention', context)
+  }
   return {
     ok: true,
     credentialId: credential.id,

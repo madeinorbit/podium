@@ -459,6 +459,16 @@ const markCredentialAttention = prepared((db, t) =>
     .prepare(),
 )
 
+/** Back to `ok` from `attention` only (POD-8420): never revives a removed credential. */
+const clearCredentialAttention = prepared((db, t) =>
+  db
+    .update(t.credentials)
+    .set({ status: 'ok', statusReason: null, updatedAt: sql.placeholder('now') })
+    .where(inWorkspace(t.credentials, idIs(t), eq(t.credentials.status, 'attention')))
+    .returning({ id: t.credentials.id })
+    .prepare(),
+)
+
 /** Credentials with a recorded expiry, not removed: what the expiry sweep reads. */
 const credentialsWithExpiry = prepared((db, t) =>
   db
@@ -985,6 +995,15 @@ export class CredentialsRepository {
       statusReason: reason,
       now: now(),
     })
+    return moved.length > 0
+  }
+
+  /**
+   * Move it back to `ok` if it needs attention now. True only for the call that moved it:
+   * an `ok` or removed credential is left as it is.
+   */
+  async clearAttention(id: CredentialId): Promise<boolean> {
+    const moved = await clearCredentialAttention(this.db).all({ id, now: now() })
     return moved.length > 0
   }
 

@@ -365,6 +365,37 @@ describe('acceptance 2 and 3: rejections and limits', () => {
     expect(access).toMatchObject({ ok: false, refusal: 'needs-attention' })
   })
 
+  it('a turn that runs on a login on the machine returns it to ok; a stored key stays in attention (POD-8420)', async () => {
+    const f = await setup()
+    const login = await f.store.credentials.insert({
+      ownerUserId: OWNER,
+      label: 'Claude login',
+      type: 'anthropic.claude-login',
+      identity: { fingerprint: 'fp-health-login' },
+    })
+    const { credentialId: key } = await f.add(GOOD)
+    for (const credentialId of [login.id, key]) {
+      await f.health.noteFailure({
+        credentialId,
+        failure: 'rejected',
+        reason: 'oauth org not allowed',
+      })
+    }
+    const sessionId = asSessionId('ses_health_turn_ran')
+    await f.health.noteTurnRan({ credentialId: login.id, sessionId })
+    await f.health.noteTurnRan({ credentialId: key, sessionId })
+    const back = await f.store.credentials.get(login.id)
+    expect(back?.status).toBe('ok')
+    expect(back?.statusReason).toBeNull()
+    expect(f.notices.resolved).toEqual([attentionNoticeKey(login.id)])
+    expect((await f.store.credentials.get(key))?.status).toBe('attention')
+    const renewals = await f.events('renew')
+    expect(renewals).toHaveLength(1)
+    // A second turn changes nothing more.
+    await f.health.noteTurnRan({ credentialId: login.id, sessionId })
+    expect(await f.events('renew')).toHaveLength(1)
+  })
+
   it('a plan or rate limit records until when and is not attention', async () => {
     const f = await setup()
     const { credentialId } = await f.add(GOOD)
