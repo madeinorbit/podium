@@ -3,7 +3,7 @@ import { type BlobKey, type BlobStore, joinKey, keySegment } from '@podium/blob-
 import type { IssueId, UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { PendingUploadRow, PendingUploadsRepository } from '../../store/pending-uploads'
-import { type BlobDeletions, immediateBlobDeletions } from '../files/delete-blobs-later'
+import { type BlobDeletions, immediateBlobDeletions } from '../files/immediate-blob-deletions'
 import { artifactContentType } from './artifact-store'
 
 /**

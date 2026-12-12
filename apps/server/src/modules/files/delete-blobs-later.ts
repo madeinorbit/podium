@@ -1,36 +1,15 @@
-import { type BlobKey, type BlobStore, blobKey } from '@podium/blob-store'
+import { type BlobStore, blobKey } from '@podium/blob-store'
 import type { WorkspaceId } from '@podium/model'
 import type { SessionStore } from '../../store'
-import { currentScope } from '../../store/executor/context'
-import { afterCommit } from '../../store/executor/executor'
-import type { TransactionRunner } from '../../store/executor/sync-drizzle'
 import { scheduleJob } from '../jobs/schedule'
 import { blobDeleteDelayDays } from './blob-delete-delay'
 import { BLOB_DELETE_DUE } from './blob-deletion-ref'
+import {
+  type BlobDeletions,
+  type BlobDeletionTargets,
+  deleteAfterCommit,
+} from './immediate-blob-deletions'
 import { fileJobStorage } from './job-storage'
-
-export type BlobDeletionTargets = readonly BlobKey[] | { readonly prefix: BlobKey }
-export interface BlobDeletions {
-  transact: TransactionRunner
-  delete(targets: BlobDeletionTargets): Promise<void>
-}
-
-/** Storage is resolved and touched only after the caller's transaction commits. */
-async function deleteAfterCommit(
-  files: () => BlobStore,
-  targets: BlobDeletionTargets,
-): Promise<void> {
-  const remove = async () => {
-    const source = files()
-    if ('prefix' in targets) {
-      for await (const entry of source.list(targets.prefix)) await source.delete(entry.key)
-    } else {
-      for (const key of targets) await source.delete(key)
-    }
-  }
-  if (currentScope().kind === 'transaction') afterCommit(remove, 'blob.delete-after-commit')
-  else await remove()
-}
 
 /**
  * Enqueue in the same workspace transaction that removes the reference. Zero retention
@@ -72,15 +51,5 @@ export function blobDeletionsFor(store: SessionStore, files?: BlobStore): BlobDe
   return {
     transact: async (fn) => await store.transact(fn),
     delete: (targets) => deleteBlobsLater(store, store.workspaceId, targets, { files }),
-  }
-}
-
-/** Standalone stores without database rows (storage contract tests and import tooling). */
-export function immediateBlobDeletions(files: BlobStore): BlobDeletions {
-  return {
-    transact: async (fn) => await fn(),
-    delete: async (targets) => {
-      await deleteAfterCommit(() => files, targets)
-    },
   }
 }

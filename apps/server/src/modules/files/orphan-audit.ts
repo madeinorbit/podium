@@ -15,7 +15,7 @@ import { z } from 'zod'
 import type { BlobDeletionsRepository } from '../../store/blob-deletions'
 import type { FileAuditReference, FileAuditRepository } from '../../store/file-audit'
 import { isPendingUploadId } from '../issues/pending-uploads'
-import { type BlobDeletions, immediateBlobDeletions } from './delete-blobs-later'
+import { type BlobDeletions, immediateBlobDeletions } from './immediate-blob-deletions'
 
 /**
  * One workspace's daily stored-file audit. Each run lists at most 100 keys and

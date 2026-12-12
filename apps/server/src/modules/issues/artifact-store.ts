@@ -30,7 +30,7 @@ import { ASSET_SLICE_BYTES } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
 import type { AssetSlice } from '../files/asset-query'
-import { type BlobDeletions, immediateBlobDeletions } from '../files/delete-blobs-later'
+import { type BlobDeletions, immediateBlobDeletions } from '../files/immediate-blob-deletions'
 
 /**
  * Permanent artifact snapshot store (#441), on the workspace's
