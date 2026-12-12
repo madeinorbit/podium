@@ -40,6 +40,8 @@ jobs:
         run: bun run lint:workspace-scope
       - name: process guards
         run: bun run lint:process-guards
+      - name: api and machine in one process, tests only
+        run: bun run lint:api-and-machine-tests
       # BLOCKING, and deliberately its own step: the lint step above is
       # continue-on-error, so a ratchet folded into `bun run lint` would report
       # green forever. The v3 rewrite may not grow the debt it is deleting
