@@ -98,7 +98,11 @@ export type ChangeLogWriteRow = Omit<StoredChangeRow, 'eventTime'>
  * Used by the change-log range readers on the store port so those
  * two reads cannot invent a third field list beside {@link StoredChangeRow}.
  */
-export type ChangeLogReadRow = ChangeLogWriteRow & { seq: number }
+export type ChangeLogReadRow = ChangeLogWriteRow & {
+  seq: number
+  /** Internal append clock for delivery diagnostics; absent from sequenced/wire changes. */
+  eventTime?: number
+}
 
 /**
  * PHASE 3 — the row with its position in the ONE global sequence.

@@ -1135,7 +1135,7 @@ describe('the runner', () => {
     await polling.close()
   })
 
-  it('issues one bounded due scan per poll with nothing due, naming no workspace', async () => {
+  it('issues one due scan and one lag aggregate per poll with nothing due, naming no workspace', async () => {
     kinds.define({ kind: 'test.idle', payload: NO_PAYLOAD, maxItems: 1, run: async () => 'done' })
     await expectConstantStatements(
       {
@@ -1160,7 +1160,7 @@ describe('the runner', () => {
           expect(runner.diagnostics().running).toBe(0)
         },
       },
-      1,
+      2,
     )
     const runner = new JobRunner({ database, kinds, lane: 'worker' })
     const tally = await countStatements(store, () => runner.pollOnce())
@@ -1601,12 +1601,12 @@ describe('a machine-link runner serves the set of workspaces it is given (POD-80
     expect(runs).toEqual([])
   })
 
-  it('one statement for the set, naming no workspace outside it', async () => {
+  it('one scan and one lag aggregate for the set, naming no workspace outside it', async () => {
     await flagged(B, 'theirs')
     const runner = linkedRunner()
     const scan = vi.spyOn(shared.jobs, 'due')
     const tally = await countStatements(a, () => runner.pollOnce())
-    expect(tally.statements).toBe(1)
+    expect(tally.statements).toBe(2)
     // The statement's one bound list names A only.
     expect(scan.mock.calls.map((call) => call[2])).toEqual([[A]])
   })

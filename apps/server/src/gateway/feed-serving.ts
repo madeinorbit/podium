@@ -32,6 +32,7 @@ import { perf } from '../modules/perf/registry'
 import { runAtRoot, withReadScope } from '../publication-scope'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
 import { type CatchUp, COLLAPSED_CATCH_UP } from '../sync/catch-up'
+import { carryFeedDeliveryTiming } from './feed-delivery-health'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
 import { type FeedAccessMovesPort, FeedPosition } from './feed-position'
 import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
@@ -853,7 +854,7 @@ export class FeedServing {
     await this.publisher.publishTo(targets, principal, delivery)
     const tFramed = performance.now()
     perf.record('phase', 'feedPublish.frame', tFramed - t0, perfKey)
-    await this.flush(delivery.throughSeq, targets)
+    await this.flush(delivery.throughSeq, targets, delivery)
     perf.record('phase', 'feedPublish.fanout', performance.now() - tFramed, perfKey)
     perf.record('phase', 'feedPublish.total', performance.now() - totalStartedAt, perfKey)
   }
@@ -888,6 +889,7 @@ export class FeedServing {
   private async flush(
     atSeq: number,
     targetIds: Iterable<string> = this.connections.keys(),
+    delivery?: ScopedDelivery,
   ): Promise<void> {
     for (const id of targetIds) {
       const connection = this.connections.get(id)
@@ -895,7 +897,9 @@ export class FeedServing {
       const peer = this.peers.get(id)
       if (peer === undefined) continue
       for (const frame of (await connection.drain()) as readonly ServerFrame[]) {
-        this.edge.publishTo(peer, toWireFrame(frame, atSeq))
+        const wireFrame = toWireFrame(frame, atSeq)
+        if (delivery !== undefined) carryFeedDeliveryTiming(wireFrame, delivery)
+        this.edge.publishTo(peer, wireFrame)
         // HTTP recovery keeps this socket. Resume bounded live framing from the
         // shed range; the in-flight snapshot covers it or heals the gap at install.
         if (frame.kind === 'resync-required' || frame.kind === 'rescope') {
@@ -922,7 +926,9 @@ function coalesceScopedDeliveries(deliveries: readonly ScopedDelivery[]): Scoped
   for (const delivery of deliveries) {
     const previous = coalesced.at(-1)
     if (delivery.kind === 'batch' && previous?.kind === 'batch') {
-      coalesced[coalesced.length - 1] = extendBatch(previous, delivery)
+      const combined = extendBatch(previous, delivery)
+      carryFeedDeliveryTiming(combined, previous, delivery)
+      coalesced[coalesced.length - 1] = combined
     } else {
       coalesced.push(delivery)
     }

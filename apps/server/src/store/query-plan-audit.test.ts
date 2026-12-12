@@ -214,6 +214,18 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/jobs.ts:lagOfLane',
+    "Groups only this lane's currently due queue rows through idx_jobs_due; at most 256 kind totals, no retained history (POD-8485).",
+  ],
+  [
+    'apps/server/src/store/jobs.ts:lagOfSet',
+    'Groups only due queue rows in the served workspace set through idx_jobs_due_workspace; at most 256 kind totals, including full pools (POD-8485).',
+  ],
+  [
+    'apps/server/src/store/runtime-health-reads.ts:commandAge',
+    'Groups only waiting commands of the held workspace set, through the workspace/state index; machine_links is a primary-key join. At most 256 kind totals, never finished history (POD-8485).',
+  ],
+  [
     'apps/server/src/store/blob-deletions.ts:next',
     'The first due_at entry of the workspace covering index, LIMIT 1: a head seek independent of the retained file count (POD-8560).',
   ],

@@ -103,6 +103,18 @@ const WEAK_STORE = 'a SessionStore (one per workspace), weakly'
 
 /** What the scan finds (rule a of the check script). */
 export const PROCESS_STATE: readonly ProcessStateEntry[] = [
+  nothing(
+    `${S}runtime-health.ts`,
+    'runtimeCounters',
+    'fixed latency rings and reason counters',
+    'process diagnostics only, no stored records or workspace keys',
+  ),
+  nothing(
+    `${S}gateway/feed-delivery-health.ts`,
+    'timings',
+    'queued delivery/frame/message objects, weakly',
+    'only append clocks and wake-up provenance; expires with the existing send queues',
+  ),
   // --- The server: its own process facts ---
   nothing(
     `${S}build-version.ts`,

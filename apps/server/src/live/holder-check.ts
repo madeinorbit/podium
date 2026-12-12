@@ -49,6 +49,7 @@ import type { WorkspaceId } from '@podium/model'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
+import { runtimeCounters } from '../runtime-health'
 import type { LiveHolderRepository } from '../store/live-holder'
 import type { MachineLinksRepository } from '../store/machine-links'
 import { HostRefusal } from '../workspace-host'
@@ -149,6 +150,7 @@ export class HolderCheck {
     for (const { holder, address } of markedOther ? [...others, markedOther] : others) {
       const why = await this.judge(workspaceId, holder, address)
       await links.releaseAll(holder)
+      runtimeCounters.holderTakenOver(why)
       tookOver.push({ holder, why })
       log.warn('rows of another process were left over: this load is an unclean end', {
         workspaceId,
@@ -172,6 +174,7 @@ export class HolderCheck {
     if (asked.kind === 'answered') {
       this.notAnswering.delete(key)
       if (asked.answer.holder === holder && asked.answer.loaded) {
+        runtimeCounters.holderRefused('workspace_held_elsewhere')
         throw new HostRefusal('workspace_held_elsewhere', workspaceId, {
           heldElsewhere: { holder, reason: 'workspace_held_elsewhere' },
         })
@@ -197,6 +200,7 @@ export class HolderCheck {
       return 'not-answering'
     }
     this.notAnswering.set(key, { first: since, last: now })
+    runtimeCounters.holderRefused('holder_not_answering')
     log.warn('a holder of the workspace did not answer: refused for now', {
       workspaceId,
       holder,

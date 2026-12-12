@@ -179,6 +179,7 @@ import { clientAddressForRequest } from './request-scheme'
 import { compressHttpResponse } from './response-compression'
 import { resolveServerRole } from './roles'
 import { appRouter } from './router'
+import { ProcessRuntimeHealth, type RuntimeHealthSnapshot } from './runtime-health'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import {
   pluginServerErrorHook,
@@ -414,6 +415,8 @@ export function registerVersionRoute(
   deps: {
     /** Deployment identity resolved once by the process entry point. */
     instanceId: string
+    /** Process-only runtime figures, computed on demand. */
+    runtimeHealth?: () => Promise<RuntimeHealthSnapshot>
     /**
      * THIS PROCESS'S TOTALS (POD-8102, design point 19): its holder id, its data and live hosts'
      * counts (live null without the `machine` role) and how many registries it has built since
@@ -608,6 +611,7 @@ export function registerVersionRoute(
     const daemonConnected = deps.daemonConnected ? deps.daemonConnected() === true : undefined
     const backgroundWorker = deps.backgroundWorker?.()
     const sync = deps.sync?.()
+    const health = await deps.runtimeHealth?.()
     const components = {
       // Named as the operator reads it: "background worker", with its state and restarts.
       ...(backgroundWorker ? { backgroundWorker } : {}),
@@ -634,7 +638,10 @@ export function registerVersionRoute(
       ...(sourceDigest ? { sourceDigest } : {}),
       ...(deps.installKind ? { installKind: deps.installKind() } : {}),
       instanceId: deps.instanceId,
-      ...(deps.processTotals ? { process: deps.processTotals() } : {}),
+      ...(deps.processTotals
+        ? { process: { ...deps.processTotals(), ...(health ? { load: health.load } : {}) } }
+        : {}),
+      ...(health ? { runtime: health.runtime } : {}),
       ...(deps.installationId ? { installationId: deps.installationId } : {}),
       ...(deps.installationId && deps.installationPublicKey
         ? { installationPublicKey: deps.installationPublicKey }
@@ -1532,6 +1539,18 @@ async function bootServer(
   let syncWorkerStarting: Promise<void> | undefined
   // BACKGROUND JOBS (POD-7291): the runners of this process and its background worker child.
   const jobRunners: JobRunner[] = []
+  const runtimeHealth = new ProcessRuntimeHealth({
+    jobLag: async () => (await Promise.all(jobRunners.map((runner) => runner.lag()))).flat(),
+    commandAge: async () => await database.runtimeCommandAge(dataHost.loadedIds()),
+    live: () => ({
+      liveWorkspaces: liveHost?.counts().loaded ?? 0,
+      sessionsInMemory:
+        liveHost
+          ?.loadedIds()
+          .reduce((sum, id) => sum + (liveHost.loaded(id)?.registry.sessionsInMemory() ?? 0), 0) ??
+        0,
+    }),
+  })
   let jobsStarting: Promise<void> | undefined
   let jobsClosing = false
   // BEFORE the route, or Hono never runs it: middleware and handlers share one
@@ -1542,6 +1561,11 @@ async function bootServer(
   // own host that question crosses an origin, so the answer needs CORS.
   app.use('/version', cors())
   registerVersionRoute(app, {
+    runtimeHealth: async () => {
+      const snapshot = await runtimeHealth.snapshot()
+      await runtimeHealth.summary(snapshot)
+      return snapshot
+    },
     processTotals: () => ({
       holderId,
       dataHost: dataHost.counts(),
@@ -2454,6 +2478,9 @@ async function bootServer(
       const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
       const jobPoll = {
         reportError,
+        onSummary: () => {
+          void runtimeHealth.summary()
+        },
         ...(pollMs === undefined ? {} : { pollMs }),
         ...(heldConcurrency === undefined ? {} : { heldConcurrency }),
       }
@@ -2524,6 +2551,9 @@ async function bootServer(
           if (jobsClosing) return
           const identityRunner = identityJobRunner({
             reportError,
+            onSummary: () => {
+              void runtimeHealth.summary()
+            },
             database,
             workspaceStore,
             identityOf: async (workspaceId) => {
@@ -2935,6 +2965,7 @@ async function bootServer(
               [
                 'loopAccounting.stop',
                 () => {
+                  runtimeHealth.close()
                   loopAccounting?.stop()
                   loopProfileCapture?.stop()
                   // Unregister with it — and only THIS handle: a stopped handle

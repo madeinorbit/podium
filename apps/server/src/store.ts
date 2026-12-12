@@ -133,6 +133,7 @@ import { QueuedInputRepository } from './store/queued-input'
 import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
+import { runtimeCommandAge } from './store/runtime-health-reads'
 import { SavedReadingsRepository } from './store/saved-readings'
 import {
   readInstallationIdentity,
@@ -815,6 +816,11 @@ export class StoreDatabase {
   /** The installation identity: one row of the database, whatever workspace (POD-8102). */
   async installationIdentity(): Promise<InstallationIdentity> {
     return await readInstallationIdentity(this.queries.db)
+  }
+
+  /** Queue totals for the workspaces this process already holds; does not open stores. */
+  async runtimeCommandAge(workspaceIds: readonly WorkspaceId[]) {
+    return await runtimeCommandAge(fleetDb(this.queries), workspaceIds)
   }
 
   /**

@@ -45,6 +45,11 @@
 
 import { createLogger } from '@podium/logger'
 import { encodeDaemonMessage } from '@podium/protocol/daemon'
+import {
+  type FeedDeliveryTiming,
+  feedDeliveryTiming,
+  recordFeedDelivery,
+} from './feed-delivery-health'
 import type { PlaneSink } from './plane-liveness'
 import { type SendSocket, shouldCompressWebSocketFrame } from './ws-send'
 
@@ -212,6 +217,7 @@ interface Frame {
   sent?: boolean
   /** A lossy frame's owner hears that it was dropped (POD-4912, N4). */
   onDrop?: () => void
+  deliveryTiming?: FeedDeliveryTiming
 }
 
 interface Sequence {
@@ -366,6 +372,7 @@ export class OrderedClientSend implements PlaneSink {
         charge: Math.max(data.length * 2, Buffer.byteLength(data)),
         compress: shouldCompressWebSocketFrame(data),
         lossy,
+        deliveryTiming: feedDeliveryTiming(msg),
       }
     } catch {
       // Serialization failure cannot leave a hole in the feed.
@@ -621,6 +628,7 @@ export class OrderedClientSend implements PlaneSink {
         this.fail('send-not-accepted')
         return
       }
+      if (frame.deliveryTiming !== undefined) recordFeedDelivery(frame.deliveryTiming)
       const bytes =
         typeof frame.data === 'string' ? Buffer.byteLength(frame.data) : frame.data.byteLength
       this.drop(frame, true)

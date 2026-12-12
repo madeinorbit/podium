@@ -66,6 +66,7 @@ import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import type { PodiumPlugin } from './plugins'
+import { ProcessRuntimeHealth } from './runtime-health'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { pluginServerErrorHook, type ReportServerError, serverErrors } from './server-errors'
 import { type ServerMode, serverCapabilities } from './server-mode'
@@ -273,8 +274,18 @@ async function bootBackgroundWorker(
     machineQueries.forget(id)
     services.forget(id)
   })
+  const runtimeHealth = new ProcessRuntimeHealth({
+    jobLag: async () =>
+      (await Promise.all([runner.lag(), ...(identityRunner ? [identityRunner.lag()] : [])])).flat(),
+    commandAge: async () => await database.runtimeCommandAge(stores.loadedIds()),
+    live: () => ({ liveWorkspaces: 0, sessionsInMemory: 0 }),
+  })
   const runner = new JobRunner({
     ...options.runner,
+    onSummary: () => {
+      options.runner?.onSummary?.()
+      void runtimeHealth.summary()
+    },
     kinds,
     database,
     lane: 'worker',
@@ -293,6 +304,9 @@ async function bootBackgroundWorker(
       const seams = options.workspaces
       identityRunner = identityJobRunner({
         reportError,
+        onSummary: () => {
+          void runtimeHealth.summary()
+        },
         database,
         workspaceStore,
         identityOf: async (workspaceId, store) => {
@@ -303,6 +317,7 @@ async function bootBackgroundWorker(
       identityRunner.start()
     }
   } catch (err) {
+    runtimeHealth.close()
     await identityRunner?.close(0)
     await runner.close(0)
     await services.close()
@@ -324,6 +339,7 @@ async function bootBackgroundWorker(
       closing ??= (async () => {
         // Both lanes stop together: each run of either gets the same grace.
         await Promise.all([identityRunner?.close(graceMs), runner.close(graceMs)])
+        runtimeHealth.close()
         await services.close()
         await logIngest?.close()
         await stores.close()

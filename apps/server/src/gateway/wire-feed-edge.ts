@@ -22,6 +22,7 @@ import {
   WireVersionAdapterRegistry,
 } from '@podium/protocol'
 import type { FeedScopingGrade } from '@podium/sync'
+import { carryFeedDeliveryTiming } from './feed-delivery-health'
 import type { SendOutcome, SendSequenceSource } from './ordered-client-send'
 
 const log = createLogger('server:gateway')
@@ -222,7 +223,10 @@ export class WireFeedEdge {
       this.detach(peer.id)
       return
     }
-    for (const message of translated) peer.send(message)
+    for (const message of translated) {
+      carryFeedDeliveryTiming(message, frame)
+      peer.send(message)
+    }
   }
 
   /**

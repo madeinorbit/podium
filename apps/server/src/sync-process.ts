@@ -110,6 +110,7 @@ import { openServerIdentity } from './identity/server-identity'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { composeReadLedger } from './read-composition'
 import { createProcessReadiness, processReadinessResponse } from './ready-route'
+import { ProcessRuntimeHealth } from './runtime-health'
 import { type ReportServerError, type ServerErrorHook, serverErrors } from './server-errors'
 import type { ServerMode } from './server-mode'
 import type { StartServerOptions } from './server-options'
@@ -847,6 +848,11 @@ async function bootSyncProcess(
     ),
     version: captureServerBuildVersion(),
   })
+  const runtimeHealth = new ProcessRuntimeHealth({
+    jobLag: async () => [],
+    commandAge: async () => await database.runtimeCommandAge(host.loadedIds()),
+    live: () => ({ liveWorkspaces: 0, sessionsInMemory: 0 }),
+  })
 
   const privateListener = options.privateListener
   const listenOn =
@@ -875,7 +881,17 @@ async function bootSyncProcess(
           : Response.json({ ok: true, role: 'sync' })
       if (request.method === 'GET' && path === '/ready')
         return processReadinessResponse(processReadiness.status())
-      if (path === '/version') return Response.json(status())
+      if (path === '/version') {
+        const snapshot = await runtimeHealth.snapshot()
+        await runtimeHealth.summary(snapshot)
+        // Per-workspace tails remain on the internal status handle, never on this unbound route.
+        const { tails: _tails, ...totals } = status()
+        return Response.json({
+          ...totals,
+          process: { load: snapshot.load },
+          runtime: snapshot.runtime,
+        })
+      }
       if (path === '/feed') {
         if (stopping) return jsonRefusal(503, { error: 'server_stopping' })
         const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
@@ -957,6 +973,7 @@ async function bootSyncProcess(
       closing ??= (async () => {
         heartbeat.stop()
         await closeFeedSocketsOver(stopWindow)
+        runtimeHealth.close()
         for (const socket of sockets) socket.terminate()
         await server.stop(true)
         await host.close()

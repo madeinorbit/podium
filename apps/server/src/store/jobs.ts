@@ -40,6 +40,7 @@
 import type { WorkspaceId } from '@podium/model'
 import { and, asc, eq, isNotNull, lte, type SQL, sql } from 'drizzle-orm'
 import type { jobs } from '../migrations/schema'
+import type { JobLagFigures } from '../runtime-health'
 import { dialectOf } from './executor/dialect-prepared'
 import type { GlobalQueries, GlobalTables, StoreDb, StoreDrizzle } from './executor/sync-drizzle'
 import { preparedGlobal } from './executor/sync-drizzle'
@@ -584,6 +585,40 @@ const dueScanOfSet = preparedGlobal((db, t) => {
     .prepare()
 })
 
+/** Oldest due time per kind, including kinds whose concurrency pool is full. */
+const lagOfLane = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .select({ kind: j(t).kind, lagMs: sql<number>`${now} - MIN(${j(t).dueAt})`.mapWith(Number) })
+    .from(j(t))
+    .where(and(eq(j(t).lane, P('lane')), lte(j(t).dueAt, now)))
+    .groupBy(j(t).kind)
+    .orderBy(j(t).kind)
+    .limit(256)
+    .prepare()
+})
+
+const lagOfSet = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  const c = bareColumns(j(t))
+  return db
+    .select({ kind: c.kind, lagMs: sql<number>`${now} - MIN(${c.dueAt})`.mapWith(Number) })
+    .from(throughIndex(db, j(t), 'idx_jobs_due_workspace'))
+    .where(
+      and(
+        sql`${c.lane} = ${P('lane')}`,
+        sql`${c.dueAt} <= ${now}`,
+        dialectOf(db) === 'pg'
+          ? sql`${c.workspaceId} IN (SELECT served.id COLLATE "C" FROM ${SERVED_WORKSPACES(db)})`
+          : sql`${c.workspaceId} IN ${SERVED_WORKSPACES(db)}`,
+      ),
+    )
+    .groupBy(c.kind)
+    .orderBy(c.kind)
+    .limit(256)
+    .prepare()
+})
+
 /**
  * WHEN THE NEXT ROW OF A LANE IS DUE (POD-7947, POD-8092): the earliest `due_at` of the lane's
  * rows (a held row's is the end of its hold; a parked row has none), and the database's clock.
@@ -810,6 +845,16 @@ export class JobsRepository {
       dueAt: r.dueAt ?? 0,
       now: r.now,
     }))
+  }
+
+  /** One bounded aggregate; no workspace ids leave this repository. */
+  async lag(lane: JobLane, workspaces?: readonly string[]): Promise<JobLagFigures[]> {
+    if (workspaces?.length === 0) return []
+    const rows =
+      workspaces === undefined
+        ? await lagOfLane(this.db).all({ lane })
+        : await lagOfSet(this.db).all({ lane, workspaces: JSON.stringify(workspaces) })
+    return rows.map(({ kind, lagMs }) => ({ lane, kind, lagMs: Math.max(0, lagMs) }))
   }
 
   /**

@@ -213,6 +213,38 @@ for (const engine of ['sqlite', 'pg'] as const) {
       await until(() => server.hosts.data.loaded(B) === undefined, 'B data is dropped')
     })
 
+    it('exposes runtime health with two live workspaces and no workspace id in /version', async () => {
+      const live = server.hosts.live!
+      const a = await live.acquire(A, 'client-socket')
+      const b = await live.acquire(B, 'client-socket')
+      try {
+        const response = await fetch(`${origin()}/version`)
+        expect(response.status).toBe(200)
+        const text = await response.text()
+        expect(text).not.toContain(A)
+        expect(text).not.toContain(B)
+        const body = JSON.parse(text)
+        expect(body.process.load).toMatchObject({
+          liveWorkspaces: 2,
+          sessionsInMemory: expect.any(Number),
+          busyMsLastMinute: expect.any(Number),
+          eventLoopDelayP99Ms: expect.any(Number),
+          score: expect.any(Number),
+        })
+        expect(body.runtime).toMatchObject({
+          jobLag: expect.any(Array),
+          machineCommands: expect.any(Array),
+          eventLoopDelayP99Ms: expect.any(Number),
+          wakeUps: { latencyMs: expect.any(Object), pollHealedDeliveries: expect.any(Number) },
+          holderChecks: { refusals: expect.any(Object), takeovers: expect.any(Object) },
+        })
+      } finally {
+        a.release({ linger: false })
+        b.release({ linger: false })
+      }
+      await until(() => live.counts().loaded === 0, 'both health workspaces are dropped')
+    })
+
     it('serves file queries and perf snapshots only from their workspace with matching ids', async () => {
       const live = server.hosts.live!
       const a = await live.acquire(A, 'client-socket')

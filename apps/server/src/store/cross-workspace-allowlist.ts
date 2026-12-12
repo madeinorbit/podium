@@ -213,6 +213,37 @@ export const RELEASE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze(
 })
 
 /** Every entry, in the order they were added. */
+export const JOB_LAG_OF_LANE: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'lagOfLane',
+  reason:
+    'One aggregate of oldest due time per kind and lane; no row values or workspace ids leave queue diagnostics.',
+  index: 'idx_jobs_due (lane, due_at)',
+  issue: 'POD-8485',
+})
+
+export const JOB_LAG_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'lagOfSet',
+  reason:
+    'One aggregate over due rows of the served workspace set, including busy workspaces and kinds at capacity; no ids in diagnostics.',
+  index: 'idx_jobs_due_workspace (lane, workspace_id, due_at)',
+  issue: 'POD-8485',
+})
+
+export const RUNTIME_COMMAND_AGE: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/runtime-health-reads.ts',
+  name: 'commandAge',
+  reason:
+    "One aggregate of waiting command age, count and missing machine link count across this process's held workspaces; returns kind totals only.",
+  index:
+    'idx_machine_commands_state_start_by (workspace_id, state, start_by); machine_links primary key (workspace_id, machine_id)',
+  issue: 'POD-8485',
+})
+
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
   WAKE_UP_POLL,
@@ -225,6 +256,9 @@ export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] 
   RESERVE_UPLOAD_BYTES,
   RELEASE_UPLOAD_BYTES,
   LIVE_HOLDERS_RECHECK,
+  JOB_LAG_OF_LANE,
+  JOB_LAG_OF_SET,
+  RUNTIME_COMMAND_AGE,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */

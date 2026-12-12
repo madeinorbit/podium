@@ -304,6 +304,7 @@ const changesBetween = prepared((db, t) =>
       originId: t.changes.originId,
       causationId: t.changes.causationId,
       mutationId: t.changes.mutationId,
+      eventTime: t.changes.eventTime,
     })
     .from(t.changes)
     .where(
@@ -1011,6 +1012,7 @@ function mapChangeLogReadRow(r: {
   originId?: string | null
   causationId?: string | null
   mutationId?: MutationId | null
+  eventTime?: number
 }): ChangeLogReadRow {
   const row: ChangeLogReadRow = {
     seq: r.seq,
@@ -1024,6 +1026,7 @@ function mapChangeLogReadRow(r: {
   if (r.originId != null) row.originId = r.originId
   if (r.causationId != null) row.causationId = r.causationId
   if (r.mutationId != null) row.mutationId = r.mutationId
+  if (r.eventTime !== undefined) row.eventTime = r.eventTime
   return row
 }
 

@@ -500,6 +500,13 @@ export class Authority implements AuthorityPort {
       firstSeq,
       throughSeq: rows[rows.length - 1]?.seq ?? from,
       rowsRead: rows.length,
+      ...(rows.some((row) => row.eventTime !== undefined)
+        ? {
+            oldestCommittedAt: Math.min(
+              ...rows.flatMap((row) => (row.eventTime === undefined ? [] : [row.eventTime])),
+            ),
+          }
+        : {}),
       ...(missing ? { missing: true as const } : {}),
     }
     try {

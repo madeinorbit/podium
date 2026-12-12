@@ -358,6 +358,8 @@ export interface CommittedPage {
   /** How many rows the read returned: a full page means more may follow. */
   readonly rowsRead: number
   readonly changes: readonly SequencedChange[]
+  /** Oldest append clock in this page, epoch ms. Internal diagnostics, never wire data. */
+  readonly oldestCommittedAt?: number
   /**
    * Rows after the position asked for are no longer in the log: the first row
    * read does not follow it and the log's floor, read after the rows, is above

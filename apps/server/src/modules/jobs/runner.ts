@@ -1,9 +1,9 @@
 /**
  * THE JOB RUNNER (POD-7291; POD-6954 design 4.7): finds due jobs, takes them, runs them.
  *
- * ONE READ PER POLL. Every poll interval (with jitter, so the runners of many processes spread
+ * TWO BOUNDED READS PER POLL. Every poll interval (with jitter, so the runners of many processes spread
  * out) and on every job wake-up, the runner reads the next due rows of its lane in ONE bounded
- * statement (`JobsRepository.due`), shuffles them so two runners do not race for the same row
+ * statement (`JobsRepository.due`), plus one per-kind lag aggregate (including full pools), and shuffles them so two runners do not race for the same row
  * first, and claims as many as it has room for, each with one guarded update. A claim another
  * runner won returns nothing; the database lets exactly one win. A process with nothing due
  * issues that read and nothing else: no statement names an idle workspace.
@@ -58,6 +58,7 @@ import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { ApiServices } from '../../api-services'
 import { countLiveConstruction } from '../../live/live-census'
+import type { JobLagFigures } from '../../runtime-health'
 import type { ReportServerError } from '../../server-errors'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
@@ -206,6 +207,8 @@ export interface JobRunnerOptions {
   readonly onRun?: (result: JobRunResult) => void
   /** Called after every scan that read the database (POD-7947: it answers again). */
   readonly afterScan?: () => void
+  /** Process totals, on the runner's existing minute summary cadence. */
+  readonly onSummary?: () => void
   /** Sanitized diagnostics supplied by this process's composition root. */
   readonly reportError?: ReportServerError
   readonly random?: () => number
@@ -328,6 +331,8 @@ export interface JobRunnerDiagnostics {
   readonly scans: number
   /** Renewal statements of the held runs, one per tick (POD-7905). */
   readonly renewals: number
+  /** Per kind on this lane, at the most recent scan; no workspace ids. */
+  readonly lag: readonly JobLagFigures[]
   readonly kinds: Readonly<Record<string, JobKindStats>>
   /** Due rows of kinds this process does not know (an older binary). */
   readonly unknownKinds: readonly string[]
@@ -401,6 +406,7 @@ export class JobRunner {
   /** Called by a handed-back run that has stopped and waits for the stop's statement. */
   private readonly atRelease = new Map<JobHold, () => void>()
   private ranSinceSummary = false
+  private lastLag: readonly JobLagFigures[] = []
 
   constructor(private readonly options: JobRunnerOptions) {
     this.database = options.database
@@ -557,6 +563,7 @@ export class JobRunner {
   }
 
   private async scanAndRun(): Promise<void> {
+    this.lastLag = await this.lag()
     if (!this.hasRoom(true) && !this.hasRoom(false)) return
     // Lane `machine-link` runs one job of a workspace at a time: a workspace with a run is left
     // out of the scan, so its due rows neither run beside it nor fill the bound.
@@ -599,6 +606,11 @@ export class JobRunner {
       if (!this.hasRoom(kind.held === true)) continue
       await this.claimAndStart(kind, row)
     }
+  }
+
+  /** Fresh oldest-due figures, including kinds and workspaces at capacity. */
+  async lag(): Promise<JobLagFigures[]> {
+    return await this.database.jobs.lag(this.lane, this.options.workspaces?.())
   }
 
   private async claimAndStart(kind: JobKind, row: DueJob): Promise<void> {
@@ -1164,6 +1176,7 @@ export class JobRunner {
       runningHeld: this.activeHeld,
       scans: this.scans,
       renewals: this.renewals,
+      lag: this.lastLag.map((row) => ({ ...row })),
       kinds: Object.fromEntries([...this.stats].map(([kind, s]) => [kind, { ...s }])),
       unknownKinds: [...this.unknownKinds],
       notTakenHere,
@@ -1176,6 +1189,7 @@ export class JobRunner {
   }
 
   private logSummary(): void {
+    this.options.onSummary?.()
     if (!this.ranSinceSummary) return
     this.ranSinceSummary = false
     const kinds = [...this.stats]

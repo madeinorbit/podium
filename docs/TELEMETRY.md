@@ -19,6 +19,57 @@ This document is the contract. A CI test (`packages/telemetry/src/docs-drift.tes
 build if the field tables below stop matching the schema in code, so this cannot quietly drift
 from what actually ships.
 
+## Runtime health (local operational diagnostics)
+
+`GET /version` exposes process totals under `runtime`, and placement inputs under
+`process.load`. These figures stay in the process status and local logs; neither telemetry
+tier sends them. The response contains no workspace ids, machine ids, session ids or pipe
+addresses. Per-workspace activity remains on the operator-token-protected
+`GET /operator/workspaces` route.
+
+The process writes `server:runtime` → `runtime health` with the same `runtime` object and
+`process.load` once per minute, on an existing job-runner summary or a `/version` read.
+Multiple runners share that throttle. An idle api or Sync process logs nothing until read.
+There is no new JavaScript timer, poll or background job. Counters restart at zero with the
+process. Queue gauges query the database on each status read and summary; the runner also
+reads one bounded per-kind lag aggregate at each scan, including when its execution slots
+are occupied. Each aggregate returns at most 256 kind totals. Missing kinds have no due or
+waiting rows. The lag read includes busy workspaces and kinds excluded from the execution scan.
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `runtime.jobLag[].lane` | lane name | `worker`, `machine-link` or `identity` served by this process's runners. A process without runners reports an empty array. |
+| `runtime.jobLag[].kind` | kind name | Background job kind. |
+| `runtime.jobLag[].lagMs` | milliseconds | Database statement clock minus the oldest due time of that kind and lane; clamped at zero. Parked rows and unexpired holds are not due. Machine-link/identity runners serving a set include only that set. |
+| `runtime.machineCommands[].kind` | kind name | Machine command kind in the process's currently held workspaces. Reading figures never loads another workspace. |
+| `runtime.machineCommands[].oldestUndeliveredAgeMs` | milliseconds | Database statement clock minus the oldest creation time among commands still `waiting`, including commands offered but not yet acknowledged by the machine. |
+| `runtime.machineCommands[].undelivered` | commands | Waiting commands of that kind. Received, running and ended commands are excluded. |
+| `runtime.machineCommands[].waitingForOfflineMachine` | commands | Waiting commands with no `machine_links` row for their machine in their workspace. This is the durable link state; a crashed holder's stale link counts as present until recovery removes it. |
+| `runtime.wakeUps.latencyMs.count` | socket frames | Timed feed frames actually accepted by native socket send, including Bun's buffered answer; failed/dropped frames do not count. |
+| `runtime.wakeUps.latencyMs.totalMs` | milliseconds | Sum of append-to-native-send times. The oldest append clock follows each batch through scoping, coalescing, compression and socket backpressure. It includes the remaining commit transaction time and assumes synchronized process clocks; negative clock skew is clamped at zero. |
+| `runtime.wakeUps.latencyMs.maxMs` | milliseconds | Largest timed delivery since process start. |
+| `runtime.wakeUps.latencyMs.p99Ms` | milliseconds | Nearest-rank p99 of the most recent 1024 timed deliveries. |
+| `runtime.wakeUps.pollHealedDeliveries` | socket frames | Timed deliveries whose log read was triggered by the safety poll, including a reconnect poll, after the signal path did not deliver them. A poll that finds no undelivered rows adds nothing. |
+| `runtime.eventLoopDelayP99Ms` | milliseconds | Bun's native `monitorEventLoopDelay` p99, sampled at 20 ms resolution since startup or the last minute summary reset; zero before the first sample. Includes the native sampling interval. Reads do not reset it. |
+| `runtime.pipe.latencyMs.count` | calls | Completed caller-side pipe round trips, including failures. |
+| `runtime.pipe.latencyMs.totalMs` | milliseconds | Sum of pipe round-trip times. |
+| `runtime.pipe.latencyMs.maxMs` | milliseconds | Slowest pipe round trip since process start. |
+| `runtime.pipe.latencyMs.p99Ms` | milliseconds | Nearest-rank p99 of the last 1024 round trips. |
+| `runtime.pipe.busy` | answers | Pipe calls refused as busy. |
+| `runtime.pipe.timeouts` | calls | Pipe calls that reached their time limit. |
+| `runtime.holderChecks.refusals.workspace_held_elsewhere` | holder checks | Another process answered that it still holds the workspace. |
+| `runtime.holderChecks.refusals.holder_not_answering` | holder checks | Holder did not answer and has not reached the takeover threshold. |
+| `runtime.holderChecks.takeovers.left-over` | holders | An answering process no longer holds the workspace, or another process answered at the address. Counted after its link cleanup succeeds. |
+| `runtime.holderChecks.takeovers.gone` | holders | Connection refused/reset twice; link cleanup succeeded. |
+| `runtime.holderChecks.takeovers.not-answering` | holders | Continuous non-answers reached the takeover threshold; link cleanup succeeded. |
+| `runtime.readErrors.jobLag` | boolean | The job lag read failed. An empty array with this set means unavailable. |
+| `runtime.readErrors.machineCommands` | boolean | The command age read failed. An empty array with this set means unavailable. |
+| `process.load.liveWorkspaces` | workspaces | Live compositions loaded in this machine process; zero in api, Sync and background worker processes. |
+| `process.load.sessionsInMemory` | sessions | Resident session objects across this process's live compositions; no session objects are created to count them. |
+| `process.load.busyMsLastMinute` | CPU milliseconds | Process user + system CPU deltas in the last 60 one-second buckets, sampled only on reads/summaries and apportioned over the interval between samples. Includes helper threads; it can exceed 60000 ms and is an estimate when reads are sparse. |
+| `process.load.eventLoopDelayP99Ms` | milliseconds | The same delay sample as `runtime.eventLoopDelayP99Ms`. |
+| `process.load.score` | dimensionless | `liveWorkspaces + sessionsInMemory + busyMsLastMinute / 1000 + eventLoopDelayP99Ms / 20`. A comparison input, with all four inputs exposed for a placement policy; this change makes no placement decision. |
+
 ## The short version
 
 | | |

@@ -87,7 +87,8 @@ export const DEFAULT_WAKE_UP_POLL_MS = 5_000
 export const WAKE_UP_POLL_MS_ENV = 'PODIUM_WAKE_UP_POLL_MS'
 
 /** Called when a workspace may have new log rows. Carries nothing; read after your cursor. */
-export type WakeUpListener = () => void
+export type WakeUpSource = 'signal' | 'poll'
+export type WakeUpListener = (source?: WakeUpSource) => void
 
 /**
  * Called when a member's access in the workspace may have changed: read their row again. No
@@ -909,12 +910,13 @@ export class WakeUpHub implements WorkspaceWakeUps {
     workspaceId: WorkspaceId,
     subscription: Subscription,
     listeners: Iterable<WakeUpListener> = subscription.listeners,
+    source: WakeUpSource = 'signal',
   ): void {
     const woken = [...listeners]
     for (const listener of woken) subscription.unpolled.delete(listener)
     for (const listener of woken) {
       try {
-        listener()
+        listener(source)
       } catch (err) {
         log.warn('workspace wake-up listener threw', { workspaceId, err })
       }
@@ -1042,11 +1044,12 @@ export class WakeUpHub implements WorkspaceWakeUps {
       // For the same reason a listener added since the last wake-up is woken once even when
       // the head did not move (`Subscription.unpolled`).
       if (subscription.head === head) {
-        if (subscription.unpolled.size > 0) this.wake(id, subscription, subscription.unpolled)
+        if (subscription.unpolled.size > 0)
+          this.wake(id, subscription, subscription.unpolled, 'poll')
         continue
       }
       subscription.head = head
-      this.wake(id, subscription)
+      this.wake(id, subscription, subscription.listeners, 'poll')
     }
   }
 
