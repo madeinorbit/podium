@@ -524,6 +524,8 @@ function waitForReply<Reply extends CoreTestReply>(
   })
 }
 
+type CoreOutput = (index: number, stream: 'stdout' | 'stderr', chunk: Buffer) => void
+
 function spawnCore(
   index: number,
   root: string,
@@ -538,6 +540,7 @@ function spawnCore(
   /** More environment for this process, set last (POD-7901: a deployment's own settings). */
   extraEnv: Readonly<Record<string, string>> = {},
   sharedStateDirectory = false,
+  onOutput?: CoreOutput,
 ) {
   // SQLITE: ONE FILE, SEVERAL WRITERS (POD-7704). Every Core shares the first one's state
   // directory, so its database file and its local wake-up socket; the first boots the file and
@@ -615,6 +618,10 @@ function spawnCore(
   child.stdout?.on('data', capture)
   child.stderr?.on('data', capture)
   child.on('error', capture)
+  if (onOutput) {
+    child.stdout?.on('data', (chunk: Buffer) => onOutput(index, 'stdout', chunk))
+    child.stderr?.on('data', (chunk: Buffer) => onOutput(index, 'stderr', chunk))
+  }
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
@@ -1097,7 +1104,10 @@ export async function startCoreTestCluster(
     sharedStateDirectory = false,
     copyOf,
     selfHosted = false,
+    onOutput,
   }: {
+    /** Full, separate stdout and stderr, including boot and shutdown. output() keeps only a tail. */
+    onOutput?: CoreOutput
     /**
      * Start on a COPY of another cluster's state (POD-8185, the api-alone harness's reference
      * process): its first process's state folder and vault key are copied into this cluster's
@@ -1224,6 +1234,7 @@ export async function startCoreTestCluster(
           ...env[index],
         },
         sharedStateDirectory,
+        onOutput,
       )
     cores.set(index, core)
     try {

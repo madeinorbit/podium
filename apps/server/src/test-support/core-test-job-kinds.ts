@@ -73,6 +73,8 @@ export const TestJobPayload = z
     session: z.object({ sessionId: z.string(), machineId: z.string() }).optional(),
     /** Write one record, {@link TEST_JOB_LOG_MSG}, with this as its `probe` (POD-8104). */
     log: z.string().optional(),
+    /** Exercise the process sink's content policy with an actual text field. */
+    logText: z.string().optional(),
     /** Ask the machine `test.echo` with this text before the write (POD-8030). */
     ask: z.object({ machineId: z.string(), text: z.string() }).optional(),
     /** As `ask`, through the run's live modules (lane `machine-link`, POD-8092). */
@@ -91,7 +93,10 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
   if (ctx.payload.log !== undefined) {
     // After an await, as a run's later records are: the context must outlive the first slice.
     await Promise.resolve()
-    log.warn(TEST_JOB_LOG_MSG, { probe: ctx.payload.log })
+    log.warn(TEST_JOB_LOG_MSG, {
+      probe: ctx.payload.log,
+      ...(ctx.payload.logText === undefined ? {} : { text: ctx.payload.logText }),
+    })
   }
   let echoed = ''
   if (linkAsk !== undefined) {
