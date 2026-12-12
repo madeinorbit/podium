@@ -49,9 +49,9 @@ fn stamp_hosted_origins() {
     for key in ["PODIUM_CLOUD_STAGE", "PODIUM_STAGING_API_ORIGIN", "PODIUM_STAGING_APP_ORIGIN"] {
         println!("cargo:rerun-if-env-changed={key}");
     }
-    println!("cargo:rerun-if-changed=../../hosted-origins.json");
+    println!("cargo:rerun-if-changed=../../mobile/hosted-origins.json");
     let mut origins: serde_json::Value =
-        serde_json::from_str(include_str!("../../hosted-origins.json")).unwrap();
+        serde_json::from_str(include_str!("../../mobile/hosted-origins.json")).unwrap();
     let stage = var("PODIUM_CLOUD_STAGE").unwrap_or_else(|_| "production".into());
     match stage.as_str() {
         "production" => {}

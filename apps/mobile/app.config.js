@@ -1,4 +1,4 @@
-const production = require('../hosted-origins.json')
+const production = require('./hosted-origins.json')
 
 function stagingOrigins() {
   const api = process.env.PODIUM_STAGING_API_ORIGIN

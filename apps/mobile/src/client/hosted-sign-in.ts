@@ -1,5 +1,4 @@
 import { CredentialWriteQueue } from './credential-ownership'
-
 import { hostedBuild } from './hosted-build'
 
 const { hostedOrigins } = hostedBuild

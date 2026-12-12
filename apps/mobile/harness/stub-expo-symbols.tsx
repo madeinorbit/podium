@@ -1,4 +1,5 @@
 import {
+  Activity, BellRing, Plus, QrCode,
   ArrowUp,
   ChevronLeft,
   Circle,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 
 const GLYPHS: Record<string, LucideIcon> = {
+  activity_zone: Activity, notifications_active: BellRing, add: Plus, qr_code_scanner: QrCode,
   arrow_upward: ArrowUp,
   attach_file: Paperclip,
   chevron_left: ChevronLeft,
