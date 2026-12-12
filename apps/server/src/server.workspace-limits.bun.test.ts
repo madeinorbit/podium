@@ -28,6 +28,7 @@ import WebSocket from 'ws'
 import type { HostRefusal } from './workspace-host'
 
 const { startServer } = await import('./server')
+const { startSyncProcess } = await import('./sync-process')
 const { SessionRegistry } = await import('./relay')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
@@ -115,8 +116,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
         idleDropMs: 60_000,
         skipSyncWorkerForTests: true,
         workspaceLimits: LIMITS,
-        // The test is the router: its x-forwarded-for names each caller.
-        routerAddresses: ['127.0.0.1'],
+        // The test's 127.0.0.1 peer is in the router prefix; 127.0.0.2 is outside it.
+        routerAddresses: ['127.0.0.0/31'],
         loadWaitMs: LOAD_WAIT_MS,
       })
       // Each workspace's first data load writes its one-time identity import marks; done here,
@@ -287,6 +288,60 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(body.process.liveHost.refusals.server_at_capacity).toBe(1)
       expect(body.process.refusals.admission_refused).toBe(2)
       expect(body.process.admissionRefusalsRecorded).toBe(IDS.length + 10 + 1)
+    })
+
+    it('uses forwarded callers only for socket peers inside the router prefix', async () => {
+      const requestFrom = (peer: string, address: string, path: string) =>
+        new Promise<{ status: number; body: string }>((resolve, reject) => {
+          const req = httpRequest({
+            hostname: '127.0.0.1',
+            port: server.port,
+            localAddress: peer,
+            path,
+            headers: proxied(IDS[0] as string, address),
+          })
+          req.once('response', (incoming) => {
+            let body = ''
+            incoming.setEncoding('utf8')
+            incoming.on('data', (chunk) => {
+              body += chunk
+            })
+            incoming.once('end', () => resolve({ status: incoming.statusCode ?? 0, body }))
+            incoming.once('error', reject)
+          })
+          req.once('error', reject)
+          req.end()
+        })
+      const P = '203.0.113.17'
+      // An unknown hosted route requires membership; each anonymous request is an admission
+      // refusal. Ten from the router block the forwarded caller, while its neighbour is served.
+      for (let i = 0; i < 10; i++)
+        expect((await requestFrom('127.0.0.1', P, '/router-prefix-probe')).status).toBe(401)
+      const blocked = await requestFrom('127.0.0.1', P, '/auth/status')
+      expect(blocked.status).toBe(429)
+      expect(JSON.parse(blocked.body)).toMatchObject({ error: 'admission_refused' })
+      expect((await requestFrom('127.0.0.1', '198.51.100.17', '/auth/status')).status).toBe(200)
+      // An actual socket peer outside /31 cannot select P's blocked key with its header.
+      expect((await requestFrom('127.0.0.2', P, '/auth/status')).status).toBe(200)
+      // Its own failures all count against that peer even when each claims a different caller.
+      for (let i = 0; i < 10; i++)
+        expect(
+          (await requestFrom('127.0.0.2', `192.0.2.${i + 1}`, '/router-prefix-probe')).status,
+        ).toBe(401)
+      const outside = await requestFrom('127.0.0.2', '198.51.100.18', '/auth/status')
+      expect(outside.status).toBe(429)
+      expect(JSON.parse(outside.body)).toMatchObject({ error: 'admission_refused' })
+      expect((await requestFrom('127.0.0.1', '198.51.100.18', '/auth/status')).status).toBe(200)
+      await dropAll()
+    }, 60_000)
+
+    it('refuses malformed router settings when either hosted process starts', async () => {
+      const options = { port: 0, mode: 'hosted', routerAddresses: ['fd00::/129'] } as const
+      const message = 'PODIUM_ROUTER_ADDRESSES must contain IP addresses or CIDR prefixes'
+      await expect(startServer(options)).rejects.toThrow(message)
+      await expect(startSyncProcess({ ...options, location: storeLocation() })).rejects.toThrow(
+        message,
+      )
     })
 
     /** A `/daemon` dial whose first frame names a machine that is not enrolled. */

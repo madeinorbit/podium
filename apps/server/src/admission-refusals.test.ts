@@ -113,10 +113,94 @@ describe('the caller address of a hosted process', () => {
   })
 
   it('reads the router addresses from the setting', () => {
-    expect([
-      ...resolveRouterAddresses({ PODIUM_ROUTER_ADDRESSES: ' 10.0.0.1, fd00::1 ,' }),
-    ]).toEqual(['10.0.0.1', 'fd00::1'])
-    expect(resolveRouterAddresses({}).size).toBe(0)
+    const configured = resolveRouterAddresses({
+      PODIUM_ROUTER_ADDRESSES: ' 10.0.0.1, fd00::1, 198.51.100.0/24, fd00:1234::/64, ',
+    })
+    for (const address of ['10.0.0.1', 'fd00::1', '198.51.100.42', 'fd00:1234::42'])
+      expect(configured.has(address), address).toBe(true)
+    expect(configured.has('10.0.0.2')).toBe(false)
+    expect(resolveRouterAddresses({}).has('127.0.0.1')).toBe(false)
+    expect(resolveRouterAddresses({ PODIUM_ROUTER_ADDRESSES: ' , ' }).has('::1')).toBe(false)
+    expect(
+      resolveRouterAddresses({ PODIUM_ROUTER_ADDRESSES: 'malformed' }, ['10.0.0.1']).has(
+        '10.0.0.1',
+      ),
+    ).toBe(true)
+    expect(
+      resolveRouterAddresses({ PODIUM_ROUTER_ADDRESSES: '10.0.0.1' }, []).has('10.0.0.1'),
+    ).toBe(false)
+  })
+
+  it.each([
+    [
+      '10.2.3.129/25',
+      ['10.2.3.128', '10.2.3.255', '::ffff:10.2.3.130'],
+      ['10.2.3.127', '10.2.4.0', '2001:db8::1'],
+    ],
+    [
+      '2001:db8:0:8::1/61',
+      ['2001:db8:0:8::', '2001:db8:0:f:ffff:ffff:ffff:ffff'],
+      ['2001:db8:0:7:ffff:ffff:ffff:ffff', '2001:db8:0:10::', '192.0.2.1'],
+    ],
+    ['0.0.0.0/0', ['0.0.0.0', '255.255.255.255'], ['2001:db8::1']],
+    ['::/0', ['::', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'], []],
+    ['192.0.2.9/32', ['192.0.2.9', '::ffff:c000:209'], ['192.0.2.8', '192.0.2.10']],
+    ['2001:db8::9/128', ['2001:0DB8:0:0:0:0:0:9'], ['2001:db8::8', '2001:db8::a']],
+    ['2001:db8::9', ['2001:0DB8:0:0:0:0:0:9'], ['2001:db8::8']],
+    ['::ffff:192.0.2.9', ['192.0.2.9', '::ffff:c000:209'], ['192.0.2.10']],
+    ['::ffff:192.0.2.0/120', ['192.0.2.9', '::ffff:c000:2ff'], ['192.0.3.0']],
+  ] as const)('matches only addresses inside %s', (entry, inside, outside) => {
+    const configured = resolveRouterAddresses({}, [entry])
+    for (const address of inside) expect(configured.has(address), address).toBe(true)
+    for (const address of [...outside, 'not-an-ip', '', '192.0.2.1/24'])
+      expect(configured.has(address), address).toBe(false)
+  })
+
+  it.each([
+    'router.example.test',
+    '999.1.2.3',
+    '192.0.2',
+    '192.0.02.1',
+    '2001:db8:::1',
+    '[2001:db8::1]',
+    '192.0.2.1:8080',
+    'fe80::1%eth0',
+    '192.0.2.0/33',
+    '2001:db8::/129',
+    '192.0.2.0/-1',
+    '::/-1',
+    '192.0.2.0/',
+    '::/',
+    '/24',
+    '192.0.2.0/24/8',
+    '::/64/1',
+    '192.0.2.0/24x',
+    '192.0.2.0/1.5',
+    '::/1e2',
+    '::/+64',
+    '192.0.2.0/255.255.255.0',
+    '192.0.2.0 /24',
+    '::/ 64',
+  ])('refuses malformed router entry %s at configuration resolution', (entry) => {
+    for (const resolve of [
+      () => resolveRouterAddresses({ PODIUM_ROUTER_ADDRESSES: `10.0.0.1,${entry}` }),
+      () => resolveRouterAddresses({}, ['10.0.0.1', entry]),
+    ]) {
+      expect(resolve).toThrow('PODIUM_ROUTER_ADDRESSES must contain IP addresses or CIDR prefixes')
+      expect(resolve).toThrow(JSON.stringify(entry))
+    }
+  })
+
+  it('uses the forwarded caller only for a peer inside an IPv6 router prefix', () => {
+    const configured = resolveRouterAddresses({}, ['fd00:1234:5678::/48'])
+    const forwarded = request({ 'x-forwarded-for': '192.0.2.1, 203.0.113.9' })
+    expect(hostedCallerAddress(forwarded, 'fd00:1234:5678:abcd::1', configured)).toBe('203.0.113.9')
+    expect(hostedCallerAddress(forwarded, 'fd00:1234:5679::1', configured)).toBe(
+      'fd00:1234:5679::1',
+    )
+    expect(hostedCallerAddress(request({}), 'fd00:1234:5678::1', configured)).toBe(
+      'fd00:1234:5678::1',
+    )
   })
 
   it('the guard keys a request by it', () => {

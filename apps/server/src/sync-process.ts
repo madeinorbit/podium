@@ -143,7 +143,7 @@ export interface SyncProcessOptions {
   readonly hostMachine?: HostMachine
   readonly allowedOrigins?: ReadonlySet<string>
   readonly trustedProxyHops?: number
-  /** The front router's addresses (POD-8093); overrides `PODIUM_ROUTER_ADDRESSES`. */
+  /** The front router's IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`. */
   readonly routerAddresses?: readonly string[]
   readonly publicUrl?: () => string | undefined
   readonly wakeUp?: StoreWakeUpOptions
@@ -294,6 +294,7 @@ async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
 
 export async function startSyncProcess(options: SyncProcessOptions): Promise<SyncProcessHandle> {
   const mode = options.mode ?? 'self-hosted'
+  const routerAddresses = resolveRouterAddresses(process.env, options.routerAddresses)
   const effectKinds = options.effectKinds ?? SERVED_EFFECT_KINDS
   const hostMachine: HostMachine = mode === 'hosted' ? null : (options.hostMachine ?? null)
   const trustedProxyHops = options.trustedProxyHops ?? 0
@@ -524,7 +525,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
         admissionRefusals,
         (request) =>
           peerAddresses.get(request) ?? request.headers.get('x-podium-peer-address') ?? undefined,
-        { routers: resolveRouterAddresses(process.env, options.routerAddresses) },
+        { routers: routerAddresses },
       )
     : undefined
   const edge = createWorkspaceEdge({ mode, host, ...(admission ? { admission } : {}) })

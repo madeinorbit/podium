@@ -93,8 +93,8 @@ export interface StartServerOptions {
    */
   workspaceLimits?: Partial<WorkspaceLimits>
   /**
-   * The front router's addresses (POD-8093); overrides `PODIUM_ROUTER_ADDRESSES`. A hosted
-   * process reads a caller's address from `x-forwarded-for` only on a request whose peer is one.
+   * The front router's IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`.
+   * A hosted process reads `x-forwarded-for` only when the socket peer matches an entry.
    */
   routerAddresses?: readonly string[]
   /**

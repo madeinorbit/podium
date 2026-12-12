@@ -475,11 +475,18 @@ workspace's member check) drops it at once. Three more limits have no setting:
   count would let anybody lock the workspace out. Ten refusals of one key inside a minute, and every
   new request or upgrade with that key is refused `429 admission_refused` (`Retry-After: 60`) for a
   minute, before the workspace is loaded. The caller's address is the socket's peer, or, when the
-  peer is one of the front router's addresses named in `PODIUM_ROUTER_ADDRESSES` (comma-separated),
-  the last `x-forwarded-for` entry, which the router must overwrite. A caller that reaches the
-  process directly cannot choose its own key. Leave the router out of the setting and every caller
-  behind it shares the router's one key. The Sync process counts the same way. A self-hosted server
-  does not count: its callers often share one address.
+  peer matches a front router entry in `PODIUM_ROUTER_ADDRESSES` (comma-separated IPv4 or IPv6
+  addresses or CIDR prefixes, for example `192.0.2.10,198.51.100.0/24,fd00:1234::/64`),
+  the last `x-forwarded-for` entry, which the router must overwrite. Prefixes allow router
+  machines to receive their addresses at boot. Only include ranges reserved for trusted
+  routers: every peer inside a prefix can supply that forwarded entry. Prefix lengths range
+  from 0 to 32 for IPv4 and 0 to 128 for IPv6; a bare address trusts only that address.
+  IPv4 peers mapped into IPv6 also match IPv4 entries. Spaces around entries and blank entries
+  are ignored; leaving the setting empty trusts no router. A malformed address or prefix fails
+  the process's start with an error naming `PODIUM_ROUTER_ADDRESSES` and the offending entry.
+  A caller that reaches the process directly cannot choose its own key. Leave the router out of
+  the setting and every caller behind it shares the router's one key. The Sync process counts the
+  same way. A self-hosted server does not count: its callers often share one address.
 - **Read leases, hosted on Postgres.** One workspace's reads hold at most 3 of a process's
   pooled read connections at once; a fourth waits up to the pool's 5-second acquisition timeout,
   then fails as a pool timeout does. A read nested in a read of the same workspace takes none.

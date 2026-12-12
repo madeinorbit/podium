@@ -17,12 +17,13 @@
  *
  * Hosted only. A self-hosted server's callers often share one address (its own computer, a
  * reverse proxy in front of it): a revoked daemon redialling there would lock out the person's
- * own browser. THE CALLER'S ADDRESS: when the socket's peer is one of the front router's
- * addresses (`PODIUM_ROUTER_ADDRESSES`), the last `x-forwarded-for` entry, the one the router
- * wrote (the router must overwrite the header, never append to one it was sent); otherwise the
- * socket's peer, whatever the request carries, so a caller that reaches the process directly
- * cannot choose its own key.
+ * own browser. THE CALLER'S ADDRESS: when the socket's peer matches the front router's
+ * addresses or CIDR prefixes (`PODIUM_ROUTER_ADDRESSES`), the last `x-forwarded-for` entry,
+ * the one the router wrote (the router must overwrite the header, never append to one it was
+ * sent); otherwise the socket's peer, whatever the request carries, so a caller that reaches
+ * the process directly cannot choose its own key.
  */
+import { BlockList, isIP } from 'node:net'
 import type { WorkspaceId } from '@podium/model'
 import { RecentMap } from './recent-map'
 import { clientAddressForRequest } from './request-scheme'
@@ -136,22 +137,48 @@ export interface AdmissionGuard {
   readonly refusals: AdmissionRefusals
 }
 
-/** The setting naming the front router's addresses, comma-separated. */
+/** The setting naming the front router's IP addresses or CIDR prefixes, comma-separated. */
 export const ROUTER_ADDRESSES_ENV = 'PODIUM_ROUTER_ADDRESSES'
 
-/** One spelling of an address: an IPv4 address mapped into IPv6 is the IPv4 address. */
-const canonicalAddress = (address: string): string => {
-  const trimmed = address.trim().toLowerCase()
-  return trimmed.startsWith('::ffff:') && trimmed.includes('.') ? trimmed.slice(7) : trimmed
+export interface TrustedRouterAddresses {
+  has(address: string): boolean
 }
 
-/** The front router's addresses, from the process's settings; none: empty. */
+/** The front router's addresses, parsed once at boot; a malformed entry fails the start. */
 export function resolveRouterAddresses(
   env: NodeJS.ProcessEnv,
   override?: readonly string[],
-): ReadonlySet<string> {
+): TrustedRouterAddresses {
   const named = override ?? (env[ROUTER_ADDRESSES_ENV] ?? '').split(',')
-  return new Set(named.map(canonicalAddress).filter(Boolean))
+  const addresses = new BlockList()
+  for (const raw of named) {
+    const value = raw.trim()
+    if (!value) continue
+    const slash = value.indexOf('/')
+    const address = slash < 0 ? value : value.slice(0, slash)
+    const prefix = slash < 0 ? undefined : value.slice(slash + 1)
+    const version = isIP(address)
+    if (
+      version === 0 ||
+      address.includes('%') ||
+      (prefix !== undefined &&
+        (!/^\d+$/.test(prefix) || Number(prefix) > (version === 4 ? 32 : 128)))
+    ) {
+      throw new Error(
+        `${ROUTER_ADDRESSES_ENV} must contain IP addresses or CIDR prefixes (IPv4 /0 to /32, IPv6 /0 to /128), got ${JSON.stringify(raw)}`,
+      )
+    }
+    const family = version === 4 ? 'ipv4' : 'ipv6'
+    if (prefix === undefined) addresses.addAddress(address, family)
+    else addresses.addSubnet(address, Number(prefix), family)
+  }
+  return {
+    has: (peer) => {
+      const address = peer.trim()
+      const version = isIP(address)
+      return version !== 0 && addresses.check(address, version === 4 ? 'ipv4' : 'ipv6')
+    },
+  }
 }
 
 /**
@@ -161,16 +188,16 @@ export function resolveRouterAddresses(
 export function hostedCallerAddress(
   request: Request,
   peer: string | undefined,
-  routers: ReadonlySet<string>,
+  routers: TrustedRouterAddresses,
 ): string {
-  if (peer !== undefined && routers.has(canonicalAddress(peer)))
+  if (peer !== undefined && routers.has(peer))
     return clientAddressForRequest(request, peer, 1) ?? peer
   return peer ?? 'unknown'
 }
 
 export interface AdmissionGuardOptions {
   /** The front router's addresses ({@link resolveRouterAddresses}). */
-  readonly routers: ReadonlySet<string>
+  readonly routers: TrustedRouterAddresses
   /** A workspace held permanently is never loaded for a caller: neither counted nor refused. */
   readonly exempt?: (workspaceId: WorkspaceId) => boolean
 }

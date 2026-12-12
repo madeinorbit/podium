@@ -719,6 +719,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // data host loads one on its first request, its live host on its first admitted link. A
   // self-hosted server holds its one workspace for its whole life, through the same hosts.
   const hosted = capabilities.mode === 'hosted'
+  // Parse before opening resources: a malformed trust list must fail the start.
+  const routerAddresses = resolveRouterAddresses(process.env, opts.routerAddresses)
   if (hosted && opts.workspaceId !== undefined) {
     throw new Error(
       'a hosted server names no workspace at start: its workspaces load on demand (POD-8102)',
@@ -957,7 +959,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           request.headers.get('x-podium-peer-address') ??
           undefined,
         {
-          routers: resolveRouterAddresses(process.env, opts.routerAddresses),
+          routers: routerAddresses,
           // A workspace held permanently (a test's) is never loaded for a caller.
           exempt: (id) => permanentIds.some((held) => held === id),
         },
