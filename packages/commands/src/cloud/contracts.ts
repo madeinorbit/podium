@@ -157,35 +157,35 @@ const CREATES_NOTHING = {
 
 export const cloudRepoInput = z.object({
   provider: z.literal('github'),
-  owner: z.string().min(1),
-  name: z.string().min(1),
-  ref: z.string().min(1).optional(),
+  owner: z.string().min(1).max(4096),
+  name: z.string().min(1).max(4096),
+  ref: z.string().min(1).max(4096).optional(),
 })
 
 export const cloudRuntimeSizeInput = z.enum(['small', 'medium', 'large'])
 
 export const cloudSourceSessionInput = z.object({
-  sessionId: z.string().min(1).pipe(SessionIdField),
+  sessionId: z.string().min(1).max(4096).pipe(SessionIdField),
   // Cloud-movable harnesses, derived from the model slice (POD-4737) — the
   // same membership CloudAgentKind reads, so the contract and the gate can
   // never disagree about which harnesses move to a cloud runtime.
   agent: z.enum(CLOUD_HARNESS_KINDS),
-  resumeRef: z.string().min(1).optional(),
-  cwd: z.string().min(1).optional(),
-  machineId: z.string().min(1).pipe(MachineIdField).optional(),
+  resumeRef: z.string().min(1).max(4096).optional(),
+  cwd: z.string().min(1).max(4096).optional(),
+  machineId: z.string().min(1).max(4096).pipe(MachineIdField).optional(),
 })
 
-export const cloudRuntimeIdInput = z.object({ id: z.string().min(1) })
+export const cloudRuntimeIdInput = z.object({ id: z.string().min(1).max(4096) })
 
 // ---------------------------------------------------------------------------
 // cloud.createMachine
 // ---------------------------------------------------------------------------
 
 export const cloudCreateMachineInput = z.object({
-  displayName: z.string().min(1),
+  displayName: z.string().min(1).max(4096),
   size: cloudRuntimeSizeInput,
   repo: cloudRepoInput.optional(),
-  purpose: z.string().optional(),
+  purpose: z.string().max(256 * 1024).optional(),
 })
 
 export const cloudCreateMachineContract = {
@@ -223,11 +223,11 @@ export const cloudCreateMachineContract = {
 // ---------------------------------------------------------------------------
 
 export const cloudCreateAgentInput = z.object({
-  displayName: z.string().min(1),
+  displayName: z.string().min(1).max(4096),
   size: cloudRuntimeSizeInput.optional(),
   repo: cloudRepoInput,
   issueId: IssueIdField.optional(),
-  purpose: z.string().optional(),
+  purpose: z.string().max(256 * 1024).optional(),
   sourceSession: cloudSourceSessionInput.optional(),
 })
 
@@ -266,7 +266,7 @@ export const cloudCreateAgentContract = {
 // ---------------------------------------------------------------------------
 
 export const cloudMoveSessionInput = z.object({
-  sessionId: z.string().min(1).pipe(SessionIdField),
+  sessionId: z.string().min(1).max(4096).pipe(SessionIdField),
   size: cloudRuntimeSizeInput.optional(),
   repo: cloudRepoInput.optional(),
   hibernateLocal: z.boolean().optional(),

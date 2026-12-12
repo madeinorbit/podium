@@ -3,11 +3,10 @@ import type { Instant } from '../clock'
 import { brandedIdSchema, ID_PREFIXES, mintBrandedId } from './branded-ksuid'
 
 /**
- * The field-position brand: the brand ONLY, no added validation, so the schema
- * accepts exactly what the bare `z.string()` it replaces accepted. See this
- * file's header for why this is not the same schema as the validating boundary.
+ * Field-position brands accept any shape up to the API's metadata limit.
+ * A validating boundary can additionally enforce its particular id format.
  */
-const idField = <B extends string>() => z.string().brand<B>()
+const idField = <B extends string>() => z.string().max(4096).brand<B>()
 
 // ---------------------------------------------------------------------------
 // Tier 1 — the ratified set

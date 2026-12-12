@@ -107,7 +107,7 @@ export const clientSwitchTraceSchema = z.object({
   timedOut: z.boolean(),
   marks: z.array(switchMarkSchema).max(200),
   /** Free-form counters: transcript items/bytes, replay bytes, rows built… */
-  meta: z.record(z.union([z.number(), z.string(), z.boolean()])).optional(),
+  meta: z.record(z.string().max(128), z.union([z.number(), z.string().max(4096), z.boolean()])).optional(),
 })
 export type ClientSwitchTrace = z.infer<typeof clientSwitchTraceSchema>
 

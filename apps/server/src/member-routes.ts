@@ -19,7 +19,7 @@ import type { UsersRepository } from './store/users'
 import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 export const REAUTH_REQUIRED = 'reauth_required'
-const MemberTarget = z.object({ id: z.string().min(1), current: z.string().max(1024).optional() })
+const MemberTarget = z.object({ id: z.string().min(1).max(4096), current: z.string().max(1024).optional() })
 export const MEMBER_ACTIONS = [
   'setRole',
   'disable',
@@ -270,7 +270,7 @@ export function registerMemberRoutes(
     } = deps(c.req.raw)
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
-    const { id } = z.object({ id: z.string().min(1) }).parse(await c.req.json())
+    const { id } = z.object({ id: z.string().min(1).max(4096) }).parse(await c.req.json())
     await memberships.revokeInvitation({ actor: { memberId: actor.memberId }, invitationId: id })
     await users.audit('members.inviteRevoked', asUserId(actor.memberId), { inviteId: id })
     return c.json({ ok: true })
@@ -307,7 +307,7 @@ export function registerMemberRoutes(
     const actor = await actorMembership(c.req.raw)
     if (!actor?.account) return c.json({ error: 'Sign in required' }, 401)
     const { id } = z
-      .object({ id: z.string().min(1).optional() })
+      .object({ id: z.string().min(1).max(4096).optional() })
       .parse(await c.req.json().catch(() => ({})))
     const target = id ?? actor.memberId
     if (

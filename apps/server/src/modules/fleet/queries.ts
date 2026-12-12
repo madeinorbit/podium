@@ -24,7 +24,7 @@ export const REPO_QUERIES = {
    *  source for the linkify prefix set and the prefix editor. */
   listDetailed: q(noInput, async (s) => await s.store.repos.listRepos()),
   /** cwd → repo inference for the CLI: longest registered root containing `path`. */
-  inferFromPath: q(z.object({ path: z.string() }), async (s, input) => ({
+  inferFromPath: q(z.object({ path: z.string().max(4096) }), async (s, input) => ({
     repoPath: inferRepoFromRoots(await s.store.repos.listRepoPaths(), input.path) ?? null,
   })),
 } as const

@@ -40,7 +40,7 @@ import { z } from 'zod'
  * makes it from the member id (the id itself when it fits, else a digest of it),
  * so a key can never name a folder outside the desktop homes.
  */
-export const DesktopPerson = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
+export const DesktopPerson = z.string().max(4096).regex(/^[A-Za-z0-9_-]{1,128}$/)
 
 /** Fixed worker resources; no arbitrary URL, file path or administration API. */
 export const DesktopStreamPath = z
@@ -185,10 +185,10 @@ export const DesktopAction = z.discriminatedUnion('kind', [
   // Internal server→daemon transport operations, excluded from both actor
   // allowlists below. In particular a browser cannot choose a relay URL.
   z.object({ kind: z.literal('stream-http'), path: DesktopStreamPath }),
-  z.object({ kind: z.literal('stream-connect'), ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+  z.object({ kind: z.literal('stream-connect'), ticket: z.string().max(4096).regex(/^[A-Za-z0-9_-]{43}$/) }),
   z.object({
     kind: z.literal('stream-disconnect'),
-    ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    ticket: z.string().max(4096).regex(/^[A-Za-z0-9_-]{43}$/),
   }),
   /** The person's: take over (their input goes to the desktop, the agent's is refused) or hand back. */
   z.object({ kind: z.literal('takeover'), on: z.boolean() }),

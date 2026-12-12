@@ -75,11 +75,11 @@ export const WORKFLOW_QUERIES = {
     z.object({
       includeArchived: z.boolean().optional(),
       scope: WorkflowScope.optional(),
-      scopeRef: z.string().optional(),
+      scopeRef: z.string().max(4096).optional(),
     }),
     async (service, input, caller) => await service.list(input, caller),
   ),
-  get: query(z.object({ id: z.string().min(1) }), async (service, input, caller) =>
+  get: query(z.object({ id: z.string().min(1).max(4096) }), async (service, input, caller) =>
     await service.get(input, caller),
   ),
   bindings: query(actorInput, async (service, _input, caller) => await service.bindings(caller)),
@@ -89,13 +89,13 @@ export const WORKFLOW_QUERIES = {
   runs: query(
     z.object({
       includeTerminal: z.boolean().optional(),
-      before: z.object({ startedAt: z.string(), id: z.string() }).optional(),
+      before: z.object({ startedAt: z.string().max(4096), id: z.string().max(4096) }).optional(),
       limit: z.number().int().positive().max(RUN_PAGE_MAX).optional(),
     }),
     async (service, input, caller) => await service.runs(input, caller),
   ),
   prime: query(actorInput, async (service, _input, caller) => await service.prime(caller)),
-  status: query(z.object({ runId: z.string().optional() }), async (service, input, caller) =>
+  status: query(z.object({ runId: z.string().max(4096).optional() }), async (service, input, caller) =>
     await service.status(input, caller),
   ),
 } as const

@@ -42,10 +42,10 @@ const query = <In extends z.ZodTypeAny, Out>(
   run: (service: InteractionService, input: z.infer<In>) => Out,
 ): InteractionQuery<In, Out> => ({ input, exposure: SERVED_ON, run })
 
-const listInput = z.object({ sessionId: z.string().min(1).optional() }).optional()
+const listInput = z.object({ sessionId: z.string().min(1).max(4096).optional() }).optional()
 
 const forSessionInput = z.object({
-  sessionId: z.string().min(1),
+  sessionId: z.string().min(1).max(4096),
   limit: z.number().int().positive().max(500).optional(),
 })
 

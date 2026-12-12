@@ -47,16 +47,16 @@ const SERVED_ON: readonly TransportTag[] = ['trpc']
 export const filesWriteInput = z.union([
   z.object({
     sessionId: SessionIdField,
-    path: z.string(),
-    content: z.string(),
-    baseHash: z.string().optional(),
+    path: z.string().max(4096),
+    content: z.string().max(10 * 1024 * 1024),
+    baseHash: z.string().max(4096).optional(),
   }),
   z.object({
     machineId: MachineIdField.optional(),
-    root: z.string(),
-    path: z.string(),
-    content: z.string(),
-    baseHash: z.string().optional(),
+    root: z.string().max(4096),
+    path: z.string().max(4096),
+    content: z.string().max(10 * 1024 * 1024),
+    baseHash: z.string().max(4096).optional(),
   }),
 ])
 

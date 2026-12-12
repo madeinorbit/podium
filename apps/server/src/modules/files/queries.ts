@@ -26,7 +26,7 @@ const query = <In extends z.ZodTypeAny, Out>(
 
 export const FILE_QUERIES = {
   read: query(
-    z.object({ issueId: IssueIdField, artifactId: ArtifactIdField, path: z.string() }),
+    z.object({ issueId: IssueIdField, artifactId: ArtifactIdField, path: z.string().max(4096) }),
     async (state, input): Promise<FileReadAnswer> => {
       // Artifact snapshots (#441) serve from this workspace's
       // artifact store, the one `/files/artifact` streams from (POD-6963 design

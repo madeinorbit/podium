@@ -118,7 +118,7 @@ export const SESSION_QUERIES = {
   transcriptRead: q(
     z.object({
       sessionId: SessionIdField,
-      anchor: z.string().optional(),
+      anchor: z.string().max(4096).optional(),
       direction: z.enum(['before', 'after']),
       limit: z.number().int().positive().max(2000),
     }),
@@ -135,7 +135,7 @@ export const SESSION_QUERIES = {
    *  transcript text). The /trpc surface is operator-authority; agents reach the
    *  same procs via the daemon relay's scope-gated sessions arm. Every read is
    *  event-logged by the toolkit. */
-  status: q(z.object({ ref: z.string() }), async (s, input) => {
+  status: q(z.object({ ref: z.string().max(4096) }), async (s, input) => {
     // A ref may name a session or a task; either way the session it lands on
     // must be the caller's own, and someone else's answers like no session.
     const found = await s.services.readToolkit.resolveTarget(input.ref)
@@ -160,7 +160,7 @@ export const SESSION_QUERIES = {
     z.object({
       sessionId: SessionIdField,
       turns: z.coerce.number().int().positive().optional(),
-      cursor: z.string().optional(),
+      cursor: z.string().max(4096).optional(),
     }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
@@ -171,7 +171,7 @@ export const SESSION_QUERIES = {
    *  since a watermark — repeated check-ins pay only for the delta (the watermark
    *  persists per (reader, target)). */
   recap: q(
-    z.object({ sessionId: SessionIdField, since: z.string().optional() }),
+    z.object({ sessionId: SessionIdField, since: z.string().max(4096).optional() }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
       return await s.services.transcriptReads.recap(input, s.caller.actorSessionId ?? 'operator')

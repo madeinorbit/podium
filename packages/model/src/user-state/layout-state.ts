@@ -234,7 +234,7 @@ export const THEME_UI_KEYS = ['podium.theme.mode'] as const
  * model boundary so a free-form or device-local key cannot parse as durable
  * state even when the command schema is bypassed (POD-402 review gap 3).
  */
-export const LayoutKeyField = z.string().superRefine((key, ctx) => {
+export const LayoutKeyField = z.string().max(4096).superRefine((key, ctx) => {
   if (!isLayoutKey(key)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

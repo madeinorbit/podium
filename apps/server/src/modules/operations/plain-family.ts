@@ -39,8 +39,8 @@ import type { ActionDispatchResult, CancelResult } from './engine'
 import { SELF_HOSTED_ONLY_MESSAGE } from './instance-effect-kinds'
 import type { OperationRow } from './store'
 
-const operationRef = z.object({ id: z.string() })
-const operationAction = z.object({ id: z.string(), actionId: z.string() })
+const operationRef = z.object({ id: z.string().max(4096) })
+const operationAction = z.object({ id: z.string().max(4096), actionId: z.string().max(4096) })
 
 export const operationCommands = defineCommands('operations', {
   cancel: {

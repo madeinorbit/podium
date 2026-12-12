@@ -6,6 +6,7 @@
 
 import { createLogger } from '@podium/logger'
 import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
+import { HELLO_TIMEOUT_MS } from './socket-limits'
 import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
 import { type GatewaySocket, shouldCompressWebSocketFrame, WS_MAX_PAYLOAD_BYTES } from './ws-send'
 
@@ -71,6 +72,7 @@ export interface NativeServeOptions<T> {
   unix?: string
   /** Seconds; see {@link HTTP_IDLE_TIMEOUT_S}. Bun's maximum is 255. */
   idleTimeout?: number
+  maxRequestBodySize?: number
   tls?: { key: string; cert: string }
   /** Absent in a server process without the `sync` role (POD-7332): it upgrades nothing. */
   websocket?: NativeWebSocketHandler<T>
@@ -132,6 +134,18 @@ export class NativeGatewaySocket implements GatewaySocket {
   private readonly listeners = new Map<SocketEvent, SocketListener[]>()
   /** Set by {@link end}: nothing the client sends after it is handled. */
   private ended = false
+  private helloTimer?: ReturnType<typeof setTimeout> | undefined
+
+  /** One absolute deadline per transport, including admission and challenge/response. */
+  expectHello(): void {
+    this.helloTimer = setTimeout(() => this.end(1008, 'hello timeout'), HELLO_TIMEOUT_MS)
+    this.helloTimer.unref?.()
+  }
+
+  helloComplete(): void {
+    if (this.helloTimer !== undefined) clearTimeout(this.helloTimer)
+    this.helloTimer = undefined
+  }
 
   constructor(private readonly native: NativeServerWebSocket<unknown>) {}
 
@@ -197,6 +211,7 @@ export class NativeGatewaySocket implements GatewaySocket {
    * frame's wall time to its settle (POD-8104); otherwise undefined. Rejections are not caught.
    */
   emit(event: SocketEvent, ...args: unknown[]): Promise<unknown> | undefined {
+    if (event === 'close') this.helloComplete()
     if (this.ended && event === 'message') return undefined
     const pending: Promise<unknown>[] = []
     for (const listener of this.listeners.get(event) ?? []) {

@@ -108,10 +108,10 @@ export const EFFECT_TARGET_KINDS = ['issue', 'session', 'machine'] as const
 export const EffectTargetKind = z.enum(EFFECT_TARGET_KINDS)
 export type EffectTargetKind = z.infer<typeof EffectTargetKind>
 
-export const EffectTarget = z.object({ kind: EffectTargetKind, id: z.string().min(1) })
+export const EffectTarget = z.object({ kind: EffectTargetKind, id: z.string().min(1).max(4096) })
 export type EffectTarget = z.infer<typeof EffectTarget>
 
-export const EffectIdField = z.string().min(1).brand<'EffectId'>()
+export const EffectIdField = z.string().min(1).max(4096).brand<'EffectId'>()
 export type EffectId = z.infer<typeof EffectIdField>
 
 /**

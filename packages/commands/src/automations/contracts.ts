@@ -161,16 +161,16 @@ export interface AutomationCommandContract<In extends z.ZodTypeAny = z.ZodTypeAn
  * redundant rather than load-bearing.
  */
 const automationFields = z.object({
-  name: z.string().min(1),
-  repoPath: z.string().min(1).nullable().optional(),
+  name: z.string().min(1).max(4096),
+  repoPath: z.string().min(1).max(4096).nullable().optional(),
   scheduleKind: AutomationScheduleKind.optional(),
-  cron: z.string().nullable().optional(),
-  runAt: z.string().datetime({ offset: true }).nullable().optional(),
-  targetSessionId: z.string().min(1).pipe(SessionIdField).nullable().optional(),
+  cron: z.string().max(4096).nullable().optional(),
+  runAt: z.string().max(4096).datetime({ offset: true }).nullable().optional(),
+  targetSessionId: z.string().min(1).max(4096).pipe(SessionIdField).nullable().optional(),
   agentKind: AgentKind,
-  model: z.string().optional(),
-  effort: z.string().optional(),
-  prompt: z.string().min(1),
+  model: z.string().max(4096).optional(),
+  effort: z.string().max(4096).optional(),
+  prompt: z.string().min(1).max(256 * 1024),
   enabled: z.boolean().optional(),
   sessionMode: AutomationSessionMode.optional(),
 })
@@ -235,14 +235,14 @@ export const automationPatchInput = automationFields.partial()
 
 /** The id-addressed inputs. `min(1)` and unbranded, as they shipped. */
 export const automationUpdateInput = z.object({
-  id: z.string().min(1).pipe(AutomationIdField),
+  id: z.string().min(1).max(4096).pipe(AutomationIdField),
   patch: automationPatchInput,
 })
 export const automationSetEnabledInput = z.object({
-  id: z.string().min(1).pipe(AutomationIdField),
+  id: z.string().min(1).max(4096).pipe(AutomationIdField),
   enabled: z.boolean(),
 })
-export const automationRemoveInput = z.object({ id: z.string().min(1).pipe(AutomationIdField) })
+export const automationRemoveInput = z.object({ id: z.string().min(1).max(4096).pipe(AutomationIdField) })
 
 // ---------------------------------------------------------------------------
 // Shared policy cells, so a repeated rule cannot drift between the four.

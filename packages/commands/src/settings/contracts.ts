@@ -296,7 +296,7 @@ const CLOSED_VOCABULARY_ERRORS: ErrorConsistency = {
  */
 export const settingsSetSecretInput = z.object({
   key: ServerSecretKey,
-  value: z.string().min(1),
+  value: z.string().min(1).max(256 * 1024),
 })
 
 export const settingsSetSecretContract = {

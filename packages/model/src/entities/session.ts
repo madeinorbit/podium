@@ -80,7 +80,7 @@ export type Geometry = z.infer<typeof Geometry>
 export const GeometryState = z.enum(['current', 'unknown', 'absent'])
 export type GeometryState = z.infer<typeof GeometryState>
 
-export const ResumeRef = z.object({ kind: z.string(), value: z.string() })
+export const ResumeRef = z.object({ kind: z.string().max(4096), value: z.string().max(256 * 1024) })
 export type ResumeRef = z.infer<typeof ResumeRef>
 
 /**
@@ -113,7 +113,7 @@ export type SessionDesired = z.infer<typeof SessionDesired>
  */
 export const SessionLifecycleFailure = z.object({
   revision: z.number().int().positive(),
-  reason: z.string(),
+  reason: z.string().max(256 * 1024),
 })
 export type SessionLifecycleFailure = z.infer<typeof SessionLifecycleFailure>
 

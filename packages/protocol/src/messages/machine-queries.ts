@@ -234,17 +234,17 @@ export const GIT_READ_ANSWER_BYTES = 4 * 1024 * 1024
 export const GIT_READ_TOO_LARGE = 'The git output is too large to show. Choose a smaller diff.'
 
 const GitRoot = {
-  cwd: z.string().min(1),
+  cwd: z.string().min(1).max(4096),
   /** Derived from registered repositories by the server, never trusted from a member. */
-  repoRoot: z.string().optional(),
-  worktreeRoot: z.string().optional(),
+  repoRoot: z.string().max(4096).optional(),
+  worktreeRoot: z.string().max(4096).optional(),
 }
 
 /** Every read has the existing cwd and optional operation arguments. */
 export const GitReadRequest = z.object({
   ...GitRoot,
   op: GitReadOp,
-  args: z.record(z.string()).optional(),
+  args: z.record(z.string().max(128), z.string().max(4096)).optional(),
 })
 export const GitReadAnswer = z.object({ ok: z.boolean(), output: z.string() })
 export type GitReadAnswer = z.infer<typeof GitReadAnswer>
@@ -396,7 +396,7 @@ export const MACHINE_QUERY_KINDS = {
   machineRefresh: machineQueryKind({
     kind: 'machine.refresh',
     request: z.object({
-      what: z.array(z.enum(['inventory', 'models', 'quota', 'checkouts'])).min(1),
+      what: z.array(z.enum(['inventory', 'models', 'quota', 'checkouts'])).max(4096).min(1),
     }),
     answer: z.object({ changed: z.boolean() }),
     maxAnswerBytes: 64,
@@ -514,7 +514,7 @@ export const MACHINE_QUERY_KINDS = {
   }),
   hostMemoryBreakdown: machineQueryKind({
     kind: 'host.memory-breakdown',
-    request: z.object({ roots: z.array(z.string()).default([]) }),
+    request: z.object({ roots: z.array(z.string().max(4096)).max(4096).default([]) }),
     answer: HostMemoryBreakdown,
     maxAnswerBytes: 512 * 1024,
     timeoutMs: 10_000,

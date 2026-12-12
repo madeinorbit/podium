@@ -12,7 +12,7 @@ import { legacyInstanceTrustMessage } from './service'
 
 export const updateCommands = defineCommands('updates', {
   approveProposal: {
-    input: z.object({ headSha: z.string().min(1), version: z.string().min(1) }),
+    input: z.object({ headSha: z.string().min(1).max(4096), version: z.string().min(1).max(4096) }),
     action: 'write',
     exposure: ['trpc'],
     conflict: 'n/a',
@@ -26,7 +26,7 @@ export const updateCommands = defineCommands('updates', {
     visibility: 'deployment-substrate',
   },
   repairPayload: {
-    input: z.object({ id: z.string().min(1).optional() }).optional(),
+    input: z.object({ id: z.string().min(1).max(4096).optional() }).optional(),
     action: 'write',
     exposure: ['trpc'],
     conflict: 'n/a',

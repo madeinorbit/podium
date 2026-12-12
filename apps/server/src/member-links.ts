@@ -6,7 +6,7 @@ import type { UsersRepository } from './store/users'
 
 export const InvitePassword = z.string().min(8).max(1024)
 export const CreateMemberInvite = z.object({
-  memberId: z.string().min(1).optional(),
+  memberId: z.string().min(1).max(4096).optional(),
   email: LoginEmail.optional(),
   role: z.enum(['admin', 'member']).default('member'),
   expiresInDays: z.number().int().min(1).max(30).default(7),

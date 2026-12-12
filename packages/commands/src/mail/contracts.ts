@@ -127,7 +127,7 @@ const ADDRESS_ORACLE_RULE = {
 
 export const mailSendInput = z
   .object({
-    to: z.string().min(1),
+    to: z.string().min(1).max(4096),
     body: z.string().max(32_768),
     /** The sender's own id for this message (POD-4763). A repeat under the same
      * id is the same message: the server answers with the one it stored. */
@@ -141,7 +141,7 @@ export const mailSendInput = z
     urgency: z.enum(['fyi', 'next-turn', 'interrupt']).optional(),
     lifecycle: z.enum(['wait', 'wake']).optional(),
     expectResponse: z.boolean().optional(),
-    expiresAt: z.string().datetime().optional(),
+    expiresAt: z.string().max(4096).datetime().optional(),
   })
   .superRefine((input, ctx) => {
     if (input.body.length > 0 || input.attachments?.length) return
@@ -149,12 +149,12 @@ export const mailSendInput = z
   })
 
 export const mailReplyInput = z.object({
-  id: z.string(),
+  id: z.string().max(4096),
   body: z.string().min(1).max(32_768),
   kind: z.enum(['ack', 'message']).optional(),
 })
 
-export const mailInboxInput = z.object({ issue: z.string().optional() }).optional()
+export const mailInboxInput = z.object({ issue: z.string().max(4096).optional() }).optional()
 
 export const mailLedgerInput = z.object({
   issueId: IssueIdField.optional(),
@@ -165,17 +165,17 @@ export const mailLedgerInput = z.object({
 export const spawnAgentInput = z.object({
   /** The caller's own id for this spawn (POD-4763). A rerun after a lost answer
    * repeats it, and the server answers with the child it already started. */
-  requestId: z.string().uuid().optional(),
-  issue: z.string().optional(),
-  newTitle: z.string().min(1).optional(),
-  repo: z.string().optional(),
-  harness: z.string().optional(),
+  requestId: z.string().max(36).uuid().optional(),
+  issue: z.string().max(4096).optional(),
+  newTitle: z.string().min(1).max(4096).optional(),
+  repo: z.string().max(4096).optional(),
+  harness: z.string().max(4096).optional(),
   /** The child's first turn. Required, except beside `teammate`, where it is
    *  the teammate's optional first task (the handler refuses a spawn without). */
   prompt: z.string().min(1).max(32_768).optional(),
   worktree: z.boolean().optional(),
-  model: z.string().optional(),
-  effort: z.string().optional(),
+  model: z.string().max(4096).optional(),
+  effort: z.string().max(4096).optional(),
   force: z.boolean().optional(),
   title: z.string().min(1).max(MAX_AGENT_TITLE_LENGTH).optional(),
   workflowRunId: z.string().max(256).optional(),
@@ -588,10 +588,10 @@ const MESSAGE_ID_ORACLE_RULE: ErrorConsistency = {
     'than only in a reviewer’s memory.',
 }
 
-export const mailShowInput = z.object({ id: z.string() })
-export const mailDismissInput = z.object({ id: z.string() })
-export const mailCancelInput = z.object({ id: z.string() })
-export const mailStatusInput = z.object({ id: z.string() })
+export const mailShowInput = z.object({ id: z.string().max(4096) })
+export const mailDismissInput = z.object({ id: z.string().max(4096) })
+export const mailCancelInput = z.object({ id: z.string().max(4096) })
+export const mailStatusInput = z.object({ id: z.string().max(4096) })
 export const mailPendingRemindersInput = z.object({}).optional()
 export const mailAskInput = z.object({
   sessionId: SessionIdField,
@@ -696,7 +696,7 @@ export const mailCancelContract: CommandContract<typeof mailCancelInput> = {
     'machine has not answered.',
 }
 
-export const mailDismissNoticeInput = z.object({ id: z.string() })
+export const mailDismissNoticeInput = z.object({ id: z.string().max(4096) })
 
 /**
  * THE SENDER LETS GO OF A FAILED MESSAGE'S NOTICE (POD-4764). A chat message
@@ -766,12 +766,12 @@ export const mailStatusContract: CommandContract<typeof mailStatusInput> = {
 export const MAIL_RECORDS_MAX_IDS = 100
 
 export const mailRecordsInput = z.union([
-  z.object({ ids: z.array(z.string().min(1)).min(1).max(MAIL_RECORDS_MAX_IDS) }),
+  z.object({ ids: z.array(z.string().min(1).max(4096)).min(1).max(MAIL_RECORDS_MAX_IDS) }),
   // History previews need the same authoritative records after they leave
   // the feed. Scope provider item ids to their session, never to their text.
   z.object({
     sessionId: SessionIdField,
-    transcriptItemIds: z.array(z.string().min(1)).min(1).max(MAIL_RECORDS_MAX_IDS),
+    transcriptItemIds: z.array(z.string().min(1).max(4096)).min(1).max(MAIL_RECORDS_MAX_IDS),
   }),
 ])
 

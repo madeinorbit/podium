@@ -49,9 +49,6 @@ const refused = (reason: PeerHelloRejected['reason'], message?: string): DaemonA
 const PAIR_CODE_REFUSED = 'invalid or expired code'
 const deniedCredential = (): DaemonAdmission => refused('auth-failed')
 
-/** How long a socket may take to send its first frame before it is closed. */
-export const DAEMON_ADMISSION_TIMEOUT_MS = 10_000
-
 /**
  * Check a daemon socket's first frame on the store, writing nothing. A credential kind this
  * check does not read (an operator channel, a delegation) is admitted: the full handshake

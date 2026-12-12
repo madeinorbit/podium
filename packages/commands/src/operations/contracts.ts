@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import type { CommandContract } from '../contract'
 
-export const operationCancelInput = z.object({ id: z.string().min(1) }).strict()
+export const operationCancelInput = z.object({ id: z.string().min(1).max(4096) }).strict()
 export const operationActionInput = z
-  .object({ id: z.string().min(1), actionId: z.string().min(1) })
+  .object({ id: z.string().min(1).max(4096), actionId: z.string().min(1).max(4096) })
   .strict()
 
 const delivery = {

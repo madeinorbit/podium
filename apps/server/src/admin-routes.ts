@@ -318,7 +318,7 @@ export function registerAdminRoutes(
       .object({
         limit: z.coerce.number().int().min(1).max(ADMIN_PAGE_LIMIT).default(100),
         before: z.coerce.number().int().min(1).optional(),
-        actor: z.string().min(1).optional(),
+        actor: z.string().min(1).max(4096).optional(),
         kind: z.enum(SECURITY_EVENT_KINDS).optional(),
         refusedOnly: z
           .enum(['true', 'false'])

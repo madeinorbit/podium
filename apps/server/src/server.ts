@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
@@ -1466,6 +1467,7 @@ async function bootServer(
   // Every route below runs behind the workspace edge (POD-7309); `/health` and `/ready`
   // above is unbound, and so is every route the entry-point table says is.
   app.use('*', async (c, next) => await workspaceEdge.middleware(c, next))
+  app.use('*', limitRequestBody)
   app.onError((error, c) => {
     // A write to a suspended workspace (POD-8490) answers in words, not 500.
     const suspended = workspaceSuspendedAnswer(error)
@@ -2357,6 +2359,7 @@ async function bootServer(
         port: servesNetwork ? requestedPort : 0,
         hostname: servesNetwork ? host : '127.0.0.1',
         idleTimeout: HTTP_IDLE_TIMEOUT_S,
+        maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
         ...(tls && servesNetwork ? { tls } : {}),
         ...(ws
           ? {

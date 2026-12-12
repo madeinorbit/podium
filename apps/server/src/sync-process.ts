@@ -98,7 +98,7 @@ import {
   type SweepTimers,
 } from './gateway/plane-liveness'
 import { readRelayFacts, relaySecretMatches } from './gateway/relay-facts'
-import { WS_MAX_PAYLOAD_BYTES } from './gateway/ws-send'
+import { CLIENT_MESSAGE_BYTES } from './gateway/socket-limits'
 import type { HostMachine } from './host-machine'
 import {
   connectionFactsOf,
@@ -669,6 +669,7 @@ async function bootSyncProcess(
       conn.socket.terminate()
       return
     }
+    conn.socket.helloComplete()
     const kindTokens = await readKindTokens(conn.workspace.store.sync, effectKinds)
     if (!conn.workspace.connections.has(conn)) return
     conn.sink.send({
@@ -692,13 +693,14 @@ async function bootSyncProcess(
     data: {} as FeedSocketData,
     // The private listener's one peer is the main process, which compresses the client leg.
     perMessageDeflate: options.privateListener ? false : { compress: '3KB', decompress: '3KB' },
-    maxPayloadLength: WS_MAX_PAYLOAD_BYTES,
+    maxPayloadLength: CLIENT_MESSAGE_BYTES,
     backpressureLimit: NATIVE_BACKPRESSURE_LIMIT_BYTES,
     closeOnBackpressureLimit: false,
     idleTimeout: 0,
     sendPings: false,
     open(native: NativeServerWebSocket<FeedSocketData>) {
       const socket = new NativeGatewaySocket(native)
+      socket.expectHello()
       const sink = new OrderedClientSend(
         socket,
         CLIENT_PLANE_LIVENESS,
@@ -864,6 +866,7 @@ async function bootSyncProcess(
   const secret = privateListener && 'secret' in privateListener ? privateListener.secret : undefined
   const server = serveNative<FeedSocketData>({
     ...listenOn,
+    maxRequestBodySize: CLIENT_MESSAGE_BYTES,
     websocket,
     async fetch(request, srv) {
       // Windows' private listener is a loopback port: only the main process knows the secret.

@@ -103,7 +103,7 @@ import {
 // so the cutover is a move and not a re-specification.
 // ---------------------------------------------------------------------------
 
-const repoScoped = z.object({ repoPath: z.string().optional() })
+const repoScoped = z.object({ repoPath: z.string().max(4096).optional() })
 
 /**
  * The id-addressed input, for the fifteen commands whose `id` IS an issue id.
@@ -162,31 +162,31 @@ export const deckInput = byIssueId.extend(assigneeScoped)
 
 export const depReportInput = z.object({
   id: IssueIdField.optional(),
-  repoPath: z.string().optional(),
+  repoPath: z.string().max(4096).optional(),
 })
 
 export const closeEligibleEpicsInput = repoScoped
 
 export const findDuplicatesInput = z.object({
-  repoPath: z.string().optional(),
+  repoPath: z.string().max(4096).optional(),
   threshold: z.number().optional(),
 })
 
-export const staleInput = z.object({ repoPath: z.string().optional(), days: z.number().optional() })
+export const staleInput = z.object({ repoPath: z.string().max(4096).optional(), days: z.number().optional() })
 
 export const doctorInput = repoScoped
 
 export const preflightInput = repoScoped
 
 export const searchInput = z.object({
-  repoPath: z.string().optional(),
-  text: z.string().optional(),
+  repoPath: z.string().max(4096).optional(),
+  text: z.string().max(256 * 1024).optional(),
   status: z.enum(['open', 'closed', 'ready', 'blocked', 'deferred']).optional(),
   stage: IssueStage.optional(),
   priority: z.number().int().optional(),
   type: IssueType.optional(),
   assignee: AssigneeFilterField.optional(),
-  label: z.string().optional(),
+  label: z.string().max(4096).optional(),
   parentId: IssueIdField.optional(),
 })
 
@@ -208,7 +208,7 @@ export const labelListInput = z.object({})
 
 export const statsInput = repoScoped
 
-export const orphansInput = z.object({ repoPath: z.string() })
+export const orphansInput = z.object({ repoPath: z.string().max(4096) })
 
 export const getInput = byIssueId
 
@@ -241,23 +241,23 @@ export const commentsInput = byIssueId
 export const artifactReadInput = z.object({
   id: IssueIdField,
   index: z.number().int().min(1).optional(),
-  path: z.string().min(1).optional(),
-  file: z.string().min(1).optional(),
+  path: z.string().min(1).max(4096).optional(),
+  file: z.string().min(1).max(4096).optional(),
 })
 
 export const eventsInput = z.object({
   since: z.number().int().min(0).default(0),
-  kinds: z.array(z.string()).optional(),
-  repoPath: z.string().optional(),
+  kinds: z.array(z.string().max(4096)).max(4096).optional(),
+  repoPath: z.string().max(4096).optional(),
   /** Narrow to one event subject (an issue id, a session id, …). Optional so the
    *  repo-wide cursor read stays the default; with it, a surface that wants one
    *  issue's activity asks for that issue instead of paging the whole log and
    *  filtering client-side (POD-532). */
-  subject: z.string().min(1).optional(),
+  subject: z.string().min(1).max(4096).optional(),
   limit: z.number().int().min(1).max(1000).optional(),
   /** Leave out these kinds (bookkeeping a feed never shows) so a page carries
    *  only rows its reader can use (POD-5832). */
-  excludeKinds: z.array(z.string()).optional(),
+  excludeKinds: z.array(z.string().max(4096)).max(4096).optional(),
   /** `desc` pages backward: the newest rows below `before` (or the newest
    *  overall), newest first. A view showing the last few things reads one
    *  bounded page instead of draining the log from its start (POD-5832). A
@@ -266,13 +266,13 @@ export const eventsInput = z.object({
   before: z.number().int().min(1).optional(),
 })
 
-export const linearSearchInput = z.object({ query: z.string() })
+export const linearSearchInput = z.object({ query: z.string().max(256 * 1024) })
 
-export const setStateInput = z.object({ id: IssueIdField, text: z.string() })
+export const setStateInput = z.object({ id: IssueIdField, text: z.string().max(256 * 1024) })
 
 export const panelApplyInput = z.object({
   id: IssueIdField,
-  itemId: z.string().uuid().optional(),
+  itemId: z.string().max(36).uuid().optional(),
   op: z.enum([
     'todo-add',
     'todo-done',
@@ -285,23 +285,23 @@ export const panelApplyInput = z.object({
     'deferred-add',
     'deferred-remove',
   ]),
-  text: z.string().optional(),
+  text: z.string().max(256 * 1024).optional(),
   index: z.number().int().min(1).optional(),
-  path: z.string().optional(),
-  title: z.string().optional(),
+  path: z.string().max(4096).optional(),
+  title: z.string().max(4096).optional(),
   /** Extra file paths bundled with `path` into one artifact snapshot. */
-  extraPaths: z.array(z.string()).optional(),
+  extraPaths: z.array(z.string().max(4096)).max(4096).optional(),
   /** Pull a raster screenshot from the invoking issue session's checkout. */
   terminalEvidence: z.boolean().optional(),
   /** Filled by the CLI from its current checkout; never accepted without terminalEvidence. */
-  sourceRoot: z.string().optional(),
+  sourceRoot: z.string().max(4096).optional(),
   upload: ArtifactUploadPacket.optional(),
   /**
    * The artifact effect record whose panel change this commits (POD-6420): set
    * only by its executor, on the sync write entry point. The entry comes from
    * the record, never from this call's other fields.
    */
-  effectId: z.string().min(1).optional(),
+  effectId: z.string().min(1).max(4096).optional(),
 })
 
 export const createInput = z.object({
@@ -311,25 +311,25 @@ export const createInput = z.object({
   // string that looks like a human ref (`#12`, `POD-12`).
   id: NewIssueId.pipe(IssueIdField).optional(),
   startSessionId: SessionIdField.optional(),
-  repoPath: z.string(),
-  title: z.string().min(1),
-  description: z.string().optional(),
-  brief: z.string().optional(),
-  parentBranch: z.string().optional(),
-  defaultAgent: z.string().optional(),
-  defaultModel: z.string().optional(),
-  defaultEffort: z.string().optional(),
+  repoPath: z.string().max(4096),
+  title: z.string().min(1).max(4096),
+  description: z.string().max(256 * 1024).optional(),
+  brief: z.string().max(256 * 1024).optional(),
+  parentBranch: z.string().max(4096).optional(),
+  defaultAgent: z.string().max(4096).optional(),
+  defaultModel: z.string().max(4096).optional(),
+  defaultEffort: z.string().max(4096).optional(),
   /** Agent profile by name or id (POD-6107); the default* fields go on top. */
   agentProfile: z.string().trim().min(1).max(100).optional(),
   machineId: MachineIdField.optional(),
   startNow: z.boolean(),
   linear: z
-    .object({ id: z.string().optional(), identifier: z.string(), url: z.string() })
+    .object({ id: z.string().max(4096).optional(), identifier: z.string().max(4096), url: z.string().max(4096) })
     .optional(),
   priority: z.number().int().min(0).max(4).optional(),
   type: IssueType.optional(),
   assignee: UserIdField.optional(),
-  labels: z.array(z.string()).optional(),
+  labels: z.array(z.string().max(4096)).max(4096).optional(),
   // POD-6106 (D3): an agent may only apply labels that already exist; this flag
   // lets it add the missing ones. The operator always creates-or-picks.
   createLabels: z.boolean().optional(),
@@ -343,12 +343,12 @@ export const createInput = z.object({
 
 export const startInput = z.object({
   id: IssueIdField,
-  agentKind: z.string().optional(),
+  agentKind: z.string().max(4096).optional(),
   // POD-1545: choose model/effort in the SAME command that starts the issue.
   // Same vocabulary as create/update (`auto` keeps its meaning); validated
   // against the model catalog and then persisted onto the issue by the service.
-  defaultModel: z.string().min(1).optional(),
-  defaultEffort: z.string().min(1).optional(),
+  defaultModel: z.string().min(1).max(4096).optional(),
+  defaultEffort: z.string().min(1).max(4096).optional(),
   /** Agent profile by name or id (POD-6107); persists onto the issue like --model. */
   agentProfile: z.string().trim().min(1).max(100).optional(),
   forceUnknownModel: z.boolean().optional(),
@@ -366,14 +366,14 @@ export const startInput = z.object({
 export const updateInput = z.object({
   id: IssueIdField,
   patch: z.object({
-    title: z.string().optional(),
-    description: z.string().optional(),
-    brief: z.string().optional(),
+    title: z.string().max(4096).optional(),
+    description: z.string().max(256 * 1024).optional(),
+    brief: z.string().max(256 * 1024).optional(),
     stage: IssueStage.optional(),
-    parentBranch: z.string().optional(),
-    defaultAgent: z.string().optional(),
-    defaultModel: z.string().optional(),
-    defaultEffort: z.string().optional(),
+    parentBranch: z.string().max(4096).optional(),
+    defaultAgent: z.string().max(4096).optional(),
+    defaultModel: z.string().max(4096).optional(),
+    defaultEffort: z.string().max(4096).optional(),
     /** Agent profile by name or id (POD-6107); null clears it. */
     agentProfile: z.string().trim().min(1).max(100).nullable().optional(),
     machineId: MachineIdField.nullable().optional(),
@@ -382,10 +382,10 @@ export const updateInput = z.object({
     type: IssueType.optional(),
     assignee: UserIdField.optional(),
     parentId: IssueIdField.optional(),
-    acceptance: z.string().optional(),
-    dueAt: z.string().optional(),
-    deferUntil: z.string().optional(),
-    closedReason: z.string().optional(),
+    acceptance: z.string().max(256 * 1024).optional(),
+    dueAt: z.string().max(4096).optional(),
+    deferUntil: z.string().max(4096).optional(),
+    closedReason: z.string().max(256 * 1024).optional(),
     // No `pinned`: an issue's pin is a pin record of mine (`records.pin`,
     // POD-6692), never a field of the issue.
     // Manual order (POD-168): fractional key, validated so a malformed key
@@ -423,13 +423,13 @@ export const promoteInput = z.object({
 
 export const attachSessionInput = z.object({
   sessionId: SessionIdField,
-  targetId: z.string().optional(),
+  targetId: z.string().max(4096).optional(),
   confirmRehome: z.boolean().optional(),
   // #348: no caller-supplied `origin` — provenance is derived
   // from the caller below, exactly like issues.create, so it cannot be forged.
-  newSubissue: z.object({ title: z.string().min(1) }).optional(),
+  newSubissue: z.object({ title: z.string().min(1).max(4096) }).optional(),
   // POD-85: spinoff = top-level issue + discovered-from edge to the origin.
-  newSpinoff: z.object({ title: z.string().min(1) }).optional(),
+  newSpinoff: z.object({ title: z.string().min(1).max(4096) }).optional(),
 })
 
 /**
@@ -482,7 +482,7 @@ export const stopInput = z.object({
 
 export const addSessionInput = z.object({
   id: IssueIdField,
-  agentKind: z.string().optional(),
+  agentKind: z.string().max(4096).optional(),
   forceUnknownModel: z.boolean().optional(),
   /** The credential the session runs on (credential management §9): a label,
    *  an id, or `none` for the harness's own login, resolved on the server
@@ -503,7 +503,7 @@ export const refreshAssistantInput = byIssueId
 
 export const setLabelsInput = z.object({
   id: IssueIdField,
-  labels: z.array(z.string()),
+  labels: z.array(z.string().max(4096)).max(4096),
   /** POD-6106 (D3): an agent adds a label that does not exist yet only with this. */
   createLabels: z.boolean().optional(),
   // Outboxed (POD-781) — see the archive/delete note below for why the replay
@@ -523,7 +523,7 @@ export const unshareInput = shareInput
 // the server. An older client that still sends one has it stripped, not honoured.
 export const addCommentInput = z.object({
   id: IssueIdField,
-  body: z.string().min(1),
+  body: z.string().min(1).max(256 * 1024),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
@@ -536,7 +536,7 @@ export const addCommentInput = z.object({
 export const editCommentInput = z.object({
   id: IssueIdField,
   commentId: z.string().min(1).max(200),
-  body: z.string().min(1),
+  body: z.string().min(1).max(256 * 1024),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
@@ -560,21 +560,21 @@ export const restoreTextRevisionInput = z.object({
 })
 
 export const depAddInput = z.object({
-  fromId: z.string(),
-  toId: z.string(),
+  fromId: z.string().max(4096),
+  toId: z.string().max(4096),
   // D7 (POD-6100): a fixed list; the DB CHECK on `issue_deps.type` is the same.
   type: StoredIssueDepType.optional(),
 })
 
 export const depRemoveInput = z.object({
-  fromId: z.string(),
-  toId: z.string(),
-  type: z.string().optional(),
+  fromId: z.string().max(4096),
+  toId: z.string().max(4096),
+  type: z.string().max(4096).optional(),
 })
 
 export const deferInput = z.object({
   id: IssueIdField,
-  until: z.string().nullable(),
+  until: z.string().max(4096).nullable(),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
@@ -584,7 +584,7 @@ export const undeferInput = byIssueId.extend({
 
 export const markReadInput = z.object({
   id: IssueIdField,
-  readAt: z.string().datetime().optional(),
+  readAt: z.string().max(4096).datetime().optional(),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
@@ -619,15 +619,15 @@ export const collaboratorsInput = z.object({ id: IssueIdField })
 
 export const setNeedsHumanInput = z.object({
   id: IssueIdField,
-  question: z.string().optional(),
+  question: z.string().max(256 * 1024).optional(),
   // Structured question metadata (issue #53): suggested answers rendered as
   // answer chips — the Task dock's decision band on web, the Tray on mobile —
   // plus the asking session (defaults to the caller's own session).
-  options: z.array(z.string().min(1)).max(20).optional(),
+  options: z.array(z.string().min(1).max(4096)).max(20).optional(),
   askedBy: SessionIdField.optional(),
 })
 
-export const answerQuestionInput = z.object({ id: IssueIdField, answer: z.string().trim().min(1) })
+export const answerQuestionInput = z.object({ id: IssueIdField, answer: z.string().trim().min(1).max(256 * 1024) })
 
 export const clearNeedsHumanInput = byIssueId
 
@@ -699,43 +699,43 @@ export const setCoordinatorInput = z.object({
 
 export const closeInput = z.object({
   id: IssueIdField,
-  reason: z.string().optional(),
+  reason: z.string().max(256 * 1024).optional(),
   /** The agent knows a session on the issue is still working and closes anyway [POD-5762]. */
   confirmInterrupt: z.boolean().optional(),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
-export const supersedeInput = z.object({ oldId: z.string(), newId: z.string() })
+export const supersedeInput = z.object({ oldId: z.string().max(4096), newId: z.string().max(4096) })
 
-export const duplicateInput = z.object({ id: IssueIdField, canonicalId: z.string() })
+export const duplicateInput = z.object({ id: IssueIdField, canonicalId: z.string().max(4096) })
 
 /** `id` names the ISSUE; `messageId` is the sender's own id for the message
  *  (POD-4763), repeated verbatim when the sender retries. */
 export const mailSendInput = z.object({
   id: IssueIdField,
-  body: z.string().min(1),
+  body: z.string().min(1).max(256 * 1024),
   messageId: MessageId.optional(),
 })
 
 export const mailInboxInput = z.object({ id: IssueIdField.optional() }).optional()
 
-export const mailClaimInput = z.object({ messageId: z.string() })
+export const mailClaimInput = z.object({ messageId: z.string().max(4096) })
 
 export const mailPendingInput = z.object({ id: IssueIdField.optional() }).optional()
 /** The calling session's seat (POD-6108): talk to the user, or ask which coordinator. */
 export const seatInput = z.object({}).optional()
 
 export const subscriptionAddInput = z.object({
-  event: z.string().min(1),
+  event: z.string().min(1).max(4096),
   source: z.object({
     kind: z.enum(['relationship', 'issue', 'session']),
-    ref: z.string().min(1),
+    ref: z.string().min(1).max(4096),
   }),
   deliver: z.object({ nudge: z.boolean().optional(), notify: z.boolean().optional() }).optional(),
   // Operator-only (#129 Phase C): the Automations UI creates a subscription for an
   // explicit subscriber (which issue/session to notify). Ignored for constrained
   // agents, who always subscribe themselves via deriveSubscriber.
-  subscriber: z.object({ kind: z.enum(['session', 'issue']), id: z.string() }).optional(),
+  subscriber: z.object({ kind: z.enum(['session', 'issue']), id: z.string().max(4096) }).optional(),
 })
 
 /** The operator's listing, one keyset page at a time: `after` is the last row
@@ -744,7 +744,7 @@ export const subscriptionAddInput = z.object({
  *  lists only its own and ignores both. */
 export const subscriptionListInput = z
   .object({
-    after: z.object({ createdAt: z.string(), id: z.string() }).optional(),
+    after: z.object({ createdAt: z.string().max(4096), id: z.string().max(4096) }).optional(),
     limit: z.number().int().positive().max(500).optional(),
   })
   .optional()

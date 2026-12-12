@@ -38,9 +38,9 @@ export const CONVERSATION_QUERIES = {
    *  previous page (POD-6209). `projectPath` narrows to a repo/worktree subtree. */
   search: query(
     z.object({
-      query: z.string().optional(),
-      projectPath: z.string().optional(),
-      after: z.object({ updatedAt: z.string().nullable(), id: z.string() }).optional(),
+      query: z.string().max(256 * 1024).optional(),
+      projectPath: z.string().max(4096).optional(),
+      after: z.object({ updatedAt: z.string().max(4096).nullable(), id: z.string().max(4096) }).optional(),
       limit: z.number().int().positive().max(200).optional(),
     }),
     async (service, input) => await service.searchConversations(input),

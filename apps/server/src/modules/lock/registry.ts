@@ -151,14 +151,14 @@ export const UNKNOWN_RELAY_SESSION = 'unknown-session'
 // is the whole point — it fails at acquire time instead of at reset time.
 // Rules live in @podium/protocol so the CLI, the web read binding and this
 // schema cannot drift apart.
-const lockName = z.string().superRefine((name, ctx) => {
+const lockName = z.string().max(4096).superRefine((name, ctx) => {
   const problem = lockNameProblem(name)
   if (problem != null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem })
 })
 
 // Shared input fragments. repoPath is REQUIRED: a lock is meaningless without
 // its repo scope; the CLI injects it from the cwd (repos.inferFromPath).
-const lockRef = z.object({ repoPath: z.string(), name: lockName })
+const lockRef = z.object({ repoPath: z.string().max(4096), name: lockName })
 const ttlField = { ttlSeconds: z.number().int().positive().max(86_400).optional() }
 
 /** Where a lock write is served: the operator's tRPC and an agent's relay. */
@@ -204,7 +204,7 @@ const defs = {
   }),
   status: def({
     kind: 'query',
-    input: z.object({ repoPath: z.string(), name: lockName.optional() }),
+    input: z.object({ repoPath: z.string().max(4096), name: lockName.optional() }),
     action: 'read',
     cli: { positional: ['name'], summary: 'Show lock state (one lock or the whole repo).' },
     handler: async (ctx, input) => await ctx.locks.status(input),

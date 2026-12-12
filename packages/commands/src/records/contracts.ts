@@ -47,7 +47,7 @@ function patchSchema(d: SyncedKindDeclaration): z.ZodTypeAny {
 function unsetSchema(d: SyncedKindDeclaration): z.ZodTypeAny {
   const names = unsettableFields(d)
   const name = names.length === 0 ? z.never() : z.enum(names as [string, ...string[]])
-  return z.array(name).min(1).optional()
+  return z.array(name).max(4096).min(1).optional()
 }
 
 /** What a create carries: spec and key fields (required where declared) and the

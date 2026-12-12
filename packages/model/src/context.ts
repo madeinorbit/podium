@@ -50,7 +50,7 @@ export type ContextRevision = z.infer<typeof ContextRevision>
  */
 export const ContextSampleIdentity = ContextRevision.extend({
   id: Text,
-  at: z.string().datetime(),
+  at: z.string().max(4096).datetime(),
   turnRevision: Text.optional(),
   nativeSessionId: Text.optional(),
   nativeSampleId: Text.optional(),

@@ -48,6 +48,7 @@ export interface SendSocket {
 }
 
 export interface GatewaySocket extends SendSocket {
+  helloComplete?(): void
   ping(): void
   on(event: 'message', listener: (raw: string | Buffer) => void): this
   on(event: 'close', listener: () => void): this
@@ -57,6 +58,7 @@ export interface GatewaySocket extends SendSocket {
 export const WS_COMPRESSION_MIN_BYTES = 1024
 /** Bun deflates synchronously inside send(); keep that event-loop work small. */
 export const WS_COMPRESSION_MAX_BYTES = 256 * 1024
+/** Outbound backpressure headroom, independent of the inbound limits. */
 export const WS_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
 export function shouldCompressWebSocketFrame(bytes: string | ArrayBufferView): boolean {

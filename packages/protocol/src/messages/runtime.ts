@@ -755,10 +755,10 @@ export type RuntimeFineEvent = z.infer<typeof RuntimeFineEvent>
  * every stored or queued ref that predates it still parses.
  */
 export const RuntimeAttachmentRef = z.object({
-  id: z.string().min(1),
-  path: z.string().min(1).optional(),
-  filename: z.string().min(1),
-  mediaType: z.string().min(1),
+  id: z.string().min(1).max(4096),
+  path: z.string().min(1).max(4096).optional(),
+  filename: z.string().min(1).max(4096),
+  mediaType: z.string().min(1).max(4096),
   kind: z.enum(['image', 'file']),
 })
 export type RuntimeAttachmentRef = z.infer<typeof RuntimeAttachmentRef>

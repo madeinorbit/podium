@@ -1,0 +1,132 @@
+import {
+  MACHINE_REPORT_BATCH_MAX_BYTES,
+  MACHINE_REPORT_BATCH_MAX_ITEMS,
+  MACHINE_REPORT_KINDS,
+  MachineReportsMessage,
+} from '@podium/protocol/daemon'
+import { Hono } from 'hono'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
+import { NativeGatewaySocket, type NativeServerWebSocket } from './gateway/native-socket'
+import { CLIENT_MESSAGE_BYTES, REPORT_MESSAGE_BYTES } from './gateway/socket-limits'
+import { attachWebSockets } from './live/gateway/ws-server'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { noUpgradeExpected } from './test-support/ws-binding'
+
+const MIB = 1024 * 1024
+
+describe('HTTP request limits', () => {
+  const handler = vi.fn()
+  const app = new Hono()
+  app.use('*', limitRequestBody)
+  app.post('*', async (c) => {
+    handler()
+    return c.json({ bytes: (await c.req.raw.arrayBuffer()).byteLength })
+  })
+  afterEach(() => handler.mockClear())
+
+  it('refuses oversized ordinary JSON before the handler, with or without a length', async () => {
+    for (const path of ['/trpc/issues.create', '/trpc/sessions.uploadImage,issues.create', '/auth/login', '/other']) {
+      const body = 'é'.repeat(MIB)
+      for (const known of [true, false]) {
+        const headers = new Headers({ 'content-type': 'application/json' })
+        if (known) headers.set('content-length', String(2 * MIB))
+        const response = await app.request(path, { method: 'POST', headers, body })
+        expect(response.status).toBe(413)
+        expect(await response.json()).toEqual({ error: 'request_too_large', maxBytes: MIB })
+      }
+    }
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('counts chunks and preserves the exact request for raw-body consumers', async () => {
+    for (const bytes of [MIB, MIB + 1]) {
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(100))
+          controller.enqueue(new Uint8Array(bytes - 100))
+          controller.close()
+        },
+      })
+      const response = await app.request('/json', { method: 'POST', body, duplex: 'half' } as RequestInit)
+      expect(response.status).toBe(bytes === MIB ? 200 : 413)
+      if (response.ok) expect(await response.json()).toEqual({ bytes })
+    }
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts a full upload and applies the sync and bootstrap limits', async () => {
+    const body = JSON.stringify({ dataBase64: 'a'.repeat(10 * MIB) })
+    const response = await app.request('/trpc/sessions.uploadImage?batch=1', { method: 'POST', body })
+    expect(await response.json()).toEqual({ bytes: body.length })
+    for (const path of ['/sync/collections', '/sync/bootstrap', '/bootstrap']) {
+      expect((await app.request(path, { method: 'POST', body: 'a'.repeat(8 * MIB) })).status).toBe(200)
+      expect((await app.request(path, { method: 'POST', body })).status).toBe(413)
+    }
+    expect((await app.request('/trpc/files.write', { method: 'POST', body: 'a'.repeat(MAX_REQUEST_BODY_BYTES + 1) })).status).toBe(413)
+  })
+})
+
+describe('socket limits', () => {
+  afterEach(() => vi.useRealTimers())
+
+  function gateway() {
+    return attachWebSockets({ live: { loadedIds: () => [] } } as never, {
+      bindWorkspace: noUpgradeExpected,
+    }, { timers: { setInterval: () => 0, clearInterval: () => {} } }).websocket
+  }
+
+  it('closes oversized binary and multibyte client messages before dispatch', () => {
+    const ws = gateway()
+    for (const frame of [Buffer.alloc(MIB + 1), 'é'.repeat(MIB / 2 + 1)]) {
+      const close = vi.fn()
+      const emit = vi.fn()
+      const native = { close, data: { kind: 'client', workspaceId: SELF_HOSTED_WORKSPACE_ID, socket: { emit } } }
+      ws.message(native as never, frame)
+      expect(close).toHaveBeenCalledWith(1009, 'message too large')
+      expect(emit).not.toHaveBeenCalled()
+    }
+  })
+
+  it('admits a full sender batch including its item and envelope overhead', () => {
+    const kind = Object.keys(MACHINE_REPORT_KINDS).sort((a,b) => b.length-a.length)[0]!
+    const body = 'a'.repeat(MACHINE_REPORT_BATCH_MAX_BYTES / MACHINE_REPORT_BATCH_MAX_ITEMS - 2)
+    const items = Array.from({ length: MACHINE_REPORT_BATCH_MAX_ITEMS }, (_, i) =>
+      ({ seq: Number.MAX_SAFE_INTEGER - MACHINE_REPORT_BATCH_MAX_ITEMS + i, kind, body, removed: true }))
+    const message = JSON.stringify(MachineReportsMessage.parse({ type: 'machineReports', epoch: Number.MAX_SAFE_INTEGER, items }))
+    expect(Buffer.byteLength(message)).toBeGreaterThan(CLIENT_MESSAGE_BYTES)
+    expect(Buffer.byteLength(message)).toBeLessThanOrEqual(REPORT_MESSAGE_BYTES)
+    const ws = gateway()
+    expect(ws.maxPayloadLength).toBeGreaterThanOrEqual(REPORT_MESSAGE_BYTES)
+    const emit = vi.fn()
+    ws.message({ data: { kind: 'daemon', workspaceId: SELF_HOSTED_WORKSPACE_ID, socket: { emit } } } as never, message)
+    expect(emit).toHaveBeenCalledWith('message', message)
+  })
+
+  it('ends a silent upgrade at 10 seconds, even if it answered transport pings', () => {
+    vi.useFakeTimers()
+    const close = vi.fn()
+    const native = { data: { kind: 'daemon', workspaceId: SELF_HOSTED_WORKSPACE_ID }, close }
+    const ws = gateway()
+    ws.open(native as never)
+    vi.advanceTimersByTime(9999)
+    ws.pong(native as never)
+    expect(close).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(close).toHaveBeenCalledWith(1008, 'hello timeout')
+    ws.close(native as never)
+  })
+
+  it('disarms the deadline on a completed hello or disconnect', () => {
+    vi.useFakeTimers()
+    const close = vi.fn()
+    for (const greeted of [true,false]) {
+      const socket = new NativeGatewaySocket({ close } as unknown as NativeServerWebSocket<unknown>)
+      socket.expectHello()
+      if (greeted) socket.helloComplete()
+      else socket.emit('close')
+    }
+    vi.advanceTimersByTime(10000)
+    expect(close).not.toHaveBeenCalled()
+  })
+})

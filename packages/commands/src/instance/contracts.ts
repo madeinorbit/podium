@@ -142,7 +142,7 @@ const CREATES_NOTHING = {
 // ---------------------------------------------------------------------------
 
 export const setupCompleteInput = z.object({
-  publicUrl: z.string(),
+  publicUrl: z.string().max(4096),
   /** The reachability method selected alongside the URL. */
   networkOption: z
     .enum(['tailscale-funnel', 'tailscale-serve', 'cloudflare-tunnel', 'manual'])
@@ -150,7 +150,7 @@ export const setupCompleteInput = z.object({
   /** Which host mode this reachable box is (the web runs this step for both);
    *  absent preserves the existing mode (default all-in-one on first run). */
   mode: z.enum(['all-in-one', 'server']).optional(),
-  password: z.string().optional(),
+  password: z.string().max(256 * 1024).optional(),
   acknowledgeNoPassword: z.literal(true).optional(),
   /** The web setup's telemetry answers. Rides THIS payload so the
    *  wizard commits atomically — and because setting a password closes the /trpc
@@ -209,7 +209,7 @@ export const setupCompleteContract = {
     'One-shot deployment bootstrap: a deployment already set up refuses a second complete rather than re-running it',
 } as const satisfies CommandContract<typeof setupCompleteInput>
 
-export const setupJoinInput = z.object({ code: z.string() })
+export const setupJoinInput = z.object({ code: z.string().max(256 * 1024) })
 
 export const setupJoinContract = {
   name: 'setup.join',
@@ -250,7 +250,7 @@ export const setupJoinContract = {
 
 export const setupConnectInput = z.object({
   mode: z.enum(['all-in-one', 'client', 'server']),
-  serverUrl: z.string().optional(),
+  serverUrl: z.string().max(4096).optional(),
 })
 
 export const setupConnectContract = {
@@ -389,8 +389,8 @@ export const setupActivateContract = {
 // ---------------------------------------------------------------------------
 
 export const authSetPasswordInput = z.object({
-  current: z.string().optional(),
-  next: z.string().min(1),
+  current: z.string().max(4096).optional(),
+  next: z.string().min(1).max(4096),
 })
 
 export const authSetPasswordContract = {
@@ -440,7 +440,7 @@ export const authSetPasswordContract = {
 
 export const authSetEmailInput = z.object({
   email: LoginEmail,
-  current: z.string().optional(),
+  current: z.string().max(4096).optional(),
 })
 
 export const authSetEmailContract = {
@@ -498,7 +498,7 @@ export const authSetDisplayNameContract = {
 export const authSetLoginRequiredInput = z.object({
   /** `false` enters open mode — this instance serves everything with no login. */
   required: z.boolean(),
-  current: z.string(),
+  current: z.string().max(4096),
   acknowledgeNoPassword: z.literal(true).optional(),
 })
 

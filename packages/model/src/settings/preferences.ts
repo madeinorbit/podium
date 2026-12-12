@@ -89,8 +89,8 @@ export const RoleBackend = z.object({
   /** The credential this role's direct model calls run on (credential management
    *  §9). When set it wins over `accountId`; absent: `accountId` decides. */
   credentialId: CredentialIdField.optional(),
-  model: z.string().default('auto'),
-  effort: z.string().default('auto'),
+  model: z.string().max(4096).default('auto'),
+  effort: z.string().max(4096).default('auto'),
   harness: HarnessAgent.optional(),
 })
 export type RoleBackend = z.infer<typeof RoleBackend>
@@ -99,7 +99,7 @@ export type RoleBackend = z.infer<typeof RoleBackend>
  *  apply to the one-shot/orchestrator roles. */
 export const CodingRole = RoleBackend.extend({
   /** Model for the harness's own subagents ('auto' = no override). */
-  subagentModel: z.string().default('auto'),
+  subagentModel: z.string().max(4096).default('auto'),
   /** Which panel a new session opens on. */
   startScreen: z.enum(['native', 'chat', 'auto']).default('native'),
   /** Seed spawned agent CLIs with per-session OFFICIAL theme flags so their
@@ -123,7 +123,7 @@ export type RoleName = keyof Roles
  *  chrome in `user_layout` (POD-1350 / matrix `sidebar-tab-layout`). */
 export const Sidebar = z.object({
   repoSort: z.enum(['alphabetical', 'lastUsed', 'custom']).default('lastUsed'),
-  repoOrder: z.array(z.string()).default([]),
+  repoOrder: z.array(z.string().max(4096)).max(4096).default([]),
 })
 export type Sidebar = z.infer<typeof Sidebar>
 
@@ -206,7 +206,7 @@ export type NoticePushPreferences = z.infer<typeof NoticePushPreferences>
 export const NotificationRouting = z.object({
   web: z.boolean().default(true),
   /** ntfy.sh topic for mobile push (empty = off). */
-  ntfyTopic: z.string().default(''),
+  ntfyTopic: z.string().max(4096).default(''),
   /** Which notice kinds are pushed to the channels above (POD-6881, spec §13).
    *  The inbox shows every kind; this only decides the push. */
   notices: NoticePushPreferences.default({}),
@@ -364,7 +364,7 @@ export type WorktreeGcPolicy = z.infer<typeof WorktreeGcPolicy>
  */
 export const GitWorkflowPolicy = z.object({
   /** Parent branch for new issue worktrees + merge target. '' = auto-detect repo default. */
-  defaultParentBranch: z.string().default(''),
+  defaultParentBranch: z.string().max(4096).default(''),
   autoRebaseBeforeMerge: z.boolean().default(true),
 })
 export type GitWorkflowPolicy = z.infer<typeof GitWorkflowPolicy>
@@ -403,7 +403,7 @@ export type StewardPolicy = z.infer<typeof StewardPolicy>
  * openness is why `classification.ts` classifies this leaf as a WHOLE and can
  * make no claim about individual flag ids — see `SETTINGS_OPEN_RECORD_LEAVES`.
  */
-export const ExperimentalFlags = z.record(z.string(), z.boolean())
+export const ExperimentalFlags = z.record(z.string().max(4096), z.boolean())
 export type ExperimentalFlags = z.infer<typeof ExperimentalFlags>
 
 /**
@@ -442,7 +442,7 @@ export const DeploymentPreferences = z.object({
   connectEnabled: z.boolean().optional(),
   telemetryUsage: z.enum(['on', 'off']).optional(),
   telemetryCrash: z.enum(['on', 'off']).optional(),
-  telemetryInstallId: z.string().optional(),
+  telemetryInstallId: z.string().max(4096).optional(),
   telemetrySince: z.number().optional(),
 })
 
@@ -458,7 +458,7 @@ export const DeploymentPreferences = z.object({
  * connections count as safe.
  */
 export const DaemonLinkPolicy = z.object({
-  trustedNetworks: z.array(CidrRange).default([]),
+  trustedNetworks: z.array(CidrRange).max(4096).default([]),
 })
 export type DaemonLinkPolicy = z.infer<typeof DaemonLinkPolicy>
 

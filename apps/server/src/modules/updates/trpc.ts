@@ -55,11 +55,11 @@ function plainUpdate<N extends UpdateCommandName>(
  */
 const updateEffectRoutes = defineCommands('updates', {
   start: {
-    input: z.object({ surface: z.string().optional() }).optional(),
+    input: z.object({ surface: z.string().max(4096).optional() }).optional(),
     action: 'write',
     exposure: ['trpc'],
   },
-  retry: { input: z.object({ id: z.string() }), action: 'write', exposure: ['trpc'] },
+  retry: { input: z.object({ id: z.string().max(4096) }), action: 'write', exposure: ['trpc'] },
 } satisfies Record<'start' | 'retry', CommandDef>)
 
 const effectRoute = (name: keyof typeof updateEffectRoutes.defs) => ({
@@ -75,7 +75,7 @@ export function updateProcedures() {
         z
           .object({
             scope: z.enum(['operation', 'all']).optional(),
-            expectedVersion: z.string().optional(),
+            expectedVersion: z.string().max(4096).optional(),
           })
           .optional(),
       )

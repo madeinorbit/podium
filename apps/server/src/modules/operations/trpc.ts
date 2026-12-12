@@ -54,7 +54,7 @@ export function operationProcedures() {
   return {
     /** The one live operation, or null. Null is the ordinary answer. */
     active: t.procedure
-      .input(z.object({ group: z.string().optional() }).optional())
+      .input(z.object({ group: z.string().max(4096).optional() }).optional())
       .query(async ({ ctx, input }) => {
         const operations = familyState(ctx).store.operations
         const row =
@@ -69,7 +69,7 @@ export function operationProcedures() {
       .input(
         z
           .object({
-            kind: z.string().optional(),
+            kind: z.string().max(4096).optional(),
             limit: z.number().int().min(1).max(100).optional(),
           })
           .optional(),

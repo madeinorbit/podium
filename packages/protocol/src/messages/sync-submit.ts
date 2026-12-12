@@ -43,7 +43,7 @@ export type WriteReceipt = z.infer<typeof WriteReceipt>
  */
 export const SyncSubmitInput = z.object({
   mutationId: MutationIdField,
-  command: z.string().min(1),
+  command: z.string().min(1).max(4096),
   version: z.number().int().positive(),
   input: z.unknown(),
   expectedRevision: z.number().int().nonnegative().optional(),

@@ -6,7 +6,7 @@ export const ARTIFACT_FILE_COUNT_CAP = 200
 // Base64 plus the command envelope stays below the agent relay's 1 MB cap.
 export const ARTIFACT_UPLOAD_CHUNK_BYTES = 512 * 1024
 
-const uploadId = z.string().uuid()
+const uploadId = z.string().max(36).uuid()
 export const ArtifactUploadPacket = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('begin'),

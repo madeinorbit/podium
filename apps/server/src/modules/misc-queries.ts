@@ -183,7 +183,7 @@ export const AUTOMATION_QUERIES = {
   ),
   runs: q(
     z.object({
-      automationId: z.string().min(1).pipe(AutomationIdField),
+      automationId: z.string().min(1).max(4096).pipe(AutomationIdField),
       limit: z.number().int().optional(),
     }),
     async (s, input) =>

@@ -49,7 +49,7 @@ import {
   type WsWorkspaceBinding,
   wireVersionRefusal,
 } from '../../gateway/client-upgrade'
-import { admitDaemonFrame, DAEMON_ADMISSION_TIMEOUT_MS } from '../../gateway/daemon-admission'
+import { admitDaemonFrame } from '../../gateway/daemon-admission'
 import {
   ACCEPT_PLAIN_DAEMON_LINKS,
   type DaemonLinkFacts,
@@ -69,7 +69,7 @@ import {
   type HeartbeatSocket,
   type SweepTimers,
 } from '../../gateway/plane-liveness'
-import { WS_MAX_PAYLOAD_BYTES } from '../../gateway/ws-send'
+import { CLIENT_MESSAGE_BYTES, DAEMON_MESSAGE_BYTES, REPORT_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
@@ -240,7 +240,7 @@ interface SocketData {
   /** Its hold on the live composition, once admitted. */
   liveHold?: WorkspaceHold<LiveComposition>
   /** A daemon socket's frames while its first one is checked; undefined once wired. */
-  admission?: { queued: (string | Buffer)[]; timer: ReturnType<typeof setTimeout> | undefined }
+  admission?: { queued: (string | Buffer)[] }
   closed?: boolean
 }
 
@@ -451,7 +451,6 @@ export function attachWebSockets(
     }
     data.liveHold = liveHold
     const queued = data.admission?.queued ?? []
-    if (data.admission?.timer !== undefined) clearTimeout(data.admission.timer)
     data.admission = undefined
     admitting.delete(socket)
     wireDaemon(data, socket)
@@ -462,7 +461,7 @@ export function attachWebSockets(
   const websocket: NativeWebSocketHandler<SocketData> = {
     data: {} as SocketData,
     perMessageDeflate: { compress: '3KB', decompress: '3KB' },
-    maxPayloadLength: WS_MAX_PAYLOAD_BYTES,
+    maxPayloadLength: DAEMON_MESSAGE_BYTES,
     // THE NATIVE LIMIT SITS ABOVE THE APPLICATION MARK, BY ONE FRAME (POD-3931).
     // The sender pauses on `-1` and whenever Bun's buffer is at the plane's
     // 16 MB mark, so its buffer can exceed the mark by at most one frame. Bun
@@ -549,15 +548,13 @@ export function attachWebSockets(
     }
     const socket = new NativeGatewaySocket(native)
     native.data.socket = socket
+    // Desktop media streams authenticate at upgrade and have no hello frame.
+    if (!native.data.stream) socket.expectHello()
     if (native.data.kind === 'daemon' || native.data.kind === 'machine') {
       // `open` wires NOTHING (design point 5): the socket waits for its first frame.
       admitting.add(socket)
       aliveDaemons.add(socket)
-      const timer = setTimeout(() => {
-        if (native.data.admission) socket.terminate()
-      }, DAEMON_ADMISSION_TIMEOUT_MS)
-      ;(timer as { unref?: () => void }).unref?.()
-      native.data.admission = { queued: [], timer }
+      native.data.admission = { queued: [] }
       return
     }
     const live = native.data.liveHold?.workspace
@@ -607,6 +604,10 @@ export function attachWebSockets(
     const socket = native.data.socket
     if (!socket) return
     const admission = native.data.admission
+    const limit = native.data.kind === 'daemon' && !admission
+      ? DAEMON_MESSAGE_BYTES
+      : native.data.kind === 'machine' ? REPORT_MESSAGE_BYTES : CLIENT_MESSAGE_BYTES
+    if (refuseOversizedMessage(native, message, limit)) return
     if (admission) {
       // The frames behind the first wait for its check, within the pre-auth bound.
       admission.queued.push(message)
@@ -693,10 +694,10 @@ export function attachWebSockets(
       releaseHolds(native.data, false)
       return
     }
+    socket.helloComplete()
     const admission = native.data.admission
     if (admission) {
       // Closed before it was admitted: it admitted nobody, so no idle time.
-      if (admission.timer !== undefined) clearTimeout(admission.timer)
       native.data.admission = undefined
       admitting.delete(socket)
       releaseHolds(native.data, false)

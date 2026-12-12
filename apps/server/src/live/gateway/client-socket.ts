@@ -153,9 +153,12 @@ export function wireClientSocket(
       // differently: a slow parse is frame SIZE, a slow route is the handler.
       const parsed = measureTask('ws.client.parse', () => parseClientMessage(raw))
       // Returned, so the socket plane counts the frame's wall time to its settle (POD-8104).
-      return measureTask(`ws.client.${parsed.type}`, () =>
+      const completion = measureTask(`ws.client.${parsed.type}`, () =>
         registry.clientGateway.routeClientFrame(id, parsed),
       )
+      // Negotiation and the welcome are synchronous in routeClientFrame.
+      if (parsed.type === 'hello') ws.helloComplete?.()
+      return completion
     } catch (err) {
       // Drop the malformed frame (don't let it tear down the connection) — but
       // never silently: a silent drop here hides protocol drift / poison frames.
