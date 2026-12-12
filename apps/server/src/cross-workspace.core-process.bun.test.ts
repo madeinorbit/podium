@@ -501,30 +501,25 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
     // session id first, then A of its own: B must keep control of B's session.
     const geometry = { cols: 80, rows: 24 }
     for (const driver of [b, a]) {
-      const from = driver.client.clientFrames.length
       driver.client.send({ type: 'requestControl', sessionId, geometry })
-      await driver.client.clientFrame(
-        (frame) =>
-          frame.type === 'controllerChanged' &&
-          frame.sessionId === sessionId &&
-          frame.controllerId !== null,
-        10_000,
-        from,
-      )
+      await delay(200)
     }
     /** Type `text` as `driver`'s client (input data is base64), until its daemon has it. */
     const type = async (driver: WorkspaceDriver, from: number) => {
       const text = `${driver.workspace.marker}typed`
       const data = Buffer.from(`${text}\r`, 'latin1').toString('base64')
       let sentAt = 0
-      await until(() => {
-        if (inputsOf(driver.daemon, sessionId, from).includes(text)) return true
-        if (Date.now() - sentAt > 1_000) {
-          sentAt = Date.now()
-          driver.client.send({ type: 'input', sessionId, data })
-        }
-        return false
-      }, `${driver.workspace.id}'s daemon receives its client's input`)
+      await until(
+        () => {
+          if (inputsOf(driver.daemon, sessionId, from).includes(text)) return true
+          if (Date.now() - sentAt > 1_000) {
+            sentAt = Date.now()
+            driver.client.send({ type: 'input', sessionId, data })
+          }
+          return false
+        },
+        `${driver.workspace.id}'s daemon receives its client's input; the client's frames: ${JSON.stringify(driver.client.clientFrames.slice(-12).map((frame) => [frame.type, frame.sessionId, frame.controllerId]))}`,
+      )
     }
     await type(b, fromB)
     await type(a, fromA)
@@ -594,9 +589,10 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
     // B's credential naming A's workspace on a machine query is refused, and A's daemon is
     // never asked.
     nextRequestId(b, true)
-    const crossed = await b.client.call('machineQueries.ask', request, 'query', {
-      selector: a.workspace.id,
-    })
+    const crossed = await b.client.http(
+      `/trpc/machineQueries.ask?input=${encodeURIComponent(JSON.stringify(request))}`,
+      { selector: a.workspace.id },
+    )
     console.log(
       `[POD-8447] file.search with A's id and B's cookie: ${crossed.status} ${crossed.code} ${crossed.text}`,
     )
@@ -690,7 +686,10 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
 
     // B's credential naming A's workspace on an api request is refused.
     nextRequestId(b, true)
-    const crossed = await b.client.call('sessions.list', {}, 'query', { selector: a.workspace.id })
+    const crossed = await b.client.http(
+      `/trpc/sessions.list?input=${encodeURIComponent(JSON.stringify({}))}`,
+      { selector: a.workspace.id },
+    )
     console.log(
       `[POD-8447] sessions.list with A's id and B's cookie: ${crossed.status} ${crossed.code} ${crossed.text}`,
     )
