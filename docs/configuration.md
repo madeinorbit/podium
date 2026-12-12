@@ -714,7 +714,9 @@ role may claim. Where lane `worker` runs:
   *background worker*, and runs the jobs there, so a job that computes never delays a request.
   The server supervises it: a crash or a missed heartbeat (30 s) restarts it with backoff
   (0, 1, 3, 10, 30 s), `/version` shows its state under `components.backgroundWorker`, and a
-  stop asks it to hand its jobs back within 5 s before it is killed. The child exits by itself
+  stop asks it to hand its jobs back (at once, unless `PODIUM_WORKER_STOP_GRACE_MS` is set; see
+  [Stopping a pool process](#stopping-a-pool-process)) and kills it if it has not exited 3.25 s
+  after that grace. The child exits by itself
   as soon as its parent is gone, without writing anything; a job it held is retaken after its
   hold runs out. On SQLite the child is a second writer of the same file.
 - A process with an **explicit role list** that is not worker-only starts no child and runs no
@@ -726,6 +728,28 @@ that binary), and a source checkout runs `scripts/cli.ts` the same way.
 `PODIUM_JOB_POLL_MS` sets how often a process scans for due jobs when no wake-up arrives
 (default 3000). `PODIUM_JOB_HELD_CONCURRENCY` caps the runs of held job kinds (requests waiting for an external service) a worker keeps at once (default 256). They do not take the four slots of
 ordinary jobs, and one statement per tick renews all of them.
+
+### Stopping a pool process
+
+A rolling deploy stops each process of a pool with SIGTERM. Each kind of process lets the work it
+is doing finish within a bound of its own (POD-8483):
+
+| Variable | Default | What the stop does |
+|---|---|---|
+| `PODIUM_API_STOP_GRACE_MS` | `20000` | `api`: every new request, `/version` included, is answered 503 at once (`/ready` too); the requests in flight finish, for up to this long; then the remaining connections are closed. A long poll still open then is cut and repeated by its client. |
+| `PODIUM_SYNC_STOP_WINDOW_MS` | `10000` | `sync`: `/ready`, `/health` and `/feed` answer 503 at once; the feed sockets open then are closed with 1012 (service restart) in batches spread evenly over this window, at most one batch every 100 ms. A client app redials after a random delay of 0 to 2 s and resumes by its position on another Sync process. |
+| `PODIUM_WORKER_STOP_GRACE_MS` | `20000` | background worker: it claims no job; the runs in flight finish, for up to this long; then the rest are aborted and their rows handed back in one statement, due at once for another worker. A kind marked `keepHoldAtStop` keeps its hold, as after a crash. |
+
+The defaults apply to a pool process: a process with a role list (`PODIUM_SERVER_ROLES`), and a
+Sync process on a public listener. A self-hosted server with no role list, its Sync child and its
+background worker child stop at once (a grace of 0), as before: `podium update` stops the old
+server with SIGTERM and kills it three seconds later. Each value is a whole number of
+milliseconds from 0 to 300000; another value refuses the start.
+
+The deployment's kill timeout after SIGTERM must cover the grace and the close that follows it
+(closing the store, a few seconds): at least 25 s for `api` and `worker` and 15 s for `sync` with
+the defaults. A hosted entry that races the close against a timeout of its own must allow as
+much.
 
 Every process still builds the in-memory service graph over its store, with that
 graph's own housekeeping timers (session residency),
@@ -811,7 +835,8 @@ Readiness responses are not cached and never wait for release feeds or setup com
 On hosted servers, `GET /health` is liveness: 200 plain text `ok` as soon as the process listens,
 including while release targets are unresolved. On self-hosted servers it retains the packaged
 restart gate: 503 `resolving update targets` until the boot resolution finishes, then 200 `ok`.
-Sync retains its JSON liveness answer, `{"ok":true,"role":"sync"}`. Routers and rolling deploys
+Sync retains its JSON liveness answer, `{"ok":true,"role":"sync"}`; while it stops it answers 503
+with `{"ok":false,"role":"sync","stopping":true}`. Routers and rolling deploys
 should use `/ready` to decide whether a process may receive traffic. See
 [hosted process readiness](cloud/process-readiness.md) for the hosted update and recovery rules.
 

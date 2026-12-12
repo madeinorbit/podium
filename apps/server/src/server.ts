@@ -197,11 +197,12 @@ import {
 } from './server-process-context'
 import { createServerReadiness, readinessWithAgentMachines } from './server-readiness'
 import { registerSetupRoute } from './setup-route'
-import { closeServerFast } from './shutdown'
+import { closeServerFast, RequestsInFlight } from './shutdown'
 import type { SignInCarryOver } from './sign-in-carry-over'
 import { browserSignInDevice } from './sign-in-device'
 import { registerSignInRoutes } from './sign-in-routes'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
+import { apiStopGraceMs, workerStopGraceMs } from './stop-grace'
 import {
   type SessionStore,
   StoreDatabase,
@@ -269,6 +270,12 @@ const loopLog = createLogger('server:loop')
  * server's side of "the assets under this page were replaced" (POD-3224).
  */
 const versionLog = createLogger('server:updates')
+
+/**
+ * How long a stopping machine-link job lane waits for the runs it aborted to unwind: the machine
+ * drain's own bound, as before POD-8483.
+ */
+const MACHINE_LINK_RUN_SETTLE_MS = 5_000
 
 /**
  * Thrown (as a rejection) by {@link startServer} when the chosen port is already
@@ -2337,6 +2344,11 @@ async function bootServer(
     if (ws) serverProcess.sockets.bind((credentialId) => ws.revokeClientCredential(credentialId))
 
     let acceptingRequests = true
+    const requestsInFlight = new RequestsInFlight()
+    // A pool api process lets the requests in flight finish when it stops (POD-8483); a
+    // self-hosted server stops at once, as its update kills it three seconds after SIGTERM.
+    const apiStopGrace = apiStopGraceMs(rolesNamed && runs.api)
+    const workerStopGrace = workerStopGraceMs(rolesNamed)
     let server: Pick<NativeServer<never>, 'port' | 'stop'>
     const listenStarted = performance.now()
     // A process with neither `api` nor `machine` serves nobody from outside.
@@ -2366,32 +2378,35 @@ async function bootServer(
             })
           }
           if (!acceptingRequests) return new Response('Server is shutting down', { status: 503 })
-          for (const plugin of opts.plugins ?? []) {
-            const response = await plugin.onRequest?.(request)
-            if (response) return response
-          }
-          const peerAddress = nativeServer.requestIP?.(request)?.address
-          if (peerAddress) requestPeerAddresses.set(request, peerAddress)
-          // Only this process may tell its Sync child the connection facts (POD-7767).
-          stripRelayFactHeaders(request.headers)
-          // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
-          if (children.syncPipe && !dataPlane.deferred && routedPath(request) === '/feed') {
-            return await children.syncPipe.handleRequest(request, nativeServer as never)
-          }
-          const upgrade =
-            !ws || dataPlane.deferred
-              ? null
-              : recoveryOnly && new URL(request.url).pathname !== '/daemon'
+          // Counted until its answer is ready: a stopping api lets it finish (POD-8483).
+          return await requestsInFlight.track(async () => {
+            for (const plugin of opts.plugins ?? []) {
+              const response = await plugin.onRequest?.(request)
+              if (response) return response
+            }
+            const peerAddress = nativeServer.requestIP?.(request)?.address
+            if (peerAddress) requestPeerAddresses.set(request, peerAddress)
+            // Only this process may tell its Sync child the connection facts (POD-7767).
+            stripRelayFactHeaders(request.headers)
+            // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
+            if (children.syncPipe && !dataPlane.deferred && routedPath(request) === '/feed') {
+              return await children.syncPipe.handleRequest(request, nativeServer as never)
+            }
+            const upgrade =
+              !ws || dataPlane.deferred
                 ? null
-                : await ws.handleRequest(request, nativeServer as never)
-          if (upgrade !== null) return upgrade
-          if (!servesHttpPath(request)) {
-            return new Response('Not found', { status: 404 })
-          }
-          const response = await app.fetch(observedRequest(request))
-          // Sync owns its streaming content coding, including identity.
-          if (new URL(request.url).pathname.startsWith('/sync/')) return response
-          return await compressHttpResponse(request, response)
+                : recoveryOnly && new URL(request.url).pathname !== '/daemon'
+                  ? null
+                  : await ws.handleRequest(request, nativeServer as never)
+            if (upgrade !== null) return upgrade
+            if (!servesHttpPath(request)) {
+              return new Response('Not found', { status: 404 })
+            }
+            const response = await app.fetch(observedRequest(request))
+            // Sync owns its streaming content coding, including identity.
+            if (new URL(request.url).pathname.startsWith('/sync/')) return response
+            return await compressHttpResponse(request, response)
+          })
         },
       })
       bootStage('listen', listenStarted)
@@ -2517,7 +2532,7 @@ async function bootServer(
         }
         return
       }
-      const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS, withServedEffectKinds } =
+      const { backgroundWorkerCommand, backgroundWorkerStopBoundMs, withServedEffectKinds } =
         await import('./background-worker')
       if (jobsClosing) return
       const command =
@@ -2543,7 +2558,7 @@ async function bootServer(
         // The child writes effect records as this server does: it is told which kinds this
         // server serves (POD-7755), as the sync worker is (POD-6770).
         command: () => withServedEffectKinds(command(), servedEffectKinds()),
-        stopGraceMs: BACKGROUND_WORKER_STOP_BOUND_MS + 3_000,
+        stopGraceMs: backgroundWorkerStopBoundMs(),
         ...(placement !== 'child' && placement.stallMs !== undefined
           ? { stallMs: placement.stallMs }
           : {}),
@@ -2857,13 +2872,32 @@ async function bootServer(
               // The client legs first (the Sync child's, POD-7767).
               children.syncPipe?.closeAll(SYNC_PIPE_GOING_AWAY_CLOSE)
             },
+            finishRequests: async () => {
+              if (apiStopGrace === 0 || requestsInFlight.size === 0) return
+              const waiting = requestsInFlight.size
+              const left = await requestsInFlight.finished(apiStopGrace)
+              log.info('stopping: requests in flight finished', {
+                waiting,
+                cut: left,
+                graceMs: apiStopGrace,
+              })
+            },
             drainStore: async (persist) => {
               // Background jobs first (POD-7291): the runners hand back what they hold and the
               // child stops, while the store still takes their writes.
               jobsClosing = true
               children.stopStarting()
               await jobsStarting
-              await Promise.all([...jobRunners.map((runner) => runner.close()), children.close()])
+              // Lane `worker` runs get the worker's stop grace; the machine-link lane stops at once
+              // and gives its aborted runs the machine drain's time to unwind.
+              await Promise.all([
+                ...jobRunners.map((runner) =>
+                  runner.lane === 'machine-link'
+                    ? runner.close(0, MACHINE_LINK_RUN_SETTLE_MS)
+                    : runner.close(workerStopGrace),
+                ),
+                children.close(),
+              ])
               // THE DRAIN (design point 16): every live workspace closes, 8 at a time, while the
               // database is open; its sockets then close with 4503 workspace_moved.
               await liveHost?.close()

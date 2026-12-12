@@ -39,3 +39,12 @@ export const WORKSPACE_MACHINE_LIMIT_CLOSE = {
   code: 4430,
   reason: 'workspace_machine_limit',
 } as const
+/**
+ * The process serving the socket is stopping for a restart or a deploy (RFC 6455 1012, POD-8483).
+ * A stopping Sync process closes its feed sockets with it, spread over its stop window; a client
+ * app redials after a random delay of up to {@link SERVICE_RESTART_REDIAL_MAX_MS} and resumes by
+ * its position, so the sockets of one process do not all come back in the same second.
+ */
+export const SERVICE_RESTART_CLOSE = { code: 1012, reason: 'service_restart' } as const
+/** The longest random delay before a client app redials a socket closed with 1012. */
+export const SERVICE_RESTART_REDIAL_MAX_MS = 2_000

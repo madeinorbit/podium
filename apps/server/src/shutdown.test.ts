@@ -3,7 +3,8 @@ import type { AddressInfo } from 'node:net'
 import { connect } from 'node:net'
 import { type BootProc, bootProcess } from '@podium/runtime/boot'
 import { describe, expect, it, vi } from 'vitest'
-import { closeServerFast } from './shutdown'
+import { closeServerFast, RequestsInFlight } from './shutdown'
+import { apiStopGraceMs, stopGraceMs, syncStopWindowMs, workerStopGraceMs } from './stop-grace'
 
 /** Minimal server double: close() resolves immediately, records force-close. */
 function makeServerDouble() {
@@ -267,5 +268,82 @@ describe('awaited shutdown persistence', () => {
     })
     expect(order).toEqual(['intake stopped', 'flushed', 'store closed', 'network closed'])
     expect(errors).toEqual([expect.stringContaining('async persistence failure')])
+  })
+})
+
+describe('a stopping api finishes the requests in flight (POD-8483)', () => {
+  it('waits for the requests in flight after intake stops and before anything is persisted', async () => {
+    const order: string[] = []
+    const inFlight = new RequestsInFlight()
+    let finishWrite!: () => void
+    const write = inFlight.track(
+      () =>
+        new Promise<string>((resolve) => {
+          finishWrite = () => {
+            order.push('write answered')
+            resolve('saved')
+          }
+        }),
+    )
+    const closing = closeServerFast({
+      closeWebSockets: async () => {
+        order.push('intake stopped')
+      },
+      finishRequests: async () => {
+        await inFlight.finished(5_000)
+        order.push('requests finished')
+      },
+      server: makeServerDouble(),
+      persist: [['flush', () => void order.push('persisted')]],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(order).toEqual(['intake stopped'])
+    finishWrite()
+    expect(await write).toBe('saved')
+    await closing
+    expect(order).toEqual(['intake stopped', 'write answered', 'requests finished', 'persisted'])
+  })
+
+  it('stops waiting at the grace and answers how many were left', async () => {
+    const inFlight = new RequestsInFlight()
+    void inFlight.track(() => new Promise(() => {}))
+    expect(inFlight.size).toBe(1)
+    const at = performance.now()
+    expect(await inFlight.finished(100)).toBe(1)
+    expect(performance.now() - at).toBeLessThan(1_000)
+    expect(await new RequestsInFlight().finished(10_000)).toBe(0)
+  })
+
+  it('counts a request that throws out again', async () => {
+    const inFlight = new RequestsInFlight()
+    await expect(
+      inFlight.track(async () => {
+        throw new Error('boom')
+      }),
+    ).rejects.toThrow('boom')
+    expect(inFlight.size).toBe(0)
+  })
+})
+
+describe('the stop graces (POD-8483)', () => {
+  it('default to 20 s, 10 s and 20 s in a pool process and to 0 elsewhere', () => {
+    expect(apiStopGraceMs(true, {})).toBe(20_000)
+    expect(syncStopWindowMs(true, {})).toBe(10_000)
+    expect(workerStopGraceMs(true, {})).toBe(20_000)
+    expect(apiStopGraceMs(false, {})).toBe(0)
+    expect(syncStopWindowMs(false, {})).toBe(0)
+    expect(workerStopGraceMs(false, {})).toBe(0)
+  })
+
+  it('take a setting in either kind of process, and refuse one that is not 0 to 300000 ms', () => {
+    expect(apiStopGraceMs(false, { PODIUM_API_STOP_GRACE_MS: '1500' })).toBe(1_500)
+    expect(workerStopGraceMs(true, { PODIUM_WORKER_STOP_GRACE_MS: '0' })).toBe(0)
+    for (const bad of ['-1', '1.5', 'soon', '300001']) {
+      expect(() =>
+        stopGraceMs('PODIUM_SYNC_STOP_WINDOW_MS', true, 10_000, {
+          PODIUM_SYNC_STOP_WINDOW_MS: bad,
+        }),
+      ).toThrow('PODIUM_SYNC_STOP_WINDOW_MS')
+    }
   })
 })

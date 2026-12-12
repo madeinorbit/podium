@@ -20,7 +20,8 @@
  *   moves its hold (and so `due_at`) forward.
  * - FINISH: `finishDone` deletes the row, or releases it to its pending due time;
  *   `finishAgain` releases it to a next due time; `finishFailed` backs it off; `park` and
- *   `drop` end it at its retry limit; `release` hands an interrupted run back. Every finish is
+ *   `drop` end it at its retry limit; `release` hands an interrupted run back (`releaseMany`: every
+ *   run a stopping runner still holds, in one statement). Every finish is
  *   guarded by `holder` AND `attempt`, so the finish of a holder another process has replaced
  *   changes nothing. Run inside the handler's last write transaction, it commits or rolls back
  *   with that transaction's writes.
@@ -420,6 +421,50 @@ const releaseInterrupted = preparedGlobal((db, t) => {
     .set({ ...noHold, dueAt: now, updatedAt: now })
     .where(heldBy(t))
     .returning({ key: j(t).jobKey })
+    .prepare()
+})
+
+/**
+ * INTERRUPTED, MANY (POD-8483): {@link releaseInterrupted} for every run of one holder a stopping
+ * runner hands back, in ONE statement whatever their number. The runs travel as one bound JSON
+ * array of their keys and attempts, as {@link renewJobs} takes them; `holder` and `attempt` guard
+ * each row. Returns the keys it released: a run left out had already lost its hold.
+ */
+const releaseInterruptedMany = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  const set = { ...noHold, dueAt: now, updatedAt: now }
+  const returning = { workspaceId: j(t).workspaceId, kind: j(t).kind, key: j(t).jobKey }
+  if (dialectOf(db) === 'pg') {
+    return db
+      .update(j(t))
+      .set(set)
+      .from(
+        sql`json_to_recordset(CAST(${P('rows')} AS json)) AS r(w text, k text, key text, a bigint)`,
+      )
+      .where(
+        and(
+          sql`${j(t).workspaceId} = r.w COLLATE "C"`,
+          sql`${j(t).kind} = r.k COLLATE "C"`,
+          sql`${j(t).jobKey} = r.key COLLATE "C"`,
+          sql`${j(t).attempt} = r.a`,
+          eq(j(t).holder, P('holder')),
+        ),
+      )
+      .returning(returning)
+      .prepare()
+  }
+  return db
+    .update(j(t))
+    .set(set)
+    .where(
+      and(
+        eq(j(t).holder, P('holder')),
+        sql`(${j(t).workspaceId}, ${j(t).kind}, ${j(t).jobKey}, ${j(t).attempt}) IN
+          (SELECT value ->> '$.w', value ->> '$.k', value ->> '$.key', value ->> '$.a'
+          FROM json_each(${P('rows')}))`,
+      ),
+    )
+    .returning(returning)
     .prepare()
 })
 
@@ -891,6 +936,27 @@ export class JobsRepository {
   /** Hand an interrupted run back, due now. False when the hold was already lost. */
   async release(hold: JobHold): Promise<boolean> {
     return (await releaseInterrupted(this.db).all(guard(hold))).length > 0
+  }
+
+  /**
+   * {@link release} for many runs of `holder` in ONE statement (POD-8483): what a stopping runner
+   * hands back, each row due at once. Returns the holds it released, by {@link holdId}. Nothing
+   * to release runs nothing.
+   */
+  async releaseMany(holder: string, holds: readonly JobHold[]): Promise<Set<string>> {
+    if (holds.length === 0) return new Set()
+    for (const hold of holds) {
+      if (hold.holder !== holder) {
+        throw new Error(`jobs.releaseMany: a hold of ${hold.holder} released as ${holder}`)
+      }
+    }
+    const released = await releaseInterruptedMany(this.db).all({
+      holder,
+      rows: JSON.stringify(
+        holds.map((h) => ({ w: h.workspaceId, k: h.kind, key: h.key, a: h.attempt })),
+      ),
+    })
+    return new Set(released.map((r) => holdId(r.workspaceId, r.kind, r.key)))
   }
 
   /** The parked rows, per kind. */

@@ -32,6 +32,11 @@
  * headers its main process set (`gateway/relay-facts.ts`), and it compresses nothing: its one
  * peer is the main process, which compresses the client leg.
  *
+ * HOW IT STOPS (POD-8483). Readiness, `/health` and `/feed` answer 503 at once; the sockets open
+ * then are closed with 1012 (service restart) in batches spread evenly over the stop window
+ * (`PODIUM_SYNC_STOP_WINDOW_MS`, 10 s on a public listener, none on a private one); the client
+ * apps redial another Sync process after a random delay and resume by their position.
+ *
  * WHAT IT CANNOT JUDGE. It records no access move and keeps no recorded-through mark, so a
  * refused resume is a rescope only on a move the durable rows hold; anything else is
  * `feedResyncRequired`, and the client app's HTTP reload asks the writing process (design 8).
@@ -50,6 +55,7 @@ import {
   MIN_CLIENT_WIRE_VERSION,
   negotiateVersion,
   parseClientMessage,
+  SERVICE_RESTART_CLOSE,
   type ServerMessage,
   SIGN_IN_ENDED_CLOSE,
   SubscriptionRegistry,
@@ -105,6 +111,7 @@ import { composeReadLedger } from './read-composition'
 import { createProcessReadiness, processReadinessResponse } from './ready-route'
 import { type ReportServerError, type ServerErrorHook, serverErrors } from './server-errors'
 import type { ServerMode } from './server-mode'
+import { syncStopWindowMs } from './stop-grace'
 import type { SessionStore } from './store'
 import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
 import { catchUpAtStartup } from './sync/catch-up'
@@ -164,6 +171,12 @@ export interface SyncProcessOptions {
    * Only here are the main process's connection-fact headers read.
    */
   readonly privateListener?: SyncPrivateListener
+  /**
+   * The window over which a stop closes the feed sockets (POD-8483). Default:
+   * `PODIUM_SYNC_STOP_WINDOW_MS`, 10 s on a public listener (a pool process) and 0 on a private
+   * one (a self-hosted server's child, whose main process has already closed the client legs).
+   */
+  readonly stopWindowMs?: number
 }
 
 /** Where the Sync child listens: never a network port its main process does not guard. */
@@ -349,6 +362,8 @@ async function bootSyncProcess(
   const sockets = new Set<NativeGatewaySocket>()
   const alive = new WeakSet<HeartbeatSocket>()
   const connectionOf = new Map<NativeGatewaySocket, FeedConnection>()
+  /** Set at the stop: `/health` answers 503 and `/feed` takes no new socket (POD-8483). */
+  let stopping = false
   const now = Date.now
   // POD-7987: collapsed, or the LEGACY replay fallback, chosen once at startup.
   const catchUp = catchUpAtStartup()
@@ -837,11 +852,16 @@ async function bootSyncProcess(
       if (peer) peerAddresses.set(request, peer)
       const url = new URL(request.url)
       const path = routedPath(request)
-      if (path === '/health') return Response.json({ ok: true, role: 'sync' })
+      // A stopping process answers 503: the front router sends it no new socket (POD-8483).
+      if (path === '/health')
+        return stopping
+          ? Response.json({ ok: false, role: 'sync', stopping: true }, { status: 503 })
+          : Response.json({ ok: true, role: 'sync' })
       if (request.method === 'GET' && path === '/ready')
         return processReadinessResponse(processReadiness.status())
       if (path === '/version') return Response.json(status())
       if (path === '/feed') {
+        if (stopping) return jsonRefusal(503, { error: 'server_stopping' })
         const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
         try {
           return await upgradeFeed(request, url, upgrade ? srv : undefined)
@@ -878,6 +898,35 @@ async function bootSyncProcess(
   })
 
   let closing: Promise<void> | undefined
+  const stopWindow = options.stopWindowMs ?? syncStopWindowMs(privateListener === undefined)
+  /**
+   * THE STOP (POD-8483): every feed socket open now is closed with 1012 (service restart), in
+   * batches spread evenly over the stop window, so the client apps of this process come back to
+   * the others, and catch up through the api, a few at a time rather than all in one second.
+   */
+  const closeFeedSocketsOver = async (windowMs: number): Promise<void> => {
+    const open = [...connectionOf.values()]
+    if (open.length === 0 || windowMs <= 0) return
+    const batches = Math.max(1, Math.min(open.length, Math.floor(windowMs / STOP_BATCH_MIN_MS)))
+    const every = windowMs / batches
+    log.info('stopping: closing the feed sockets over the stop window', {
+      sockets: open.length,
+      batches,
+      windowMs,
+    })
+    let next = 0
+    for (let batch = 0; batch < batches; batch++) {
+      if (batch > 0) await new Promise((resolve) => setTimeout(resolve, every))
+      const end = Math.floor(((batch + 1) * open.length) / batches)
+      for (; next < end; next++) {
+        const conn = open[next] as FeedConnection
+        // Closed by its client app meanwhile.
+        if (!connectionOf.has(conn.socket)) continue
+        detach(conn)
+        conn.socket.end(SERVICE_RESTART_CLOSE.code, SERVICE_RESTART_CLOSE.reason)
+      }
+    }
+  }
   return {
     // A Unix socket listener has no port.
     port: server.port ?? 0,
@@ -888,8 +937,10 @@ async function bootSyncProcess(
     started: () => started,
     close: () => {
       processReadiness.stop()
+      stopping = true
       closing ??= (async () => {
         heartbeat.stop()
+        await closeFeedSocketsOver(stopWindow)
         for (const socket of sockets) socket.terminate()
         await server.stop(true)
         await host.close()
@@ -899,6 +950,9 @@ async function bootSyncProcess(
     },
   }
 }
+
+/** The shortest time between two batches of a stop's socket closes (POD-8483). */
+const STOP_BATCH_MIN_MS = 100
 
 /** A socket's sign-in check fails closed when its last answer is older than two heartbeats. */
 const CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS = CLIENT_PLANE_LIVENESS.heartbeatIntervalMs * 2

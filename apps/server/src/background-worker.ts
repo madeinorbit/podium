@@ -35,7 +35,8 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
  * nothing (`workspaces.identity`).
  *
  * HOW IT STOPS. `stop` on the lifecycle line: the runner stops taking jobs, gives a running job
- * its bound to finish, hands back what is still running, and the store closes. The line
+ * its grace to finish (`PODIUM_WORKER_STOP_GRACE_MS`, 0 here by default), hands back what is still
+ * running in one statement, and the store closes. The line
  * closing (the parent died, or was killed) ends the process AT ONCE, with no further write: a
  * job it held is taken over by another worker when its hold runs out.
  */
@@ -52,7 +53,12 @@ import type { HostMachine } from './host-machine'
 import type { IdentitySeam } from './identity/server-identity'
 import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
-import { heldJobStores, JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
+import {
+  ABORTED_RUN_SETTLE_MS,
+  heldJobStores,
+  JobRunner,
+  type JobRunnerOptions,
+} from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
 import { LogIngestService } from './modules/logs/service'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
@@ -63,6 +69,7 @@ import type { PodiumPlugin } from './plugins'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { pluginServerErrorHook, type ReportServerError, serverErrors } from './server-errors'
 import { type ServerMode, serverCapabilities } from './server-mode'
+import { workerStopGraceMs } from './stop-grace'
 import {
   STORE_SECOND_WRITER_ENV,
   StoreDatabase,
@@ -89,8 +96,22 @@ export const BACKGROUND_WORKER_EFFECT_KINDS_ENV = 'PODIUM_BACKGROUND_WORKER_EFFE
 /** The child's heartbeat, in ms (tests shorten it to make a stall quick to see). */
 export const BACKGROUND_WORKER_HEARTBEAT_ENV = 'PODIUM_BACKGROUND_WORKER_HEARTBEAT_MS'
 
-/** How long a stopping worker gives a running job before it hands the job back. */
-export const BACKGROUND_WORKER_STOP_BOUND_MS = 5_000
+/**
+ * How long a stopping background worker child gives its running jobs before it hands them back
+ * (POD-8483): `PODIUM_WORKER_STOP_GRACE_MS`, 0 by default. The child belongs to a self-hosted
+ * server, whose update kills the old server three seconds after its SIGTERM.
+ */
+export function backgroundWorkerStopGraceMs(env: Record<string, string | undefined> = process.env) {
+  return workerStopGraceMs(false, env)
+}
+
+/**
+ * How long the server waits for its stopping child before it kills it: the grace, the aborted
+ * runs' unwinding, and three seconds to close the store.
+ */
+export function backgroundWorkerStopBoundMs(env: Record<string, string | undefined> = process.env) {
+  return backgroundWorkerStopGraceMs(env) + ABORTED_RUN_SETTLE_MS + 3_000
+}
 
 export interface BackgroundWorkerOptions {
   /** The hosted root's plugins: declare their kinds before this worker can claim a job. */
@@ -129,8 +150,8 @@ export interface BackgroundWorker {
   readonly runner: JobRunner
   /** Lane `identity` over every workspace, when the worker was given `workspaces` (POD-8092). */
   readonly identityRunner?: JobRunner
-  /** Stop taking jobs, let running ones settle within `boundMs`, close the store. */
-  close(boundMs?: number): Promise<void>
+  /** Stop taking jobs, give running ones `graceMs` to finish, hand back the rest, close the store. */
+  close(graceMs?: number): Promise<void>
 }
 
 /** Open the store and start the runner on lane `worker`, writing through ledger compositions. */
@@ -142,9 +163,9 @@ export async function startBackgroundWorker(
   try {
     const handle = await bootBackgroundWorker(options, errors.report)
     const close = handle.close.bind(handle)
-    handle.close = async (boundMs) => {
+    handle.close = async (graceMs) => {
       try {
-        await close(boundMs)
+        await close(graceMs)
       } finally {
         detach()
       }
@@ -299,10 +320,10 @@ async function bootBackgroundWorker(
     database,
     runner,
     ...(identityRunner ? { identityRunner } : {}),
-    close: (boundMs = BACKGROUND_WORKER_STOP_BOUND_MS) => {
+    close: (graceMs = backgroundWorkerStopGraceMs()) => {
       closing ??= (async () => {
-        await identityRunner?.close(boundMs)
-        await runner.close(boundMs)
+        // Both lanes stop together: each run of either gets the same grace.
+        await Promise.all([identityRunner?.close(graceMs), runner.close(graceMs)])
         await services.close()
         await logIngest?.close()
         await stores.close()

@@ -9,6 +9,7 @@
  *   `probe` (POD-8104: whose workspace the run's records name).
  * - `test.job` with `ask` asks the machine `test.echo` first (POD-8030), through the run's
  *   `ctx.machineQueries`, and records the echoed text in its marker's key (`<job key>=<text>`).
+ * - `test.held` is `test.job` as a held kind with a 30 s hold (POD-8483).
  * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way. With
  *   `linkAsk` it asks `test.echo` through its run's live modules (`ctx.machine`, POD-8092), so
  *   over this process's own link of the job's workspace, and records `=<echo>@<modules' workspace>`.
@@ -49,6 +50,13 @@ export const CORE_TEST_REACTIONS_ENV = 'PODIUM_CORE_TEST_REACTIONS'
 export const TEST_REACTION_SESSION_PREFIX = 'reaction-'
 /** A test job's hold: short, so a takeover after a crash is quick to see. */
 export const TEST_JOB_HOLD_MS = 3_000
+/**
+ * `test.held` (POD-8483): `test.job` as a held kind, whose runner renews its long hold while it
+ * runs. A takeover after the hold is then slow to see, so a row handed back at a stop is told
+ * apart from one that waited out its hold.
+ */
+export const TEST_HELD_JOB = 'test.held'
+export const TEST_HELD_JOB_HOLD_MS = 30_000
 
 export const TestJobPayload = z
   .object({
@@ -228,6 +236,14 @@ export function defineCoreTestJobKinds(): void {
     maxItems: 1,
     holdMs: TEST_JOB_HOLD_MS,
     retry: { limit: 3, baseMs: 200 },
+    run,
+  })
+  defineJobKind({
+    kind: TEST_HELD_JOB,
+    payload: TestJobPayload,
+    maxItems: 1,
+    held: true,
+    holdMs: TEST_HELD_JOB_HOLD_MS,
     run,
   })
   // A test's flagged kind needs its allowlist line like any other.

@@ -97,6 +97,12 @@ import {
 
 const log = createLogger('server:jobs')
 
+/**
+ * How long a stopping runner waits for the runs it aborted to unwind before it lets their stores
+ * go (POD-8483). A run that heeds its signal ends within a statement.
+ */
+export const ABORTED_RUN_SETTLE_MS = 250
+
 /** The default poll: as the wake-up hub's, so a lost wake-up costs at most this. */
 export const DEFAULT_JOB_POLL_MS = 3_000
 /** The environment variable that sets a process's job poll, in ms (tests and operators). */
@@ -389,6 +395,9 @@ export class JobRunner {
   private unsubscribe: (() => void) | undefined
   private started = false
   private closing: Promise<void> | undefined
+  /** The runs a stopping runner hands back in one statement, and that statement (POD-8483). */
+  private readonly handedBack = new Set<JobHold>()
+  private stopRelease: Promise<Set<string>> | undefined
   private ranSinceSummary = false
 
   constructor(private readonly options: JobRunnerOptions) {
@@ -951,6 +960,11 @@ export class JobRunner {
   }
 
   private async releaseAfterAbort(hold: JobHold): Promise<JobRunResult['outcome']> {
+    // Handed back by the stop's one statement: its answer is this run's.
+    if (this.handedBack.has(hold) && this.stopRelease) {
+      const released = await this.stopRelease
+      return released.has(holdId(hold.workspaceId, hold.kind, hold.key)) ? 'released' : 'lost'
+    }
     try {
       return (await this.database.jobs.release(hold)) ? 'released' : 'lost'
     } catch (error) {
@@ -1166,48 +1180,76 @@ export class JobRunner {
   }
 
   /**
-   * Stop: no new claims; running jobs get their abort signal and `boundMs` to settle. A run
-   * still going then is handed back (its row due now), and its late finish changes nothing.
-   * A kind with `keepHoldAtStop` is not handed back: its row stays held until the hold lapses,
-   * as after a crash, because an effect it already sent may still land (POD-8106).
+   * Stop (POD-8483): no new claims, and the runs in flight get `graceMs` to finish. The runs still
+   * going then are aborted, and their rows handed back in ONE statement, each due at once for
+   * another runner; an aborted run's late finish changes nothing, since every finish is guarded
+   * by holder and attempt. A kind with `keepHoldAtStop` is aborted but not handed back: its row
+   * stays held until the hold lapses, as after a crash, because an effect it already sent may
+   * still land (POD-8106). The aborted runs get `settleMs` to unwind before their stores are let
+   * go; a run still going after that keeps no store (POD-8296).
    */
-  close(boundMs = 5_000): Promise<void> {
+  close(graceMs = 0, settleMs = ABORTED_RUN_SETTLE_MS): Promise<void> {
     if (this.closing) return this.closing
     this.closing = (async () => {
       this.unsubscribe?.()
       if (this.pollTimer) clearTimeout(this.pollTimer)
       if (this.summaryTimer) clearInterval(this.summaryTimer)
       this.logSummary()
-      const runs = [...this.active]
-      for (const run of runs) run.abort.abort(new Error('the process is stopping'))
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const bound = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, boundMs)
+      // A scan in progress may still claim a row it had read: that run joins the wait.
+      const deadline = performance.now() + graceMs
+      await within(this.scanning ?? Promise.resolve(), graceMs)
+      await within(this.settled(), deadline - performance.now())
+      const rest = [...this.active]
+      if (rest.length === 0) return
+      const handBack = rest.filter((run) => !run.keepHoldAtStop)
+      for (const run of handBack) this.handedBack.add(run.hold)
+      this.stopRelease = this.database.jobs
+        .releaseMany(
+          this.holder,
+          handBack.map((run) => run.hold),
+        )
+        .catch((error: unknown) => {
+          log.warn('the running jobs could not be handed back at shutdown', {
+            holder: this.holder,
+            runs: handBack.length,
+            err: error,
+          })
+          return new Set<string>()
+        })
+      for (const run of rest) run.abort.abort(new Error('the process is stopping'))
+      const released = await this.stopRelease
+      log.info('a stopping job runner handed back its running jobs', {
+        holder: this.holder,
+        running: rest.length,
+        handedBack: released.size,
+        graceMs,
       })
-      await Promise.race([
-        Promise.all([this.scanning, ...runs.map((r) => r.settled)]).then(() => undefined),
-        bound,
-      ])
-      if (timer) clearTimeout(timer)
-      // A run still going past the bound keeps no store: the process closes it (POD-8296).
+      await within(Promise.all(rest.map((run) => run.settled)), settleMs)
       for (const run of this.active) {
         this.identityHolds.get(run.hold)?.release()
         this.storeHolds.get(run.hold)?.release()
       }
-      await Promise.all(
-        [...this.active]
-          .filter((run) => !run.keepHoldAtStop)
-          .map((run) =>
-            this.database.jobs.release(run.hold).catch((error: unknown) => {
-              log.warn('a running job could not be handed back at shutdown', {
-                kind: run.hold.kind,
-                err: error,
-              })
-            }),
-          ),
-      )
     })()
     return this.closing
+  }
+}
+
+/** `work`, or nothing once `ms` has passed: a bounded wait of the stop. */
+async function within(work: Promise<unknown>, ms: number): Promise<void> {
+  if (ms <= 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      work.then(
+        () => undefined,
+        () => undefined,
+      ),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 

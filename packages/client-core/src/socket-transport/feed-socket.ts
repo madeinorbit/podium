@@ -21,6 +21,8 @@ import {
   encode,
   MIN_CLIENT_WIRE_VERSION,
   parseServerMessageLenient,
+  SERVICE_RESTART_CLOSE,
+  SERVICE_RESTART_REDIAL_MAX_MS,
   type ServerMessageLenient,
   type SyncKindTokens,
 } from '@podium/protocol'
@@ -194,6 +196,8 @@ export interface FeedSocketOptions {
   onHealth?: (health: FeedSocketHealth) => void
   /** One yielded feed task, for long-task and interactability budget telemetry. */
   onFeedTask?: (timing: FeedTaskTiming) => void
+  /** The random source of the redial delay after a 1012 close (tests inject one). */
+  random?: () => number
 }
 
 /**
@@ -254,6 +258,8 @@ export class FeedSocket {
   private pendingRetryMs = RECONNECT_MIN_MS
   private workspaceClose: WorkspaceClose | undefined
   private retryNotBefore = 0
+  /** The redial delay a 1012 close drew, used by the next reconnect only (POD-8483). */
+  private redialAfterMs: number | undefined
   /** Whether the CURRENT socket has delivered anything: what licenses the backoff reset. */
   private sawTraffic = false
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
@@ -457,6 +463,14 @@ export class FeedSocket {
       if (this.workspaceClose === 'connection-limit')
         this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
       if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
+      // A Sync process stopping for a deploy (POD-8483): it closes its sockets over its stop
+      // window, and each client app redials after a random delay of up to 2 s on top of that, so
+      // one process's client apps do not all land on the others in the same instant.
+      if (cause.cause === 'close-event' && cause.code === SERVICE_RESTART_CLOSE.code) {
+        this.redialAfterMs = Math.floor(
+          (this.opts.random ?? Math.random)() * SERVICE_RESTART_REDIAL_MAX_MS,
+        )
+      }
     }
     this.setWelcomed(false)
     if (this.intentionalClose) return
@@ -471,8 +485,11 @@ export class FeedSocket {
 
   private scheduleReconnect(): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
+    const redialAfter = this.redialAfterMs
+    this.redialAfterMs = undefined
     const jittered =
-      Math.max(0, this.retryNotBefore - Date.now()) || jitteredReconnectMs(this.reconnectDelay)
+      redialAfter ??
+      (Math.max(0, this.retryNotBefore - Date.now()) || jitteredReconnectMs(this.reconnectDelay))
     this.pendingRetryMs = jittered
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined

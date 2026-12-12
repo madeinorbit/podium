@@ -1160,6 +1160,106 @@ describe('the runner', () => {
     expect(await database.jobs.due('worker', 10)).toHaveLength(1)
   })
 
+  it('lets a run finish within its grace at close, then hands the rest back in ONE statement, each due at once (POD-8483)', async () => {
+    kinds.define({
+      kind: 'test.quick',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async (ctx) => {
+        await sleep(100)
+        return await ctx.commit(() => writeMarker('quick-finished'), 'done')
+      },
+    })
+    kinds.define({
+      kind: 'test.stuck',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      // Ignores its signal: only the stop's hand-back frees its row.
+      run: () => new Promise(() => {}),
+    })
+    for (const [kind, key] of [
+      ['test.quick', ''],
+      ['test.stuck', 'a'],
+      ['test.stuck', 'b'],
+      ['test.stuck', 'c'],
+    ] as const) {
+      await database.jobs.schedule({
+        workspace: '',
+        kind,
+        key,
+        lane: 'worker',
+        delayMs: 0,
+        payloadJson: null,
+      })
+    }
+    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
+    await runner.pollOnce()
+    expect(runner.diagnostics().running).toBe(4)
+    const releaseMany = vi.spyOn(database.jobs, 'releaseMany')
+    const release = vi.spyOn(database.jobs, 'release')
+    const at = performance.now()
+    await runner.close(500)
+    const took = performance.now() - at
+    // The grace, then the settle bound of the aborted runs that never end.
+    expect(took).toBeGreaterThanOrEqual(450)
+    expect(took).toBeLessThan(2_000)
+    // The quick run finished inside the grace: its row is gone and its write landed.
+    expect(await database.jobs.get('', 'test.quick', '')).toBeUndefined()
+    expect(await markerOf('quick-finished')).toBeDefined()
+    // The three stuck runs: one statement handed every row back, each due now.
+    expect(releaseMany).toHaveBeenCalledTimes(1)
+    expect(releaseMany.mock.calls[0]?.[1].map((hold) => hold.key).sort()).toEqual(['a', 'b', 'c'])
+    expect(release).not.toHaveBeenCalled()
+    for (const key of ['a', 'b', 'c']) {
+      expect(await database.jobs.get('', 'test.stuck', key)).toMatchObject({ holder: null })
+    }
+    expect(
+      (await database.jobs.due('worker', 10)).filter((row) => row.kind === 'test.stuck'),
+    ).toHaveLength(3)
+  })
+
+  it('hands back in one statement only the holds still its own (POD-8483)', async () => {
+    for (const key of ['mine', 'taken']) {
+      await database.jobs.schedule({
+        workspace: '',
+        kind: 'test.stuck',
+        key,
+        lane: 'worker',
+        delayMs: 0,
+        payloadJson: null,
+      })
+    }
+    const holds = []
+    for (const key of ['mine', 'taken']) {
+      const claimed = await database.jobs.claim({
+        workspace: '',
+        kind: 'test.stuck',
+        key,
+        lane: 'worker',
+        holder: 'me',
+        holdMs: 60_000,
+      })
+      if (!claimed) throw new Error(`no claim of ${key}`)
+      holds.push({
+        workspaceId: '',
+        kind: 'test.stuck',
+        key,
+        holder: 'me',
+        attempt: claimed.attempt,
+      })
+    }
+    // Another attempt took `taken` over: the guard leaves it alone.
+    const stale = { ...(holds[1] as (typeof holds)[number]), attempt: 99 }
+    const released = await countStatements(store, async () =>
+      database.jobs.releaseMany('me', [holds[0] as (typeof holds)[number], stale]),
+    )
+    expect(released.statements).toBe(1)
+    expect([...released.result]).toHaveLength(1)
+    expect(await database.jobs.get('', 'test.stuck', 'mine')).toMatchObject({ holder: null })
+    expect(await database.jobs.get('', 'test.stuck', 'taken')).toMatchObject({ holder: 'me' })
+    expect(await database.jobs.releaseMany('me', [])).toEqual(new Set())
+  })
+
   it('keeps the hold of a keepHoldAtStop run still going at close: the row waits out its hold, as after a crash (POD-8106)', async () => {
     kinds.define({
       kind: 'test.effect',

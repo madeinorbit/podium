@@ -37,6 +37,7 @@
 
 import type { ConnectionFacts } from '@podium/identity'
 import { createLogger } from '@podium/logger'
+import { SERVICE_RESTART_CLOSE } from '@podium/protocol'
 import { jsonRefusal } from './client-upgrade'
 import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
 import type { NativeServer, NativeServerWebSocket, NativeWebSocketHandler } from './native-socket'
@@ -50,8 +51,6 @@ export type SyncPipeTarget =
   | { readonly unix: string }
   | { readonly port: number; readonly secret: string }
 
-/** The close a client leg gets when its child leg ended without a close frame. */
-export const SYNC_PIPE_SERVICE_RESTART_CLOSE = { code: 1012, reason: 'service_restart' } as const
 /** The close every client leg gets when the main process stops. */
 export const SYNC_PIPE_GOING_AWAY_CLOSE = { code: 1001, reason: 'going_away' } as const
 
@@ -133,7 +132,7 @@ class PipedConnection {
 function clientCloseFor(code: number, reason: string): { code: number; reason: string } {
   // 1005: closed without a code; 1006 and 1015: no close frame at all (the child died).
   if (code === 1005) return { code: 1000, reason }
-  if (code === 1006 || code === 1015) return SYNC_PIPE_SERVICE_RESTART_CLOSE
+  if (code === 1006 || code === 1015) return SERVICE_RESTART_CLOSE
   return { code, reason }
 }
 

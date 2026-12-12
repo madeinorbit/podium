@@ -86,6 +86,11 @@ import { coreTestQueuedInput } from './core-test-queued-input'
 import { coreTestSavedReadings } from './core-test-saved-readings'
 import { coreTestSettings } from './core-test-settings'
 import {
+  bindSlowWriteDatabase,
+  CORE_TEST_SLOW_WRITE_ENV,
+  slowWritePlugin,
+} from './core-test-slow-write'
+import {
   countIntervals,
   failHydrate,
   measureLoopStalls,
@@ -306,7 +311,15 @@ const startingServer = startServer({
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
   ...(syncChild === undefined ? {} : { syncChild }),
   // The test plugin with both per-workspace hooks (POD-8184).
-  ...(process.env[CORE_TEST_PLUGIN_ENV] === '1' ? { plugins: [corePlugin] } : {}),
+  ...(process.env[CORE_TEST_PLUGIN_ENV] === '1' || process.env[CORE_TEST_SLOW_WRITE_ENV] === '1'
+    ? {
+        plugins: [
+          ...(process.env[CORE_TEST_PLUGIN_ENV] === '1' ? [corePlugin] : []),
+          // A slow write to stop an api process under (POD-8483).
+          ...(process.env[CORE_TEST_SLOW_WRITE_ENV] === '1' ? [slowWritePlugin] : []),
+        ],
+      }
+    : {}),
 })
 // Every drop and drain, with its reason, for the on-demand tests (POD-8102).
 void startingServer.then(
@@ -326,6 +339,7 @@ const attentionPush =
       )
     : undefined
 const server = await startingServer
+bindSlowWriteDatabase(server.database)
 // THE PERMANENT LIVE COMPOSITION, in a core with the `machine` role (POD-8102). A core without
 // it holds no registry: a helper built on one throws when a test asks it for something.
 const live = server.permanent?.live

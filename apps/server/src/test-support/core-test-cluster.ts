@@ -598,6 +598,11 @@ function spawnCore(
               PODIUM_CORE_TEST_WORKER_STALL_MS: String(jobs.stallMs),
               PODIUM_BACKGROUND_WORKER_HEARTBEAT_MS: String(Math.max(50, jobs.stallMs / 6)),
             }),
+        // Short stop graces (POD-8483): a cluster stops its processes often. A test of the stop
+        // itself sets the ones it measures (`env`).
+        PODIUM_API_STOP_GRACE_MS: '1000',
+        PODIUM_WORKER_STOP_GRACE_MS: '1000',
+        PODIUM_SYNC_STOP_WINDOW_MS: '500',
         ...extraEnv,
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -676,11 +681,11 @@ function spawnCore(
     },
     async close() {
       requestExit('SIGTERM')
-      // The worker's stop bound (5 s, BACKGROUND_WORKER_STOP_BOUND_MS) plus the 3 s the server
-      // gives its worker child to close after it: a run that uses the whole bound still exits
-      // in order (POD-8106).
+      // More than a pool process's default stop grace (20 s, POD-8483) and the server's wait for
+      // its worker child (`backgroundWorkerStopBoundMs`) with 3 s to close after it: a run that
+      // uses the whole bound still exits in order (POD-8106).
       const timeout =
-        requestedExit === 'SIGTERM' ? setTimeout(() => child.kill('SIGKILL'), 8_000) : undefined
+        requestedExit === 'SIGTERM' ? setTimeout(() => child.kill('SIGKILL'), 30_000) : undefined
       try {
         await checkExit()
       } finally {
