@@ -603,9 +603,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['profile', 'status', 'setDisplayName', 'setEmail', 'setPassword', 'setLoginRequired'], A],
   ]),
   ...procedures('telemetry', [[['preview', 'state', 'recordGithubStar', 'resetId', 'set'], A]]),
-  // The unlocked key is a copy in each process's memory (POD-7826, working copies): not the live
-  // part, and the only rows left with verdict b (`api-surface.census.test.ts`).
-  ...procedures('vault', [[['status', 'reset'], spec('b', 'POD-7826')]]),
+  // The workspace store's vault: each process reads the stored data key and its reset guard from
+  // the rows (POD-8480), so any process answers.
+  ...procedures('vault', [[['status', 'reset'], A]]),
   ...procedures('agentProfiles', [[['list', 'show', 'export'], A]]),
   ...procedures('memory', [[['preview', 'search', 'export'], A]]),
   ...procedures('notices', [[['list', 'unreadCount'], A]]),

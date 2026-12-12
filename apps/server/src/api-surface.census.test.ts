@@ -6,8 +6,7 @@
  * registrations of `sync.submit` (the composed registry's names), and the HTTP routes, sockets,
  * hook and control socket of `WORKSPACE_ENTRY_POINTS` (an HTTP row is resolved through the
  * edge's own `entryPointOf`). A row with verdict b to f names its owner. The driven set and the
- * harness's inputs agree. No row has an open owner (POD-8190): every row is a, c, d, e or f,
- * except the vault's two, whose open owner is not the live part (POD-7826, working copies).
+ * harness's inputs agree. No row has an open owner (POD-8190): every row is a, c, d, e or f.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { API_DRIVEN, API_SURFACE, type SurfaceRow, SYNC_REGISTRATIONS } from './api-surface'
@@ -99,11 +98,11 @@ describe('API_SURFACE (POD-8185)', () => {
     expect([...served.registrations].sort()).toEqual([...SYNC_REGISTRATIONS].sort())
   })
 
-  it('has no row with an open owner: no verdict b but the vault working copies (POD-8190)', () => {
+  it('has no row with an open owner: no verdict b (POD-8190)', () => {
     const open = API_SURFACE.filter((row) => row.verdict === 'b').map(
       (row) => `${row.entry} ${row.owners.join(',')}`,
     )
-    expect(open).toEqual(['trpc:vault.status POD-7826', 'trpc:vault.reset POD-7826'])
+    expect(open).toEqual([])
   })
 
   it('fails when a procedure is added without a row, or a row names nothing', () => {
