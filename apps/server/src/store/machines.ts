@@ -310,6 +310,19 @@ const machineRecordIds = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * The machines a plan's limit counts (POD-8439): live ones, neither revoked nor superseded.
+ * Every enrolment counts, whatever its pairing mode: the mode says how a machine was paired,
+ * not whose it is.
+ */
+const liveMachineCount = prepared((db, t) =>
+  db
+    .select({ count: sql<number>`count(*)`.mapWith(Number) })
+    .from(t.machines)
+    .where(inWorkspace(t.machines, isNull(t.machines.revokedAt), isNull(t.machines.supersededBy)))
+    .prepare(),
+)
+
 // Every query this repository runs, prepared once per store [POD-6147].
 
 const liveMachineById = (t: StoreTables): SQL | undefined =>
@@ -1064,6 +1077,12 @@ export class MachinesRepository {
 
   async listMachines(): Promise<MachineRecord[]> {
     return (await machinesByCreation(this.db).all()).map(machineRecordFromRow)
+  }
+
+  /** How many live machines the workspace has: what a plan's machine limit counts (POD-8439). */
+  async liveCount(): Promise<number> {
+    const [row] = await liveMachineCount(this.db).all()
+    return row?.count ?? 0
   }
 
   /** Every machine is affected by a member's standing or a fleet-wide input. */

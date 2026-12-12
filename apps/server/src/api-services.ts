@@ -220,6 +220,7 @@ import { registerOutboxCommands } from './modules/sync-write/outbox-commands'
 import { SyncWriteRegistry } from './modules/sync-write/registry'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
+import type { WorkspaceLimitsOf } from './plan-limits'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import type { ServerCapabilities } from './server-mode'
 import { soleMemberFor } from './sole-member'
@@ -485,6 +486,8 @@ export interface ApiServiceParts {
     installationId: () => Promise<string | undefined>,
   ) => PairingCodes
   readonly memberCredentials?: MemberCredentials
+  /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
+  readonly workspaceLimits?: WorkspaceLimitsOf
   /** OpenAI's endpoints for the ChatGPT sign-in (tests pass a fake); absent: the global `fetch`. */
   readonly credentialProviderFetch?: FetchLike
   /** Bounded-wait seams of `podium mail` (tests). */
@@ -550,6 +553,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       compareMachineRecords: async (write, writer) =>
         await store.grants.machineRecordWrites.compare(write, writer),
       ...(pairing ? { pairing } : {}),
+      ...(parts.workspaceLimits ? { workspaceLimits: parts.workspaceLimits } : {}),
     },
   }
   // The fleet's machines from rows (POD-8162): `machine_links` for who is connected; and

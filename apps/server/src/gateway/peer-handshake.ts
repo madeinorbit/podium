@@ -415,6 +415,17 @@ export async function prepareDaemonFrame(
   // authenticator bare performs the row touch this flag exists to prevent -- and
   // a recovery-only handshake, which holds a QUERY-ONLY database, must not write.
   const result = await prepared.deps.machines.authenticateDaemon(requested, carried)
+  // A PAIRING REFUSED BY THE WORKSPACE'S PLAN (POD-8439) says so: the code was valid, so the
+  // words disclose nothing about any identity, and `podium machine pair` prints them.
+  if (requested.type === 'pair' && !result.ok && result.peerMessage !== undefined) {
+    const reply: PeerHelloReply = {
+      type: 'peerHelloRejected',
+      reason: 'auth-failed',
+      message: result.peerMessage,
+    }
+    const legacy = asLegacyFrame(raw)
+    return { outcome: { kind: 'rejected', reply: legacy ? legacyReplyFor(legacy, reply) : reply } }
+  }
   const acceptor = createResolvedDaemonAcceptor({
     connectionId: prepared.deps.connectionId,
     ...carried,

@@ -3,6 +3,7 @@ import { asUserId, firstAdminMemberId, newMemberId } from '@podium/model'
 import { hashPassword, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { openServerIdentity } from './identity/server-identity'
 import { registerMemberRoutes } from './member-routes'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
@@ -199,4 +200,63 @@ test('an invite cannot reset an active member with a password; that takes a reco
   const hono = app({ admin: true })
   expect((await post(hono, 'invite', { memberId: bob })).status).toBe(403)
   expect((await post(hono, 'recovery', { id: bob })).status).toBe(200)
+})
+
+test('an invitation past the plan member limit answers 403 plan_limit_reached with the upgrade link', async () => {
+  const limited = await openTestStore(':memory:')
+  try {
+    let seats: number | null = null
+    const { workspace } = await openServerIdentity(limited, { memberLimit: async () => seats })
+    seats = (await workspace.memberships.list()).filter(
+      (m) => m.status === 'active' || m.status === 'invited',
+    ).length
+    const hono = new Hono()
+    registerMemberRoutes(hono, () => ({
+      users: limited.users,
+      identity: workspace,
+      resolveUserId: async () => firstAdminMemberId(),
+      appUrl: () => 'https://workspace.example/',
+      workspaceLimits: async () => ({
+        members: seats ?? 0,
+        upgradeUrl: 'https://plans.example/up',
+      }),
+    }))
+    const refused = await post(hono, 'invite', { email: 'over@example.com' })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toEqual({
+      error: `This workspace's plan allows ${seats} ${seats === 1 ? 'member' : 'members'}.`,
+      code: 'plan_limit_reached',
+      limit: 'members',
+      allowed: seats,
+      current: seats,
+      upgradeUrl: 'https://plans.example/up',
+    })
+    workspace.release()
+  } finally {
+    await limited.close()
+  }
+})
+
+test('an invitation whose plan limits cannot be read answers 503 limits_unavailable', async () => {
+  const limited = await openTestStore(':memory:')
+  try {
+    const { workspace } = await openServerIdentity(limited, {
+      memberLimit: async () => {
+        throw new Error('the plan catalog is down')
+      },
+    })
+    const hono = new Hono()
+    registerMemberRoutes(hono, () => ({
+      users: limited.users,
+      identity: workspace,
+      resolveUserId: async () => firstAdminMemberId(),
+      appUrl: () => 'https://workspace.example/',
+    }))
+    const refused = await post(hono, 'invite', { email: 'later@example.com' })
+    expect(refused.status).toBe(503)
+    expect(await refused.json()).toMatchObject({ code: 'limits_unavailable' })
+    workspace.release()
+  } finally {
+    await limited.close()
+  }
 })

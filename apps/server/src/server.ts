@@ -1648,6 +1648,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       appUrl: () =>
         resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
       allowedOrigins,
+      workspaceLimits: data.limits,
     }
   })
   registerAdminRoutes(app, (request) => {

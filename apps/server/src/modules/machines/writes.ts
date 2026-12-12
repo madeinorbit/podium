@@ -34,6 +34,7 @@ import {
   type MachineWriteHost,
   machineTransition,
 } from './enrollment'
+import { machineLimit, requireMachineRoom } from './machine-limit'
 import { revokeMachineRows } from './revoke'
 
 export type { MachineWriteHost }
@@ -269,6 +270,14 @@ export async function mintPairingCode(
   host: MachineWriteHost,
   grant: PairingGrant = {},
 ): Promise<string> {
+  // A code for a machine the plan has no room for is not handed out (POD-8439): an early,
+  // friendly refusal. The enrolment compares again, under the workspace write lock.
+  await requireMachineRoom(host, await machineLimit(host))
+  return await mintCode(host, grant)
+}
+
+/** Save a code with its grant. Pairing is a hub capability: elsewhere, minting refuses. */
+async function mintCode(host: MachineWriteHost, grant: PairingGrant): Promise<string> {
   if (!host.deps.pairing)
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
@@ -285,6 +294,9 @@ export async function mintReplacementPairingCode(
   byAdmin = false,
 ): Promise<string> {
   const { store } = host.deps
+  // The plan's machine limit (POD-8439), read before the transaction: the revoked machine
+  // made live again is one more live machine.
+  const limit = await machineLimit(host)
   // The row and incarnation read, the decision and the code's insert are one write
   // transaction (`machine_pairing_codes` is a workspace table): a revoke or replacement
   // that commits first is read here; one that commits after changes the incarnation the
@@ -316,7 +328,8 @@ export async function mintReplacementPairingCode(
         code: 'PRECONDITION_FAILED',
         message: 'replacement credential is absent',
       })
-    return await mintPairingCode(host, {
+    await requireMachineRoom(host, limit)
+    return await mintCode(host, {
       ...grant,
       replaceMachineId: id,
       replaceIncarnation: incarnation,

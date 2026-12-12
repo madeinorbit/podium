@@ -40,6 +40,7 @@ import { IssueRevisionConflict } from './modules/issues/conflict'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
 import type { ServerPlacement } from './modules/updates/service'
+import { LimitsUnavailable, PlanLimitReached } from './plan-limits'
 import type { RegistryModules, SessionRegistry } from './relay'
 import type { RepoRegistry } from './repo-registry'
 import type { ServerRoleConfig } from './roles'
@@ -290,6 +291,13 @@ export function errorShapeWithCause<
     )
   }
   const conflict = error.cause instanceof IssueRevisionConflict ? error.cause.detail : undefined
+  // A plan's limit (POD-8439): the same body the HTTP routes answer.
+  const planLimit =
+    error.cause instanceof PlanLimitReached
+      ? error.cause.body()
+      : error.cause instanceof LimitsUnavailable
+        ? { code: error.cause.code }
+        : undefined
   const refused = credentialRefusalIn(error.cause)
   const refusalCode = refused ? credentialRefusalCode(refused.refusal) : undefined
   const causeChain =
@@ -300,7 +308,12 @@ export function errorShapeWithCause<
   // dropping it here as well keeps one rule for every shape this returns.
   const { stack: _stack, ...rest } = shape.data
   const data = diagnostics ? shape.data : rest
-  if (conflict === undefined && causeChain === undefined && refusalCode === undefined) {
+  if (
+    conflict === undefined &&
+    causeChain === undefined &&
+    refusalCode === undefined &&
+    planLimit === undefined
+  ) {
     return data === shape.data ? shape : { ...shape, data }
   }
   return {
@@ -310,6 +323,7 @@ export function errorShapeWithCause<
       ...(conflict === undefined ? {} : { conflict }),
       ...(causeChain === undefined ? {} : { causeChain }),
       ...(refusalCode === undefined ? {} : { refusalCode }),
+      ...(planLimit === undefined ? {} : { planLimit }),
     },
   }
 }

@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { PluginMachineWorkspace, PluginWorkspace, PodiumPluginHooks } from './plugins'
+import { PlanLimitReached } from './plan-limits'
+import type {
+  PluginMachineWorkspace,
+  PluginWorkspace,
+  PodiumPluginHooks,
+  WorkspaceLimits,
+} from './plugins'
 import { startServer } from './server'
 import type { DataComposition } from './workspace-composition'
 import { workspaceOf } from './workspace-edge'
@@ -25,6 +31,9 @@ describe('startServer plugin seam', () => {
   const workspaces: PluginWorkspace[] = []
   const machineWorkspaces: PluginMachineWorkspace[] = []
   const workspaceLogins: unknown[] = []
+  // The plan's limits the plugin answers (POD-8439); none unless a case sets them.
+  let limits: WorkspaceLimits | null = null
+  const limitsAsked: string[] = []
 
   beforeAll(async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-plugin-'))
@@ -63,6 +72,10 @@ describe('startServer plugin seam', () => {
           },
           onMachineWorkspace: (workspace) => {
             machineWorkspaces.push(workspace)
+          },
+          workspaceLimits: async (workspaceId) => {
+            limitsAsked.push(workspaceId)
+            return limits
           },
         },
         // Plugins run in order — the seam is a list, not a set.
@@ -132,5 +145,39 @@ describe('startServer plugin seam', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ ok: true, memberId: joined.memberId })
     expect(workspaceLogins).toEqual([{ userId: joined.memberId, delivery: 'cookie' }])
+  })
+
+  it("the plugin's plan limits refuse an invitation and a pairing code past them", async () => {
+    const data = handle.permanent?.data
+    if (!data) throw new Error('no permanent workspace')
+    const taken = (await data.identity.workspace.memberships.list()).filter(
+      (m) => m.status === 'active' || m.status === 'invited',
+    ).length
+    const live = await data.store.machines.liveCount()
+    limits = { members: taken, machines: live, upgradeUrl: 'https://plans.example/up' }
+    try {
+      await expect(
+        data.identity.workspace.memberships.invite({
+          actor: { system: 'host' },
+          role: 'member',
+          email: 'over-the-plan@example.com',
+        }),
+      ).rejects.toMatchObject({ code: 'plan-limit', seats: { allowed: taken, current: taken } })
+      const refused = await data.services.machines.mintPairingCode({}).then(
+        () => undefined,
+        (error: unknown) => error,
+      )
+      expect(refused).toBeInstanceOf(PlanLimitReached)
+      expect((refused as PlanLimitReached).body()).toEqual({
+        code: 'plan_limit_reached',
+        limit: 'machines',
+        allowed: live,
+        current: live,
+        upgradeUrl: 'https://plans.example/up',
+      })
+      expect(new Set(limitsAsked)).toEqual(new Set([data.id]))
+    } finally {
+      limits = null
+    }
   })
 })

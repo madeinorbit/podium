@@ -60,6 +60,8 @@ export type MachineAuthenticationResult =
   | {
       ok: false
       reason: string
+      /** Words a pairing daemon may be shown (a plan's limit, POD-8439); absent: the generic denial. */
+      peerMessage?: string
     }
 
 /** The async store-backed slice of `MachinesService` this adapter needs. */

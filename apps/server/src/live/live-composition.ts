@@ -198,6 +198,8 @@ async function composeLiveIn(
     // minted by a request and one redeemed by a `pair` handshake share one manager. Node role:
     // none, so `pair` handshakes are rejected and minting throws; `hello` is untouched.
     ...(api.services.machines.pairing ? { pairing: api.services.machines.pairing } : {}),
+    // The plan's limits (POD-8439): the data composition's, so a pair compares what a mint did.
+    workspaceLimits: api.limits,
     // The fleet's hub-only writes on `sync.submit` follow the role too (POD-6417).
     servesHub: process.role.hub,
     installationId,

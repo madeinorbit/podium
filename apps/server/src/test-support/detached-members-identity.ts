@@ -7,6 +7,7 @@ import postgres from 'postgres'
 export async function detachedMembersIdentity(
   url: string,
   memberExists?: IdentityConfig['memberExists'],
+  memberLimit?: IdentityConfig['memberLimit'],
 ) {
   const sql = postgres(url, { max: 1, onnotice: () => {} })
   const db = drizzle({ client: sql })
@@ -26,6 +27,7 @@ export async function detachedMembersIdentity(
     rateLimit: { storage: 'memory' },
     newMemberId,
     ...(memberExists ? { memberExists } : {}),
+    ...(memberLimit ? { memberLimit } : {}),
   })
   return { core, close: () => sql.end({ timeout: 5 }) }
 }

@@ -81,6 +81,14 @@ export interface IdentityConfig {
    */
   memberExists?: (workspaceId: string, memberId: string) => Promise<boolean>
   /**
+   * How many seats the workspace's plan allows: memberships that are `active`
+   * or `invited`. Asked before the transaction of an operation that may take a
+   * seat (an invitation, enabling a disabled member), and compared inside it.
+   * `null`: no limit. A lookup that throws refuses the operation with
+   * `limits-unavailable`. Absent (a self-hosted server): no limit.
+   */
+  memberLimit?: (workspaceId: string) => Promise<number | null>
+  /**
    * The link an invitee opens, for an edition that mails invitations. Absent:
    * no invitation is mailed and the admin copies the link the route builds.
    */
@@ -738,8 +746,14 @@ export class MembershipRefused extends Error {
       | 'already-a-member'
       | 'email-mismatch'
       | 'email-unverified'
-      | 'not-allowed',
+      | 'not-allowed'
+      /** The workspace's plan allows no more seats; {@link MembershipRefused.seats} says how many. */
+      | 'plan-limit'
+      /** The plan's limit could not be read, so a seat is not given. */
+      | 'limits-unavailable',
     message?: string,
+    /** For `plan-limit`: the seats the plan allows and the seats taken. */
+    readonly seats?: { readonly allowed: number; readonly current: number },
   ) {
     super(message ?? code)
     this.name = 'MembershipRefused'

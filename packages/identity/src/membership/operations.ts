@@ -53,6 +53,7 @@ import {
   pendingInvitationsOfWorkspace,
   revokeInvitationById,
   revokeInvitationsOfMember,
+  seatsOfWorkspace,
 } from './statements'
 
 const DAY_MS = 86_400_000
@@ -62,6 +63,13 @@ const MAX_INVITATION_DAYS = 30
 const refuse = (code: MembershipRefused['code']): never => {
   throw new MembershipRefused(code)
 }
+
+/** What the plan allows, as read before an operation's transaction. */
+type SeatLimit = { readonly allowed: number | null } | { readonly unavailable: true }
+
+/** The words of a `plan-limit` refusal: the limit, in plain words. */
+const seatLimitMessage = (allowed: number): string =>
+  `This workspace's plan allows ${allowed} ${allowed === 1 ? 'member' : 'members'}.`
 
 /** An account reference whose password, if any, is already hashed. */
 type PreparedAccount =
@@ -83,6 +91,39 @@ export function membershipOperations(
   async function memberExists(memberId: string): Promise<boolean> {
     if (runtime.config.memberExists) return await runtime.config.memberExists(workspaceId, memberId)
     return (await workspace.binding?.rows.exists?.(memberId)) ?? false
+  }
+
+  /**
+   * The plan's member limit, read BEFORE the transaction: on hosted it is a query to another
+   * database, and the workspace's revision row must not be held across it. A lookup that
+   * throws is kept as `unavailable`: only an operation that takes a seat refuses on it.
+   */
+  async function seatLimit(): Promise<SeatLimit> {
+    const lookup = runtime.config.memberLimit
+    if (!lookup) return { allowed: null }
+    try {
+      return { allowed: await lookup(workspaceId) }
+    } catch {
+      return { unavailable: true }
+    }
+  }
+
+  /**
+   * Refuses one more seat when the plan's are all taken. Inside the transaction, after
+   * `change` took the workspace's revision row (Postgres) or the one writer (SQLite), so two
+   * operations of one workspace never both count the same last free seat.
+   */
+  async function requireSeat(limit: SeatLimit): Promise<void> {
+    if ('unavailable' in limit) return refuse('limits-unavailable')
+    if (limit.allowed === null) return
+    const [row] = await seatsOfWorkspace(db()).run({ workspaceId })
+    const current = row?.seats ?? 0
+    if (current >= limit.allowed) {
+      throw new MembershipRefused('plan-limit', seatLimitMessage(limit.allowed), {
+        allowed: limit.allowed,
+        current,
+      })
+    }
   }
 
   async function membership(memberId: string): Promise<MembershipRow | undefined> {
@@ -309,6 +350,7 @@ export function membershipOperations(
       const days = input.expiresInDays ?? DEFAULT_INVITATION_DAYS
       if (!Number.isInteger(days) || days < 1 || days > MAX_INVITATION_DAYS) refuse('not-allowed')
       const token = newSecret()
+      const limit = await seatLimit()
       const issued = await change(async () => {
         await requireActor(input.actor)
         const now = runtime.now()
@@ -325,6 +367,7 @@ export function membershipOperations(
         if (input.memberId === undefined) {
           // A new person: the member id is minted now; no member row exists
           // until the invitation is accepted.
+          await requireSeat(limit)
           memberId = runtime.config.newMemberId()
           await engine.write({ ...facts, memberId }, 'insert', input.actor)
         } else {
@@ -333,13 +376,16 @@ export function membershipOperations(
           if (!existing) {
             // A member row without a membership (a move): the invitation binds to it.
             if (!(await memberExists(memberId))) return refuse('not-allowed')
+            await requireSeat(limit)
             await engine.write({ ...facts, memberId }, 'insert', input.actor)
           } else if (
             existing.status === 'removed' ||
             existing.status === 'invited' ||
             (existing.status === 'disabled' && existing.accountId === null)
           ) {
-            // The membership keeps its row and its member id.
+            // The membership keeps its row and its member id. An invited one already holds its
+            // seat (a fresh link); a removed or disabled one takes one again.
+            if (existing.status !== 'invited') await requireSeat(limit)
             await engine.write(
               { ...facts, memberId },
               'update',
@@ -504,6 +550,7 @@ export function membershipOperations(
     },
 
     async enable(input) {
+      const limit = await seatLimit()
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
@@ -513,6 +560,9 @@ export function membershipOperations(
         if (row.status === 'active') return
         // Without an account nobody could enter; such a member is invited again.
         if (row.accountId === null) return refuse('unavailable')
+        // A disabled member holds no seat: enabling takes one, or disable, invite and enable
+        // again would pass the plan's limit.
+        await requireSeat(limit)
         await engine.write({ ...row, status: 'active' }, 'update', input.actor)
       })
     },

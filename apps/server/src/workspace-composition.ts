@@ -30,6 +30,7 @@ import { composeWorkspaceLedger, type LedgerComposition } from './ledger-composi
 import type { EffectExecutorRegistry } from './modules/effects/registry'
 import { issueCreator } from './modules/issues/service/creation'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
+import { type WorkspaceLimitsOf, workspaceLimitsOf } from './plan-limits'
 import { openPluginHooks } from './plugin-workspace-hooks'
 import type { ServerCapabilities } from './server-mode'
 import type { ServerProcess } from './server-process-context'
@@ -69,6 +70,11 @@ export interface DataComposition {
    */
   readonly transcriptLake?: TranscriptLakeStorage
   readonly identity: ServerIdentity
+  /**
+   * What the workspace's plan allows (POD-8439), asked of the plugins at each call; never
+   * stored. A server without a limiting plugin answers `null`: no limit.
+   */
+  readonly limits: WorkspaceLimitsOf
   /** Who a request is, in this workspace: one function for every transport (POD-6746). */
   readonly memberOfRequest: MemberOfRequest
   /** A member's password and address, through their account (POD-6746). */
@@ -153,11 +159,14 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     // or handed in through the seam. Everything that signs someone in or asks who a request is
     // goes through it.
     const hosted = process.capabilities.mode === 'hosted'
+    // THE PLAN'S LIMITS (POD-8439): asked of the plugins at each check, never copied.
+    const limits = workspaceLimitsOf(process.options.plugins, id)
     const identity = await openServerIdentity(store, {
       // A hosted workspace's seam, asked per workspace; a self-hosted server builds its own core.
       ...(hosted ? { seam: process.options.workspaces?.identity(id) } : {}),
       readOnly: process.recoveryOnly,
       newMemberId: process.options.newMemberIdForTests,
+      memberLimit: async () => (await limits())?.members ?? null,
     })
     identityToRelease = identity
     const credentials = memberCredentials(store.users, () => identity.workspace.core.accounts)
@@ -202,6 +211,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       logIngest: process.logWriters.logs,
       ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
       ...(process.pairingCodes ? { pairingCodes: process.pairingCodes } : {}),
+      workspaceLimits: limits,
       hostMachine: store.hostMachine,
       servesHub: process.role.hub,
       // The installation's id where this workspace is the installation's, as the live
@@ -228,6 +238,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       ...(transcriptLake ? { transcriptLake } : {}),
       issueCreator: issueCreator(store),
       identity,
+      limits,
       memberOfRequest,
       credentials,
       events,

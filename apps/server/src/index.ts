@@ -19,6 +19,7 @@ export type {
   PluginWorkspace,
   PodiumPlugin,
   PodiumPluginHooks,
+  WorkspaceLimits,
 } from './plugins'
 export * from './relay'
 export type { ServerRoleConfig } from './roles'

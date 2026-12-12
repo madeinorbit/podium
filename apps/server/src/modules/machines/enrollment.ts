@@ -3,8 +3,15 @@ import type { MachineId, UserId } from '@podium/model'
 import type { DaemonHandshake, UpdateKeyRotation } from '@podium/protocol'
 import { parseWirePublicKey } from '@podium/runtime/signing'
 import { TRPCError } from '@trpc/server'
+import { LimitsUnavailable, type PlanLimitReached } from '../../plan-limits'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { SettingsAuditRow } from '../../store/settings-audit'
+import {
+  type MachineLimit,
+  machineLimit,
+  machineRoomRefusal,
+  requireMachineRoom,
+} from './machine-limit'
 import type { MachinesDeps, PairingGrant } from './service'
 
 /**
@@ -12,7 +19,10 @@ import type { MachinesDeps, PairingGrant } from './service'
  * custody transitions and the code mints take only this, so an api process runs them.
  */
 export interface MachineWriteHost {
-  readonly deps: Pick<MachinesDeps, 'store' | 'userExists' | 'compareMachineRecords' | 'pairing'>
+  readonly deps: Pick<
+    MachinesDeps,
+    'store' | 'userExists' | 'compareMachineRecords' | 'pairing' | 'workspaceLimits'
+  >
 }
 
 /** Database-owned machine credentials and custody transitions. */
@@ -83,7 +93,7 @@ export async function machineTransition(
 }
 
 /** How the enrolment transaction of a pair ended. */
-type Enrolment = 'enrolled' | 'replaced' | 'taken' | 'minter'
+type Enrolment = 'enrolled' | 'replaced' | 'taken' | 'minter' | 'limit'
 
 /**
  * Pair or hello. Pair decides on the machine row it reads inside the enrolment
@@ -104,7 +114,8 @@ export async function authenticateDaemon(
       updatePubkey?: string
       updateKeyRotations?: readonly UpdateKeyRotation[]
     }
-  | { ok: false; reason: string }
+  /** `peerMessage`: words the pairing daemon may show (a plan's limit), past the generic denial. */
+  | { ok: false; reason: string; peerMessage?: string }
 > {
   const deps = host.deps
   if (frame.type === 'pair') {
@@ -149,6 +160,16 @@ export async function authenticateDaemon(
     ) {
       return { ok: false, reason: 'replacement credential has changed' }
     }
+    // The plan's machine limit (POD-8439), read before the code is used and before the
+    // enrolment transaction: on hosted it is a query to another database. Compared inside.
+    let limit: MachineLimit | undefined
+    try {
+      limit = await machineLimit(host)
+    } catch (error) {
+      if (!(error instanceof LimitsUnavailable)) throw error
+      return { ok: false, reason: error.message, peerMessage: error.message }
+    }
+    let limitRefusal: PlanLimitReached | undefined
     // The code is used up here, in its own statement, whatever follows (single use):
     // never inside the enrolment transaction, whose rollback would give it back. A
     // process that dies between this redeem and the enrolment commit leaves the code
@@ -204,6 +225,9 @@ export async function authenticateDaemon(
         (pairingGrant.clientRegistration !== undefined || member.role !== 'admin')
       )
         return 'taken'
+      // Every outcome below makes a live machine: a new one, or a revoked one live again.
+      limitRefusal = await machineRoomRefusal(host, limit)
+      if (limitRefusal) return 'limit'
       const changed = await deps.store.machines.enrollMachine(
         {
           id: frame.machineId,
@@ -250,6 +274,8 @@ export async function authenticateDaemon(
     })
     if (enrolled === 'minter') return { ok: false, reason: 'invalid or expired code' }
     if (enrolled === 'taken') return { ok: false, reason: 'machine id already registered' }
+    if (enrolled === 'limit' && limitRefusal)
+      return { ok: false, reason: limitRefusal.message, peerMessage: limitRefusal.message }
     // After the commit, in this process only, and only a second safety. A replacement
     // is accepted only for a REVOKED row, and when that revoke committed every
     // process's local refresh of the machine rows already retired the machine's links
@@ -441,6 +467,8 @@ export async function mintClientRegistrationCode(
   request: { machineId: MachineId; publicKey?: string },
   actor: UserId,
 ): Promise<string> {
+  // The plan's machine limit (POD-8439), read before the transaction; compared in it below.
+  const limit = await machineLimit(host)
   return await host.deps.store.transact(async () => {
     if ((await host.deps.store.users.roleOf(actor)) !== 'admin')
       throw new TRPCError({
@@ -479,6 +507,8 @@ export async function mintClientRegistrationCode(
         code: 'PRECONDITION_FAILED',
         message: 'inbound pairing is disabled on this server',
       })
+    // A new identity, or a revoked one made live again: one more live machine.
+    await requireMachineRoom(host, limit)
     // The code's row joins this transaction (`machine_pairing_codes` is a workspace table).
     return await host.deps.pairing.mint({
       ownerUserId: actor,

@@ -79,6 +79,27 @@ export interface PodiumPlugin {
    * is called once when that composition closes. A hook that throws fails the live load.
    */
   onMachineWorkspace?(workspace: PluginMachineWorkspace): undefined | (() => void)
+  /**
+   * What a workspace's plan allows (POD-8439). The server stores no plan and no limit: it asks
+   * here each time an action would take more (an invitation or enabling a member, minting a
+   * machine pairing code and enrolling the machine), before the action's transaction opens,
+   * and compares inside it. `null`, or no member at all (a self-hosted server): no limit. An
+   * absent field: that resource is unlimited. Several plugins answering: the smallest value of
+   * each field wins. A call that throws refuses the action with `limits_unavailable`.
+   */
+  workspaceLimits?(workspaceId: WorkspaceId): Promise<WorkspaceLimits | null>
+}
+
+/**
+ * A workspace's plan limits, as {@link PodiumPlugin.workspaceLimits} answers them: counts of
+ * `active` and `invited` memberships, of live machines (neither revoked nor superseded), and
+ * the stored bytes of the workspace's files. `upgradeUrl` is where a refusal sends the person.
+ */
+export interface WorkspaceLimits {
+  readonly members?: number
+  readonly machines?: number
+  readonly storedBytes?: number
+  readonly upgradeUrl?: string
 }
 
 /** What {@link PodiumPlugin.onWorkspace} is given: one workspace's data, no registry. */

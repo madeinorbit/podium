@@ -59,6 +59,7 @@ import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../../gateway/daemon-ports'
 import type { HostMachine } from '../../host-machine'
 import { MODEL_CATALOG_VERSION } from '../../model-catalog'
+import type { WorkspaceLimitsOf } from '../../plan-limits'
 import { isPrivateOwner } from '../../private-resources'
 import type { MachineRecord, SessionStore } from '../../store'
 import type { CompareMachineRecords } from '../../store/machine-record-writes'
@@ -398,6 +399,11 @@ export interface MachinesDeps {
   installNotices?: InstallNoticeDeps
   /** Compare records around a compound machine transition. */
   compareMachineRecords?: CompareMachineRecords
+  /**
+   * What the workspace's plan allows (POD-8439), asked before a code is minted and before a
+   * machine is enrolled. Absent: no limit.
+   */
+  workspaceLimits?: WorkspaceLimitsOf
   /** A machine's live condition moved (`machine.condition`). */
   conditionChanged?(machineId: MachineId): void
   /**
@@ -1495,7 +1501,7 @@ export class MachinesService extends MachineReads {
         bindingConfirmations?: BindingConfirmations
         legacyBindingOwners?: Readonly<Record<string, string>>
       }
-    | { ok: false; reason: string }
+    | { ok: false; reason: string; peerMessage?: string }
   > {
     // Read inventory before consuming a one-use pairing code. A failed lookup
     // can retry the entire handshake; none of these facts leave before auth.

@@ -277,6 +277,7 @@ import type { UpdateEffects } from './modules/updates/update-effect'
 import { readUsageSummary } from './modules/usage-summary'
 import type { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
+import type { WorkspaceLimitsOf } from './plan-limits'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters, type ProcessLogWriters } from './process-log-writers'
 import { MachineRepoDiscovery } from './repo-discovery'
@@ -455,6 +456,8 @@ interface SessionRegistryOptions {
    *  disabled: mint throws, `pair` handshakes are rejected, `hello` unaffected. */
   installationId?: string
   pairing?: PairingCodes
+  /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
+  workspaceLimits?: WorkspaceLimitsOf
   /**
    * A member's password and address, through their account of the identity
    * package (POD-6746). Absent, which is a registry assembled without an
@@ -1133,6 +1136,7 @@ export class SessionRegistry {
             installationId: async () => options.installationId,
             // The registry's own pairing codes, one manager for its services and its machines.
             ...(options.pairing ? { pairingCodes: () => options.pairing as PairingCodes } : {}),
+            ...(options.workspaceLimits ? { workspaceLimits: options.workspaceLimits } : {}),
             ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
             ...(options.mailAwait ? { mailAwait: options.mailAwait } : {}),
             ...(options.credentialProviderFetch
@@ -1369,6 +1373,7 @@ export class SessionRegistry {
       hostMachine: this.store.hostMachine,
       bus: this.bus,
       ...(options.pairing ? { pairing: options.pairing } : {}),
+      ...(options.workspaceLimits ? { workspaceLimits: options.workspaceLimits } : {}),
       ...(options.installationId ? { installationId: options.installationId } : {}),
       // Custody transitions require an existing recipient in the member directory.
       userExists: async (userId) => (await this.store.users.get(userId)) !== undefined,

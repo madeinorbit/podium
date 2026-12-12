@@ -119,6 +119,11 @@ export async function openServerIdentity(
     readOnly?: boolean
     /** Tests only: the ids of the members this server mints. Absent: the model's. */
     newMemberId?: (() => string) | undefined
+    /**
+     * The seats the workspace's plan allows (POD-8439; `IdentityConfig.memberLimit`), for the
+     * core built here. A hosted seam builds its own core and passes its own. Absent: no limit.
+     */
+    memberLimit?: (() => Promise<number | null>) | undefined
   } = {},
 ): Promise<ServerIdentity> {
   const workspaceId = store.workspaceId
@@ -140,6 +145,7 @@ export async function openServerIdentity(
     }
   }
 
+  const memberLimit = opts.memberLimit
   const core = await createIdentityCore({
     database: store.identityDatabase(),
     // A store that cannot be written and has no secret yet holds no sign-in
@@ -168,6 +174,15 @@ export async function openServerIdentity(
     newMemberId: opts.newMemberId ?? newMemberId,
     memberExists: async (id, memberId) =>
       id === workspaceId && (await store.database.memberExists(workspaceId, memberId)),
+    ...(memberLimit
+      ? {
+          // This core serves one workspace; a question about another one fails closed.
+          memberLimit: async (id: string) => {
+            if (id !== workspaceId) throw new Error(`no member limit for workspace ${id}`)
+            return await memberLimit()
+          },
+        }
+      : {}),
     // A store that cannot be written is only read: a sign-in's last-seen time is not touched
     // (POD-7766, the Sync process resolves sign-ins on a read-only connection).
     ...(opts.readOnly ? { readOnly: true } : {}),

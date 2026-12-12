@@ -148,6 +148,18 @@ export const anyMembership = prepared<{ workspaceId: string }, { memberId: strin
   db.select({ memberId: t.membership.memberId }).from(t.membership).where(ofWorkspace(t)).limit(1),
 )
 
+/**
+ * The seats a workspace's memberships take: `active` and `invited` ones. A
+ * plan's member limit counts these (`IdentityConfig.memberLimit`); `disabled`
+ * and `removed` take none.
+ */
+export const seatsOfWorkspace = prepared<{ workspaceId: string }, { seats: number }>((db, t) =>
+  db
+    .select({ seats: sql<number>`count(*)`.mapWith(Number) })
+    .from(t.membership)
+    .where(and(ofWorkspace(t), inArray(t.membership.status, ['active', 'invited']))),
+)
+
 /** Another active admin than `memberId`: the last one cannot be demoted, disabled or removed. */
 export const otherActiveAdmin = prepared<
   { workspaceId: string; memberId: string },

@@ -9,6 +9,12 @@ import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { isAllowedHttpOrigin } from './http-cors'
 import { CreateMemberInvite, InvitePassword, memberLinks } from './member-links'
+import {
+  LimitsUnavailable,
+  PlanLimitReached,
+  planLimitAnswer,
+  type WorkspaceLimitsOf,
+} from './plan-limits'
 import type { UsersRepository } from './store/users'
 
 export const REAUTH_REQUIRED = 'reauth_required'
@@ -54,6 +60,21 @@ export function memberActions(
   )
 }
 
+/**
+ * The server's refusal for an identity refusal of a plan's limit: `plan-limit` names the
+ * seats, and the plan's upgrade link is asked for only now, on the refusal's path.
+ */
+async function planLimitOf(
+  error: unknown,
+  workspaceLimits: WorkspaceLimitsOf | undefined,
+): Promise<unknown> {
+  if (!(error instanceof MembershipRefused)) return error
+  if (error.code === 'limits-unavailable') return new LimitsUnavailable()
+  if (error.code !== 'plan-limit' || error.seats === undefined) return error
+  const upgradeUrl = (await workspaceLimits?.().catch(() => null))?.upgradeUrl
+  return new PlanLimitReached('members', error.seats.allowed, error.seats.current, upgradeUrl)
+}
+
 export function registerMemberRoutes(
   app: Hono,
   deps: (request: Request) => {
@@ -74,10 +95,16 @@ export function registerMemberRoutes(
      * holds a sign-in. `desktop` labels the row (see `browserSignInDevice`).
      */
     signInOfOwn?: (request: Request, desktop: boolean) => Promise<Headers | undefined>
+    /** The workspace's plan limits (POD-8439): a `plan-limit` refusal names its upgrade link. */
+    workspaceLimits?: WorkspaceLimitsOf
   },
 ) {
   const routes = new Hono()
-  routes.onError((error, c) => {
+  routes.onError(async (error, c) => {
+    // A plan's limit (POD-8439): the one refusal every transport answers.
+    const limited = await planLimitOf(error, deps(c.req.raw).workspaceLimits)
+    const answer = planLimitAnswer(limited)
+    if (answer) return c.json(answer.body, answer.status)
     if (error instanceof MembershipRefused) {
       const status =
         error.code === 'admin-required'
