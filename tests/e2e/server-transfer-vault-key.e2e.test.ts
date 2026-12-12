@@ -457,7 +457,7 @@ describe('server transfer moves the vault key', () => {
       expect(await sealCredentialSecret(target, credential, `${SECRET}-new`, 0)).toBe(1)
       expect(target.vault.state()).toBe('ready')
       expect(statSync(targetKeyPath).mode & 0o777).toBe(0o600)
-      expect(target.vault.status().keyId).toBe((await fileKeyProvider(targetKeyPath)).keyId)
+      expect((await target.vault.status()).keyId).toBe((await fileKeyProvider(targetKeyPath)).keyId)
       expect(await withSecret(target, credential.id, async (secret) => secret)).toBe(
         `${SECRET}-new`,
       )

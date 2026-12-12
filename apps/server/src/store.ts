@@ -1440,7 +1440,7 @@ export class SessionStore {
    * this workspace's data key. Undefined while the vault works or before it opened.
    */
   get vaultProblem(): string | undefined {
-    return this.openedVault?.status().problem ?? undefined
+    return this.openedVault?.loadedStatus().problem ?? undefined
   }
 
   readonly machines: MachinesRepository
@@ -1768,7 +1768,7 @@ export class SessionStore {
     this.openedVault = vault
     this.vaultKeyCheck = vault
     this.secrets.useVault(vault)
-    const status = vault.status()
+    const status = vault.loadedStatus()
     if (status.problem) {
       log.warn('the credential vault cannot use its key', {
         state: status.state,

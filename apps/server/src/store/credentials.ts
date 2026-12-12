@@ -21,6 +21,7 @@ import {
   type UserId,
 } from '@podium/model'
 import { and, asc, desc, eq, gt, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
+import { CLIENT_REFUSAL, type RefusalCode } from '../client-refusal'
 import type { credentialPlacements, credentials } from '../migrations/schema'
 import { afterCommit } from './executor/executor'
 import type {
@@ -108,9 +109,21 @@ export interface LatestSecret {
   openable: boolean
 }
 
-/** The one thing this repository asks of the vault. */
+/** The loaded data key and the exact database row it came from. */
 export interface VaultKeyCheck {
   canOpen(keyId: string): boolean
+  wrappedKeyFor(keyId: string): string | null
+}
+
+/** Roll back a first insert before the caller seals again outside the transaction. */
+export class VaultResetError extends Error {
+  get [CLIENT_REFUSAL](): RefusalCode {
+    return 'CONFLICT'
+  }
+
+  constructor() {
+    super('The vault was reset while saving the secret. Try again.')
+  }
 }
 
 export type PlacementKind = 'home' | 'propagated-file'
@@ -502,18 +515,32 @@ const newestSecret = prepared((db, t) =>
     .prepare(),
 )
 
+// vault_key.key_id names the *outside* key, which can survive a reset. Match
+// the wrapped data key the vault opened for this secret's keyId instead.
 const insertSecret = prepared((db, t) =>
   db
     .insert(t.credentialSecrets)
-    .values({
-      workspaceId: WORKSPACE,
-      credentialId: sql.placeholder('credentialId'),
-      version: sql.placeholder('version'),
-      ciphertext: sql.placeholder('ciphertext'),
-      nonce: sql.placeholder('nonce'),
-      keyId: sql.placeholder('keyId'),
-      createdAt: sql.placeholder('now'),
-    })
+    .select(
+      db
+        .select({
+          credentialId: sql`${sql.placeholder('credentialId')}`.as('credential_id'),
+          version: sql`${sql.placeholder('version')}`.as('version'),
+          ciphertext: sql`${sql.placeholder('ciphertext')}`.as('ciphertext'),
+          nonce: sql`${sql.placeholder('nonce')}`.as('nonce'),
+          keyId: sql`${sql.placeholder('keyId')}`.as('key_id'),
+          createdAt: sql`${sql.placeholder('now')}`.as('created_at'),
+          workspaceId: t.vaultKey.workspaceId,
+        })
+        .from(t.vaultKey)
+        .where(
+          inWorkspace(
+            t.vaultKey,
+            eq(t.vaultKey.id, 1),
+            eq(t.vaultKey.wrappedDataKey, param(t.vaultKey.wrappedDataKey, 'wrapped')),
+          ),
+        ),
+    )
+    .returning({ version: t.credentialSecrets.version })
     .prepare(),
 )
 
@@ -921,9 +948,9 @@ export class CredentialsRepository {
   ): Promise<CredentialRecord> {
     return await this.createOrJoinTransaction(async () => {
       const record = await this.insert(input)
-      if ((await this.putSecret(input.id, sealed, 0)) !== 1) {
-        throw new Error('a new credential already had a stored secret')
-      }
+      const saved = await this.putSecret(input.id, sealed, 0)
+      if (saved === 'stale-key') throw new VaultResetError()
+      if (saved !== 1) throw new Error('a new credential already had a stored secret')
       return record
     })
   }
@@ -1124,20 +1151,24 @@ export class CredentialsRepository {
 
   /**
    * Store a newly sealed secret as version `expectedVersion + 1`, only if the
-   * newest stored version is still `expectedVersion` (0: none yet). Otherwise
-   * `'conflict'`, and nothing changes. Older versions are deleted, so one secret
+   * newest stored version is still `expectedVersion` (0: none yet) and the
+   * data key is still current. Otherwise return 'conflict' or 'stale-key'
+   * without changing anything. Older versions are deleted, so one secret
    * per credential is kept. The caller seals with the version it expects to get.
    */
   async putSecret(
     id: CredentialId,
     sealed: SealedSecret,
     expectedVersion: number,
-  ): Promise<number | 'conflict'> {
+  ): Promise<number | 'conflict' | 'stale-key'> {
     const stored = await this.createOrJoinTransaction(async () => {
       const newest = await newestSecret(this.db).get({ credentialId: id })
       if ((newest?.version ?? 0) !== expectedVersion) return 'conflict'
       const version = expectedVersion + 1
-      await insertSecret(this.db).run({
+      const wrapped = this.vault()?.wrappedKeyFor(sealed.keyId)
+      if (!wrapped) return 'stale-key'
+      const [inserted] = await insertSecret(this.db).all({
+        wrapped,
         credentialId: id,
         version,
         ciphertext: sealed.ciphertext.toString('base64'),
@@ -1145,10 +1176,11 @@ export class CredentialsRepository {
         keyId: sealed.keyId,
         now: now(),
       })
+      if (!inserted) return 'stale-key'
       await deleteOlderSecrets(this.db).run({ credentialId: id, version })
       return version
     })
-    if (stored !== 'conflict') this.announce(id)
+    if (typeof stored === 'number') this.announce(id)
     return stored
   }
 

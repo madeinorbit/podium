@@ -56,7 +56,7 @@ import { SignInRefused as HomeSignInRefused } from './sign-in'
 import { cancelSignIn, startSignIn } from './sign-in-attempts'
 /** The store tables the credential family reaches. A SessionStore satisfies it. */
 import type { CredentialsStore } from './store-port'
-import { sealCredentialSecret, VaultLockedError } from './vault'
+import { insertCredentialWithSecret, sealCredentialSecret, VaultLockedError } from './vault'
 
 export type { CredentialsStore }
 
@@ -271,10 +271,8 @@ export const CREDENTIAL_COMMANDS_TRPC = {
       const verified = await state.health.verify(input.type, input.secret)
       if (!verified.ok) throw badRequest(verified.reason)
       const id = newCredentialId()
-      const sealed = await state.store.vault
-        .seal({ credentialId: id, type: input.type, version: 1 }, Buffer.from(input.secret, 'utf8'))
-        .catch(vaultRefusal)
-      await state.store.credentials.insertWithSecret(
+      await insertCredentialWithSecret(
+        state.store,
         {
           id,
           ownerUserId: owner,
@@ -283,8 +281,8 @@ export const CREDENTIAL_COMMANDS_TRPC = {
           identity,
           ...(verified.expiresAt ? { expiresAt: verified.expiresAt } : {}),
         },
-        sealed,
-      )
+        input.secret,
+      ).catch(vaultRefusal)
       if (verified.providerChecked) await state.health.markVerified(id)
       await event(state, { kind: 'add', credentialId: id, detail: input.type })
       return { credentialId: id }

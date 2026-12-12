@@ -409,20 +409,20 @@ export class ServerSecretsRepository {
     }
   }
 
-  /** The stored form of a value: sealed for the vault's keys, refused when it cannot seal. */
-  private async storedForm(key: ServerSecretKey, value: string): Promise<string> {
-    if (!isVaultSealedKey(key)) return value
-    if (!this.vault)
+  /** Seal outside the writer, then check the key under the same lock as reset. */
+  private async storeSealed(key: ServerSecretKey, value: string, updatedAt: string): Promise<void> {
+    const vault = this.vault
+    if (!vault)
       throw new TRPCError({
         code: 'SERVICE_UNAVAILABLE',
         message: 'The vault is not open, so this secret cannot be stored.',
       })
-    const plaintext = Buffer.from(value, 'utf8')
-    try {
-      return envelopeOf(await this.vault.seal(bindingFor(key), plaintext))
-    } finally {
-      plaintext.fill(0)
-    }
+    await vault.sealAndStore(bindingFor(key), value, (sealed) =>
+      this.createOrJoinTransaction(async () => {
+        await vault.assertCurrentKey(sealed.keyId)
+        await upsertSecret(this.db).run({ key, value: envelopeOf(sealed), updatedAt })
+      }),
+    )
   }
 
   /**
@@ -436,11 +436,7 @@ export class ServerSecretsRepository {
       const row = await secretValue(this.db).get({ key })
       if (!row || row.value.startsWith(ENVELOPE_PREFIX)) continue
       const updatedAt = (await secretUpdatedAt(this.db).get({ key }))?.updatedAt ?? ''
-      await upsertSecret(this.db).run({
-        key,
-        value: await this.storedForm(key, row.value),
-        updatedAt: updatedAt || new Date().toISOString(),
-      })
+      await this.storeSealed(key, row.value, updatedAt || new Date().toISOString())
       if ((await this.get(key)) !== row.value) {
         throw new Error(`sealing ${key} did not read back`)
       }
@@ -479,8 +475,8 @@ export class ServerSecretsRepository {
       await this.clear(key)
       return
     }
-    const stored = await this.storedForm(key, value)
-    await upsertSecret(this.db).run({ key, value: stored, updatedAt })
+    if (isVaultSealedKey(key)) return this.storeSealed(key, value, updatedAt)
+    await upsertSecret(this.db).run({ key, value, updatedAt })
   }
 
   async clear(key: ServerSecretKey): Promise<void> {

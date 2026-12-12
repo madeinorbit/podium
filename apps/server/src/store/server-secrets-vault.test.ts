@@ -143,6 +143,17 @@ describe('the Linear secret in the vault', () => {
     expect(await rawSecrets(dbPath)).toEqual(before)
   })
 
+  it('re-seals a server secret after another process deletes the data key', async () => {
+    const { dbPath, keyPath } = place()
+    const store = await openAt(dbPath, keyPath)
+    await store.secrets.set('integrations.linearApiKey', LINEAR, OLD_STAMP)
+    await store.credentials.deleteVaultKeyAndSecrets('vault-reset')
+    await store.secrets.set('integrations.linearApiKey', 'FAKE-replacement', OLD_STAMP)
+    await close(store)
+    const again = await openAt(dbPath, keyPath)
+    expect(await again.secrets.get('integrations.linearApiKey')).toBe('FAKE-replacement')
+  })
+
   it('a vault reset deletes the sealed server secrets', async () => {
     const { dbPath, keyPath } = place()
     const first = await openAt(dbPath, keyPath)

@@ -6,10 +6,16 @@ import { asUserId, firstAdminMemberId, primeFirstAdminMember } from '@podium/mod
 import { fileKeyProvider } from '@podium/runtime/vault-key'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
-import type { CredentialRecord } from '../../store/credentials'
+import { type CredentialRecord, newCredentialId } from '../../store/credentials'
 import { credentialStorageRows } from '../../test-support/credential-storage-rows'
 import { openTestStore } from '../../test-support/open-test-store'
-import { sealCredentialSecret, Vault, VaultLockedError, withSecret } from './vault'
+import {
+  insertCredentialWithSecret,
+  sealCredentialSecret,
+  Vault,
+  VaultLockedError,
+  withSecret,
+} from './vault'
 
 /** Obviously fake. Never a real provider key. */
 const CANARY = 'FAKE-sk-ant-vault-test-canary-0000'
@@ -57,10 +63,9 @@ describe('Vault', () => {
     expect(await sealCredentialSecret(deps, credential, CANARY, 0)).toBe(1)
     expect(vault.state()).toBe('ready')
     // The stored key id names the key file the first seal created.
-    expect(vault.status().keyId).toMatch(/^file:[0-9a-f]{16}$/)
-    expect(JSON.stringify(await credentialStorageRows(s, 'vaultKey'))).toContain(
-      vault.status().keyId,
-    )
+    const status = await vault.status()
+    expect(status.keyId).toMatch(/^file:[0-9a-f]{16}$/)
+    expect(JSON.stringify(await credentialStorageRows(s, 'vaultKey'))).toContain(status.keyId)
 
     const latest = await s.credentials.latestSecret(credential.id)
     expect(latest?.openable).toBe(true)
@@ -151,6 +156,67 @@ describe('Vault', () => {
     ).toBe(CANARY)
   })
 
+  it('rejects a stale seal in SQL and retries under a replacement key wrapped by the same file', async () => {
+    const { vault, credential, store: s, keyPath } = await setup()
+    const bound = { credentialId: credential.id, type: credential.type, version: 1 }
+    const stale = await vault.seal(bound, Buffer.from(CANARY))
+    const peer = await Vault.open({
+      keyPath,
+      provider: () => fileKeyProvider(keyPath),
+      store: s.credentials,
+    })
+    await peer.reset()
+    const fresh = await peer.seal(bound, Buffer.from('fake'))
+    expect(vault.canOpen(stale.keyId)).toBe(true)
+    expect(await s.credentials.putSecret(credential.id, stale, 0)).toBe('stale-key')
+    expect(await s.credentials.latestSecret(credential.id)).toBeNull()
+    const put = vi.spyOn(s.credentials, 'putSecret')
+    try {
+      expect(await sealCredentialSecret(s, credential, CANARY, 0)).toBe(1)
+      expect(put).toHaveBeenCalledTimes(2)
+      expect(put.mock.calls.map(([, sealed]) => sealed.keyId)).toEqual([stale.keyId, fresh.keyId])
+      expect(
+        await withSecret(
+          { credentials: s.credentials, vault: peer },
+          credential.id,
+          async (x) => x,
+        ),
+      ).toBe(CANARY)
+    } finally {
+      put.mockRestore()
+    }
+  })
+
+  it('stops after two resets and rolls back both first inserts', async () => {
+    const { store: s, keyPath } = await setup()
+    const peer = await Vault.open({
+      keyPath,
+      provider: () => fileKeyProvider(keyPath),
+      store: s.credentials,
+    })
+    const input = {
+      id: newCredentialId(),
+      ownerUserId: OWNER,
+      label: 'New',
+      type: 'openai.api-key',
+    }
+    const save = s.credentials.insertWithSecret.bind(s.credentials)
+    const insert = vi
+      .spyOn(s.credentials, 'insertWithSecret')
+      .mockImplementation(async (record, sealed) => {
+        await peer.reset()
+        return save(record, sealed)
+      })
+    try {
+      await expect(insertCredentialWithSecret(s, input, CANARY)).rejects.toThrow(/vault was reset/)
+      expect(insert).toHaveBeenCalledTimes(2)
+      expect(await s.credentials.get(input.id)).toBeUndefined()
+      expect(await s.credentials.latestSecret(input.id)).toBeNull()
+    } finally {
+      insert.mockRestore()
+    }
+  })
+
   it('refuses to seal after reset committed while its key reload is still pending', async () => {
     const { vault, credential, store: s } = await setup()
     const bound = { credentialId: credential.id, type: credential.type, version: 1 }
@@ -201,8 +267,9 @@ describe('Vault', () => {
     it('is locked, cannot open, and refuses to seal naming the expected path', async () => {
       const { vault, credential, keyPath, store: s, deps } = await lockedSetup()
       expect(vault.state()).toBe('locked')
-      expect(vault.status()).toMatchObject({ keyPath, state: 'locked' })
-      expect(vault.status().problem).toContain(keyPath)
+      const status = await vault.status()
+      expect(status).toMatchObject({ keyPath, state: 'locked' })
+      expect(status.problem).toContain(keyPath)
 
       const latest = await s.credentials.latestSecret(credential.id)
       expect(latest?.openable).toBe(false)
@@ -246,6 +313,19 @@ describe('Vault', () => {
       expect(await withSecret(deps, fresh.id, async (secret) => secret)).toBe('FAKE-fresh')
       expect(existsSync(keyPath)).toBe(true)
     })
+
+    it('rechecks a locked refusal without a preceding status call', async () => {
+      const { vault, store: s, keyPath, credential } = await lockedSetup()
+      const peer = await Vault.open({
+        keyPath,
+        provider: () => fileKeyProvider(keyPath),
+        store: s.credentials,
+      })
+      await peer.reset()
+      expect(vault.state()).toBe('locked')
+      expect(await sealCredentialSecret(s, credential, CANARY, 0)).toBe(1)
+      expect(await withSecret(s, credential.id, async (x) => x)).toBe(CANARY)
+    })
   })
 
   it('is locked, not ready, when the key file is replaced by another key', async () => {
@@ -257,7 +337,7 @@ describe('Vault', () => {
 
     const vault = (await openStore(dbPath, keyPath)).vault
     expect(vault.state()).toBe('locked')
-    expect(vault.status().problem).toContain(keyPath)
+    expect((await vault.status()).problem).toContain(keyPath)
     await expect(
       vault.seal(
         { credentialId: credential.id, type: credential.type, version: 2 },
@@ -273,7 +353,7 @@ describe('Vault', () => {
     chmodSync(keyPath, 0o644)
     const { vault, deps, credential } = await setup(keyPath)
     expect(vault.state()).toBe('empty')
-    expect(vault.status().problem).toContain(keyPath)
+    expect((await vault.status()).problem).toContain(keyPath)
     const refusal = await sealCredentialSecret(deps, credential, 'FAKE-x', 0).catch(
       (error: unknown) => error,
     )

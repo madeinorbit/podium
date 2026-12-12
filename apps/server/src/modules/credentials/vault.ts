@@ -26,12 +26,14 @@ import type { CredentialId } from '@podium/model'
 import type { KeyProvider } from '@podium/runtime/vault-key'
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
-import type {
-  CredentialRecord,
-  CredentialsRepository,
-  SealedSecret,
-  StoredVaultKey,
-  VaultKeyCheck,
+import {
+  type CredentialRecord,
+  type CredentialsRepository,
+  type NewCredential,
+  type SealedSecret,
+  type StoredVaultKey,
+  type VaultKeyCheck,
+  VaultResetError,
 } from '../../store/credentials'
 
 export type { SealedSecret } from '../../store/credentials'
@@ -137,6 +139,18 @@ export class Vault implements VaultKeyCheck {
   }
 
   private async load(): Promise<void> {
+    const stored = await this.store.readVaultKey()
+    // A status check needs one database read. Reuse the provider and open key
+    // while the row is unchanged, including when both snapshots are empty.
+    if (
+      this.provider &&
+      ((!stored && !this.stored) ||
+        (stored &&
+          this.dataKey &&
+          this.stored?.keyId === stored.keyId &&
+          this.stored.wrapped.equals(stored.wrapped)))
+    )
+      return
     let provider: KeyProvider | null = null
     let problem: string | null = null
     let dataKey: Buffer | null = null
@@ -145,7 +159,6 @@ export class Vault implements VaultKeyCheck {
     } catch (error) {
       problem = messageOf(error)
     }
-    const stored = await this.store.readVaultKey()
     if (stored && provider) {
       try {
         dataKey = await provider.unwrap(stored.wrapped)
@@ -158,6 +171,7 @@ export class Vault implements VaultKeyCheck {
     }
     // Publish together after the reads: opening a newly seen key must not clear
     // the key another synchronous seal/open is still using while we await I/O.
+    this.dataKey?.fill(0)
     this.provider = provider
     this.stored = stored
     this.problem = problem
@@ -194,10 +208,12 @@ export class Vault implements VaultKeyCheck {
     return `The vault key file ${this.keyPath} does not open the stored key; it is not the file the vault was created with. Restore the original file.`
   }
 
-  private adopt(dataKey: Buffer): void {
+  private adopt(stored: StoredVaultKey, dataKey: Buffer): void {
     if (dataKey.length !== KEY_BYTES) throw new Error('the stored data key has the wrong length')
+    this.stored = stored
     this.dataKey = dataKey
     this.dataKeyId = dataKeyIdOf(dataKey)
+    this.problem = null
   }
 
   state(): VaultState {
@@ -205,7 +221,13 @@ export class Vault implements VaultKeyCheck {
     return this.stored ? 'locked' : 'empty'
   }
 
-  status(): VaultStatus {
+  async status(): Promise<VaultStatus> {
+    await this.load()
+    return this.loadedStatus()
+  }
+
+  /** Synchronous diagnostics for the store that just opened this vault. */
+  loadedStatus(): VaultStatus {
     return {
       keyPath: this.keyPath,
       keyId: this.stored?.keyId ?? null,
@@ -217,6 +239,19 @@ export class Vault implements VaultKeyCheck {
   /** True when a secret sealed under data key `keyId` can be opened now. */
   canOpen(keyId: string): boolean {
     return this.dataKey !== null && keyId === this.dataKeyId
+  }
+
+  /** Only the row unwrapped into this data key can authorize a write. */
+  wrappedKeyFor(keyId: string): string | null {
+    return this.stored && this.canOpen(keyId) ? this.stored.wrapped.toString('base64') : null
+  }
+
+  /** For non-credential secrets, check inside the workspace write transaction. */
+  async assertCurrentKey(keyId: string): Promise<void> {
+    const stored = await this.store.readVaultKey()
+    if (!stored || this.wrappedKeyFor(keyId) !== stored.wrapped.toString('base64')) {
+      throw new VaultResetError()
+    }
   }
 
   private refusal(): VaultLockedError {
@@ -234,6 +269,9 @@ export class Vault implements VaultKeyCheck {
 
   /** Create the data key on the first seal. Serialised; the stored row wins. */
   private async ensureDataKey(): Promise<void> {
+    // A locked vault may have been reset elsewhere. During our own reset the
+    // key is already wiped and no problem is set: refuse until its load ends.
+    if (this.state() === 'locked' && this.problem) await this.load()
     if (this.dataKey) return
     if (this.state() === 'locked') throw this.refusal()
     this.creating ??= (async () => {
@@ -245,9 +283,9 @@ export class Vault implements VaultKeyCheck {
       const wrapped = await provider.wrap(fresh)
       await this.store.insertVaultKeyIfAbsent(provider.keyId, wrapped)
       fresh.fill(0)
-      this.stored = await this.store.readVaultKey()
-      if (!this.stored) throw new Error('the vault key row was not stored')
-      this.adopt(await provider.unwrap(this.stored.wrapped))
+      const stored = await this.store.readVaultKey()
+      if (!stored) throw new VaultResetError()
+      this.adopt(stored, await provider.unwrap(stored.wrapped))
     })().finally(() => {
       this.creating = null
     })
@@ -264,6 +302,27 @@ export class Vault implements VaultKeyCheck {
     cipher.setAAD(aadOf(bound))
     const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
     return { ciphertext: Buffer.concat([body, cipher.getAuthTag()]), nonce, keyId }
+  }
+
+  /** Seal outside the writer. Retry a rolled-back save once under the new key. */
+  async sealAndStore<T>(
+    bound: SecretBinding,
+    plaintext: string,
+    save: (sealed: SealedSecret) => Promise<T>,
+  ): Promise<T> {
+    const buffer = Buffer.from(plaintext, 'utf8')
+    const attempt = async () => save(await this.seal(bound, buffer))
+    try {
+      try {
+        return await attempt()
+      } catch (error) {
+        if (!(error instanceof VaultResetError)) throw error
+        await this.load()
+        return await attempt()
+      }
+    } finally {
+      buffer.fill(0)
+    }
   }
 
   open(bound: SecretBinding, sealed: SealedSecret): Buffer {
@@ -309,6 +368,19 @@ export interface SecretDeps {
   vault: Vault
 }
 
+/** A credential and its first secret commit together, even across a reset. */
+export async function insertCredentialWithSecret(
+  deps: SecretDeps,
+  input: NewCredential & { id: CredentialId },
+  plaintext: string,
+): Promise<CredentialRecord> {
+  return deps.vault.sealAndStore(
+    { credentialId: input.id, type: input.type, version: 1 },
+    plaintext,
+    (sealed) => deps.credentials.insertWithSecret(input, sealed),
+  )
+}
+
 /**
  * Seal `plaintext` for `credential` as version `expectedVersion + 1` and store it.
  * `'conflict'` when someone stored a newer version first; nothing changes then.
@@ -319,16 +391,15 @@ export async function sealCredentialSecret(
   plaintext: string,
   expectedVersion: number,
 ): Promise<number | 'conflict'> {
-  const buffer = Buffer.from(plaintext, 'utf8')
-  try {
-    const sealed = await deps.vault.seal(
-      { credentialId: credential.id, type: credential.type, version: expectedVersion + 1 },
-      buffer,
-    )
-    return await deps.credentials.putSecret(credential.id, sealed, expectedVersion)
-  } finally {
-    buffer.fill(0)
-  }
+  return deps.vault.sealAndStore(
+    { credentialId: credential.id, type: credential.type, version: expectedVersion + 1 },
+    plaintext,
+    async (sealed) => {
+      const stored = await deps.credentials.putSecret(credential.id, sealed, expectedVersion)
+      if (stored === 'stale-key') throw new VaultResetError()
+      return stored
+    },
+  )
 }
 
 /**
@@ -362,7 +433,7 @@ export async function withSecret<T>(
   // (POD-8106: the background worker opens sign-ins the api process sealed).
   await deps.vault.refreshForKey(latest.sealed.keyId)
   if (!deps.vault.canOpen(latest.sealed.keyId)) {
-    const problem = deps.vault.status().problem
+    const problem = deps.vault.loadedStatus().problem
     throw new SecretUnavailableError(
       credentialId,
       'needs-attention',

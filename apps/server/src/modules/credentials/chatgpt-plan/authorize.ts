@@ -49,7 +49,12 @@ import {
 import { type CredentialRecord, newCredentialId } from '../../../store/credentials'
 import { recordCredentialEvent } from '../events'
 import { credentialFingerprint } from '../fingerprint'
-import { type SecretDeps, sealCredentialSecret, withSecret } from '../vault'
+import {
+  insertCredentialWithSecret,
+  type SecretDeps,
+  sealCredentialSecret,
+  withSecret,
+} from '../vault'
 import {
   CHATGPT_APP_NAME,
   CHATGPT_CALLBACK_PATH,
@@ -244,35 +249,32 @@ export class ChatgptSignIn {
     params.set('code_challenge_method', 'S256')
     params.set('code_challenge', challengeOf(secrets.verifier))
     // Sealed before the insert's transaction opens; a vault that cannot seal refuses here.
-    const plaintext = Buffer.from(JSON.stringify(secrets), 'utf8')
-    let sealed: Awaited<ReturnType<SignInStore['vault']['seal']>>
-    try {
-      sealed = await this.deps.store.vault.seal(attemptBinding(id), plaintext)
-    } finally {
-      plaintext.fill(0)
-    }
+    const store = this.deps.store
     const createdAt = this.now()
     const expiresAt = createdAt + CHATGPT_SIGN_IN_TTL_MS
-    await this.deps.store.transact(async () => {
-      await this.deps.store.chatgptSignInAttempts.insert({
-        id,
-        ownerUserId: i.ownerUserId,
-        label: i.label?.trim() || undefined,
-        state,
-        redirectUri,
-        returningJson: returning ? JSON.stringify(returning.attempt) : undefined,
-        sealed,
-        createdAt,
-        expiresAt,
-        deleteAt: expiresAt + CHATGPT_ATTEMPT_OUTCOME_KEPT_MS,
-      })
-      await alsoSave?.({
-        attemptId: id,
-        stateHash: signInStateHash(state),
-        expiresAt,
-        now: createdAt,
-      })
-    })
+    await store.vault.sealAndStore(attemptBinding(id), JSON.stringify(secrets), (sealed) =>
+      store.transact(async () => {
+        await store.vault.assertCurrentKey(sealed.keyId)
+        await store.chatgptSignInAttempts.insert({
+          id,
+          ownerUserId: i.ownerUserId,
+          label: i.label?.trim() || undefined,
+          state,
+          redirectUri,
+          returningJson: returning ? JSON.stringify(returning.attempt) : undefined,
+          sealed,
+          createdAt,
+          expiresAt,
+          deleteAt: expiresAt + CHATGPT_ATTEMPT_OUTCOME_KEPT_MS,
+        })
+        await alsoSave?.({
+          attemptId: id,
+          stateHash: signInStateHash(state),
+          expiresAt,
+          now: createdAt,
+        })
+      }),
+    )
     return { attemptId: id, authorizeUrl: `${OPENAI_AUTHORIZE_URL}?${params.toString()}` }
   }
 
@@ -484,19 +486,11 @@ export class ChatgptSignIn {
     }
     const id = newCredentialId()
     const label = attempt.label ?? (identity.email ? `ChatGPT (${identity.email})` : 'ChatGPT plan')
-    const plaintext = Buffer.from(JSON.stringify(set(1)), 'utf8')
-    try {
-      const sealed = await store.vault.seal(
-        { credentialId: id, type: CHATGPT_PLAN_TYPE, version: 1 },
-        plaintext,
-      )
-      await store.credentials.insertWithSecret(
-        { id, ownerUserId: attempt.ownerUserId, label, type: CHATGPT_PLAN_TYPE, identity: ident },
-        sealed,
-      )
-    } finally {
-      plaintext.fill(0)
-    }
+    await insertCredentialWithSecret(
+      store,
+      { id, ownerUserId: attempt.ownerUserId, label, type: CHATGPT_PLAN_TYPE, identity: ident },
+      JSON.stringify(set(1)),
+    )
     await store.credentials.markVerified(id, new Date(savedAt).toISOString())
     if (!planEnabled) await store.credentials.markAttention(id, PLAN_NOT_ENABLED_REASON)
     await recordCredentialEvent(store, {

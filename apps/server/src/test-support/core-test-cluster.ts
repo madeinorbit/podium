@@ -155,6 +155,7 @@ export type CoreMemberOp =
   /** Seed and read a sealed test credential belonging to this member (POD-7850). */
   | { op: 'credential'; memberId: string }
   | { op: 'credentialState'; credentialId: string }
+  | { op: 'vaultStatus' }
   | { op: 'useMachine'; memberId: string; machineId: string }
   /** Give a member a verb on a credential, as its owner (POD-8188). */
   | { op: 'shareCredential'; credentialId: string; memberId: string; verb: 'use' | 'manage' }
@@ -1476,14 +1477,16 @@ export async function startCoreTestCluster(
     async giveMachineUse(index: number, memberId: string, machineId: string): Promise<void> {
       await coreAt(index).member({ op: 'useMachine', memberId, machineId })
     },
-    /** Read this test credential after an access follow-up. */
-    async memberCredentialState(
-      index: number,
-      credentialId: string,
-    ): Promise<{ record: { status: string }; hasSecret: boolean }> {
+    async vaultState(index: number) {
+      return await coreAt(index).member({ op: 'vaultStatus' })
+    },
+    /** Read and verify the test credential without passing its secret between processes. */
+    async memberCredentialState(index: number, credentialId: string) {
       return (await coreAt(index).member({ op: 'credentialState', credentialId })) as {
         record: { status: string }
         hasSecret: boolean
+        keyId?: string
+        opens: boolean
       }
     },
     /** Process `index`'s sockets of a member (POD-7288). */

@@ -169,9 +169,10 @@ describe('booting with a vault key that cannot be used', () => {
 
     const { store, readiness } = await boot()
     expect(readiness.dataPlane).toBe('available')
-    expect(store.vault.status()).toMatchObject({ keyPath, state: 'empty' })
-    expect(store.vault.status().problem).toContain(keyPath)
-    expect(store.vault.status().problem).toContain('chmod 600')
+    const status = await store.vault.status()
+    expect(status).toMatchObject({ keyPath, state: 'empty' })
+    expect(status.problem).toContain(keyPath)
+    expect(status.problem).toContain('chmod 600')
   })
 
   it('starts locked when the key file is gone, and creates no new key', async () => {
@@ -190,7 +191,7 @@ describe('booting with a vault key that cannot be used', () => {
     const { store, readiness } = await boot()
     expect(readiness.dataPlane).toBe('available')
     expect(store.vault.state()).toBe('locked')
-    expect(store.vault.status().problem).toContain(keyPath)
+    expect((await store.vault.status()).problem).toContain(keyPath)
     expect((await store.credentials.latestSecret(stored.id))?.openable).toBe(false)
     await expect(withSecret(store, stored.id, async (s) => s)).rejects.toThrow(/needs attention/)
 

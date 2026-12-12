@@ -23,6 +23,7 @@ import { expectReactionsSettle } from '../../test-support/reactions'
 import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
+import { insertCredentialWithSecret } from '../credentials/vault'
 import { createJobKinds } from '../jobs/kinds'
 import { openAccessStopsOf } from '../sessions/access-stop-command'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
@@ -117,16 +118,15 @@ async function runningSession(
 
 /** The member's credential and running session; the real job kind, on its worker lane. */
 async function fixture() {
-  await store.credentials.insert({
-    id: CREDENTIAL,
-    ownerUserId: MEMBER,
-    type: 'anthropic-api-key',
-    label: 'Test credential',
-  })
-  await store.credentials.putSecret(
-    CREDENTIAL,
-    { keyId: 'test-key', ciphertext: Buffer.from('fake-sealed-secret'), nonce: Buffer.alloc(12) },
-    0,
+  await insertCredentialWithSecret(
+    store,
+    {
+      id: CREDENTIAL,
+      ownerUserId: MEMBER,
+      type: 'anthropic-api-key',
+      label: 'Test credential',
+    },
+    'fake-member-secret',
   )
   // On no credential: a re-enable judges the session again, and the stub credential would fail.
   await runningSession(SESSION, MEMBER)

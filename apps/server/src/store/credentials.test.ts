@@ -3,17 +3,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
-import type { SealedSecret } from './credentials'
+import type { CredentialRecord } from './credentials'
 
 const OWNER = asUserId('user:owner')
 const OTHER = asUserId('user:other')
 const MACHINE = asMachineId('machine-1')
 
-const sealed = (marker: string): SealedSecret => ({
-  ciphertext: Buffer.from(`ciphertext-${marker}`),
-  nonce: Buffer.alloc(12, 1),
-  keyId: 'dk_test',
-})
+const seal = (s: SessionStore, c: CredentialRecord, version: number) =>
+  s.vault.seal({ credentialId: c.id, type: c.type, version }, Buffer.from(`fake-v${version}`))
 
 describe('CredentialsRepository', () => {
   let store: SessionStore | undefined
@@ -107,32 +104,43 @@ describe('CredentialsRepository', () => {
     const s = await open()
     const c = await s.credentials.insert({ ownerUserId: OWNER, label: 'k', type: 'openai.api-key' })
     expect(await s.credentials.latestSecret(c.id)).toBeNull()
-    expect(await s.credentials.putSecret(c.id, sealed('v1'), 0)).toBe(1)
-    expect(await s.credentials.putSecret(c.id, sealed('v2'), 1)).toBe(2)
+    expect(await s.credentials.putSecret(c.id, await seal(s, c, 1), 0)).toBe(1)
+    const second = await seal(s, c, 2)
+    expect(await s.credentials.putSecret(c.id, second, 1)).toBe(2)
     const latest = await s.credentials.latestSecret(c.id)
     expect(latest?.version).toBe(2)
-    expect(latest?.sealed.ciphertext.toString()).toBe('ciphertext-v2')
-    expect(latest?.sealed.nonce).toEqual(Buffer.alloc(12, 1))
-    expect(latest?.sealed.keyId).toBe('dk_test')
+    expect(latest?.sealed).toEqual(second)
+  })
+
+  it('refuses a stale key id without replacing the current secret', async () => {
+    const s = await open()
+    const c = await s.credentials.insert({ ownerUserId: OWNER, label: 'k', type: 'openai.api-key' })
+    const stale = await seal(s, c, 2)
+    await s.vault.reset()
+    const first = await seal(s, c, 1)
+    expect(await s.credentials.putSecret(c.id, first, 0)).toBe(1)
+    expect(await s.credentials.putSecret(c.id, stale, 1)).toBe('stale-key')
+    expect(await s.credentials.latestSecret(c.id)).toMatchObject({ version: 1, sealed: first })
   })
 
   it('refuses a stale expectedVersion with conflict and keeps the stored secret', async () => {
     const s = await open()
     const c = await s.credentials.insert({ ownerUserId: OWNER, label: 'k', type: 'openai.api-key' })
-    expect(await s.credentials.putSecret(c.id, sealed('first'), 0)).toBe(1)
+    const first = await seal(s, c, 1)
+    expect(await s.credentials.putSecret(c.id, first, 0)).toBe(1)
 
-    expect(await s.credentials.putSecret(c.id, sealed('stale'), 0)).toBe('conflict')
-    expect(await s.credentials.putSecret(c.id, sealed('ahead'), 5)).toBe('conflict')
+    expect(await s.credentials.putSecret(c.id, await seal(s, c, 1), 0)).toBe('conflict')
+    expect(await s.credentials.putSecret(c.id, await seal(s, c, 6), 5)).toBe('conflict')
 
     const latest = await s.credentials.latestSecret(c.id)
     expect(latest?.version).toBe(1)
-    expect(latest?.sealed.ciphertext.toString()).toBe('ciphertext-first')
+    expect(latest?.sealed).toEqual(first)
   })
 
   it('removes a credential: secrets deleted, record kept as revoked and hidden from lists', async () => {
     const s = await open()
     const c = await s.credentials.insert({ ownerUserId: OWNER, label: 'k', type: 'openai.api-key' })
-    await s.credentials.putSecret(c.id, sealed('x'), 0)
+    expect(await s.credentials.putSecret(c.id, await seal(s, c, 1), 0)).toBe(1)
     await s.credentials.remove(c.id)
     expect(await s.credentials.latestSecret(c.id)).toBeNull()
     expect((await s.credentials.get(c.id))?.status).toBe('revoked')

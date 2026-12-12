@@ -944,6 +944,23 @@ describe('ChatGPT sign-in', () => {
       expect(await rows()).toEqual([])
     })
 
+    it('re-seals a sign-in attempt if another process reset the vault', async () => {
+      const { signIn, openai, store } = await setup()
+      const first = await begin(signIn, openai)
+      const before = await store.chatgptSignInAttempts.get(first.attemptId)
+      await store.credentials.deleteVaultKeyAndSecrets('vault-reset')
+      const next = await begin(signIn, openai)
+      const after = await store.chatgptSignInAttempts.get(next.attemptId)
+      expect(after?.sealed?.keyId).not.toBe(before?.sealed?.keyId)
+      expect(
+        await signIn.complete({
+          attemptId: next.attemptId,
+          callback: callback(next.state),
+          actorUserId: OWNER,
+        }),
+      ).toMatchObject({ state: 'signed-in' })
+    })
+
     it('statement counts: start, status, a refused complete, the claim and the finish', async () => {
       const { signIn, openai, store } = await setup()
       // The first seal creates the vault's data key; pin a start after it.
@@ -951,8 +968,10 @@ describe('ChatGPT sign-in', () => {
       const start = await countStatements(store, () =>
         signIn.start({ ownerUserId: OWNER, port: 1455 }),
       )
-      expect(start.statements).toBe(2)
+      expect(start.statements).toBe(3)
       const startQueries = [...start.byQuery.keys()]
+      // Check the seal's key once under the same workspace write lock as reset.
+      expect(startQueries.filter((q) => /from "?vault_key/i.test(q))).toHaveLength(1)
       expect(
         startQueries.filter((q) => /insert into "?chatgpt_sign_in_attempts/i.test(q)),
       ).toHaveLength(1)

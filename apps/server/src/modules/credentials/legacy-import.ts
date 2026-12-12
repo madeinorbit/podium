@@ -54,7 +54,7 @@ import {
 import type { GrantsRepository } from '../../store/grants'
 import type { LegacyValueToDestroy } from '../../store/legacy-plaintext'
 import type { UsersRepository } from '../../store/users'
-import { type Vault, VaultLockedError, withSecret } from './vault'
+import { insertCredentialWithSecret, type Vault, VaultLockedError, withSecret } from './vault'
 
 const moduleLog = createLogger('server:credentials')
 
@@ -286,7 +286,7 @@ async function carryShares(
 
 export async function importLegacyCredentials(deps: LegacyImportDeps): Promise<LegacyImportResult> {
   const log = deps.log ?? moduleLog
-  if (deps.vault.state() === 'locked') {
+  if (deps.vault.state() === 'locked' && (await deps.vault.status()).state === 'locked') {
     return {
       created: 0,
       machinesAllowed: 0,
@@ -308,37 +308,33 @@ export async function importLegacyCredentials(deps: LegacyImportDeps): Promise<L
   for (const candidate of kept) {
     if (await deps.credentials.findByLegacyId(candidate.legacyId)) continue
     const id = newCredentialId()
-    let sealed: Awaited<ReturnType<Vault['seal']>>
-    try {
-      sealed = await deps.vault.seal(
-        { credentialId: id, type: candidate.type, version: 1 },
-        Buffer.from(candidate.secret, 'utf8'),
-      )
-    } catch (error) {
-      if (!(error instanceof VaultLockedError)) throw error
-      log.warn('old keys were not moved into the vault: its key cannot be used', {
-        problem: deps.vault.status().problem,
-      })
-      refused = 'vault-key-unusable'
-      break
-    }
     // A key an earlier credential of this owner already answers stays unclaimed.
     const legacyKey =
       candidate.legacyKey &&
       !(await deps.credentials.findByLegacyKey(candidate.ownerUserId, candidate.legacyKey))
         ? candidate.legacyKey
         : null
-    await deps.credentials.insertWithSecret(
-      {
-        id,
-        ownerUserId: candidate.ownerUserId,
-        label: candidate.label,
-        type: candidate.type,
-        legacyId: candidate.legacyId,
-        legacyKey,
-      },
-      sealed,
-    )
+    try {
+      await insertCredentialWithSecret(
+        deps,
+        {
+          id,
+          ownerUserId: candidate.ownerUserId,
+          label: candidate.label,
+          type: candidate.type,
+          legacyId: candidate.legacyId,
+          legacyKey,
+        },
+        candidate.secret,
+      )
+    } catch (error) {
+      if (!(error instanceof VaultLockedError)) throw error
+      log.warn('old keys were not moved into the vault: its key cannot be used', {
+        problem: deps.vault.loadedStatus().problem,
+      })
+      refused = 'vault-key-unusable'
+      break
+    }
     const readBack = await withSecret(deps, id, async (secret) => secret === candidate.secret)
     if (!readBack) throw new Error(`moving ${candidate.legacyId} into the vault did not read back`)
     createdNow.set(candidate.legacyId, { id, ownerUserId: candidate.ownerUserId })

@@ -21,6 +21,7 @@ import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../live/relay'
+import { insertCredentialWithSecret, withSecret } from '../modules/credentials/vault'
 import { jobKinds } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
@@ -876,27 +877,30 @@ process.on('message', (command: CoreTestCommand) => {
   const run = async (): Promise<unknown> => {
     if (command.op === 'rechecks') return server.registry.memberAccess.rechecks
     if (command.op === 'visibilityRechecks') return server.registry.memberAccess.visibilityRechecks
+    if (command.op === 'vaultStatus') return (await store.vault.status()).state
     if (command.op === 'credential') {
-      const credential = await store.credentials.insertWithSecret(
+      const credential = await insertCredentialWithSecret(
+        store,
         {
           id: newCredentialId(),
           ownerUserId: asUserId(command.memberId),
           label: 'Test credential',
           type: 'anthropic-api-key',
         },
-        {
-          keyId: 'core-test-key',
-          ciphertext: Buffer.from('fake-sealed-secret'),
-          nonce: Buffer.alloc(12),
-        },
+        'FAKE-core-test-credential',
       )
       return { credentialId: credential.id }
     }
     if (command.op === 'credentialState') {
       const id = asCredentialId(command.credentialId)
+      const latest = await store.credentials.latestSecret(id)
       return {
         record: await store.credentials.get(id),
-        hasSecret: (await store.credentials.latestSecret(id)) !== null,
+        hasSecret: latest !== null,
+        keyId: latest?.sealed.keyId,
+        opens:
+          latest !== null &&
+          (await withSecret(store, id, async (value) => value === 'FAKE-core-test-credential')),
       }
     }
     if (command.op === 'connections') {

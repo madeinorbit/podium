@@ -300,21 +300,21 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
   await store.run(
     sql`INSERT INTO account_machine_sends (workspace_id, account_id, machine_id, sent_at) VALUES (${WS[tag]}, ${accountId}, ${m1}, ${at})`,
   )
-  await store.credentials.insertWithSecret(
-    {
-      id: asCredentialId(ids.credential),
-      ownerUserId: alice,
-      label: `${tag} key`,
-      type: 'anthropic.api-key',
-      identity: { fingerprint: ids.fingerprint, masked: `${tag}…key` },
-      legacyId: accountId,
-      legacyKey: ANTHROPIC,
-    },
-    {
-      ciphertext: Buffer.from(`${tag}-sealed`),
-      nonce: Buffer.from(`${tag}-nonce`),
-      keyId: 'key-1',
-    },
+  await store.credentials.insert({
+    id: asCredentialId(ids.credential),
+    ownerUserId: alice,
+    label: `${tag} key`,
+    type: 'anthropic.api-key',
+    identity: { fingerprint: ids.fingerprint, masked: `${tag}…key` },
+    legacyId: accountId,
+    legacyKey: ANTHROPIC,
+  })
+  // The people slice has no vault. Plant the distinct, deliberately synthetic
+  // ciphertext markers directly, like the old account rows above.
+  await store.run(
+    sql`INSERT INTO credential_secrets (workspace_id, credential_id, version, ciphertext, nonce, key_id, created_at)
+        VALUES (${WS[tag]}, ${ids.credential}, 1, ${Buffer.from(`${tag}-sealed`).toString('base64')},
+                ${Buffer.from(`${tag}-nonce`).toString('base64')}, 'key-1', ${at})`,
   )
   await store.credentials.recordPlacement({
     credentialId: asCredentialId(ids.credential),
