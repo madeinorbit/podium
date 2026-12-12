@@ -12,6 +12,7 @@ import { OPERATOR } from './test-support/capabilities'
 import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
+import { requestPartsOf } from './test-support/request-parts'
 import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
@@ -26,7 +27,7 @@ async function caller() {
   return {
     registry,
     call: followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
@@ -47,7 +48,7 @@ describe('appRouter', () => {
     const repos = registry.services.repos
 
     const call = followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
@@ -72,7 +73,7 @@ describe('appRouter', () => {
     const repos = registry.services.repos
 
     const call = followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
@@ -211,7 +212,7 @@ describe('appRouter', () => {
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = registry.services.repos
     const call = followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
 
       capability: OPERATOR,
@@ -269,7 +270,7 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
     repos,
     daemon,
     call: followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
 
       capability: OPERATOR,

@@ -42,6 +42,7 @@ import { reportInventoryToServer } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import {
   type ProcessStartFrame,
   runCommandsSent,
@@ -273,7 +274,7 @@ async function fixture(
     restarts: scriptRestarts(reg),
     caller: () =>
       appRouter.createCaller({
-        registry: reg,
+        ...requestPartsOf(reg),
         repos: {} as never,
 
         capability: OPERATOR,

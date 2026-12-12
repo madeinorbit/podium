@@ -34,6 +34,7 @@ import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import type { ProcessStartFrame } from './test-support/session-run'
 import { accepted, followStart, machineRunsStarted, runStarted } from './test-support/session-run'
@@ -115,7 +116,7 @@ async function fixture(): Promise<Fixture> {
     started,
     caller: () =>
       followingCaller({
-        registry: reg,
+        ...requestPartsOf(reg),
         repos: {} as never,
 
         capability: OPERATOR,

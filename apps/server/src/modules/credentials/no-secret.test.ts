@@ -21,6 +21,7 @@ import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { withSecret } from './vault'
 
 const OWNER = asUserId('user:no-secret-owner')
@@ -86,7 +87,7 @@ describe('acceptance 4: no secret leaves add or renew', () => {
       'not-a-real-hash',
     )
     const caller = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: store.users,
       loginRequired: async () => true,

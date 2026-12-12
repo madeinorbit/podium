@@ -255,7 +255,7 @@ function buildProcedure(name: SettingsCommandName): unknown {
           await plainSettingsCommandWith(
             name,
             ctx.principal,
-            ctx.workspace?.id ?? ctx.registry.workspaceId,
+            ctx.workspace.id,
             settingsDepsOf(ctx),
             input,
           ),

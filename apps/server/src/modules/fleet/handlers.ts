@@ -20,14 +20,15 @@ import type { SyncWriteContext } from '../sync-write/registry'
  */
 
 import { createLogger } from '@podium/logger'
-import type { MachineId, UserId } from '@podium/model'
 import {
   asMachineId,
   HOST_REPOS,
   isMachinePathWithinRoot,
   joinMachinePath,
+  type MachineId,
   machinePathsEqual,
   mintDeviceId,
+  type UserId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ApiMachines } from '../../api-services'
@@ -39,7 +40,6 @@ import type { PreparedRepoAdd, RepoRegistry } from '../../repo-registry'
 import { normalizeRepoPath, type SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { Context } from '../../trpc'
-import { liveBridge } from '../../trpc'
 import type { ScanReposResult } from '../checkouts/query'
 import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
@@ -534,7 +534,8 @@ const requireRepoHost = async (
   action: string,
 ): Promise<void> => {
   // Its refusals are typed with their words (POD-7617); a fault stays a fault.
-  await liveBridge(ctx).machines.requireCapability(machineId, HOST_REPOS, action)
+  // From the machine rows and `machine_links` (POD-8190), in any process.
+  await familyState(ctx).services.machines.requireCapability(machineId, HOST_REPOS, action)
 }
 
 // ---------------------------------------------------------------------------

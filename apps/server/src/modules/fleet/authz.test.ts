@@ -1,6 +1,7 @@
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { requestPartsOf } from '../../test-support/request-parts'
 /**
  * THE FLEET AUTHORIZATION GATE (POD-1079) — what POD-384 declared and nothing
  * read until now.
@@ -668,7 +669,7 @@ describe('the derived fleet router actually calls the gate', () => {
       // Expose the service so tests can read database-backed effective ownership.
       registry,
       call: appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos,
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

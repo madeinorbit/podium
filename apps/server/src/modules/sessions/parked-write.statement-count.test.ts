@@ -32,6 +32,7 @@
  * machine snapshot reads go away; dedup lookup/record and receipt head add three.
  * The combined expected pin is 19; it has not been remeasured in this merge.
  */
+
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
@@ -44,6 +45,7 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 
@@ -130,7 +132,7 @@ async function fixture(size: number): Promise<Fixture> {
   const repos = reg.services.repos
 
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),

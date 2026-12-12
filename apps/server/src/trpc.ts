@@ -21,7 +21,6 @@ import type {
   Simplify,
   UnsetMarker,
 } from '@trpc/server/unstable-core-do-not-import'
-import type { LiveBridgeServices } from './api-ports'
 import type { ApiServices } from './api-services'
 import {
   brandedRefusalInPlaceOfFault,
@@ -43,11 +42,10 @@ import { IssueRevisionConflict } from './modules/issues/conflict'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
 import type { ServerPlacement } from './modules/updates/service'
+import type { UpdateRollout } from './modules/updates/update-rollout'
 import { LimitsUnavailable, PlanLimitReached } from './plan-limits'
 import type { RepoRegistry } from './repo-registry'
 import type { ServerRoleConfig } from './roles'
-import type { ServerCapabilities } from './server-mode'
-import type { SessionStore } from './store'
 import { workspaceSuspendedIn } from './store/executor/errors'
 import { withOperation } from './store/executor/operation-scope'
 import { runWithQueryRouteNamed } from './store/executor/query-tags'
@@ -66,46 +64,30 @@ const log = createLogger('server:trpc')
  */
 
 /**
- * WHAT A REQUEST STILL READS THROUGH `ctx.registry` (POD-8167): the data composition's parts
- * (a context built without {@link Context.workspace} reads them here) and the live services the
- * bridge still reaches. The machine process's `SessionRegistry` is one; the type names no live
- * file.
+ * WHAT A REQUEST READS OF ITS WORKSPACE (POD-8186, POD-8190): the data composition's id, store,
+ * api services, capabilities and member credentials. Never a session object, a terminal or a
+ * machine connection: no member of it reaches the live part, in any process.
  */
-export interface RequestRegistry {
-  readonly workspaceId: WorkspaceId
-  readonly sessionStore: SessionStore
-  readonly services: ApiServices
-  readonly capabilities: ServerCapabilities
-  readonly memberCredentials: MemberCredentials | undefined
-  /** The live services the bridge still reaches (`LiveBridgeServices`, POD-8190's to delete). */
-  readonly live: LiveBridgeServices
+export type RequestWorkspace = Pick<
+  DataComposition,
+  'id' | 'store' | 'services' | 'capabilities'
+> & {
+  readonly credentials?: MemberCredentials | undefined
 }
 
 export interface Context {
-  /**
-   * THE LIVE BRIDGE (POD-8101): in a served request, a getter over the live bridge, which
-   * answers 503 `machine_role_required` in a process without the machine role. POD-8190
-   * deletes it; a converted procedure reads {@link Context.workspace}.
-   */
-  registry: RequestRegistry
-  /**
-   * THE DATA COMPOSITION THE EDGE BOUND (POD-8186): its store, identity and api services, in
-   * every process that serves tRPC. Absent only for callers that are not requests (the
-   * in-process MCP surface, tests): `familyState` then reads the registry's own.
-   */
-  workspace?: DataComposition
+  /** THE DATA COMPOSITION THE EDGE BOUND (POD-8186): what every procedure reads. */
+  workspace: RequestWorkspace
   repos: RepoRegistry
   /**
-   * The machine query service for a member's ask in this request's workspace (POD-8102): the
-   * live composition's when it is live here, else one over the data composition's store that
-   * relays to the link holder. Absent (tests, the in-process MCP caller): the registry's.
+   * The machine query service for a member's ask in this request's workspace (POD-8102): checked
+   * on stored facts and asked over this process's link or relayed to the link holder (POD-8030).
    */
-  machineQueries?: () => import('./modules/machine-queries/service').MachineQueryService
+  machineQueries: () => import('./modules/machine-queries/service').MachineQueryService
   /**
-   * The workspace the edge bound this request to (workspace-edge.ts); the
-   * registry above is its. Absent only for callers that are not requests (the
-   * in-process MCP surface, tests); a procedure never reads a workspace from
-   * its input.
+   * The workspace the edge bound this request to (workspace-edge.ts):
+   * {@link Context.workspace}'s id. Absent only for callers that are not
+   * requests (tests); a procedure never reads a workspace from its input.
    */
   boundWorkspace?: WorkspaceId
   /** The workspace selector a joining machine sends (pre-auth join URLs); absent on plain self-hosted. */
@@ -118,9 +100,11 @@ export interface Context {
   principal: CommandPrincipal
 
   overrideScope?: boolean
-  /** The live services the bridge reaches, when the context provides them apart from its
-   *  registry (a served request's lazy getter); `liveBridge()` falls back to the registry's. */
-  live?: LiveBridgeServices
+  /**
+   * The self-hosted server's update rollout (`modules/updates/update-rollout.ts`): present only
+   * where this process runs it, the single-process self-hosted server (POD-8160, POD-8190).
+   */
+  updateRollout?: UpdateRollout
   /** Runtime role composition (roles.ts): hub-only procs 404 when the hub role
    *  is off. Optional so existing context builders keep the historical shape
    *  (absent = core + hub, exactly as before roles existed). */
@@ -235,12 +219,6 @@ export function contextPrincipal(
 ): CommandPrincipal {
   if (!actsInOrReport(principal, workspaceId, 'trpc-context')) throw foreignPrincipalRefusal()
   return principal
-}
-
-/** The live services a procedure still reaches through the bridge (ctx.live when the context
- *  provides it, else the registry's). POD-8190 deletes it. */
-export function liveBridge(ctx: Context): LiveBridgeServices {
-  return ctx.live ?? ctx.registry.live
 }
 
 /** The caller identity issue-command authorization runs against. */
@@ -487,8 +465,7 @@ const refusals = core.middleware(async ({ next }) => {
   const refused =
     refusalInPlaceOfFault(result.error) ??
     suspendedInPlaceOfFault(result.error) ??
-    brandedRefusalInPlaceOfFault(result.error) ??
-    unservedHereInPlaceOfFault(result.error)
+    brandedRefusalInPlaceOfFault(result.error)
   return refused ? { ...result, error: refused } : result
 })
 
@@ -502,21 +479,6 @@ export function suspendedInPlaceOfFault(error: TRPCError): TRPCError | undefined
   const suspended = workspaceSuspendedIn(error.cause)
   if (suspended === undefined) return undefined
   return new TRPCError({ code: 'FORBIDDEN', message: suspended.message, cause: suspended })
-}
-
-/**
- * A procedure that reached live state in a process without the `machine` role (POD-8102,
- * `MachineRoleRequired`) answers 503 with its code, not a 500 fault.
- */
-function unservedHereInPlaceOfFault(error: TRPCError): TRPCError | undefined {
-  const cause = error.cause as { code?: unknown; message?: unknown } | undefined
-  const code = cause?.code
-  if (code !== 'machine_role_required') return undefined
-  return new TRPCError({
-    code: 'SERVICE_UNAVAILABLE',
-    message: typeof cause?.message === 'string' ? cause.message : String(code),
-    cause: error.cause,
-  })
 }
 
 /**

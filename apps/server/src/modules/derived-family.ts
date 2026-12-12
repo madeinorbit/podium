@@ -2,7 +2,6 @@ import type { AnyCommandContract, TransportTag } from '@podium/commands'
 import type { UserId } from '@podium/model'
 import type { TRPCMutationProcedure, TRPCQueryProcedure } from '@trpc/server'
 import type { z } from 'zod'
-import type { LiveBridgeServices } from '../api-ports'
 import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
 import { type PrivateResourceAccess, privateResourceAccess } from '../private-resources'
@@ -11,7 +10,7 @@ import type { ServerCapabilities } from '../server-mode'
 import type { SessionStore } from '../store'
 import type { UsersRepository } from '../store/users'
 import { syncFeedPrincipal } from '../sync/route-support'
-import { type Context, liveBridge, t } from '../trpc'
+import { type Context, t } from '../trpc'
 import type { MachineQueryService } from './machine-queries/service'
 import { sessionStatePrincipalFor } from './sessions/session-state/registry'
 
@@ -28,18 +27,12 @@ import { sessionStatePrincipalFor } from './sessions/session-state/registry'
  * that matters, which is that a handler is handed STATE and never a `ctx`.
  *
  * What is NOT on this bundle is the point of it. There is no `capability`, no
- * `overrideScope`, no `registry` — so a handler built through this file cannot
- * make an authorization decision even by accident, and cannot reach
- * `ctx.registry.sessionStore` because it has no `ctx` to reach through.
+ * `overrideScope`, no live part — so a handler built through this file cannot
+ * make an authorization decision even by accident, and cannot reach a session
+ * object, a terminal or a machine connection (POD-8190).
  * Authorization is the contract's and the service's; this bundle is state.
  */
 export interface FamilyState {
-  /**
-   * THE LIVE BRIDGE'S SERVICES (POD-8101): read lazily, they answer 503
-   * `machine_role_required` in a process without the machine role. Their database half is
-   * {@link FamilyState.services} (POD-8187, POD-8167); POD-8190 deletes this member.
-   */
-  readonly live: LiveBridgeServices
   /**
    * WHAT A REQUEST MAY REACH (POD-8186): the workspace's database services, in every process
    * that serves the request (`api-services.ts`).
@@ -68,22 +61,21 @@ export interface FamilyState {
    * are store tables with no service in front of them.
    *
    * THIS IS THE ONE MEMBER THAT COULD BECOME A BACK DOOR, so it is worth saying
-   * what stops it. `store` is the same object `ctx.registry.sessionStore`
+   * what stops it. `store` is the same object `ctx.workspace.store`
    * resolves to; naming it here does not narrow what a determined handler could
    * touch. What it buys is that the reach is DECLARED — a family that wants the
    * store selects it in its `service` function, in one line a reviewer can see,
-   * instead of spelling `ctx.registry.sessionStore` inline in a procedure body
+   * instead of spelling `ctx.workspace.store` inline in a procedure body
    * where no audit attributes it to a family. Putting a service in front of each
    * of these tables is the right end state and is POD-1071's ownership work, not
    * a router cutover's.
    */
   readonly store: SessionStore
   /**
-   * The machine query service a member's ask goes through (POD-8102): the live composition's
-   * when the workspace is live in this process, else one that checks access from stored facts
-   * and relays every ask to the link holder. Absent: the registry's (`live.machineQueries`).
+   * The machine query service a member's ask goes through (POD-8102): it checks access from
+   * stored facts and asks over this process's link or relays to the link holder (POD-8030).
    */
-  readonly machineQueries?: MachineQueryService | undefined
+  readonly machineQueries: MachineQueryService
   /**
    * ACCOUNTS AND THEIR CREDENTIALS — the member this bundle gained at POD-1554, when
    * `auth.setPassword` stopped writing one password for the whole instance and started
@@ -405,7 +397,7 @@ export function assertSurfaceMatchesDeclarations(
  * THE ONE PLACE A REQUEST CONTEXT BECOMES FAMILY STATE.
  *
  * Every derived procedure in every family built through this file goes through
- * this function, and it is the only line in the server that reads `ctx.registry`
+ * this function, and it is the only line in the server that reads `ctx.workspace`
  * on behalf of a derived transport. That is what the "one documented access
  * pattern" criterion means operationally: not that reach-through is forbidden by
  * convention, but that there is exactly one function to audit, and a family that
@@ -427,42 +419,24 @@ export const privateResourceAccessFor = (ctx: Context): PrivateResourceAccess =>
     {
       // Rows (POD-8162): the data composition's store and the api services' machines.
       sessionOwnerUserId: async (sessionId) =>
-        (await (ctx.workspace?.store ?? ctx.registry.sessionStore).sessions.getSession(sessionId))
-          ?.ownerUserId,
-      // Read when a machine decision is asked for: a session's ownership needs none.
-      get machines() {
-        return (ctx.workspace?.services ?? ctx.registry.services).machines
-      },
+        (await ctx.workspace.store.sessions.getSession(sessionId))?.ownerUserId,
+      machines: ctx.workspace.services.machines,
     },
     ctx.principal,
   )
 
-// THE REGISTRY'S PARTS ARE READ WHEN A QUERY READS THEM (POD-8102): in a process where the
-// workspace is not live, `ctx.registry` answers 503 on first use, so a query that needs none of
-// it (a member's machine query, a write of the api services) runs there.
+// THE DATA COMPOSITION'S PARTS (POD-8186, POD-8190): every process that serves the request has
+// them, and none of them reaches the live part.
 export const familyState = (ctx: Context): FamilyState => ({
-  get live() {
-    return liveBridge(ctx)
-  },
-  get services() {
-    return ctx.workspace?.services ?? ctx.registry.services
-  },
+  services: ctx.workspace.services,
   repos: ctx.repos,
-  // The data composition's (POD-8187): an api process has them.
-  get capabilities() {
-    return ctx.workspace?.capabilities ?? ctx.registry.capabilities
-  },
+  capabilities: ctx.workspace.capabilities,
   telemetry: ctx.telemetry,
-  // The data composition's store and credentials (POD-8186): an api process has them.
-  get store() {
-    return ctx.workspace?.store ?? ctx.registry.sessionStore
-  },
+  store: ctx.workspace.store,
   ...(ctx.users ? { users: ctx.users } : {}),
-  get credentials() {
-    return ctx.workspace?.credentials ?? ctx.registry.memberCredentials ?? undefined
-  },
+  ...(ctx.workspace.credentials ? { credentials: ctx.workspace.credentials } : {}),
   get machineQueries() {
-    return ctx.machineQueries?.()
+    return ctx.machineQueries()
   },
   ...(ctx.loginRequired ? { loginRequired: ctx.loginRequired } : {}),
   ...(ctx.loginPolicy ? { loginPolicy: ctx.loginPolicy } : {}),

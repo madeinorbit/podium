@@ -12,6 +12,7 @@
  * part of the measurement (the fixture settles its after-commit work); the flush of
  * queued mail is pinned in modules/messages/delivery-flush.statement-count.test.ts.
  */
+
 import { asSessionId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
@@ -27,6 +28,7 @@ import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
+import { requestPartsOf } from './test-support/request-parts'
 import { expectConstantRoundTrips } from './test-support/round-trip-count'
 import {
   describeGrowth,
@@ -122,7 +124,7 @@ async function fixture(
   const repos = reg.services.repos
 
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),

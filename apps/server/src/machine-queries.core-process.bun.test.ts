@@ -787,49 +787,6 @@ test.skip.each([
   }
 }, 90_000)
 
-test.each([
-  'sqlite',
-  'pg',
-] as const)('%s: an api-only process answers repos.add and the discovery scans 503 until POD-8105', async (engine) => {
-  const roles = { 0: 'api', 1: 'machine,worker' }
-  const cluster = await startCoreTestCluster(engine, { roles, env: await pipeEnv(engine, roles) })
-  let socket: WebSocket | undefined
-  try {
-    const daemon = await pairedThrough(cluster, 1)
-    const machineId = daemon.machineId as MachineId
-    socket = await cluster.connectDaemon(1, daemon, [
-      CAP_MACHINE_QUERIES_V1,
-      CAP_MACHINE_REPORTS_V1,
-    ])
-    const machine = answering(socket, [])
-    await until(
-      async () => (await linkRow(cluster, 0, machineId)) !== null,
-      'the machine is linked',
-    )
-    // `repos.add` and the two scans are registry writes (POD-8102 state (a)).
-    const fromApi = [
-      () => cluster.client(0).repos.add.mutate({ machineId, path: '/checkout-test/project' }),
-      () => cluster.client(0).discovery.scanFolder.mutate({ machineId, path: '/checkout-test' }),
-      () =>
-        cluster
-          .client(0)
-          .discovery.scanMachine.mutate({ machineId, deep: false, atPath: '/checkout-test' }),
-    ]
-    for (const call of fromApi) await expect(call()).rejects.toThrow(/machine_role_required/)
-    // None of them reached the machine (its connect scan names no root).
-    expect(
-      machine.asked.filter(
-        (q) =>
-          q.kind === 'checkout.scan' &&
-          ((q.request as { roots?: string[] }).roots ?? []).length > 0,
-      ),
-    ).toEqual([])
-  } finally {
-    socket?.close()
-    await cluster.close()
-  }
-}, 90_000)
-
 type Acted = {
   ok: boolean
   outcome?: { status: 'answered' | 'unknown'; answer?: unknown; message?: string }

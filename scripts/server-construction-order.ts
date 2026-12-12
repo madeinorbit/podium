@@ -52,14 +52,21 @@ export const SITES: CompositionSite[] = [
     id: 'start-server',
     file: 'apps/server/src/server.ts',
     kind: 'constructor',
-    container: 'startServer',
+    container: 'bootServer',
     note: 'Process boot. Its own comments call the order load-bearing ("Order matters between these two"), and nothing was checking it.',
+  },
+  {
+    id: 'api-services',
+    file: 'apps/server/src/api-services.ts',
+    kind: 'constructor',
+    container: 'composeApiServices',
+    note: "A workspace's api services, in every process (POD-8186, POD-8190): the data composition's services, built in dependency order on its ledger.",
   },
   {
     id: 'start-sync-process',
     file: 'apps/server/src/sync-process.ts',
     kind: 'constructor',
-    container: 'startSyncProcess',
+    container: 'bootSyncProcess',
     note: 'The Sync process assembles its read-only store, workspace admission, feed listener and heartbeat in startup order.',
   },
   {
@@ -238,7 +245,7 @@ function auditConstructorBody(
       }
       if (ts.isIdentifier(node) && !isPropertyName(node) && positions.has(node.text)) {
         // Where thunks are allowed, a LATER declaration read inside a closure or getter is
-        // late-bound on purpose (startServer's `serverProcess.children` getter, whose
+        // late-bound on purpose (bootServer's `serverProcess.children` getter, whose
         // InstallationChildren takes serverProcess): it runs after the whole body, so it
         // is no wiring-time dependency. An earlier one is listed as before.
         const later = (positions.get(node.text) ?? -1) > index

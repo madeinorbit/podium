@@ -47,7 +47,6 @@
 import { createLogger } from '@podium/logger'
 import { isAgentKind, type SessionId, type WorkspaceId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import type { LiveBridgeServices } from '../../api-ports'
 import {
   type CloudAgentKind,
   type CloudAgentRequest,
@@ -62,6 +61,7 @@ import {
   toCloudAgentSourceSession,
 } from '../../cloud-runtime'
 import { harnessSupportsCloud } from '../../harness-manifest'
+import type { LivePartServices } from '../../live-part'
 import { canonicalizeRepoOrigin } from '../../repo-id'
 import type { RepoRegistry } from '../../repo-registry'
 import type { SessionStore } from '../../store'
@@ -106,7 +106,7 @@ export type CloudSessionProc = 'cloud.moveSession' | 'cloud.createAgent'
 
 /** The session row a move reads: the sessions service's own by-id type. */
 export type CloudSourceSession = NonNullable<
-  Awaited<ReturnType<LiveBridgeServices['sessions']['sessionById']>>
+  Awaited<ReturnType<LivePartServices['sessions']['sessionById']>>
 >
 
 /** A provisioning request as a command builds it: everything but the tenant,

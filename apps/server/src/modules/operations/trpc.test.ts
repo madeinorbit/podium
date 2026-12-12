@@ -6,6 +6,7 @@ import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
+import { requestPartsOf, selfHostedRolloutOf } from '../../test-support/request-parts'
 import type { OperationKindDefinition, StepOutcome } from './kinds'
 
 /**
@@ -37,7 +38,8 @@ async function harness() {
   const repos = registry.services.repos
 
   const caller = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
+    ...selfHostedRolloutOf(registry),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),

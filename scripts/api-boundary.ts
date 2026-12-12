@@ -4,8 +4,9 @@
  * its own by `bun run lint:api-boundary`, which the lean gate runs.
  *
  * A process with only the `api` role never holds a workspace's session objects. Four rules make
- * the code that serves its requests unable to reach them, each against its own allowlist in
- * `scripts/api-boundary-allowlist.ts` (a ratchet: an entry no violation matches fails too):
+ * the code that serves its requests unable to reach them. Rules 1, 2 and 4 have no exception
+ * (POD-8190); rule 3 has its list in `scripts/api-boundary-allowlist.ts` (a ratchet: an entry no
+ * violation matches fails too):
  *
  * 1. `api-live-reach`. The import graph is walked TRANSITIVELY from the ROOTS: the services a
  *    request reaches (`api-services.ts`), the data composition (`workspace-composition.ts`),
@@ -36,11 +37,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
-import {
-  API_EVENT_BUS_ALLOWLIST,
-  API_LIVE_REACH_ALLOWLIST,
-  API_MODULE_STATE_ALLOWLIST,
-} from './api-boundary-allowlist'
+import { API_MODULE_STATE_ALLOWLIST } from './api-boundary-allowlist'
 
 export const SERVER_SRC = 'apps/server/src/'
 export const LIVE_DIR = `${SERVER_SRC}live/`
@@ -627,30 +624,17 @@ export interface ApiBoundaryResult {
   readonly reached: number
 }
 
-/** `from|to` for rule 1, `file|name` for rule 3, `member` for rule 4. */
+/** `file|name` for rule 3, the only rule with an allowlist; every other violation fails. */
 function allowKey(violation: ApiBoundaryViolation): string | null {
-  switch (violation.rule) {
-    case API_LIVE_REACH_RULE:
-      return `${rel(violation.file)}|${violation.key}`
-    case API_MODULE_STATE_RULE:
-      return `${rel(violation.file)}|${violation.key}`
-    case API_EVENT_BUS_RULE:
-      return violation.key
-    default:
-      return null
-  }
+  return violation.rule === API_MODULE_STATE_RULE ? `${rel(violation.file)}|${violation.key}` : null
 }
 
 export interface ApiBoundaryAllowlists {
-  readonly liveReach: readonly { from: string; to: string }[]
   readonly moduleState: readonly { file: string; name: string }[]
-  readonly eventBus: readonly { member: string }[]
 }
 
 export const API_BOUNDARY_ALLOWLISTS: ApiBoundaryAllowlists = {
-  liveReach: API_LIVE_REACH_ALLOWLIST,
   moduleState: API_MODULE_STATE_ALLOWLIST,
-  eventBus: API_EVENT_BUS_ALLOWLIST,
 }
 
 export function runApiBoundary(
@@ -678,9 +662,7 @@ export function runApiBoundary(
   const note = (rule: string, key: string): void => {
     allowed.set(`${rule}#${key}`, 0)
   }
-  for (const entry of lists.liveReach) note(API_LIVE_REACH_RULE, `${entry.from}|${entry.to}`)
   for (const entry of lists.moduleState) note(API_MODULE_STATE_RULE, `${entry.file}|${entry.name}`)
-  for (const entry of lists.eventBus) note(API_EVENT_BUS_RULE, entry.member)
   const errors: ApiBoundaryViolation[] = []
   let allowlisted = 0
   for (const violation of violations) {

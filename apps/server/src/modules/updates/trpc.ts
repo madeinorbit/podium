@@ -18,6 +18,7 @@ import {
   serverPlacementOf,
   startUpdateOperation,
   updateFleet,
+  updateRolloutOf,
 } from './handlers'
 import { UPDATE_OPERATION_KIND, UPDATE_STEP_MACHINES, type UpdateSurface } from './operation'
 import type { UPDATE_PLAIN_HANDLERS, UpdateCommandName, updateCommands } from './plain-family'
@@ -81,7 +82,7 @@ export function updateProcedures() {
       .query(async ({ ctx, input }) => {
         // The space check asks each machine's supervisor, a link only the self-hosted server's
         // own process holds: a hosted one refuses, as the rollout does (POD-8408).
-        assertServerUpdatesHere(ctx)
+        const rollout = updateRolloutOf(ctx)
         const state = familyState(ctx)
         const rows = await state.store.machines.listMachines()
         // Reuse the directory read: one grouped grant read supplies this call's
@@ -96,11 +97,11 @@ export function updateProcedures() {
             // Keep the real host in the directory for operation-channel selection;
             // invisible machines are removed before any supervisor is probed.
             canSee: (id) => canSeeMachine(ctx.principal, id, ownership),
-            target: (channel) => state.live.updates.target(channel),
-            fleetChannel: await state.live.updates.fleetDefaultChannel(),
+            target: (channel) => rollout.updates.target(channel),
+            fleetChannel: await rollout.updates.fleetDefaultChannel(),
             placement: serverPlacementOf(ctx),
             check: async (machineId, target, fingerprint) => {
-              const estimate = await state.live.machines.checkUpdateSpace(
+              const estimate = await rollout.machines.checkUpdateSpace(
                 machineId,
                 target,
                 fingerprint,

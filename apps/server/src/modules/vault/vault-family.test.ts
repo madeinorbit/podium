@@ -16,6 +16,7 @@ import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { sealCredentialSecret, withSecret } from '../credentials/vault'
 
 const MEMBER = asUserId('user:vault-family-member')
@@ -52,7 +53,7 @@ async function harness(capability: Capability) {
     await hashPassword('member-password'),
   )
   const caller = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     loginRequired: async () => true,

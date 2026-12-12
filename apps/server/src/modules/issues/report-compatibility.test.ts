@@ -7,6 +7,7 @@ import { authoritySnapshot } from '../../test-support/authority-snapshot'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { seedRows } from '../../test-support/seed-rows'
 
 const registries: SessionRegistry[] = []
@@ -40,7 +41,7 @@ async function fixture() {
   const user = firstAdminMemberId()
   const capability = { ...OPERATOR, actorUser: user, onBehalfOf: user }
   const api = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
 
     capability,

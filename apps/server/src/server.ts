@@ -9,6 +9,8 @@ import {
   asUserId,
   asWorkspaceId,
   controlPlaneAvailable,
+  type LoopMinuteWire,
+  type MachineId,
   MOBILE_WEB_RELOAD_PATH,
   type WorkspaceId,
 } from '@podium/model'
@@ -118,7 +120,6 @@ import {
   type WsHandle,
 } from './live/gateway/ws-server'
 import { HolderCheck } from './live/holder-check'
-import { installLiveLookup, liveOf, liveProxy, MachineRoleRequired } from './live/live-bridge'
 import { type LiveCensus, liveCensus } from './live/live-census'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { OwnershipRecheck } from './live/ownership-recheck'
@@ -142,7 +143,11 @@ import {
 } from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
-import { LOCAL_PIPE_SECRET_ENV, linkHolderPipeFor } from './modules/machine-queries/pipe'
+import {
+  LOCAL_PIPE_SECRET_ENV,
+  linkHolderPipeFor,
+  type RelayHandler,
+} from './modules/machine-queries/pipe'
 import type { MachineQueryService } from './modules/machine-queries/service'
 import {
   memberMachineQueriesFromStore,
@@ -439,9 +444,8 @@ export function registerVersionRoute(
       readonly admissionRefusalsRecorded?: number
       /**
        * THE LIVE CENSUS (POD-8185, `live/live-census.ts`): every named live constructor built in
-       * this process, the timers files under `live/` hold armed, and how many
-       * `MachineRoleRequired` it has thrown. Its `SessionRegistry` key is
-       * `registriesConstructed`.
+       * this process and the timers files under `live/` hold armed. Its `SessionRegistry` key
+       * is `registriesConstructed`.
        */
       readonly liveCensus: LiveCensus
     }
@@ -1272,31 +1276,46 @@ async function bootServer(
       return undefined
     }
   }
-  installLiveLookup(liveHost)
-  // One stored-facts machine query service per data composition (POD-8102): a member's ask in a
-  // workspace that is not live in this process. It holds no link and starts nothing.
+  // THE LINK HOLDER'S SIDE OF THE PIPE (POD-8030): a call names a machine whose link this process
+  // holds, and the query runs over it as one asked here, on the live composition this process
+  // has loaded for the call's workspace. A workspace not loaded here holds no link here: its
+  // call is `{ held: false }`, and it is never passed on again. Only with the `machine` role.
+  const answerLinkedHere: RelayHandler | undefined = liveHost
+    ? async (call, signal) => {
+        const live = liveHost.loaded(asWorkspaceId(call.workspaceId))
+        if (!live) return { held: false }
+        return await live.registry.live.machineQueries.answerRelayed(call, signal)
+      }
+    : undefined
+  // THE LOOP MINUTES OF THE DAEMONS LINKED TO THIS PROCESS (POD-8164), per machine: plain numbers
+  // the perf procedures report as the answering process's own. Only with the `machine` role; a
+  // request gets the numbers, never the live composition (POD-8190).
+  const linkedLoopMinutesHere = liveHost
+    ? (id: WorkspaceId): Record<MachineId, LoopMinuteWire> =>
+        liveHost.loaded(id)?.registry.live.hostMetrics.loopMinutes() ?? {}
+    : undefined
+  // One stored-facts machine query service per data composition (POD-8102): a member's ask, in
+  // every process. It holds no link and starts nothing: an ask is relayed to the link holder,
+  // and one this process holds goes to its own answer above (POD-8190), so a request reaches no
+  // live composition.
   const storedMachineQueries = new WeakMap<DataComposition, MachineQueryService>()
   const storedMachineQueriesOf = (data: DataComposition): MachineQueryService => {
     let service = storedMachineQueries.get(data)
     if (service === undefined) {
-      service = memberMachineQueriesFromStore(data.store, serverProcess.machineQueryPipe)
+      service = memberMachineQueriesFromStore(
+        data.store,
+        machineQueryPipe && { ...machineQueryPipe, here: answerLinkedHere },
+      )
       storedMachineQueries.set(data, service)
     }
     return service
   }
-  // THE LINK HOLDER'S SIDE OF THE PIPE (POD-8030): a call names a machine whose link this process
-  // holds, and the query runs over it as one asked here, on the live composition this process
-  // has loaded for the call's workspace. A workspace not loaded here holds no link here: its
-  // call is `{ held: false }`, and it is never passed on again. Listening before any daemon
-  // attaches, so the row an attach writes names an address that answers.
-  if (liveHost && machineQueryPipe) {
+  // Listening before any daemon attaches, so the row an attach writes names an address that
+  // answers.
+  if (liveHost && machineQueryPipe && answerLinkedHere) {
     const lookup = liveHost
     await machineQueryPipe.pipe.listen(
-      async (call, signal) => {
-        const live = lookup.loaded(asWorkspaceId(call.workspaceId))
-        if (!live) return { held: false }
-        return await live.registry.live.machineQueries.answerRelayed(call, signal)
-      },
+      answerLinkedHere,
       // `holds` (POD-8180): this process's id, and whether the workspace is in its live host,
       // also while it loads or drains: until its close ended it may still act on it.
       (call) => ({ holder: holderId, loaded: lookup.present(asWorkspaceId(call.workspaceId)) }),
@@ -1453,19 +1472,12 @@ async function bootServer(
   // Every route below runs behind the workspace edge (POD-7309); `/health` and `/ready`
   // above is unbound, and so is every route the entry-point table says is.
   app.use('*', async (c, next) => await workspaceEdge.middleware(c, next))
-  // A request that needs what this process cannot have here: a live composition it does not
-  // hold (`machine_role_required`).
   app.onError((error, c) => {
     // A write to a suspended workspace (POD-8490) answers in words, not 500.
     const suspended = workspaceSuspendedAnswer(error)
     if (suspended !== undefined) {
       c.header('cache-control', 'no-store')
       return c.json(suspended.body, suspended.status)
-    }
-    if (error instanceof MachineRoleRequired) {
-      reportError('http-5xx', error, { route: c.req.routePath })
-      c.header('cache-control', 'no-store')
-      return c.json({ error: error.code, message: error.message }, 503)
     }
     if (error instanceof HTTPException) {
       const response = error.getResponse()
@@ -1682,9 +1694,11 @@ async function bootServer(
     return transport ?? undefined
   }
   // THE DESKTOP STREAM'S HTTP HANDLERS ARE LIVE TRAFFIC (POD-8091): registered only in a process
-  // with the `machine` role, where they serve the live composition of the request's workspace
-  // (the bridge's `machine-route` row). An `api` process does not register the path: 404.
+  // with the `machine` role, on this process's own HTTP binding, where they serve the live
+  // composition of the request's workspace that this process holds. An `api` process does not
+  // register the path (404), and nothing an api process runs can call them (POD-8190).
   if (liveHost) {
+    const machineHost = liveHost
     app.use('/desktop-stream/*', (c, next) =>
       isDesktopViewPath(routedPath(c.req.raw)) ? next() : cors()(c, next),
     )
@@ -1693,7 +1707,11 @@ async function bootServer(
       isDesktopViewPath(routedPath(c.req.raw)) ? next() : guard(c, next),
     )
     app.get('/desktop-stream/*', (c) => {
-      const transport = desktopStreamsOf(liveOf(c.req.raw))
+      // A view grant is held in memory by the transport of the live composition that issued it:
+      // a workspace not live here has none, as the stream's upgrade answers (`ws-server.ts`).
+      const held = machineHost.loaded(boundWorkspaceOf(c.req.raw))
+      if (!held) return c.text('Unauthorized', 401)
+      const transport = desktopStreamsOf(held)
       return transport ? transport.http(c.req.raw, routedPath(c.req.raw)) : c.notFound()
     })
   }
@@ -1898,16 +1916,17 @@ async function bootServer(
   app.use('/files/*', cors())
   app.use('/files/*', boundary)
   app.use('/files/*', guard)
-  // The bytes of an asset are `file.asset` machine queries (POD-8194): over this process's own
-  // link when the workspace is live here, else passed to the link holder (POD-8030), the
-  // selection the tRPC context's `machineQueries` makes. One service per data composition.
+  // The bytes of an asset are `file.asset` machine queries (POD-8194), passed to the link holder
+  // (POD-8030) as the tRPC context's `machineQueries` passes them: to this process's own answer
+  // when it holds the machine (POD-8190). One service per data composition.
   const assetQueriesWithoutLinks = new WeakMap<DataComposition, MachineQueryService>()
   const assetQueriesOf = (data: DataComposition): MachineQueryService => {
-    const linked = liveHost?.loaded(data.id)?.registry.live.machineQueries
-    if (linked) return linked
     let relayed = assetQueriesWithoutLinks.get(data)
     if (relayed === undefined) {
-      relayed = machineQueriesWithoutLinks(data.store, machineQueryPipe)
+      relayed = machineQueriesWithoutLinks(
+        data.store,
+        machineQueryPipe && { ...machineQueryPipe, here: answerLinkedHere },
+      )
       assetQueriesWithoutLinks.set(data, relayed)
     }
     return relayed
@@ -2075,13 +2094,10 @@ async function bootServer(
         // behind this context runs over its store.
         contextPrincipal(principal, data.id)
         return {
-          // THE LIVE BRIDGE (design point 8; a row of live-bridge-allowlist.ts): the registry
-          // and modules of the request's workspace, when it is live in this process.
-          // Read lazily: a procedure that reads none of them never asks.
-          registry: liveProxy(() => liveOf(request).registry),
           // The registered repositories, from rows and machine queries (POD-8196).
           repos: data.services.repos,
-          // Its store, identity and api services (POD-8186): what a converted procedure reads.
+          // Its store, identity and api services (POD-8186): what every procedure reads; no
+          // request reaches the live part (POD-8190).
           workspace: data,
           boundWorkspace,
           // The selector a joining machine sends: the hosted workspace's id.
@@ -2104,23 +2120,24 @@ async function bootServer(
           loginRequired: () => credentialsRequiredOf(data),
           loginPolicy: () => loginPolicyOf(data),
           hostLocalRequest: isHostLocal(request),
-          live: liveProxy(() => liveOf(request).live),
-          // A MEMBER'S MACHINE QUERY (POD-8102): through the live composition when the workspace
-          // is live here, else checked on stored facts and relayed to the link holder (POD-8030),
-          // so an `api` process answers it with no registry.
-          machineQueries: () =>
-            liveHost?.loaded(data.id)?.registry.live.machineQueries ?? storedMachineQueriesOf(data),
+          // A MEMBER'S MACHINE QUERY (POD-8102, POD-8190): checked on stored facts and relayed to
+          // the link holder (POD-8030), this process's own answer included, so no process
+          // answers it from a registry.
+          machineQueries: () => storedMachineQueriesOf(data),
           // Absent at profile level `off`, and absent until the level resolves
           // during listen — `perf.snapshot` then omits its `loop` section, which
           // is what "nothing was measured" has to look like.
           ...(loopAccounting ? { loopAccounting } : {}),
           answeringProcess,
           // The daemons linked to THIS process, when it holds the workspace live; none else.
-          linkedLoopMinutes: () =>
-            liveHost?.loaded(data.id)?.registry.live.hostMetrics.loopMinutes() ?? {},
+          ...(linkedLoopMinutesHere
+            ? { linkedLoopMinutes: () => linkedLoopMinutesHere(data.id) }
+            : {}),
           // Only so telemetry.preview can show the REAL report;
           // consent lives in config.json and is never read through the context.
           ...(live ? { telemetry: live.telemetry } : {}),
+          // The self-hosted server's update rollout (POD-8160, POD-8190): only where it runs.
+          ...(live ? { updateRollout: live.updateRollout } : {}),
           // Hub-only procs (machines fleet admin + pairing) 404 when the hub
           // role is off — see the hubProc guard in router.ts.
           role,

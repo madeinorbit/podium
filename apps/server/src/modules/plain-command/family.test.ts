@@ -20,6 +20,7 @@ import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { openTestIdentity } from '../../test-support/test-identity'
 import { SECRET_SURFACE_ABSENT } from '../settings/authz'
 
@@ -93,7 +94,7 @@ async function harness(opts: { capability: Capability; principal?: CommandPrinci
 
   const users = registry.sessionStore.users
   const caller = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     loginRequired: async () => true,

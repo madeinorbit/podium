@@ -30,6 +30,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { mayUse } from './may-use'
 import { sealCredentialSecret, withSecret } from './vault'
 
@@ -113,7 +114,7 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
   await store.grants.upsert(edge(USER, 'use'))
   const as = (capability: Capability) =>
     appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: store.users,
       loginRequired: async () => true,

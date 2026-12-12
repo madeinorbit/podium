@@ -11,31 +11,26 @@ import { assembleCodexServerAiMarker, type CodexServerAiMarker } from './server-
 
 export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
   family: 'credentials',
-  // The credential rows are the store's. The health and native login members read the machine
-  // process's links: read when a command uses them (POD-8187), so `add`, `rename`, `share` and
-  // the ChatGPT sign-in run in any process.
+  // The credential rows are the store's; the health, revocation and native login members are
+  // the api services' (POD-8190): rows, the provider's check and machine commands, in any process.
   service: (state): CredentialsState => ({
     store: state.store,
     callerUserId: asUserId(state.caller.userId),
-    get health() {
-      return state.live.credentialHealth
-    },
+    health: state.services.credentialHealth,
     // Rows only (POD-8361): a renewal's notices and its sessions' restarts, in any process.
     renewal: state.services.credentialRenewal,
     // Rows only: an unshare's stops are saved in its own transaction, in any process (POD-8188).
     stops: new DurableStops({ store: state.store }),
     // Rows only (POD-8189): a sign-in with ChatGPT and its machine's listener, in any process.
     chatgpt: state.services.chatgptSignIn,
-    get chatgptKeeper() {
-      return state.live.chatgptPlan.keeper
-    },
+    chatgptKeeper: state.services.chatgptRevoker,
     signInStore: state.store,
     get native() {
       return {
         store: state.store,
-        machineService: state.live.machines,
-        nativeLogin: state.live.nativeLogin,
-        loginPropagation: state.live.loginPropagation,
+        machineService: state.services.machines,
+        nativeLogin: state.services.nativeLogin,
+        loginPropagation: state.services.loginPropagation,
         machineStanding: async () => await state.privateAccess.machineStanding(),
       }
     },

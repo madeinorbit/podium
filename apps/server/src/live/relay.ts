@@ -66,7 +66,6 @@ import {
   type MutationLedger,
   type WriteScope,
 } from '@podium/sync'
-import { type ApiPortGroups, releaseApiPorts } from '../api-ports'
 import { type ApiServices, composeApiServices } from '../api-services'
 import { bootStage } from '../boot-timing'
 import { serverBuildVersion } from '../build-version'
@@ -231,7 +230,6 @@ import type { MemoryPrompt } from '../modules/person-memory/prompt'
 import type { PersonMemoryService } from '../modules/person-memory/service'
 import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
 import { QuotaReports } from '../modules/quota-history/reports'
-import { sessionRecordLiveFor } from '../modules/records/session-record-live'
 import { serverMoveLegs as createServerMoveLegs } from '../modules/server-transfer/legs'
 import {
   PortableStateFence,
@@ -323,8 +321,6 @@ export type { MemoryBreakdown }
 type RegistryData = WorkspaceLedger & {
   readonly serving: FeedPosition
   readonly services: ApiServices
-  /** The api services' open ports, which this registry binds to its live parts (POD-8187). */
-  readonly ports: ApiPortGroups
   /** The data composition's data-level notifications (`data-events.ts`). */
   readonly events: DataEvents
   /** The workspace's user files and the fence over them. */
@@ -362,8 +358,6 @@ interface SessionRegistryOptions {
      * Absent (a registry built alone): it composes them for its store.
      */
     readonly services?: ApiServices
-    /** The ports of {@link services}: given with them, or neither. */
-    readonly ports?: ApiPortGroups
     /** The data composition's data-level notifications; absent, the registry makes its own. */
     readonly events?: DataEvents
   }
@@ -580,8 +574,6 @@ export class SessionRegistry {
   private readonly ownLogWriters: ProcessLogWriters | undefined
   /** The reactions to the preference records (POD-8187). */
   private readonly settingsFollower: SettingsFollower
-  /** The api services' ports this registry bound (POD-8187); released at dispose. */
-  private readonly apiPorts: ApiPortGroups
   /** The data composition's data-level notifications (a stored crash, a created issue). */
   readonly dataEvents: DataEvents
   /** The workspace this registry serves: its store's. Every principal made
@@ -918,39 +910,33 @@ export class SessionRegistry {
     const files =
       options.files ??
       new LocalBlobStorage({ stateDir: stateDir(), fence }).forWorkspace(resolvedStore.workspaceId)
-    const given = options.data?.services
-    const givenPorts = options.data?.ports
-    if ((given === undefined) !== (givenPorts === undefined)) {
-      throw new Error('a registry takes the api services with their ports, or neither')
-    }
-    const composed =
-      given !== undefined && givenPorts !== undefined
-        ? { services: given, ports: givenPorts }
-        : await composeApiServices({
-            store: resolvedStore,
-            ledger: ledgerPart.ledger,
-            serving,
-            now,
-            events,
-            files,
-            // The lake's reads serve the same parts as this process's mirror (POD-8163).
-            ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
-            capabilities: options.capabilities ?? SELF_HOSTED_CAPABILITIES,
-            logIngest: logWriters.logs,
-            ...(options.machineQueryPipe ? { machineQueryPipe: options.machineQueryPipe } : {}),
-            hostMachine: resolvedStore.hostMachine,
-            servesHub: options.servesHub !== false,
-            installationId: async () => options.installationId,
-            // The registry's own pairing codes, one manager for its services and its machines.
-            ...(options.pairing ? { pairingCodes: () => options.pairing as PairingCodes } : {}),
-            ...(options.workspaceLimits ? { workspaceLimits: options.workspaceLimits } : {}),
-            ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
-            ...(options.mailAwait ? { mailAwait: options.mailAwait } : {}),
-            ...(options.credentialProviderFetch
-              ? { credentialProviderFetch: options.credentialProviderFetch }
-              : {}),
-            channelTargets,
-          })
+    const services =
+      options.data?.services ??
+      (await composeApiServices({
+        store: resolvedStore,
+        ledger: ledgerPart.ledger,
+        serving,
+        now,
+        events,
+        files,
+        // The lake's reads serve the same parts as this process's mirror (POD-8163).
+        ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
+        capabilities: options.capabilities ?? SELF_HOSTED_CAPABILITIES,
+        logIngest: logWriters.logs,
+        ...(options.machineQueryPipe ? { machineQueryPipe: options.machineQueryPipe } : {}),
+        hostMachine: resolvedStore.hostMachine,
+        servesHub: options.servesHub !== false,
+        installationId: async () => options.installationId,
+        // The registry's own pairing codes, one manager for its services and its machines.
+        ...(options.pairing ? { pairingCodes: () => options.pairing as PairingCodes } : {}),
+        ...(options.workspaceLimits ? { workspaceLimits: options.workspaceLimits } : {}),
+        ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
+        ...(options.mailAwait ? { mailAwait: options.mailAwait } : {}),
+        ...(options.credentialProviderFetch
+          ? { credentialProviderFetch: options.credentialProviderFetch }
+          : {}),
+        channelTargets,
+      }))
     const data: RegistryData = {
       ...ledgerPart,
       serving,
@@ -960,7 +946,7 @@ export class SessionRegistry {
       ownLogWriters,
       logWriters,
       channelTargets,
-      ...composed,
+      services,
     }
     const registry = new SessionRegistry(resolvedStore, notificationPushers, options, data, {
       updateRecovery: await resolvedStore.updateRecovery.read(),
@@ -3459,15 +3445,8 @@ export class SessionRegistry {
       sessionToolMounts,
       sessionToolTokens,
     })
-    // THE API SERVICES' PORTS, BOUND TO THIS PROCESS'S LIVE PARTS (POD-8187; `api-ports.ts`).
-    // Each closure is the one this registry built its services with before; each owner in the
-    // port table replaces a group with rows and removes it here. Released at dispose.
-    const ports = data.ports
-    this.apiPorts = ports
+    // A machine query asked here goes over this process's own link when it holds one (POD-8022).
     data.services.machineQueries.bindLive(machineQueries)
-    // THE SYNCED WRITES are the api services' registrations (POD-8187); a family that still
-    // reads live services reaches them through this port (POD-8190 deletes it).
-    ports.liveBridge.bind({ live: () => this.live })
     const processReadState: HostState = { hosts, issues }
     processTopic.installReaders({
       roots: (id) => memoryBreakdownRoots(this.store, id),
@@ -3477,12 +3456,9 @@ export class SessionRegistry {
     })
     // `records.session.*` is the api services' (POD-8158); what it still does through this
     // registry (archived, work state, kill) is installed for as long as the registry lives.
-    this.uninstallSessionRecordLive = data.services.sessionRecordLive.install(
-      sessionRecordLiveFor(
-        () => this.live.sessions,
-        (machineId) => this.live.machines.linkedHere(machineId),
-      ),
-    )
+    this.uninstallSessionRecordLive = data.services.sessionRecordLive.install({
+      linkedHere: (machineId) => this.live.machines.linkedHere(machineId),
+    })
     // Scans and clones on a machine (POD-6396).
     this.repoDiscovery = new MachineRepoDiscovery({
       listRepos: async () => await this.store.repos.listRepos(),
@@ -4117,8 +4093,6 @@ export class SessionRegistry {
     await this.gitRefWatchRefresh.close()
     this.sessionFollower.close()
     this.settingsFollower.close()
-    // The api services' ports are open again: the live parts they reached are gone.
-    releaseApiPorts(this.apiPorts)
     this.services.machineQueries.release()
     await localRefreshOf(this.store).settled()
     this.live.machines.dispose()

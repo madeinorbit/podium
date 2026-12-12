@@ -18,6 +18,7 @@
  * of "no daemon answered" 35 seconds later, which is precisely the confusing
  * failure this work replaces.
  */
+
 import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
@@ -28,6 +29,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { probeStatements } from './store/executor/statement-probe'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 
 /**
  * A fleet with exactly the shape of the sandbox that broke: a coordinator that
@@ -77,7 +79,7 @@ async function fleet() {
       registry.live.machines.detach(laptop, laptopSocket)
     },
     call: appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

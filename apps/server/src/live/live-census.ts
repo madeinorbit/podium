@@ -3,9 +3,8 @@
  *
  * A process with only the `api` role holds nothing of a workspace's live part. This file makes
  * that a number a test can read from another process: every named live constructor counts
- * itself here, every timer a file under `live/` arms is recorded here while it is armed, and
- * every {@link MachineRoleRequired} (`machine-role-required.ts`) thrown in this process is counted here,
- * caught or not. `/version` reports all three beside its `registriesConstructed`
+ * itself here, and every timer a file under `live/` arms is recorded here while it is armed.
+ * `/version` reports both beside its `registriesConstructed`
  * (`server.ts`), which is this census's `SessionRegistry` key, not a second counter.
  *
  * A COUNTER, NOT A CHECK. Nothing here refuses anything: the api-alone harness
@@ -23,7 +22,7 @@
  * constructor that still lives outside `live/` is covered by that constructor's counter.
  */
 
-import { machineRoleRequiredThrown } from '../machine-role-required'
+import { SessionResidency } from '../modules/sessions/residency'
 import { Session } from '../modules/sessions/session'
 
 /** Every live constructor the census counts, by the name a test reads. */
@@ -41,7 +40,11 @@ export const LIVE_CONSTRUCTORS = [
   'EffectsRunner',
   /** The session lifecycle controller (`modules/sessions/lifecycle-controller.ts`), counted where the registry builds it. */
   'SessionLifecycleController',
-  /** The residency sweep's interval (`modules/sessions/residency.ts`), when it is armed. */
+  /**
+   * The residency sweep's interval (`modules/sessions/residency.ts`), when it is armed: read
+   * from its own `SessionResidency.sweepsArmed`, because a file a request reaches loads that
+   * class.
+   */
   'residencySweep',
   /** The machine nudge hub (`modules/machine-nudges/index.ts`), counted where the registry builds it. */
   'MachineNudges',
@@ -71,11 +74,12 @@ export function countLiveConstruction(name: LiveConstructor): void {
 
 /** How many of each live constructor this process has built since it started. */
 export function liveConstructions(): Readonly<Record<LiveConstructor, number>> {
-  return { ...constructed, Session: Session.constructed }
+  return {
+    ...constructed,
+    Session: Session.constructed,
+    residencySweep: SessionResidency.sweepsArmed,
+  }
 }
-
-/** Counted where it is thrown (`machine-role-required.ts`, outside `live/`: api services throw it). */
-export { machineRoleRequiredThrown }
 
 /** A timer armed through this census: clear it with {@link clearLiveTimer}. */
 export interface LiveTimer {
@@ -129,13 +133,11 @@ export function armedLiveTimers(): string[] {
 export interface LiveCensus {
   readonly constructed: Readonly<Record<LiveConstructor, number>>
   readonly armedTimers: readonly string[]
-  readonly machineRoleRequired: number
 }
 
 export function liveCensus(): LiveCensus {
   return {
     constructed: liveConstructions(),
     armedTimers: armedLiveTimers(),
-    machineRoleRequired: machineRoleRequiredThrown(),
   }
 }

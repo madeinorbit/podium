@@ -25,6 +25,7 @@ import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { EffectRow } from '../../store/effects'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { requestPartsOf } from '../../test-support/request-parts'
 import type { EffectRunContext } from '../effects/registry'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
@@ -232,7 +233,7 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
     )
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, member, 'member')
     const call = appRouter.createCaller({
-      registry: o.reg,
+      ...requestPartsOf(o.reg),
       repos: {} as never,
 
       capability: principal.capability,

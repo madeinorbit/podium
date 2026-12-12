@@ -25,6 +25,7 @@ import {
 } from './test-support/daemon-inventory'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { runEnded, runStarted, started } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
@@ -585,7 +586,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
     const repos = reg.services.repos
 
     return appRouter.createCaller({
-      registry: reg,
+      ...requestPartsOf(reg),
       repos,
       capability: TEST_CAPABILITY,
       principal: TEST_PRINCIPAL,

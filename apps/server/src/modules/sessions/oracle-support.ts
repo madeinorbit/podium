@@ -2,6 +2,7 @@ import type { BlobStore } from '@podium/blob-store'
 import type { CommandPrincipal } from '../../command-principal'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
+import { requestPartsOf, selfHostedRolloutOf } from '../../test-support/request-parts'
 import { followerCaughtUp } from '../../test-support/session-name'
 import { clientSessionViews } from '../../test-support/session-views'
 /**
@@ -346,7 +347,9 @@ export async function makeOracle(
   // stop the turn reaper too (POD-2772).
   const principal = await reg.live.sessions.principalFor(OPERATOR)
   const callAtOnce = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
+    // The oracle stands for the self-hosted server: one process with every role (POD-8190).
+    ...selfHostedRolloutOf(reg),
     repos,
     capability: OPERATOR,
     principal,

@@ -219,7 +219,6 @@ export function makeAgentRelayDispatch(
       proc,
       input,
       caller: { capability, ...(overrideScope ? { overrideScope } : {}) },
-      live: live(),
       services: deps.services,
       workspaceId,
       principal: relayPrincipal,

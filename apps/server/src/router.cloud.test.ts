@@ -29,6 +29,7 @@ import { captureLogs } from './test-support/capture-logs'
 import { attachDaemonWithInventory } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openParkCommands } from './test-support/park-commands'
+import { requestPartsOf } from './test-support/request-parts'
 import { sessionColumns } from './test-support/session-columns'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 
@@ -62,7 +63,7 @@ async function caller(
   )
   const operator = userCommandPrincipal(registry.workspaceId, admin, 'admin').capability
   const call = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     // The edge binds every request to the registry's workspace (server.ts
     // createContext); `none` stands for a caller that is not a request.
@@ -1055,7 +1056,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     /** A caller holding `capability`, resolved as the served edge resolves it. */
     const holding = async (capability: Capability) =>
       appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos,
         boundWorkspace: registry.sessionStore.workspaceId,
         cloud: cloud.provider,
@@ -1313,7 +1314,7 @@ describe('cloud.createAgent seeds from the caller’s own session only', () => {
     const as = async (user: UserId, role: 'admin' | 'member') => {
       const { capability } = userCommandPrincipal(registry.workspaceId, user, role)
       return appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos,
         boundWorkspace: registry.sessionStore.workspaceId,
         cloud: cloud.provider,

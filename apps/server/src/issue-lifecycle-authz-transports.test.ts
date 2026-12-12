@@ -13,6 +13,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { seedAgentSessions } from './test-support/agent-session-rows'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { holdInProcessLink } from './test-support/host-daemon'
+import { requestPartsOf } from './test-support/request-parts'
 
 type LifecycleName = 'archive' | 'depRemove' | 'reparent' | 'supersede' | 'duplicate'
 
@@ -111,7 +112,7 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
     try {
       const f = await fixture(registry)
       const caller = appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos: {} as never,
 
         capability: OPERATOR,

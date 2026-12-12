@@ -430,16 +430,13 @@ interface CrossRow {
    * `as for no such id`: a topic answered with exactly what an id that exists nowhere gets (the
    * caller's own process's default), so nothing of the other workspace.
    */
-  readonly verdict: 'refused' | 'own data' | 'as for no such id' | 'machine_role_required' | 'LEAK'
+  readonly verdict: 'refused' | 'own data' | 'as for no such id' | 'LEAK'
   readonly code: string
   readonly text: string
 }
 
 function verdictOf(outcome: CallOutcome): CrossRow['verdict'] {
   if (outcome.foreign > 0) return 'LEAK'
-  if (outcome.status === 503 && /machine_role_required/.test(outcome.text)) {
-    return 'machine_role_required'
-  }
   return outcome.ok ? 'own data' : 'refused'
 }
 
@@ -638,8 +635,6 @@ async function scenarioC(rig: Rig, pairCount: number): Promise<void> {
   }
   number('c_kinds', summarizeCross(rows))
   const leaks = rows.filter((row) => row.verdict === 'LEAK')
-  const roleRequired = rows.filter((row) => row.verdict === 'machine_role_required')
-  number('c_machine_role_required', summarizeCross(roleRequired))
   check(
     'c',
     leaks.length === 0,
@@ -647,7 +642,6 @@ async function scenarioC(rig: Rig, pairCount: number): Promise<void> {
       `${rows.filter((r) => r.verdict === 'own data').length} answered with the caller's own data only, ` +
       `${rows.filter((r) => r.verdict === 'as for no such id').length} answered exactly as for an id that ` +
       'exists nowhere, ' +
-      `${roleRequired.length} answered 503 machine_role_required (listed, not a pass), ` +
       `${leaks.length} leaked` +
       (leaks.length ? `: ${JSON.stringify(leaks.slice(0, 3))}` : ''),
   )
@@ -781,16 +775,13 @@ async function scenarioD(rig: Rig): Promise<void> {
   }
   number('d_kinds', summarizeCross(rows))
   const leaks = rows.filter((row) => row.verdict === 'LEAK')
-  const roleRequired = rows.filter((row) => row.verdict === 'machine_role_required')
-  number('d_machine_role_required', summarizeCross(roleRequired))
   check(
     'd',
     leaks.length === 0,
     `${rows.length} reads of ${drivers.length} workspaces that share their machine, session, ` +
       `member id and checkout path: ${rows.filter((r) => r.verdict === 'own data').length} answered with the ` +
       `caller's own data, ${rows.filter((r) => r.verdict === 'refused').length} refused, ` +
-      `${roleRequired.length} answered 503 machine_role_required (listed), ${leaks.length} with another ` +
-      `workspace's data` +
+      `${leaks.length} with another workspace's data` +
       (leaks.length ? `: ${JSON.stringify(leaks.slice(0, 3))}` : ''),
   )
   const isolation = isolationTotals(drivers)

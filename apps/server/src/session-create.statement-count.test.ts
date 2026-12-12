@@ -5,7 +5,6 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { ControlSend } from './gateway/daemon-ports'
-
 import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -17,6 +16,7 @@ import { settledEffects } from './test-support/effects'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
+import { requestPartsOf } from './test-support/request-parts'
 import { countRoundTrips, expectConstantRoundTrips } from './test-support/round-trip-count'
 import { completeRun, nextRunCommand } from './test-support/session-run'
 import {
@@ -141,7 +141,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
   const repos = reg.services.repos
 
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),

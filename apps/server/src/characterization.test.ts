@@ -20,6 +20,7 @@ import { userCommandPrincipal } from './command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { loggedRows } from './test-support/logged-rows'
 import { StoreModelLedger as Ledger } from './test-support/model-ledger'
+import { requestPartsOf } from './test-support/request-parts'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
@@ -263,7 +264,7 @@ describe('characterization: issue lifecycle equivalence across entry points (con
   }
   const operatorCaller = (reg: SessionRegistry) =>
     appRouter.createCaller({
-      registry: reg,
+      ...requestPartsOf(reg),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -693,7 +694,7 @@ describe('characterization: authz error codes + mailClaim/middleware parity (con
     await reg.sessionStore.repos.addRepo('/r', reg.sessionStore.hostMachine!.id)
     try {
       const op = appRouter.createCaller({
-        registry: reg,
+        ...requestPartsOf(reg),
         repos: {} as never,
 
         capability: OPERATOR,
@@ -703,7 +704,7 @@ describe('characterization: authz error codes + mailClaim/middleware parity (con
       })
       const caller = (capability: Capability, overrideScope = false) =>
         appRouter.createCaller({
-          registry: reg,
+          ...requestPartsOf(reg),
           repos: {} as never,
 
           capability,

@@ -22,7 +22,6 @@
 
 import type { AnyCommandContract, CommandDef } from '@podium/commands'
 import type { WorkspaceId } from '@podium/model'
-import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { Context } from '../../trpc'
@@ -50,11 +49,6 @@ import {
  */
 export interface PlainCallSource {
   readonly caller: IssueCaller
-  /**
-   * The live services, read when the handler reads them: `machine_role_required` in a process
-   * without the machine role (the live bridge, POD-8190's to delete).
-   */
-  readonly live: LiveBridgeServices
   /** The workspace's database services (`api-services.ts`, POD-8187): every process has them. */
   readonly services: ApiServices
   readonly request?: Context | undefined
@@ -111,8 +105,6 @@ export interface PlainCall {
   readonly transport: 'trpc' | 'cli' | 'mcp' | 'relay'
   readonly input: unknown
   readonly caller: IssueCaller
-  /** The live services, read only when the handler reads them. */
-  live(): LiveBridgeServices
   readonly services: ApiServices
   /** The tRPC context, on a tRPC call. */
   readonly request?: Context | undefined
@@ -145,9 +137,6 @@ export class PlainCommandRegistry {
     const run = async (input: unknown, ctx: PlainContext) =>
       await registration.handle(ctx, input, {
         caller: call.caller,
-        get live() {
-          return call.live()
-        },
         services: call.services,
         request: call.request,
       })

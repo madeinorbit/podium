@@ -5,6 +5,7 @@
  * and issues.update round-trips a key while rejecting malformed ones.
  * Exercised through the tRPC command layer, same as the create-provenance suite.
  */
+
 import { isSortKey, SORT_KEY_COMPACT_LEN, SORT_KEY_MAX_LEN, sortKeyBetween } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './live/relay'
@@ -14,10 +15,11 @@ import type { SessionStore } from './store'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { pinIssueFor } from './test-support/issue-pin'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 
 const ctx = (registry: SessionRegistry) =>
   appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
 
     capability: OPERATOR,

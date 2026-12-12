@@ -1,63 +1,21 @@
 /**
  * THE KNOWN EXCEPTIONS OF THE API BOUNDARY (POD-8185; `scripts/api-boundary.ts`).
  *
- * A ratchet: an entry that matches no violation fails the check, so an entry goes in the commit
- * that removes its cause. Rule 1's list (`API_LIVE_REACH_ALLOWLIST`) is empty when POD-8190
- * (Live bridge deleted) lands; every entry names the task of the design "API without session
- * objects" (POD-8105, section 8) that removes it. Rule 3's entries name why the state is per
- * process by nature, or the task that takes it out of memory. Rule 4's name POD-8187.
+ * Only rule 3 (`api-module-state`) has a list: top-level state that is per process by nature,
+ * each with its reason. Rule 1 (`api-live-reach`) and rule 4 (`api-event-bus`) have none since
+ * POD-8190 (Live bridge deleted): no file the api roots reach imports `live/`, and no member of
+ * `ApiServices` takes the bus, with no exception a list could add. A ratchet: an entry that
+ * matches no violation fails the check, so an entry goes in the commit that removes its cause.
  *
  * Paths are relative to `apps/server/src/`.
  */
-
-/** The tasks of the design that own an exception (POD-8105, section 8.1), and the owners outside it. */
-export type ApiBoundaryOwner =
-  | 'POD-8127'
-  | 'POD-8156'
-  | 'POD-8161'
-  | 'POD-8164'
-  | 'POD-8167'
-  | 'POD-8168'
-  | 'POD-8187'
-  | 'POD-8190'
-
-export interface ApiLiveReachEntry {
-  /** The reached file that imports `live/`. */
-  readonly from: string
-  /** The file under `live/` it imports. */
-  readonly to: string
-  readonly owner: ApiBoundaryOwner
-  readonly why: string
-}
-
-/**
- * Rule `api-live-reach`. Today's edges into `live/` from files the api roots reach. The live
- * constructors that still live outside `live/` count themselves in the live census
- * (`live/live-census.ts`): that edge is the reach of a live part from request code made visible,
- * and goes when POD-8167 moves the constructor under `live/`.
- */
-export const API_LIVE_REACH_ALLOWLIST: readonly ApiLiveReachEntry[] = [
-  {
-    from: 'modules/sessions/residency.ts',
-    to: 'live/live-census.ts',
-    owner: 'POD-8167',
-    why: 'the residency sweep counts itself; it is a live service built by the registry',
-  },
-  {
-    from: 'installation.ts',
-    to: 'live/live-composition.ts',
-    owner: 'POD-8168',
-    why: "the self-hosted installation's live half (startLiveInstallation) takes the live composition; the data composition reaches it through server-process-context.ts; the machine child of the self-hosted server takes it",
-  },
-]
 
 export interface ApiModuleStateEntry {
   readonly file: string
   /** The top-level name. */
   readonly name: string
+  /** Why it is per process by nature. */
   readonly reason: string
-  /** The task that takes it out of memory, when it is not per process by nature. */
-  readonly owner?: ApiBoundaryOwner
 }
 
 /** Rule `api-module-state`. Top-level mutable state in files the api roots reach. */
@@ -67,12 +25,6 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
     name: 'declared',
     reason:
       "a test's own effect kinds, declared by code at module load: the same in every process and every workspace, empty in production (POD-8161)",
-  },
-  {
-    file: 'machine-role-required.ts',
-    name: 'thrown',
-    reason:
-      'how many machine_role_required this process threw, for the live census: per process by nature',
   },
   {
     file: 'trpc.ts',
@@ -115,11 +67,6 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
     reason: "this process's build digest, read once from its own source",
   },
   {
-    file: 'web-bundle-stamp.ts',
-    name: 'cache',
-    reason: "the stamp of the web bundle on this machine's disk, keyed by its path and times",
-  },
-  {
     file: 'modules/updates/build-scope.ts',
     name: 'scopeProbe',
     reason: "whether this machine's service manager runs a build scope, probed once",
@@ -133,11 +80,6 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
     file: 'sync/capture-pg.ts',
     name: 'tableCache',
     reason: 'the capture shape of a table, derived from the schema in code (no workspace data)',
-  },
-  {
-    file: 'sync/kind-tokens.ts',
-    name: 'collectionRules',
-    reason: 'collection predicates declared from code at module load (no workspace data)',
   },
   {
     file: 'sync/record-builders.ts',
@@ -160,45 +102,30 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
     file: 'modules/updates/operation.ts',
     name: 'preparing',
     reason:
-      "the self-hosted installation's update preparation per operation (one installation, POD-8148)",
-    owner: 'POD-8127',
+      "the self-hosted installation's update preparation per operation: only its single process runs the update (POD-8160 option c)",
   },
   {
     file: 'modules/updates/operation.ts',
     name: 'heldCoordinatorUpdates',
-    reason: "the self-hosted installation's prepared coordinator update per operation",
-    owner: 'POD-8127',
+    reason:
+      "the self-hosted installation's prepared coordinator update per operation: only its single process runs the update (POD-8160 option c)",
   },
   {
     file: 'modules/updates/operation.ts',
     name: 'coordinatorRuns',
-    reason: "the self-hosted installation's coordinator runs per operation",
-    owner: 'POD-8127',
+    reason:
+      "the self-hosted installation's coordinator runs per operation: only its single process runs the update (POD-8160 option c)",
   },
   {
     file: 'modules/updates/operation.ts',
     name: 'canceledCoordinatorUpdates',
-    reason: "the self-hosted installation's canceled coordinator updates",
-    owner: 'POD-8127',
+    reason:
+      "the self-hosted installation's canceled coordinator updates: only its single process runs the update (POD-8160 option c)",
   },
   {
     file: 'modules/updates/operation.ts',
     name: 'coordinatorPreflightFailures',
-    reason: "the self-hosted installation's first preflight failure per operation (POD-5289)",
-    owner: 'POD-8127',
+    reason:
+      "the self-hosted installation's first preflight failure per operation (POD-5289): only its single process runs the update (POD-8160 option c)",
   },
 ]
-
-export interface ApiEventBusEntry {
-  /** The member of `ApiServices`. */
-  readonly member: string
-  readonly owner: 'POD-8187'
-  readonly why: string
-}
-
-/**
- * Rule `api-event-bus`. Empty: no member of `ApiServices` takes the bus (POD-8186 added the
- * first members without one). A member that still did would get an entry here, owned by
- * POD-8187, which builds every member without a bus.
- */
-export const API_EVENT_BUS_ALLOWLIST: readonly ApiEventBusEntry[] = []

@@ -6,8 +6,9 @@ import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 
-// The gate only exercises `issues.*`, which touches `ctx.registry.issues` (an in-memory
+// The gate only exercises `issues.*`, which reads the workspace's issue service (an in-memory
 
 // mirrors router-issues.test.ts and keeps the test off the heavy services.
 const registries: SessionRegistry[] = []
@@ -36,7 +37,7 @@ async function caller(rawCapability: Capability, shared?: SessionRegistry) {
   const registry = shared ?? (await newRegistry()) // in-memory :memory: store
   if (!shared) registries.push(registry)
   return appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
 
     capability,

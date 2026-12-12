@@ -135,9 +135,6 @@ export interface ConcertmasterAskSummary {
   readonly settledAt?: string
 }
 
-/** A server composed without the service (a hand-built module set). */
-export const CONCERTMASTER_NOT_SERVED = 'Concertmaster is not available on this server.'
-
 const NOT_ENABLED =
   'Concertmaster is not enabled on this Podium instance (Settings → Labs → Concertmaster).'
 const NOT_A_CONCERTMASTER =

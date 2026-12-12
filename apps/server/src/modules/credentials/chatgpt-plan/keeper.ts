@@ -252,17 +252,7 @@ export class ChatgptPlanKeeper {
    * a failure, a 5xx or no answer is reported as not confirmed. Never throws.
    */
   async revoke(credentialId: CredentialId): Promise<'confirmed' | 'not-confirmed'> {
-    let set: ChatgptTokenSet
-    try {
-      set = await this.read(credentialId)
-    } catch {
-      return 'not-confirmed'
-    }
-    const revoked = await revokeRefreshToken(this.fetchImpl, {
-      clientId: set.clientId,
-      refreshToken: set.refreshToken,
-    })
-    return revoked ? 'confirmed' : 'not-confirmed'
+    return await revokeChatgptGrant(this.deps.store, this.fetchImpl, credentialId)
   }
 
   private async read(credentialId: CredentialId): Promise<ChatgptTokenSet> {
@@ -288,4 +278,32 @@ export class ChatgptPlanKeeper {
       throw err
     }
   }
+}
+
+/** What a removal in any process uses to end a stored ChatGPT sign-in at OpenAI (POD-8190). */
+export interface ChatgptGrantRevoker {
+  revoke(credentialId: CredentialId): Promise<'confirmed' | 'not-confirmed'>
+}
+
+/**
+ * End a stored ChatGPT sign-in's renewable session at OpenAI (§11), from its stored grant: what a
+ * removal does in any process (POD-8190). `confirmed` only on the provider's empty 200; an
+ * unreadable grant, a failure or no answer is `not-confirmed`. Never throws.
+ */
+export async function revokeChatgptGrant(
+  store: SecretDeps,
+  fetchImpl: FetchLike,
+  credentialId: CredentialId,
+): Promise<'confirmed' | 'not-confirmed'> {
+  let set: ChatgptTokenSet
+  try {
+    set = await withSecret(store, credentialId, async (secret) => parseTokenSet(secret))
+  } catch {
+    return 'not-confirmed'
+  }
+  const revoked = await revokeRefreshToken(fetchImpl, {
+    clientId: set.clientId,
+    refreshToken: set.refreshToken,
+  })
+  return revoked ? 'confirmed' : 'not-confirmed'
 }

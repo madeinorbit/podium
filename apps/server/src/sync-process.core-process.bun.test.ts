@@ -56,7 +56,6 @@ async function expectApiDataOnly(cluster: Cluster) {
       liveCensus: {
         constructed: Record<string, number>
         armedTimers: string[]
-        machineRoleRequired: number
       }
     }
   }
@@ -65,7 +64,6 @@ async function expectApiDataOnly(cluster: Cluster) {
     expect(count, kind).toBe(0)
   }
   expect(process.liveCensus.armedTimers).toEqual([])
-  expect(process.liveCensus.machineRoleRequired).toBe(0)
 }
 
 async function until<T>(

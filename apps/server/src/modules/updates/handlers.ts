@@ -41,6 +41,7 @@ import {
 } from './operation'
 import { ReleaseApprovalRefusal } from './release-approval'
 import type { ServerPlacement, UpdatesService } from './service'
+import type { UpdateRollout } from './update-rollout'
 import {
   isPackagedRolloutTarget,
   machineCanTakeTargetPlatform,
@@ -399,9 +400,10 @@ export interface UpdateStartPorts {
 /** A request's update ports, read off its tRPC context. */
 export function updateStartPortsOf(ctx: Context): UpdateStartPorts {
   const state = familyState(ctx)
+  const rollout = updateRolloutOf(ctx)
   return {
-    updates: state.live.updates,
-    operations: state.live.operations,
+    updates: rollout.updates,
+    operations: rollout.operations,
     store: state.store,
     serverPlacement: serverPlacementOf(ctx),
     ...(ctx.serverInstallKind ? { serverInstallKind: ctx.serverInstallKind } : {}),
@@ -626,6 +628,16 @@ export function assertServerUpdatesHere(ctx: Context): void {
   throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
 }
 
+/**
+ * The self-hosted server's update rollout (`update-rollout.ts`), which its installation hands to
+ * the requests it serves; refused with the self-hosted-only answer where there is none.
+ */
+export function updateRolloutOf(ctx: Context): UpdateRollout {
+  assertServerUpdatesHere(ctx)
+  if (ctx.updateRollout) return ctx.updateRollout
+  throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
+}
+
 /** How long the old route waits for its record to name its operation. */
 export const UPDATE_START_WAIT_MS = 60_000
 
@@ -792,11 +804,11 @@ async function describeWaveDecision(
 
 /** The fleet read model used by the dialog and Settings. */
 export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
-  const state = familyState(ctx)
-  const updates = state.live.updates
+  const rollout = updateRolloutOf(ctx)
+  const updates = rollout.updates
   const fleet = await fleetSnapshot(updates, serverPlacementOf(ctx))
   const preparation = ctx.updatePreparation?.()
-  const active = await state.live.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP)
+  const active = await rollout.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP)
   // The queued version belongs to the same authority as the counts above: a dev
   // publication is not what a stable host is waiting its turn for (POD-2222).
   const hostChannel = await updates.operationChannel(serverPlacementOf(ctx))
@@ -825,7 +837,7 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
   const operationRow =
     active?.kind === UPDATE_OPERATION_KIND
       ? active
-      : (await state.live.operations.engine.history(UPDATE_OPERATION_KIND, 1))[0]
+      : (await rollout.operations.engine.history(UPDATE_OPERATION_KIND, 1))[0]
   const operation = operationRow?.operation
   const failedStep = operation?.steps?.find((step) => step.state === 'failed')
   const failure = failedStep?.error ?? operation?.error

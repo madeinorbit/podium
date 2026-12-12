@@ -33,6 +33,7 @@ import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { deliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { WAKE_COOLDOWN_MS } from './brakes'
 import { type MailHarness, mailHarness } from './characterization-support'
@@ -431,7 +432,7 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
   const repos = reg.services.repos
 
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),

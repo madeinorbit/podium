@@ -290,9 +290,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const bootstrap = (index: number, workspace: string, sessionId: string, cookie: string) =>
         send(cluster, index, workspace, `/desktop-stream/session/${sessionId}/`, { cookie })
       expect((await bootstrap(P, A, ONLY_A, alice.cookie)).status).toBe(404)
+      // Not live on M: no transport holds a view grant for it, as the stream's upgrade answers.
       const notLive = await bootstrap(M, A, ONLY_A, alice.cookie)
-      expect(notLive.status).toBe(503)
-      expect(await notLive.json()).toMatchObject({ error: 'machine_role_required' })
+      expect(notLive.status).toBe(401)
+      expect(await notLive.text()).toBe('Unauthorized')
       const socketA = await client(cluster, A, alice.cookie)
       try {
         // Reached A's own transport: the session is no Concertmaster, so no desktop (404).
@@ -302,7 +303,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         // B is not live on M: nothing of A's live composition answers for it.
         expect(await liveOnM()).toContain(A)
         expect(await liveOnM()).not.toContain(B)
-        expect((await bootstrap(M, B, ONLY_A, bob.cookie)).status).toBe(503)
+        expect((await bootstrap(M, B, ONLY_A, bob.cookie)).status).toBe(401)
         const socketB = await client(cluster, B, bob.cookie)
         try {
           // A's session id through B's selector: B's transport has no such session.

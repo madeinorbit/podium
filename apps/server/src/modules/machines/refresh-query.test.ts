@@ -1,4 +1,5 @@
 /** Inventory/model refresh queries: live answers, immediate offline refusal, and no saved work. */
+
 import { asMachineId, firstAdminMemberId } from '@podium/model'
 import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
@@ -9,6 +10,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { probeStatements } from '../../store/executor/statement-probe'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 
 async function fleet() {
   const store = await openTestStore(':memory:')
@@ -54,7 +56,7 @@ async function fleet() {
       registry.live.machines.detach(laptop, laptopSocket)
     },
     call: appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -167,7 +169,7 @@ describe('inventory and model probes use machine queries', () => {
       frames.some((frame) => frame.type === 'machineQuery' || frame.type === 'machineCommand'),
     ).toBe(false)
     const secondCall = appRouter.createCaller({
-      registry: second,
+      ...requestPartsOf(second),
       repos: second.services.repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

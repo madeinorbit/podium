@@ -8,6 +8,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { requestPartsOf } from './test-support/request-parts'
 import { seedMailboxRow } from './test-support/seed-issue-mail'
 
 /** Issues are placed under a machine that REPORTED their repo (2b803efb5): the host reports `/r`. */
@@ -89,7 +90,7 @@ describe('issues.* subtree scope (P1a)', () => {
     registries.push(registry)
     await reportRepo(registry)
     const setup = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -119,7 +120,7 @@ describe('issues.* subtree scope (P1a)', () => {
             onBehalfOf: rawCapability.onBehalfOf ?? firstAdminMemberId(),
           }
     return appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability,
@@ -134,7 +135,7 @@ describe('issues.* subtree scope (P1a)', () => {
   // forward them, and the payload has to echo which caps it actually applied.
   it('tree forwards the raised caps to the service and echoes them back', async () => {
     const c = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -197,7 +198,7 @@ describe('issues.* subtree scope (P1a)', () => {
 
   it('operator (default) is unaffected', async () => {
     const c = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -222,7 +223,7 @@ describe('issues.* subtree scope (P1a)', () => {
 
   it('setNeedsHuman accepts structured options; operator may attribute askedBy (issue #53)', async () => {
     const op = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -290,7 +291,7 @@ describe('issues.* subtree scope (P1a)', () => {
     // A person answers; the asking session doesn't exist in this registry →
     // delivery fails → the pending question must survive.
     const human = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -477,7 +478,7 @@ describe('issues.mail* (agent mail #103)', () => {
     registries.push(registry)
     await reportRepo(registry)
     const setup = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -507,7 +508,7 @@ describe('issues.mail* (agent mail #103)', () => {
             onBehalfOf: rawCapability.onBehalfOf ?? firstAdminMemberId(),
           }
     return appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability,
@@ -628,7 +629,7 @@ describe('issues router create/list/update', () => {
     await reportRepo(registry)
     // OPERATOR clears every issues.* gate so these create/update flows aren't blocked.
     return appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -667,7 +668,7 @@ describe('issues.subscription* authz (Phase B)', () => {
     registries.push(registry)
     await reportRepo(registry)
     const setup = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,
@@ -697,7 +698,7 @@ describe('issues.subscription* authz (Phase B)', () => {
             onBehalfOf: rawCapability.onBehalfOf ?? firstAdminMemberId(),
           }
     return appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability,
@@ -870,7 +871,7 @@ describe('issues.* on an issue that does not exist (POD-1926)', () => {
 
   const operator = () =>
     appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos: {} as never,
 
       capability: OPERATOR,

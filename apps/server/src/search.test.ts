@@ -15,6 +15,7 @@ import { forceFeature } from './test-support/features'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { relayFeed } from './test-support/relay-feed'
+import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import {
   countStatements,
@@ -602,7 +603,7 @@ describe('search.query tRPC', () => {
     return {
       registry,
       trpc: appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos,
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

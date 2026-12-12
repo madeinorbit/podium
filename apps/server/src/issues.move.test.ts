@@ -6,6 +6,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { pinIssueFor } from './test-support/issue-pin'
+import { requestPartsOf } from './test-support/request-parts'
 
 const registries: SessionRegistry[] = []
 afterAll(async () => {
@@ -28,7 +29,7 @@ async function fixture() {
     'OTH',
   )
   const op = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
 
     capability: OPERATOR,

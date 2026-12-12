@@ -20,7 +20,6 @@ import type { LifecyclePort } from './composition/lifecycle-port'
 import type { ServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
-import type { InstallationChildren } from './installation'
 import type { BuildInstallationServices } from './installation-services'
 import type { ConvertingLake } from './migrations/lake-parts-conversion'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
@@ -191,8 +190,14 @@ export interface ServerProcess {
    * none (POD-8102).
    */
   readonly installation: LifecyclePort<InstallationFacts>
-  /** The Sync child and the background worker child of this process (POD-7767, POD-7291). */
-  readonly children: InstallationChildren
+  /**
+   * The background worker child of this process (POD-7291), as a workspace's registry takes it:
+   * the pause and resume of the work that writes user files (a server move). The children
+   * themselves are the installation's (`installation.ts`, `InstallationChildren`).
+   */
+  readonly children: {
+    readonly backgroundFileWork: { pause(): Promise<void>; resume(): void }
+  }
   /**
    * THE PROCESS'S SOCKET PLANE (POD-8102): closing a device sign-in's sockets is ONE process
    * function that walks the sockets of every live composition, so signing out closes that

@@ -6,8 +6,8 @@ import { TRPCError } from '@trpc/server'
  *
  *  - A PLAIN registration whose declaration names the relay among its
  *    transports runs through the plain entry as the relay caller (the lock
- *    writes, the spec writes). Its handler gets the caller, the api services and
- *    the live services; there is no tRPC request on this transport.
+ *    writes, the spec writes). Its handler gets the caller and the api services;
+ *    there is no tRPC request on this transport.
  *  - A SYNC registration the relay reaches by its own name (`offer.set`,
  *    `sessions.sendText`, …) is submitted on the entry point as a relay call,
  *    the agent's `--outside-scope` riding as the envelope's confirmation.
@@ -21,7 +21,6 @@ import { TRPCError } from '@trpc/server'
  */
 
 import type { WorkspaceId } from '@podium/model'
-import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { IssueCaller } from '../issues/command-ctx'
@@ -37,7 +36,6 @@ export interface RelayWriteCall {
   readonly input: unknown
   /** The relay caller, as issue authorization reads it. */
   readonly caller: IssueCaller
-  readonly live: LiveBridgeServices
   readonly services: ApiServices
   /** The workspace of the registry the relay call reached (POD-7483). */
   readonly workspaceId: WorkspaceId
@@ -59,7 +57,6 @@ export async function relayPlainWrite(
     transport: 'relay',
     input: call.input,
     caller: call.caller,
-    live: () => call.live,
     services: call.services,
   })
   if (reply.outcome === 'applied') return reply.result

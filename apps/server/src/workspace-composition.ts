@@ -19,7 +19,6 @@ import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { resolveTranscriptLake } from '@podium/runtime/config'
 import { type AuthorityPort, FeedIdentityRegistry } from '@podium/sync'
-import type { ApiPortGroups } from './api-ports'
 import { type ApiServices, composeApiServices } from './api-services'
 import { DataEvents } from './data-events'
 import { FeedPosition } from './gateway/feed-position'
@@ -52,12 +51,6 @@ export interface DataComposition {
    * `ledger`. A live composition passes the same set to its registry.
    */
   readonly services: ApiServices
-  /**
-   * THE PORTS OF {@link services} (POD-8187, `api-ports.ts`): open, so that one called in a
-   * process without the `machine` role throws `machine_role_required`; a live composition
-   * binds them to its registry's live parts.
-   */
-  readonly ports: ApiPortGroups
   /** The installation's capabilities (hosted or self-hosted), as this process serves them. */
   readonly capabilities: ServerCapabilities
   /** The workspace's user files (POD-6963 design 2.1), on the state directory or a bucket. */
@@ -200,7 +193,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     const events = new DataEvents()
     // WHAT A REQUEST MAY REACH (POD-8186), on this composition's ledger: a live composition takes
     // the same set and registers the families it still serves on it.
-    const { services, ports } = await composeApiServices({
+    const services = await composeApiServices({
       store,
       ledger,
       serving,
@@ -235,7 +228,6 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       ledger,
       effectExecutors,
       services,
-      ports,
       capabilities: process.capabilities,
       files,
       ...(transcriptLake ? { transcriptLake } : {}),

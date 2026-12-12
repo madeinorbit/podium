@@ -1,7 +1,7 @@
 /**
- * WHAT A REQUEST MAY IMPORT (POD-8185, acceptance 2 and 3): the four rules of
- * `api-boundary.ts` pass on the real tree with their allowlists, and each fails on a planted
- * fixture. A fixture is overlaid on the real tree (nothing is written to disk) and reached from
+ * WHAT A REQUEST MAY IMPORT (POD-8185, acceptance 2 and 3; POD-8190, acceptance 2): the four
+ * rules of `api-boundary.ts` pass on the real tree, rules 1 and 4 with no allowlist at all, and
+ * each fails on a planted fixture. A fixture is overlaid on the real tree (nothing is written to disk) and reached from
  * a real root: `api-services.ts` is overlaid with an import of it.
  */
 import { readFileSync } from 'node:fs'
@@ -17,28 +17,11 @@ import {
   type ApiBoundaryAllowlists,
   runApiBoundary,
 } from './api-boundary'
-import {
-  API_EVENT_BUS_ALLOWLIST,
-  API_LIVE_REACH_ALLOWLIST,
-  API_MODULE_STATE_ALLOWLIST,
-} from './api-boundary-allowlist'
+import { API_MODULE_STATE_ALLOWLIST } from './api-boundary-allowlist'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SRC = 'apps/server/src/'
 const realServices = readFileSync(join(REPO_ROOT, API_SERVICES_FILE), 'utf8')
-
-/** The tasks of the design "API without session objects" (POD-8105, section 8.1) and its outside owners. */
-const DESIGN_TASKS = new Set([
-  'POD-8127',
-  'POD-8156',
-  'POD-8161',
-  'POD-8162',
-  'POD-8164',
-  'POD-8167',
-  'POD-8168',
-  'POD-8187',
-  'POD-8190',
-])
 
 /** The real tree with `files` overlaid and `api-services.ts` importing the first of them. */
 function planted(files: Record<string, string>, services = realServices) {
@@ -53,7 +36,7 @@ function planted(files: Record<string, string>, services = realServices) {
 describe('the api boundary on the real tree', () => {
   const result = runApiBoundary(REPO_ROOT)
 
-  it('passes with its allowlists, and no entry is stale', () => {
+  it('passes, with no entry of the module-state list stale', () => {
     expect(result.errors.map((violation) => violation.message)).toEqual([])
     expect(result.stale).toEqual([])
   })
@@ -62,38 +45,30 @@ describe('the api boundary on the real tree', () => {
     expect(result.reached).toBeGreaterThan(300)
   })
 
-  it('names an owner task for every reach into live/, and a reason for every module state', () => {
-    for (const entry of API_LIVE_REACH_ALLOWLIST) {
-      expect(DESIGN_TASKS.has(entry.owner), `${entry.from} -> ${entry.to}`).toBe(true)
-      expect(entry.why.length, `${entry.from} -> ${entry.to}`).toBeGreaterThan(20)
-    }
+  it('names a per-process reason for every module state', () => {
     for (const entry of API_MODULE_STATE_ALLOWLIST) {
       expect(entry.reason.length, `${entry.file} ${entry.name}`).toBeGreaterThan(20)
     }
-    for (const entry of API_EVENT_BUS_ALLOWLIST) expect(entry.owner).toBe('POD-8187')
   })
 
-  it('fails an allowlist entry that matches nothing', () => {
+  it('fails a module-state entry that matches nothing', () => {
     const allowlists: ApiBoundaryAllowlists = {
-      liveReach: [...API_LIVE_REACH_ALLOWLIST, { from: 'nowhere.ts', to: 'live/nothing.ts' }],
-      moduleState: API_MODULE_STATE_ALLOWLIST,
-      eventBus: API_EVENT_BUS_ALLOWLIST,
+      moduleState: [...API_MODULE_STATE_ALLOWLIST, { file: 'nowhere.ts', name: 'nothing' }],
     }
     const stale = runApiBoundary(REPO_ROOT, { allowlists }).stale
     expect(stale).toHaveLength(1)
-    expect(stale[0]).toContain('nowhere.ts|live/nothing.ts')
+    expect(stale[0]).toContain('nowhere.ts|nothing')
   })
 })
 
 describe('the import check fails on a planted fixture (acceptance 2)', () => {
-  it('a file outside live/ that imports live/ directly', () => {
+  it('a file outside live/ that imports live/relay directly: no allowlist can take it', () => {
     const result = planted({
-      [`${SRC}__api-fixture-direct.ts`]:
-        "export type { LiveComposition } from './live/live-composition'\n",
+      [`${SRC}__api-fixture-direct.ts`]: "export type { SessionRegistry } from './live/relay'\n",
     })
     const found = result.errors.filter((violation) => violation.rule === API_LIVE_REACH_RULE)
     expect(found.map((violation) => [violation.file, violation.key])).toEqual([
-      [`${SRC}__api-fixture-direct.ts`, 'live/live-composition.ts'],
+      [`${SRC}__api-fixture-direct.ts`, 'live/relay.ts'],
     ])
     // A type-only import counts: a type names a live object a request could be handed.
     expect(found[0]?.message).toContain('api-services.ts -> __api-fixture-direct.ts')
@@ -101,18 +76,19 @@ describe('the import check fails on a planted fixture (acceptance 2)', () => {
 
   it('a re-export of a live/ value through a gateway/ file', () => {
     const result = planted({
-      [`${SRC}gateway/__api-fixture-reexport.ts`]: "export { liveOf } from '../live/live-bridge'\n",
+      [`${SRC}gateway/__api-fixture-reexport.ts`]:
+        "export { composeLive } from '../live/live-composition'\n",
     })
     const found = result.errors.filter((violation) => violation.rule === API_LIVE_REACH_RULE)
     expect(found.map((violation) => [violation.file, violation.key])).toEqual([
-      [`${SRC}gateway/__api-fixture-reexport.ts`, 'live/live-bridge.ts'],
+      [`${SRC}gateway/__api-fixture-reexport.ts`, 'live/live-composition.ts'],
     ])
   })
 
   it('a computed import(x) in a reached file', () => {
     const result = planted({
       [`${SRC}__api-fixture-computed.ts`]:
-        "const where = './live/live-bridge'\nexport const load = async () => await import(where)\n",
+        "const where = './live/relay'\nexport const load = async () => await import(where)\n",
     })
     expect(
       result.errors

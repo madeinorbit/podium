@@ -32,8 +32,8 @@ export interface RouteCall {
 
 /**
  * THE ENTRY A SUBMIT GOES TO: the api services' (POD-8186, POD-8187). Every family registers
- * there, so every process that serves the workspace takes every synced write; a family that
- * still reads the registry answers 503 `machine_role_required` in a process without M.
+ * there, so every process that serves the workspace takes every synced write, with no live part
+ * (POD-8190).
  */
 export function syncEntryFor(ctx: Context): Pick<SyncWriteEntry, 'submit' | 'submitDetailed'> {
   return familyState(ctx).services.syncWrite

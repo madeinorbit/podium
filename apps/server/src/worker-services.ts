@@ -117,7 +117,7 @@ export function composeWorkerServices(parts: {
       import('./workspace-composition'),
     ])
     const events = new DataEvents()
-    const { services } = await composeApiServices({
+    const services = await composeApiServices({
       store,
       ledger,
       serving: workspaceFeedPosition(store, ledger.ledger.authority, now),

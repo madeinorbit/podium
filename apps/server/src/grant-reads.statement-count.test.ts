@@ -33,6 +33,7 @@
  * grant decides nothing (design §2.2, §4.1), so `issues.update` reads no grant
  * either (1 -> 0).
  */
+
 import { asUserId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
@@ -44,6 +45,7 @@ import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import {
   expectConstantStatements,
   type PinnedCounts,
@@ -123,7 +125,7 @@ async function fixture(size: number): Promise<Fixture> {
   const repos = reg.services.repos
 
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),

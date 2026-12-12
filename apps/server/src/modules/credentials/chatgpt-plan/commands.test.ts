@@ -24,6 +24,7 @@ import { appRouter } from '../../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../../self-hosted-workspace'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { permissiveFixturePrincipal } from '../../../test-support/capabilities'
+import { requestPartsOf } from '../../../test-support/request-parts'
 import { FAKE_ACCOUNT, FAKE_CLIENT_ID, fakeOpenAi } from './fake-openai'
 
 const OWNER = asUserId('user:chatgpt-cmd-owner')
@@ -80,7 +81,7 @@ async function harness() {
   }
   const as = (capability: Capability) =>
     appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: store.users,
       loginRequired: async () => true,

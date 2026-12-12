@@ -151,7 +151,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
           process: { liveCensus: LiveCensus }
         }
         expect(liveProblems(version.process.liveCensus)).toEqual([])
-        expect(version.process.liveCensus.machineRoleRequired).toBe(0)
       }
     } finally {
       await cluster.close()

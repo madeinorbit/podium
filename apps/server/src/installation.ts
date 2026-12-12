@@ -119,6 +119,7 @@ import {
   timerSchedule,
 } from './modules/updates/target-refresh'
 import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
+import type { UpdateRollout } from './modules/updates/update-rollout'
 import type { InstallationFacts, ServerProcess } from './server-process-context'
 import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enrollment'
 import type { PersistStep } from './shutdown'
@@ -664,6 +665,13 @@ export interface LiveInstallation {
   readonly devPublisher: Awaited<ReturnType<typeof wireDevBundlePublisher>>
   /** The in-process daemon link [POD-196], handed to an all-in-one start. */
   readonly localDaemonLink: LocalDaemonLink
+  /**
+   * THE SERVER'S UPDATE ROLLOUT (POD-8160 option c, POD-8190; `modules/updates/update-rollout.ts`):
+   * this installation's update service, its operations engine and the machines' space checks,
+   * handed to the requests it serves. Only the single-process self-hosted server has it; POD-8168
+   * takes it when the machine role moves to a child process.
+   */
+  readonly updateRollout: UpdateRollout
   /** `/version`'s providers that read the registry. */
   readonly version: {
     visibilityGrade(): string
@@ -1357,6 +1365,11 @@ export async function startLiveInstallation(
     telemetry,
     devPublisher,
     localDaemonLink,
+    updateRollout: {
+      updates: registry.live.updates,
+      operations: registry.live.operations,
+      machines: registry.live.machines,
+    },
     version: {
       // Straight through to the Authority, which delegates to the policy object it
       // was constructed with. No copy on the path (POD-376).

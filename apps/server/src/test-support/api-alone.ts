@@ -17,10 +17,10 @@
  * 4. waits until both have run their after-commit work and the records they wrote (`settle`:
  *    A, then M, which runs A's records; C runs its own), including each fake daemon's saved
  *    receipts of the commands offered to it;
- * 5. reads A's census again: still nothing live, and NO `MachineRoleRequired` thrown during
- *    the call or its after-commit work (a throw a fire-and-forget callback swallowed counts);
- * 6. checks that A did not answer `machine_role_required`;
- * 7. compares A's and C's answer, the rows each request wrote (each table's rows added and
+ * 5. reads A's census again: still nothing live after the call and its after-commit work (no
+ *    request can reach a session object, a terminal or a machine connection: POD-8190 deleted
+ *    the door to them);
+ * 6. compares A's and C's answer, the rows each request wrote (each table's rows added and
  *    removed against the snapshot) and the change-log rows after each head.
  *
  * NORMALIZED BEFORE THEY ARE COMPARED (`normalize`): a time (an ISO date, an epoch in
@@ -293,6 +293,101 @@ export function drivenRows(): DrivenRow[] {
     }
     throw new Error(`${row.entry}: the harness drives tRPC and sync.submit rows only`)
   })
+}
+
+/** One entry point of the sweep: what A and C answered. */
+export interface SweptAnswer {
+  readonly entry: string
+  readonly a: number
+  readonly c: number
+  readonly body: string
+}
+
+/** How long one swept request may take before it counts as answered `0` (a wait that waits). */
+const SWEEP_TIMEOUT_MS = 20_000
+const SWEEP_BATCH = 16
+
+async function sweptStatus(
+  url: URL,
+  headers: Readonly<Record<string, string>>,
+): Promise<[number, string]> {
+  try {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(SWEEP_TIMEOUT_MS) })
+    return [response.status, (await response.text()).slice(0, 300)]
+  } catch (error) {
+    return [0, String(error)]
+  }
+}
+
+/**
+ * EVERY READ ANSWERS WITHOUT A LIVE PART (POD-8190, acceptance 3). Every query procedure of the
+ * served router (input from its schema) and every `GET` route of `API_SURFACE`, sent to A and
+ * to C. A problem: a 5xx (or no answer) on A that C did not give too, since a failure both
+ * worlds share is not the live part's; a route with verdict e (live traffic of the machine
+ * process) that A serves. Mutations and other methods are not sent here: without their
+ * hand-written inputs they would run (the driven set sends those). The caller reads A's census
+ * after it.
+ */
+export async function sweepEveryRead(
+  harness: Pick<ApiAloneHarness, 'a' | 'c' | 'fixtures'>,
+): Promise<{ readonly sent: number; readonly problems: readonly string[] }> {
+  const procedures = appRouter._def.procedures as unknown as Record<string, ProcedureLike>
+  const requests: { entry: string; verdict: string; url: (to: ApiAloneProcess) => URL }[] = []
+  for (const [name, procedure] of Object.entries(procedures)) {
+    if (procedure._def.type !== 'query') continue
+    // A parser the sampler cannot read (not a zod object) sends no input: the answer is then
+    // the procedure's refusal of it, which must still come from the api process alone.
+    let input: unknown
+    try {
+      input = schemaCase(procedure).input(harness.fixtures)
+    } catch {
+      input = undefined
+    }
+    requests.push({
+      entry: `trpc:${name}`,
+      verdict: '',
+      url: (to) => {
+        const url = new URL(`${to.route.httpUrl}/trpc/${name}`)
+        if (input !== undefined) url.searchParams.set('input', JSON.stringify(input))
+        return url
+      },
+    })
+  }
+  for (const row of API_SURFACE) {
+    if (row.kind !== 'http' || !row.entry.startsWith('http:GET ')) continue
+    const path = row.entry
+      .slice('http:GET '.length)
+      .replace(/:[^/]+/g, 'x')
+      .replace(/\*/g, 'x')
+    requests.push({
+      entry: row.entry,
+      verdict: row.verdict,
+      url: (to) => new URL(`${to.route.httpUrl}${path}`),
+    })
+  }
+  const problems: string[] = []
+  for (let start = 0; start < requests.length; start += SWEEP_BATCH) {
+    const batch = requests.slice(start, start + SWEEP_BATCH)
+    const answers = await Promise.all(
+      batch.map(async (request): Promise<SweptAnswer & { verdict: string }> => {
+        const [[a, body], [c]] = await Promise.all([
+          sweptStatus(request.url(harness.a), harness.a.route.clientHeaders),
+          sweptStatus(request.url(harness.c), harness.c.route.clientHeaders),
+        ])
+        return { entry: request.entry, verdict: request.verdict, a, c, body }
+      }),
+    )
+    for (const answer of answers) {
+      const failed = answer.a === 0 || answer.a >= 500
+      if (failed && answer.a !== answer.c) {
+        problems.push(`${answer.entry}: A answered ${answer.a}, C ${answer.c}: ${answer.body}`)
+      }
+      if (answer.verdict === 'e' && answer.a >= 200 && answer.a < 300) {
+        problems.push(`${answer.entry}: live traffic of the machine process served by A`)
+      }
+    }
+  }
+  return { sent: requests.length, problems }
 }
 
 // ---------------------------------------------------------------------------
@@ -596,10 +691,6 @@ export function withoutPerProcess(answer: ApiAloneAnswer, which: ApiAloneCase): 
     Object.entries(data).map(([key, value]) => [key, keys.includes(key) ? '<per-process>' : value]),
   )
   return { status: answer.status, body: { ...body, result: { ...body?.result, data: masked } } }
-}
-
-function isMachineRoleRequired(answer: ApiAloneAnswer): boolean {
-  return answer.status === 503 && JSON.stringify(answer.body).includes('machine_role_required')
 }
 
 // ---------------------------------------------------------------------------
@@ -1299,15 +1390,6 @@ export async function startApiAlone(
       if (hasRuns) await Promise.all([settle(machine, true), settle(c, true)])
       const census1 = await censusOf(a.route)
       problems.push(...liveProblems(census1).map((problem) => `after: ${problem}`))
-      const thrown = census1.machineRoleRequired - census0.machineRoleRequired
-      if (thrown !== 0) {
-        problems.push(
-          `the api process threw MachineRoleRequired ${thrown} time(s) during the call or its after-commit work`,
-        )
-      }
-      if (isMachineRoleRequired(answerA)) {
-        problems.push(`the api process answered machine_role_required: ${show(answerA.body)}`)
-      }
       // Only a run changed the database after the settled snapshots above.
       const [afterA, afterC] = hasRuns
         ? ((await Promise.all([a.op({ op: 'snapshot' }), c.op({ op: 'snapshot' })])) as [

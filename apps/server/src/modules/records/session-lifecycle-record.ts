@@ -16,9 +16,9 @@
  *
  * The labels are row writes too: `name` (POD-8186), `archived` and `workState` (their
  * session-state commands on `SessionColumnWrites`, POD-8156; an archive of a running session
- * parks it in the same transaction). NOT YET BY ROW: `remove` (kill, POD-8066), through
- * {@link SessionRecordLive}, which only a process with the machine role installs; elsewhere it
- * answers 503 `machine_role_required`.
+ * parks it in the same transaction). `remove` is kill: the session's rows and its saved
+ * `session.remove` machine command, in one transaction (POD-8066; `killSessionRows`), served by
+ * every process (POD-8190).
  */
 
 import { SESSION_RECORD } from '@podium/commands'
@@ -50,23 +50,16 @@ import {
 } from '../sync-write/registry'
 import { registerRecordKind } from './generic'
 
-/** What the record does that is not by row yet: the machine process's session services. */
+/** What a process with the machine role tells the api services it shares with it. */
 export interface SessionRecordLive {
-  /** Kill: the session row deleted (`records.session.remove`, POD-8066). */
-  kill(ctx: SyncWriteContext, sessionId: SessionId): Promise<void>
   /** Whether this process holds the machine's daemon link now (POD-8158). */
   linkedHere(machineId: MachineId): boolean
 }
 
-/** The answer where {@link SessionRecordLive} is not installed: a 503, as the live bridge's. */
-class MachineRoleRequiredHere extends Error {
-  override readonly name = 'MachineRoleRequired'
-  readonly code = 'machine_role_required'
-}
-
 /**
  * WHERE {@link SessionRecordLive} IS INSTALLED: by the registry of a process with the machine
- * role, on the api services it shares with its data composition. Empty everywhere else.
+ * role, on the api services it shares with its data composition. Empty everywhere else, where
+ * every process asks the `machine_links` row.
  */
 export class SessionRecordLiveSlot {
   private port: SessionRecordLive | undefined
@@ -85,15 +78,6 @@ export class SessionRecordLiveSlot {
   linkedHere(machineId: MachineId): boolean | undefined {
     return this.port?.linkedHere(machineId)
   }
-
-  get(): SessionRecordLive {
-    if (this.port === undefined) {
-      throw new MachineRoleRequiredHere(
-        'machine_role_required: a kill of a session is served by the machine process (POD-8066)',
-      )
-    }
-    return this.port
-  }
 }
 
 export interface SessionLifecycleRecordDeps {
@@ -103,7 +87,8 @@ export interface SessionLifecycleRecordDeps {
       ApiServices,
       'sessionPrincipals' | 'sessionColumns'
     >
-  readonly live: SessionRecordLiveSlot
+  /** Kill: the session's rows and its `session.remove` command (`killSessionRows`). */
+  readonly kill: (writer: SyncWriteContext['ledger'], sessionId: SessionId) => Promise<void>
   /** After a wish commits: is the row naming its machine's link holder still true? */
   readonly linkProbe: Pick<LinkProbe, 'probe'>
 }
@@ -288,7 +273,7 @@ export function registerSessionLifecycleRecord(
       return { revision: saved.revision }
     },
     remove: async (ctx, id) => {
-      await deps.live.get().kill(ctx, id as SessionId)
+      await deps.kill(ctx.ledger, id as SessionId)
       return { ok: true }
     },
   })

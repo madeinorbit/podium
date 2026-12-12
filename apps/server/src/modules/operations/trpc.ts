@@ -40,12 +40,12 @@ type OperationActionInput = z.input<typeof operationCommands.defs.action.input>
  * THE ROWS, IN ANY PROCESS (POD-8127). Both reads answer from the `operations` table through the
  * data composition's store, so an api-only process serves them. One state is served as the
  * kind's projection instead of its bytes: a sealed handoff, which only a server move makes. A
- * server move runs only on the single-process self-hosted server (POD-8160), where the process
- * that answers the request holds the engine that projects it.
+ * server move runs only on the single-process self-hosted server (POD-8160), whose update
+ * rollout (`Context.updateRollout`, POD-8190) holds the engine that projects it.
  */
 async function served(ctx: Context, row: OperationRow): Promise<Operation | null> {
-  if (row.operation && hasPersistedHandoff(row.operation)) {
-    return await familyState(ctx).live.operations.engine.project(row)
+  if (row.operation && hasPersistedHandoff(row.operation) && ctx.updateRollout) {
+    return await ctx.updateRollout.operations.engine.project(row)
   }
   return storedOperation(row)
 }

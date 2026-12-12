@@ -66,44 +66,10 @@ export class SessionKill {
 
   /**
    * Delete a session, written with the writer of whoever asked (POD-6601): rows only, one
-   * transaction, answered after its commit. A session under an open move ends that move
-   * (`session-deleted`, POD-8072) in the same transaction.
+   * transaction, answered after its commit ({@link killSessionRows}).
    */
   async killSession(writer: SessionWriter, input: { sessionId: SessionId }): Promise<void> {
-    const { store } = this.ports
-    const row = await store.sessions.getSession(input.sessionId)
-    if (!row || row.deletedAt) return
-    const deletedAt = new Date(this.ports.now()).toISOString()
-    // The remove change commits in the SAME transaction as the tombstone (and
-    // the queued-send cleanup — a killed session can never deliver, so its rows
-    // would only orphan until the next boot's sweep) #256: the
-    // durable change log can never say something the sessions table doesn't.
-    // So does the end of every message still waiting for it (POD-4816): the
-    // queue it waited in goes here, and nothing else would ever settle it.
-    await writer.commit({
-      write: async (scope) => {
-        // First, while the row stands: the commands that wait on the server end, each with
-        // its own end handler (a waiting run puts its issue back).
-        await cancelWaitingSessionCommands(store, input.sessionId)
-        // Before the tombstone: each sender's notice names the session's issue
-        // as the way on, read from the session while it still stands.
-        await this.ports.failMessagesToRemovedSessions(scope, [input.sessionId])
-        // A start that waits for its repository's clone (POD-8115): the wait ends
-        // with the session, and a clone not handed over yet is cancelled. Such a
-        // session never had a run, so no machine holds a process for it.
-        const waited = await endStartWait(store, scope, input.sessionId)
-        await removeSessionRows(store, scope, {
-          sessionIds: [input.sessionId],
-          deletedAt,
-          source: 'standalone',
-          retire: true,
-          ...(waited ? { noProcess: new Set([input.sessionId]) } : {}),
-        })
-        await store.sync.deleteQueuedMessagesForSession(input.sessionId)
-        // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-        await store.messages.clearTurnHop(input.sessionId)
-      },
-    })
+    await killSessionRows(this.ports, writer, input)
   }
 
   /**
@@ -135,4 +101,57 @@ export class SessionKill {
       },
     })
   }
+}
+
+/** What a standalone delete reads and writes: the rows, the clock and the waiting messages. */
+export type SessionKillRowPorts = Pick<
+  SessionKillPorts,
+  'store' | 'now' | 'failMessagesToRemovedSessions'
+>
+
+/**
+ * DELETE A SESSION (POD-1396, POD-8066): rows only, one transaction, written with the writer of
+ * whoever asked (POD-6601), answered after its commit; any process serves it (POD-8190). A
+ * session under an open move ends that move (`session-deleted`, POD-8072) in the same
+ * transaction.
+ */
+export async function killSessionRows(
+  ports: SessionKillRowPorts,
+  writer: SessionWriter,
+  input: { sessionId: SessionId },
+): Promise<void> {
+  const { store } = ports
+  const row = await store.sessions.getSession(input.sessionId)
+  if (!row || row.deletedAt) return
+  const deletedAt = new Date(ports.now()).toISOString()
+  // The remove change commits in the SAME transaction as the tombstone (and
+  // the queued-send cleanup — a killed session can never deliver, so its rows
+  // would only orphan until the next boot's sweep) #256: the
+  // durable change log can never say something the sessions table doesn't.
+  // So does the end of every message still waiting for it (POD-4816): the
+  // queue it waited in goes here, and nothing else would ever settle it.
+  await writer.commit({
+    write: async (scope) => {
+      // First, while the row stands: the commands that wait on the server end, each with
+      // its own end handler (a waiting run puts its issue back).
+      await cancelWaitingSessionCommands(store, input.sessionId)
+      // Before the tombstone: each sender's notice names the session's issue
+      // as the way on, read from the session while it still stands.
+      await ports.failMessagesToRemovedSessions(scope, [input.sessionId])
+      // A start that waits for its repository's clone (POD-8115): the wait ends
+      // with the session, and a clone not handed over yet is cancelled. Such a
+      // session never had a run, so no machine holds a process for it.
+      const waited = await endStartWait(store, scope, input.sessionId)
+      await removeSessionRows(store, scope, {
+        sessionIds: [input.sessionId],
+        deletedAt,
+        source: 'standalone',
+        retire: true,
+        ...(waited ? { noProcess: new Set([input.sessionId]) } : {}),
+      })
+      await store.sync.deleteQueuedMessagesForSession(input.sessionId)
+      // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+      await store.messages.clearTurnHop(input.sessionId)
+    },
+  })
 }

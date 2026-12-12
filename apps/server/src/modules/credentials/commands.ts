@@ -46,7 +46,7 @@ import { type ChatgptSignInFlow, LoopbackUnavailable } from './chatgpt-plan/serv
 import type { DurableStops } from './durable-stops'
 import { type CredentialEvent, recordCredentialEvent } from './events'
 import { pastedIdentity } from './fingerprint'
-import type { CredentialHealth } from './health'
+import type { RequestCredentialHealth } from './health'
 import { CREDENTIAL_RESOURCE_KIND, type CredentialAccessLevel, mayUse } from './may-use'
 import { type NativeLoginState, useOnMyMachines } from './native-login-actions'
 import type { NativeLoginViewState } from './native-login-views'
@@ -64,8 +64,11 @@ export type { CredentialsStore }
 export interface CredentialsState {
   readonly store: CredentialsStore
   readonly callerUserId: UserId
-  /** Verification, removal everywhere and share notices (Task 13). */
-  readonly health: CredentialHealth
+  /**
+   * Verification, removal everywhere and share notices (Task 13), as a request makes them: rows,
+   * the provider's check and machine commands, in any process (POD-8190).
+   */
+  readonly health: RequestCredentialHealth
   /** What follows a renewal: its notices and its sessions' restarts, rows only (POD-8361). */
   readonly renewal: CredentialRenewal
   /**
@@ -75,7 +78,7 @@ export interface CredentialsState {
   readonly stops: Pick<DurableStops, 'credentialAccessWithdrawn'>
   /** Sign in with ChatGPT and its keeper (Task 14). Absent: not offered here. */
   readonly chatgpt?: ChatgptSignInFlow
-  /** The plan's keeper (OpenAI's revocation at removal): the machine process's. */
+  /** OpenAI's revocation at removal (§11): the stored grant and one call, in any process. */
   readonly chatgptKeeper?: Pick<ChatgptPlanKeeper, 'revoke'>
   /**
    * The workspace store a sign-in on a machine moves on in (POD-8117: its attempt row, its

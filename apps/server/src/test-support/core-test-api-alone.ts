@@ -2,8 +2,8 @@
  * THE API-ALONE HARNESS'S OPERATIONS INSIDE A CORE (POD-8185; `api-alone.ts`).
  *
  * - `settle`: wait until the workspace's after-commit work has run (`store.effectsSettled()`),
- *   so a `MachineRoleRequired` thrown in a fire-and-forget callback is counted before the
- *   harness reads the live census. In a process with a live part (M, C), also until its effects
+ *   so what a fire-and-forget callback builds is counted before the harness reads the live
+ *   census. In a process with a live part (M, C), also until its effects
  *   runner has run every record it can run now (POD-8364): a sweep dispatches each pending
  *   record, whichever process wrote it, and `idle` waits for the runs. A start that answers
  *   before its record ran is then compared after the run, in both worlds. With `receiptsFor`,
@@ -16,9 +16,7 @@
  * - `planted`: the harness's own planted entry points, which prove it can say no (acceptance 5
  *   and 5a of POD-8185). They are fixture code, never served: `notRunning` answers from a
  *   process-local session object as a live closure of a service does (design 3.1, review 2 F1),
- *   `rowRead` answers the same from the session's row, `swallowedLiveOf` reaches the live
- *   bridge in a fire-and-forget callback after its commit and swallows the throw (review 1),
- *   `noop` answers and writes nothing.
+ *   `rowRead` answers the same from the session's row, `noop` answers and writes nothing.
  * - `agent`: a call of the agent of a session, through this process's api services as its relay
  *   call reaches them (POD-8187): a lock command (`LockCommandDispatcher.dispatch`) or a synced
  *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
@@ -38,14 +36,10 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { ApiServices } from '../api-services'
 import { userCommandPrincipal } from '../command-principal'
-import type { MemberOfRequest } from '../identity/member-of-request'
-import { liveOf } from '../live/live-bridge'
 import type { LiveComposition } from '../live/live-composition'
 import type { EffectExecutorRegistry } from '../modules/effects/registry'
 import type { SessionStore } from '../store'
-import { afterCommit } from '../store/executor/executor'
 import { storeEngineFor } from '../store-database'
-import { recordWorkspaceBinding } from '../workspace-edge'
 import { storeSql } from './store-sql'
 
 export type CoreApiAloneOp =
@@ -54,7 +48,7 @@ export type CoreApiAloneOp =
   | { op: 'changes'; after: number }
   | {
       op: 'planted'
-      name: 'notRunning' | 'rowRead' | 'swallowedLiveOf' | 'noop'
+      name: 'notRunning' | 'rowRead' | 'noop'
       sessionId: string
     }
   /** This process's resident copy of a session, if it holds one (POD-8186). */
@@ -369,23 +363,6 @@ export function coreTestApiAlone(deps: {
         // The same answer from the row: the same in every process.
         const row = await store.sessions.getSession(sessionId)
         return row?.status === 'live' || row?.status === 'starting' ? 'running' : 'not running'
-      }
-      case 'swallowedLiveOf': {
-        // A request bound to this workspace reaches the live bridge after its commit, in a
-        // callback whose error nobody sees (`refreshGitState(...).catch(() => {})`).
-        const request = new Request('http://core-test.invalid/trpc/planted.swallowedLiveOf')
-        recordWorkspaceBinding(request, {
-          id: store.workspaceId,
-          slug: null,
-          memberOfRequest: (() => undefined) as unknown as MemberOfRequest,
-        })
-        await store.transact(async () => {
-          afterCommit(() => {
-            void (async () => liveOf(request))().catch(() => {})
-          }, 'api-alone planted swallowed liveOf')
-          await raw.run(sql`SELECT 1`)
-        })
-        return 'ok'
       }
     }
   }

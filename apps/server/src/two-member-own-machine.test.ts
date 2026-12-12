@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type AppRouter, appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 import {
   MEMBERS,
   type MemberName,
@@ -138,7 +139,7 @@ describe('an agent may not mint an enrollment code', () => {
       onBehalfOf,
     }
     return appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {

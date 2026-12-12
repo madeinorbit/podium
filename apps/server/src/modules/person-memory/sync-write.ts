@@ -25,11 +25,10 @@
 
 import { memoryCommands } from '@podium/commands'
 import { asSessionId, type SessionId } from '@podium/model'
-import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { MemoryFactRow } from '../../store/person-memory'
-import { CONCERTMASTER_NOT_SERVED, ConcertmasterRefusal } from '../concertmaster/service'
+import { ConcertmasterRefusal } from '../concertmaster/service'
 import { SyncWriteRefused } from '../sync-write/entry'
 import {
   NO_TARGET,
@@ -40,10 +39,11 @@ import {
 import { MemoryRefusal, type PersonMemoryService } from './service'
 
 export interface PersonMemorySyncDeps {
-  /** The live Concertmaster (`machine_role_required` without M, the `liveBridge` port). */
-  live(): Pick<LiveBridgeServices, 'concertmaster'>
-  /** The workspace's database services (`api-services.ts`, POD-8187). */
-  services(): Pick<ApiServices, 'personMemory' | 'sessionPrincipals'>
+  /**
+   * The workspace's database services (`api-services.ts`, POD-8187): the memory, and the
+   * Concertmaster's receipt of a fact on its rows (POD-8190).
+   */
+  services(): Pick<ApiServices, 'personMemory' | 'sessionPrincipals' | 'concertmaster'>
 }
 
 /** Memory is not composed into this server (a hand-built module set). */
@@ -154,7 +154,7 @@ export function registerPersonMemoryCommands(
         )
         const receipt =
           result.outcome === 'saved'
-            ? ((await deps.live().concertmaster?.remembered(sessionId, {
+            ? ((await deps.services().concertmaster.remembered(sessionId, {
                 factId: result.fact.id,
                 replacedFactId: result.replaced?.id ?? null,
                 text: result.fact.text,
@@ -283,10 +283,7 @@ export function registerPersonMemoryCommands(
       await refusing(async () => {
         if (ctx.principal.kind !== 'user') throw new SyncWriteRefused(PERSON_ONLY.syncWriteRefused)
         const person = ctx.principal.user
-        const concertmaster = deps.live().concertmaster
-        if (concertmaster === undefined) {
-          throw new SyncWriteRefused({ kind: 'unauthorized', message: CONCERTMASTER_NOT_SERVED })
-        }
+        const concertmaster = deps.services().concertmaster
         const result = await concertmaster.undoRemembered(
           { sessionId: asSessionId(input.sessionId), entryId: input.entryId },
           async (facts) => {

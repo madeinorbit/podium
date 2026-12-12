@@ -5,9 +5,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { asWorkspaceId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { MachineRoleRequired } from './live-bridge'
 import {
   armedLiveTimers,
   clearLiveTimer,
@@ -16,7 +14,6 @@ import {
   liveConstructions,
   liveInterval,
   liveTimeout,
-  machineRoleRequiredThrown,
 } from './live-census'
 
 const LIVE = fileURLToPath(new URL('./', import.meta.url))
@@ -40,16 +37,6 @@ describe('the live census', () => {
     countLiveConstruction('EffectsRunner')
     expect(liveConstructions().EffectsRunner).toBe(before + 1)
     expect(liveCensus().constructed.EffectsRunner).toBe(before + 1)
-  })
-
-  it('counts every MachineRoleRequired, a swallowed one included', () => {
-    const before = machineRoleRequiredThrown()
-    try {
-      throw new MachineRoleRequired(asWorkspaceId('ws_census'))
-    } catch {
-      // Swallowed, as a fire-and-forget callback does.
-    }
-    expect(machineRoleRequiredThrown()).toBe(before + 1)
   })
 
   it('records a timer while it is armed: an interval until cleared, a timeout until it fires', async () => {

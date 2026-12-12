@@ -15,6 +15,7 @@ import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { pinMachineChannel } from './test-support/machine-records'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf, selfHostedRolloutOf } from './test-support/request-parts'
 import { countStatements, quietBackgroundWork } from './test-support/statement-count'
 import { writeTestBackup } from './test-support/write-test-backup'
 
@@ -124,7 +125,8 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
         : undefined
   const context = {
     serverPlacement: { kind: 'fleet' as const, machineId: hostMachineId },
-    registry,
+    ...requestPartsOf(registry),
+    ...selfHostedRolloutOf(registry),
     repos,
     capability: opts.member
       ? userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(opts.member), 'member').capability

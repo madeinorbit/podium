@@ -13,9 +13,9 @@
  * - An agent's wait through A ends when the turn's end is written in M, or in a second api
  *   process B, with M up or down; at its time limit otherwise (POD-8164).
  * - The harness says no: a planted entry point that answers from a process-local session object
- *   differs on A and C and fails by name; the same answer read from the row passes; a planted
- *   `liveOf` in a fire-and-forget after-commit callback whose error is swallowed is counted and
- *   fails by name.
+ *   differs on A and C and fails by name; the same answer read from the row passes.
+ * - Every read of the served router and every `GET` route answers on A without a live part, and
+ *   A still holds nothing live after them (POD-8190, acceptance 3; `sweepEveryRead`).
  */
 import { expect, test } from 'bun:test'
 import { type AgentRuntimeState, asSessionId } from '@podium/model'
@@ -34,6 +34,7 @@ import {
   drivenRows,
   sendProcedure,
   startApiAlone,
+  sweepEveryRead,
 } from './test-support/api-alone'
 import {
   type ApiAloneFixtures,
@@ -49,7 +50,7 @@ const ENGINES = ['sqlite', 'pg'] as const
 const ERRORED_SINCE = '2026-12-01T00:00:00.000Z'
 
 /** A planted entry point of the fixture process (`core-test-api-alone.ts`), driven as a row. */
-const planted = (name: 'noop' | 'rowRead' | 'notRunning' | 'swallowedLiveOf'): DrivenRow => ({
+const planted = (name: 'noop' | 'rowRead' | 'notRunning'): DrivenRow => ({
   entry: `planted:${name}`,
   cases: [{ name: 'the fixture session', input: (fixtures) => fixtures.sessionId }],
   send: async (to, input) => ({
@@ -716,11 +717,6 @@ for (const engine of ENGINES) {
       await waitEndsAtItsLimit(harness)
       expect(harness.liveProblems(await harness.census())).toEqual([])
 
-      // POD-8187 acceptance 3 (an open port met in A answers 503 `machine_role_required` and A's
-      // log names it) has no driven example left: the session and machine reads have no port
-      // since POD-8162 and the session writes none since POD-8156. `api-ports.test.ts` keeps the
-      // mechanism.
-
       // POD-8162: the readiness a client app reads answers on A as on C.
       for (const path of ['/readiness', '/setup/config']) {
         const [onA, onC] = await Promise.all(
@@ -774,23 +770,16 @@ for (const engine of ENGINES) {
         planted('noop'),
         planted('rowRead'),
         planted('notRunning'),
-        planted('swallowedLiveOf'),
       ])
       // A control row that fails says why, as a driven row does.
       for (const failure of failures) {
         if (failure.entry === 'planted:noop' || failure.entry === 'planted:rowRead')
           console.error(JSON.stringify(failure))
       }
-      expect(failures.map((failure) => failure.entry)).toEqual([
-        'planted:notRunning',
-        'planted:swallowedLiveOf',
-      ])
-      const [differs, swallowed] = failures
+      expect(failures.map((failure) => failure.entry)).toEqual(['planted:notRunning'])
+      const [differs] = failures
       expect(differs?.problems.join('\n')).toContain(
         'the answers differ: A {"body":"not running","status":200} | C {"body":"running","status":200}',
-      )
-      expect(swallowed?.problems.join('\n')).toContain(
-        'the api process threw MachineRoleRequired 1 time(s)',
       )
       // And still nothing live in A.
       expect(harness.liveProblems(await harness.census())).toEqual([])
@@ -829,8 +818,13 @@ for (const engine of ENGINES) {
       console.info(
         `machine presence (${engine}): offline ${Math.round(offlineMs)} ms after a dropped link, ${Math.round(killedMs)} ms after M was killed`,
       )
+      // POD-8190 acceptance 3: every read and every GET route answers on A without a live part.
+      // Last: a read that waits, or a route a person opens, changes nothing a later step reads.
+      const swept = await sweepEveryRead(harness)
+      expect(swept.problems).toEqual([])
+      expect(harness.liveProblems(await harness.census())).toEqual([])
       console.info(
-        `api-alone harness (${engine}): ${rows.length} driven rows; boot, copy and the driven set ${Math.round(drivenSetMs)} ms; with the planted rows ${Math.round(performance.now() - started)} ms`,
+        `api-alone harness (${engine}): ${rows.length} driven rows; boot, copy and the driven set ${Math.round(drivenSetMs)} ms; with the planted rows ${Math.round(performance.now() - started)} ms; ${swept.sent} reads and routes swept`,
       )
     } finally {
       await harness.close()

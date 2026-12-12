@@ -12,6 +12,7 @@ import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { renameMachine } from './test-support/machine-records'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 
 async function machineCaller() {
   const store = await openTestStore(':memory:')
@@ -41,7 +42,7 @@ async function machineCaller() {
   return {
     registry,
     call: followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -150,7 +151,7 @@ describe('machines.pairingCode as a member', () => {
     const repos = registry.services.repos
 
     return followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: MEMBER_CAPABILITY,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, MEMBER_CAPABILITY, {
@@ -211,7 +212,7 @@ describe('sessions.create with machineId', () => {
     const repos = registry.services.repos
 
     const call = followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -244,7 +245,7 @@ describe('sessions.create with machineId', () => {
     const repos = registry.services.repos
 
     const call = followingCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

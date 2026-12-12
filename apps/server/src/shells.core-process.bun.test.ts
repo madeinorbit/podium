@@ -16,16 +16,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
         async (cluster) => {
           for (const index of [0, 1]) {
             const route = cluster.route(index)
-            // Keep the production API wiring gap explicit. The data fixture does not convert it.
-            if (state === 'fresh') {
-              const response = await fetch(`${route.httpUrl}/trpc/shells.forWorktree`, {
-                method: 'POST',
-                headers: { ...route.clientHeaders, 'content-type': 'application/json' },
-                body: JSON.stringify({ worktreePath: DOCK_WORKTREE }),
-              })
-              expect(response.status).toBe(503)
-              expect(await response.text()).toContain('machine_role_required')
-            }
             const version = (await (await fetch(`${route.httpUrl}/version`)).json()) as {
               process: { liveHost: unknown; registriesConstructed: number }
             }

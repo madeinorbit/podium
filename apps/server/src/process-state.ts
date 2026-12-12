@@ -135,12 +135,6 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the database opener a test or build installs',
   ),
   nothing(
-    `${S}live/live-bridge.ts`,
-    'lookup',
-    'none: the live host',
-    'how a bridge request finds the live host; holds the host, not a composition',
-  ),
-  nothing(
     `${S}client-error-diagnostics.ts`,
     'references',
     'an error object, weakly',
@@ -173,16 +167,16 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'how many session objects this process built (POD-8185; the live census reads it)',
   ),
   nothing(
+    `${S}modules/sessions/residency.ts`,
+    'SessionResidency.sweepsArmed',
+    SEQ,
+    'how many residency sweeps this process armed (POD-8190; the live census reads it)',
+  ),
+  nothing(
     `${S}modules/sessions/session.ts`,
     'Session.NO_COLOR',
     CODE,
     'the color names a title change reads as no color; readonly',
-  ),
-  nothing(
-    `${S}machine-role-required.ts`,
-    'thrown',
-    SEQ,
-    'how many MachineRoleRequired this process threw (the live census reads it)',
   ),
   nothing(
     `${S}live/live-census.ts`,

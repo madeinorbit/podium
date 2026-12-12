@@ -21,8 +21,8 @@
 
 import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
-import type { LiveBridgeServices } from '../../api-ports'
 import type { ApiServices } from '../../api-services'
+import type { LivePartServices } from '../../live-part'
 import type { SessionStore, StoreDatabase } from '../../store'
 import type { JobLane } from '../../store/jobs'
 import type { MachineQueryService } from '../machine-queries/service'
@@ -57,13 +57,14 @@ export type JobOutcome =
 
 /**
  * What a machine-link run holds of its workspace (POD-8092, POD-8167): its api services and the
- * live services the machine-link kinds still read, until POD-8190 removes the lane. Named from
- * request-side types: the machine process's live services (`live/live-services.ts`) are one.
+ * live services the machine-link kinds still read, until the last task named in
+ * `MACHINE_LINK_ALLOWLIST` removes the lane. Named from `live-part.ts`: the machine process's
+ * live services (`live/live-services.ts`) are one.
  */
 export interface JobMachineParts {
   readonly workspaceId: WorkspaceId
   readonly services: ApiServices
-  readonly live: LiveBridgeServices
+  readonly live: LivePartServices
 }
 
 /** What a handler is given. */

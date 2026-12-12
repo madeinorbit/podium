@@ -1,6 +1,6 @@
 import { asUserId } from '@podium/model'
 import { expect, it } from 'vitest'
-import type { FamilyState } from '../modules/derived-family'
+import type * as DerivedFamily from '../modules/derived-family'
 import { USAGE_QUERIES } from '../modules/misc-queries'
 import { assignHostMachine } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
@@ -42,7 +42,7 @@ it('preserves a one-member daemon’s complete legacy usage response', async () 
         },
         sessionRecordLive: { linkedHere: () => true },
       },
-    } as unknown as FamilyState
+    } as unknown as DerivedFamily.FamilyState
     expect(await USAGE_QUERIES.summary.run(state, undefined)).toEqual(usage)
     expect(asked).toEqual([store.hostMachine!.id])
   } finally {

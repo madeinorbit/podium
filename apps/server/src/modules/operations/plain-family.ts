@@ -36,6 +36,7 @@ import {
   trpcRequest,
 } from '../plain-command/registry'
 import type { ActionDispatchResult, CancelResult } from './engine'
+import { SELF_HOSTED_ONLY_MESSAGE } from './instance-effect-kinds'
 import type { OperationRow } from './store'
 
 const operationRef = z.object({ id: z.string() })
@@ -71,6 +72,18 @@ export const operationCommands = defineCommands('operations', {
  */
 async function operationRow(source: PlainCallSource, ctx: PlainContext, operationId: string) {
   return await familyState(trpcRequest(ctx, source)).store.operations.get(operationId)
+}
+
+/**
+ * The engine of a live operation: the self-hosted server's update rollout's (POD-8190,
+ * `updates/update-rollout.ts`); refused with the self-hosted-only answer where there is none.
+ */
+function operationEngine(source: PlainCallSource, ctx: PlainContext) {
+  const rollout = trpcRequest(ctx, source).updateRollout
+  if (rollout === undefined) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
+  }
+  return rollout.operations.engine
 }
 
 /** Recovery needs an admin; a named target machine must be one the caller manages. */
@@ -120,7 +133,7 @@ const dispatchAs =
     await assertActionAuthorized(source.services.machines, ctx.principal, row)
     if (!row?.operation) return { handled: false, refused: 'not-found' }
     if (isTerminalOperationState(row.state)) return { handled: false, refused: 'already-finished' }
-    const { engine } = source.live.operations
+    const engine = operationEngine(source, ctx)
     return await asSystemWrite(
       async () => await engine.dispatchAction(id, actionId, ctx.principal, { settleAsk }),
     )
@@ -136,7 +149,7 @@ export const OPERATION_PLAIN_REGISTRATIONS: readonly PlainDefRegistration[] = [
       if (!row) return { canceled: false, refused: 'not-found' }
       if (isTerminalOperationState(row.state))
         return { canceled: false, refused: 'already-finished' }
-      const { engine } = source.live.operations
+      const engine = operationEngine(source, ctx)
       return await asSystemWrite(async () => await engine.cancel(id))
     },
   },

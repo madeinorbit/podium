@@ -11,6 +11,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { openTestIdentity } from './test-support/test-identity'
 
 /**
@@ -52,7 +53,7 @@ async function harness(
       }
     : OPERATOR
   const context = {
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     loginRequired,

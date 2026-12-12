@@ -17,6 +17,7 @@ import { HostedModeRefusal, type ServerMode, serverCapabilities } from './server
 import { createServerReadiness } from './server-readiness'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { openTestIdentity } from './test-support/test-identity'
 
 /**
@@ -92,7 +93,7 @@ async function makeHarness(
     credentials,
     settings: registry.sessionStore.settings,
     caller: appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users,
       capability: OPERATOR,
@@ -133,7 +134,7 @@ async function activationHarness(opts: {
 
   const users = registry.sessionStore.users
   return appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     capability: OPERATOR,
@@ -293,7 +294,7 @@ describe('setup tRPC', () => {
 
     const publicUrlChanged = vi.fn()
     const api = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: registry.sessionStore.users,
       capability: OPERATOR,

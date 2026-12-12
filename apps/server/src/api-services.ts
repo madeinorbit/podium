@@ -14,9 +14,9 @@
  * through `mutations`, so a registration written against these services runs the same in an api
  * process and on the machine process's relay arm.
  *
- * WHERE A MEMBER STILL NEEDS THE LIVE PART, it calls a NAMED PORT (`api-ports.ts`): the machine
- * process binds the port to its live implementation; in a process without the `machine` role
- * the port throws `machine_role_required`, naming itself.
+ * NO MEMBER REACHES THE LIVE PART (POD-8190): each reads and writes rows, asks a machine through
+ * its link holder or stores a machine command. A process with the `machine` role tells the
+ * services only which machine links it holds (`sessionRecordLive`, `machineQueries.bindLive`).
  */
 
 import { randomUUID } from 'node:crypto'
@@ -44,9 +44,9 @@ import { gitProbeTargetToWire } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
 import { type LedgerWriter, MutationLedger, type WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
-import { type ApiPortGroups, openApiPorts } from './api-ports'
 import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { capabilityPrincipalResolver } from './capability-principal'
+import { codexAuthorizerFor } from './codex-machine'
 import {
   attributionOf,
   type CommandPrincipal,
@@ -67,7 +67,6 @@ import {
   machineCustodian,
   ownershipSnapshotFromMachines,
 } from './machine-access'
-import { MachineRoleRequired } from './machine-role-required'
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
@@ -76,12 +75,20 @@ import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/
 import { AutomationsService } from './modules/automations/service'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
+import {
+  type ChatgptGrantRevoker,
+  revokeChatgptGrant,
+} from './modules/credentials/chatgpt-plan/keeper'
 import type { FetchLike } from './modules/credentials/chatgpt-plan/openai'
 import {
   type ChatgptSignInFlow,
   composeChatgptSignIn,
 } from './modules/credentials/chatgpt-plan/service'
 import { credentialIdForRef } from './modules/credentials/credential-ref'
+import { DurableStops } from './modules/credentials/durable-stops'
+import { CredentialHealth, type RequestCredentialHealth } from './modules/credentials/health'
+import { NativeLoginService } from './modules/credentials/native-login'
+import { Placements } from './modules/credentials/placements'
 import { type CredentialRenewal, composeCredentialRenewal } from './modules/credentials/renewal'
 import { DESKTOP_FRAME_READ } from './modules/desktop/live-control'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
@@ -144,6 +151,7 @@ import {
   transferMachineOwnership,
 } from './modules/machines/enrollment'
 import { HostSetup } from './modules/machines/host-setup'
+import { LoginPropagationService } from './modules/machines/login-propagation'
 import { MachineRows } from './modules/machines/machine-rows'
 import { repoHostRefusal } from './modules/machines/repo-host'
 import type { MachinesService, PairingCodes } from './modules/machines/service'
@@ -197,6 +205,7 @@ import { serverSessionSpawn } from './modules/sessions/server-spawn'
 import type { Session } from './modules/sessions/session'
 import { registerSessionColumnCommands } from './modules/sessions/session-column-sync-write'
 import { SessionColumnWrites } from './modules/sessions/session-column-writes'
+import { killSessionRows } from './modules/sessions/session-kill'
 import { SESSION_LAUNCH_KIND } from './modules/sessions/session-launch-kind'
 import { SessionPrincipals } from './modules/sessions/session-principals'
 import { isRunningStatus } from './modules/sessions/session-record'
@@ -365,8 +374,8 @@ export interface ApiServiceMembers {
    */
   readonly lifecycleWishes: LifecycleWishes
   /**
-   * What `records.session.*` still does through a registry (archived, work state, kill): empty
-   * in a process without the machine role, where those answer 503 `machine_role_required`.
+   * Whether this process holds a machine's daemon link (POD-8158): installed by a process with the
+   * machine role; empty elsewhere, where the `machine_links` row answers.
    */
   readonly sessionRecordLive: SessionRecordLiveSlot
   /** Whether a machine's link row is still true, asked of the holder it names (POD-8158). */
@@ -421,6 +430,22 @@ export interface ApiServiceMembers {
    * one `session.run` restart, from rows; the machine process hands the restarts over.
    */
   readonly credentialRenewal: CredentialRenewal
+  /**
+   * A credential's provider check, removal everywhere, retried placement removal and share
+   * notices, as a request makes them (POD-8190): rows, the provider's own HTTP check and each
+   * placement's removal as a machine command. The machine process's health service adds what a
+   * running session does.
+   */
+  readonly credentialHealth: RequestCredentialHealth
+  /** OpenAI's revocation of a removed ChatGPT sign-in (§11): its stored grant and one call. */
+  readonly chatgptRevoker: ChatgptGrantRevoker
+  /**
+   * A member's login on one of their machines (POD-8117): the terminal's rows, its first
+   * `session.run` and the attempt row, in one transaction, from the machine rows.
+   */
+  readonly nativeLogin: NativeLoginService
+  /** A login copied to a member's machines (POD-8027): one login copy job per machine, rows only. */
+  readonly loginPropagation: Pick<LoginPropagationService, 'schedule'>
   readonly shellImageUploads: ShellImageUploads
   readonly issues: IssueService
   /**
@@ -441,7 +466,18 @@ export interface ApiServiceMembers {
    */
   readonly concertmaster: Pick<
     ConcertmasterService,
-    'assign' | 'respond' | 'teammate' | 'say' | 'ack' | 'ask' | 'update' | 'resolve' | 'retract'
+    | 'assign'
+    | 'respond'
+    | 'teammate'
+    | 'say'
+    | 'ack'
+    | 'ask'
+    | 'update'
+    | 'resolve'
+    | 'retract'
+    // A fact's receipt and its undo, on the Concertmaster's rows (POD-8190).
+    | 'remembered'
+    | 'undoRemembered'
   >
   /** The mail policy: the delivery's apply-time check and the gate's ceiling, one object. */
   readonly mailPolicy: PrincipalMailPolicyPorts
@@ -522,12 +558,6 @@ export interface ApiServiceParts {
   readonly channelTargets?: Pick<ChannelTargets, 'refreshTarget'>
 }
 
-/** What `composeApiServices` builds: the services, and the ports a machine process binds. */
-export interface ComposedApiServices {
-  readonly services: ApiServices
-  readonly ports: ApiPortGroups
-}
-
 /** The registrations written against {@link ApiServices}: served by every process. */
 export const API_SYNC_REGISTRATIONS = [
   'sessions.rename',
@@ -539,7 +569,7 @@ export const API_SYNC_REGISTRATIONS = [
   'snoozes.clear',
   'records.sessionUserState.edit',
   'records.sessionUserState.remove',
-  // A session's lifecycle wish, by row (POD-8158); its remove (kill) still reaches a registry.
+  // A session's lifecycle wish, by row (POD-8158); its remove (kill) too (POD-8066, POD-8190).
   'records.session.edit',
   'records.session.remove',
   // A session's columns, by row (POD-8156).
@@ -559,10 +589,9 @@ const NO_RESIDENT_SESSIONS: ReadonlyMap<SessionId, Session> = new Map<SessionId,
  * Build a workspace's api services. The solo-install receipt boundary (`legacy-receipt.ts`) is
  * read once here, as the registry read it at its boot.
  */
-export async function composeApiServices(parts: ApiServiceParts): Promise<ComposedApiServices> {
+export async function composeApiServices(parts: ApiServiceParts): Promise<ApiServices> {
   const { store, ledger, serving, now } = parts
   const writes = ledger.writes
-  const ports = openApiPorts(store.workspaceId)
   // Whether a machine's link row is still true, asked of the holder it names (POD-8158), and
   // before a machine list, of every other holder (POD-8162).
   const linkProbe = new LinkProbe({
@@ -774,6 +803,22 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       resolve: async (key) => await asSystemWrite(async () => await notices.resolveNotices(key)),
     },
   })
+  // A CREDENTIAL AS A REQUEST CHANGES IT (POD-8190): rows, the provider's check and machine
+  // commands. Its notices are the server's own writes, set off by a plain command; no session
+  // port: what a running session does is the machine process's health service.
+  const credentialHealth: RequestCredentialHealth = new CredentialHealth({
+    store,
+    placements: new Placements({ store, now }),
+    durableStops: new DurableStops({ store, now }),
+    notices: {
+      emit: async (notice) => await asSystemWrite(async () => await notices.emitNotice(notice)),
+      resolve: async (key) => await asSystemWrite(async () => await notices.resolveNotices(key)),
+    },
+    now,
+    ...(parts.credentialProviderFetch ? { fetch: parts.credentialProviderFetch } : {}),
+  })
+  const providerFetch: FetchLike =
+    parts.credentialProviderFetch ?? (async (input, init) => await fetch(input, init))
   const personMemory = new PersonMemoryService({
     facts: store.personMemory,
     sessions: store.sessions,
@@ -1440,8 +1485,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
               ),
           )
         } catch (err) {
-          // An open port is no outcome of the notice: the checkpoint answers 503 with it.
-          if (err instanceof MachineRoleRequired) throw err
           log.warn('workflow coordinator notice not saved', { err, sessionId })
         }
       },
@@ -2146,6 +2189,27 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
           : undefined,
     },
     credentialRenewal,
+    credentialHealth,
+    chatgptRevoker: {
+      revoke: async (credentialId) => await revokeChatgptGrant(store, providerFetch, credentialId),
+    },
+    nativeLogin: new NativeLoginService({
+      store,
+      ledger,
+      machines,
+      now,
+      // The rule `codex-machine.ts` states once, over the machine rows (rule 18, rule 46).
+      authorizerFor: async (ownerUserId) =>
+        await codexAuthorizerFor(
+          { workspaceId: store.workspaceId, users: store.users, machines },
+          ownerUserId,
+          'start login',
+        ),
+      cwdForMachine: async (machineId) => (await store.repos.listRepoPaths(machineId))[0] ?? '/',
+      custodianOf: async (machineId) => await store.machines.custodian(machineId),
+    }),
+    // A machine is online when a server process holds its link: `machine_links` (POD-8027).
+    loginPropagation: new LoginPropagationService({ store, now }),
     chatgptSignIn: composeChatgptSignIn({
       store,
       now,
@@ -2163,16 +2227,25 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   registerSessionLifecycleRecord(syncWrite.registry, {
     store,
     services,
-    live: sessionRecordLive,
+    // Kill (POD-8066): rows and the saved `session.remove` command, in any process (POD-8190).
+    kill: async (writer, sessionId) =>
+      await killSessionRows(
+        {
+          store,
+          now,
+          failMessagesToRemovedSessions: async (scope, sessionIds, opts) =>
+            await messages.failMessagesToRemovedSessions(scope, sessionIds, opts),
+        },
+        writer,
+        { sessionId },
+      ),
     linkProbe,
   })
   registerSessionColumnCommands(syncWrite.registry, services)
   registerOfferCommands(syncWrite.registry, { services: () => services, isConcertmaster })
   // EVERY SYNCED WRITE, FAMILY BY FAMILY (ADR 12 D2, POD-8187): registered here, so every
-  // process that serves the workspace has them. A family reads the services; what it still
-  // reads of the live part goes through the `liveBridge` port, `machine_role_required` without M.
+  // process that serves the workspace has them. A family reads the services and the rows only.
   const syncFamilyDeps = {
-    live: () => ports.liveBridge.call.live(),
     services: () => services,
     store: () => store,
     roleOf: async (user: UserId) => await store.users.roleOf(user),
@@ -2203,8 +2276,5 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     // A request's staged command files (POD-8060) go to the workspace's file storage.
     files: parts.files,
   })
-  return { services, ports }
+  return services
 }
-
-/** Raised by a request that names an open port: exported for the tests that plant one. */
-export { MachineRoleRequired }

@@ -59,15 +59,14 @@ import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
 import { SignInCarryOverRepository } from '../store/sign-in-carry-over'
-
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
-
 import { UsersRepository } from '../store/users'
 import { WorkflowsRepository } from '../store/workflows'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
 import { useRealMigrationChain } from '../test-support/pre-migrated-store'
+import { requestPartsOf } from '../test-support/request-parts'
 import { quietBackgroundWork } from '../test-support/statement-count'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
@@ -170,7 +169,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
     const repos = reg.services.repos
 
     const call = appRouter.createCaller({
-      registry: reg,
+      ...requestPartsOf(reg),
       repos,
       // The operator as `test-support/capabilities.ts` mints it, for this store's admin.
       capability: {

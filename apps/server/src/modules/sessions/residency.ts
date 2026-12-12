@@ -1,6 +1,5 @@
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
-import { countLiveConstruction } from '../../live/live-census'
 import { LogRate } from '../../log-rate'
 import type { SessionRow, SessionStore } from '../../store'
 import type { Session } from './session'
@@ -84,6 +83,14 @@ export interface ResidencyFollower {
 }
 
 export class SessionResidency {
+  /**
+   * How many residency sweeps this process armed: the live census's `residencySweep` key
+   * (`live/live-census.ts`) reads it. A field of its own, not an import of the census, as
+   * `Session.constructed`: a file a request reaches loads this class and must load nothing of
+   * `live/` (POD-8190).
+   */
+  static sweepsArmed = 0
+
   private readonly leases = new Map<SessionId, number>()
   /**
    * The machine process's session follower (POD-8153): a session restored from a row read
@@ -102,7 +109,7 @@ export class SessionResidency {
   constructor(private readonly ports: SessionResidencyPorts) {
     const interval = ports.sweepIntervalMs ?? 5_000
     if (ports.evictParked && interval > 0) {
-      countLiveConstruction('residencySweep')
+      SessionResidency.sweepsArmed += 1
       this.sweepTimer = setInterval(() => this.sweep(), interval)
       this.sweepTimer.unref?.()
     }

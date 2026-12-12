@@ -11,6 +11,7 @@ import { type AnyIssueCommandDef, issueRegistry } from './modules/issues/registr
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 
 /**
  * The Issues-seed command envelope (POD-793): `expectedRevision` refused when
@@ -27,7 +28,7 @@ function fieldsOf(schema: z.ZodTypeAny): string[] {
 
 function callerFor(registry: SessionRegistry) {
   return appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
 
     capability: OPERATOR,

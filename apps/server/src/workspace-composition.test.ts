@@ -30,7 +30,6 @@ import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
 import { InstallationChildren, startInstallation } from './installation'
 import { composeLive, type LiveComposition } from './live/live-composition'
-import { MachineRoleRequired } from './machine-role-required'
 import { MACHINE_SCAN_KIND } from './modules/fleet/discovery-effects'
 import { createWorktreeEnsure } from './modules/issues/worktree-ensure-command'
 import { orderWorktreeRemoval } from './modules/issues/worktree-remove-command'
@@ -289,11 +288,12 @@ describe('composeData and composeLive on SQLite', () => {
     expect(await api.store.checkouts.ofMachine(REPO_HOST)).toEqual([])
     expect((await settingsNudges())[0]?.version).toBeGreaterThan(added)
 
-    // A write that names no machine reads the default machine: the machine process's port
-    // until POD-8162 reads it from rows.
-    await expect(repos.add(repos.serverWriter, '/srv/unnamed')).rejects.toBeInstanceOf(
-      MachineRoleRequired,
-    )
+    // A write that names no machine reads the default machine from rows (POD-8162): with no
+    // daemon linked anywhere there is none, and the refusal says so.
+    await expect(repos.add(repos.serverWriter, '/srv/unnamed')).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message: 'no assigned and available daemon',
+    })
   })
 
   it('builds the registry on the data composition: one ledger, one executor registry', async () => {

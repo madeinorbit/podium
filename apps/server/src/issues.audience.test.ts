@@ -16,6 +16,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { requestPartsOf } from './test-support/request-parts'
 
 const ctx = (registry: SessionRegistry, rawCapability: Capability) => {
   const capability: Capability =
@@ -31,7 +32,7 @@ const ctx = (registry: SessionRegistry, rawCapability: Capability) => {
           onBehalfOf: rawCapability.onBehalfOf ?? firstAdminMemberId(),
         }
   return followingCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
 
     capability,

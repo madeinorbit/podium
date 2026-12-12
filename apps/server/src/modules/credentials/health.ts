@@ -445,6 +445,18 @@ export interface RestartAnswer {
   readonly handoffSessionId?: SessionId
 }
 
+/**
+ * WHAT A REQUEST USES OF THE HEALTH SERVICE (POD-8190): a pasted secret's provider check, its
+ * verified mark, a removal everywhere, a placement's retried removal and a share's notices. Each
+ * is rows, the provider's own HTTP check or a machine command, so every process builds one
+ * without session ports (`api-services.ts`); the machine process's adds what a running session
+ * does.
+ */
+export type RequestCredentialHealth = Pick<
+  CredentialHealth,
+  'verify' | 'markVerified' | 'removeEverywhere' | 'afterShare' | 'placements'
+>
+
 export class CredentialHealth {
   private readonly store: HealthStore
   private readonly fetchImpl: FetchLike

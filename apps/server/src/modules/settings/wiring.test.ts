@@ -1,5 +1,6 @@
 import { resolvePrincipal, userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { requestPartsOf } from '../../test-support/request-parts'
 /**
  * THE SETTINGS GATE AND TRAIL, AGAINST THE REAL DERIVED ROUTER (POD-421).
  *
@@ -73,7 +74,7 @@ async function harness(role: UserRole | undefined) {
   return {
     store,
     call: appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
@@ -83,7 +84,7 @@ async function harness(role: UserRole | undefined) {
     callAsMember: (user: UserId) => {
       const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member')
       return appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos,
         capability: principal.capability,
         principal,

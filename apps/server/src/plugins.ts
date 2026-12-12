@@ -1,9 +1,9 @@
 import type { WorkspaceId } from '@podium/model'
 import type { PodiumConfig } from '@podium/runtime/config'
 import type { Hono } from 'hono'
-import type { LiveBridgeServices } from './api-ports'
 import type { ApiServices } from './api-services'
 import type { DataEvents } from './data-events'
+import type { LivePartServices } from './live-part'
 import type { EventBus } from './modules/bus'
 import type { JobKind, JobKindDefinition, JobKindRef } from './modules/jobs/kinds'
 import type { ServerRoleConfig } from './roles'
@@ -155,7 +155,7 @@ export interface PodiumPlugin {
   onWorkspace?(workspace: PluginWorkspace): undefined | (() => void)
   /**
    * A workspace's live composition was built in this process, which has the `machine` role:
-   * its api services, the live services a plugin still reads (`LiveBridgeServices`, POD-8190's)
+   * its api services, its live services (`LivePartServices`)
    * and its event bus (machines connecting, sessions, turn ends). Called
    * once per live load, never in a process without the `machine` role; the function it returns
    * is called once when that composition closes. A hook that throws fails the live load.
@@ -210,6 +210,6 @@ export interface PluginMachineWorkspace {
   readonly id: WorkspaceId
   /** The workspace's database services: the data composition's, as {@link PluginWorkspace}. */
   readonly services: ApiServices
-  readonly live: LiveBridgeServices
+  readonly live: LivePartServices
   readonly bus: EventBus
 }

@@ -35,7 +35,7 @@ export const MACHINE_QUERY_QUERIES = {
       request: z.unknown(),
     }),
     async (s, input, options): Promise<MachineQueryResult> => {
-      const queries = s.machineQueries ?? s.live.machineQueries
+      const queries = s.machineQueries
       const spec = queries.definedKind(input.kind)
       if (spec === undefined) {
         return refused(

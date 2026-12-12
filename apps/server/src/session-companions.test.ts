@@ -2,7 +2,7 @@ import { asRepoId, asUserId, firstAdminMemberId, sessionUserStateRowId } from '@
 import { asCapabilityRef, asDeviceId, type Principal } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import type { FamilyState } from './modules/derived-family'
+import type * as DerivedFamily from './modules/derived-family'
 import { disposeOracles, makeOracle } from './modules/sessions/oracle-support'
 import { SESSION_QUERIES } from './modules/sessions/queries'
 import { privateResourceAccess } from './private-resources'
@@ -240,7 +240,7 @@ describe('S1 session companion records', () => {
           },
           userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, userId, 'member'),
         ),
-      }) as unknown as FamilyState
+      }) as unknown as DerivedFamily.FamilyState
     // The owner lists it, and the row carries nobody's per-user markers.
     const result = await SESSION_QUERIES.list.run(asCaller(B, f.b), {})
     expect(result.find((row) => row.sessionId === f.sessionId)).toBeDefined()

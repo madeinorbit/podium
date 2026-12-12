@@ -10,20 +10,20 @@
  * are the data composition's `ApiServices` (`api-services.ts`), which hold none of this.
  *
  * Declared here and exported from no index outside `live/`: a file a request reaches may not
- * name it (`scripts/api-boundary.ts`, rule `api-live-reach`). The live services a request still
- * reaches through the live bridge are {@link LiveBridgeServices}, POD-8190's to delete.
+ * name it (`scripts/api-boundary.ts`, rule `api-live-reach`). The part machine-process code
+ * outside `live/` names (the machine-link job lane, a plugin's machine hook) is
+ * {@link LivePartServices} (`live-part.ts`); no request reaches any of it.
  *
  * THE BRAND. Every member is a {@link LivePart}; every `ApiServices` member refuses one
  * (`api-services.ts`, `NotLive`), so a live object handed to the api services does not compile
  * (`live-services.type-test.ts`).
  */
 import type { WorkspaceId } from '@podium/model'
-import type { LiveBridgeServices } from '../api-ports'
 import type { ApiServices } from '../api-services'
 import type { ReactionDefinition } from '../composition/reactions'
 import type { DaemonLinks } from '../gateway/daemon-link-kind'
 import type { MemberAccessFollower } from '../gateway/member-access-follower'
-import type { LivePart } from '../live-part'
+import type { LivePart, LivePartServices } from '../live-part'
 import type { EventBus } from '../modules/bus'
 import type { CheckoutsService } from '../modules/checkouts/service'
 import type { ConcertmasterService } from '../modules/concertmaster/service'
@@ -68,7 +68,7 @@ export interface LiveEffects {
 }
 
 /** The members, before the brand. */
-export interface LiveServiceMembers extends LiveBridgeServices {
+export interface LiveServiceMembers extends LivePartServices {
   /** The workspace these services serve: their store's. A principal made from them names it. */
   readonly workspaceId: WorkspaceId
   /** Composed for recovery only (operations, history, health): no session restoration. */

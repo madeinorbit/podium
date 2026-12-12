@@ -19,8 +19,8 @@
  *
  * THE DRIVEN SET. A row in {@link API_DRIVEN} is sent by the api-alone harness
  * (`test-support/api-alone.ts`) to a process with only the `api` role and to a combined
- * process, and must answer the same, write the same rows and log the same changes, and throw no
- * `MachineRoleRequired` (docs/agents/testing.md, "The api-alone harness"). It starts EMPTY
+ * process, and must answer the same, write the same rows and log the same changes, and build
+ * nothing live (docs/agents/testing.md, "The api-alone harness"). It starts EMPTY
  * (POD-8185): every task that converts an entry point adds its row in the same commit. A read
  * is one line here; a write also gets its hand-written inputs in `test-support/api-alone-inputs.ts`.
  *
@@ -541,13 +541,13 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // The attempt and its `chatgpt.listen` in one transaction; a paste cancels it (POD-8189).
     [['chatgptSignInStart', 'chatgptSignInComplete'], spec('c', 'POD-8189')],
     [['rename', 'share'], A],
-    // A pasted key is verified by the registry's credential health service (POD-8187 harness).
-    [['add'], spec('b', 'POD-8190')],
+    // A pasted key is verified by the data composition's credential health (POD-8190).
+    [['add'], A],
     // Its stops are judged from rows and saved in its transaction (POD-8188).
     [['unshare'], A],
     [['remove'], spec('c', 'POD-8060')],
-    // A removal retried: a run and its machine command (POD-8075), through the registry's
-    // credential health module today.
+    // A removal retried: a run and its machine command (POD-8075), through the data
+    // composition's credential health (POD-8190).
     [['placementRemoval'], spec('c', 'POD-8187')],
     [['allowMachine', 'disallowMachine', 'useOnMyMachines'], spec('c', 'POD-8027')],
   ]),
@@ -557,9 +557,10 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // The `operations` rows through the data composition's store (POD-8127).
     [['active', 'history'], A],
     // A missing or ended operation is answered from the rows; a live one reaches the engine,
-    // which runs only on the single-process self-hosted server (POD-8160, operator question 2
-    // option c, pending the operator's answer through POD-6951).
-    [['action', 'cancel', 'settleAsk'], spec('b', 'POD-6951')],
+    // which runs only on the single-process self-hosted server (POD-8160 option c) through the
+    // update rollout (`Context.updateRollout`, POD-8190): a process without the machine role
+    // refuses with `SELF_HOSTED_ONLY_MESSAGE`. POD-7710 moves the engine after POD-8469.
+    [['action', 'cancel', 'settleAsk'], A],
   ]),
   ...procedures('updates', [
     // Self-hosted only (POD-8160, operator option c; POD-8408): server updates and their rollout
@@ -602,6 +603,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['profile', 'status', 'setDisplayName', 'setEmail', 'setPassword', 'setLoginRequired'], A],
   ]),
   ...procedures('telemetry', [[['preview', 'state', 'recordGithubStar', 'resetId', 'set'], A]]),
+  // The unlocked key is a copy in each process's memory (POD-7826, working copies): not the live
+  // part, and the only rows left with verdict b (`api-surface.census.test.ts`).
   ...procedures('vault', [[['status', 'reset'], spec('b', 'POD-7826')]]),
   ...procedures('agentProfiles', [[['list', 'show', 'export'], A]]),
   ...procedures('memory', [[['preview', 'search', 'export'], A]]),
