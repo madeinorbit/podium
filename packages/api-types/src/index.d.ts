@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, AgentKind, CredentialId, AgentPhase, EffectRecordWire, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, AgentKind, CredentialId, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as _podium_protocol from '@podium/protocol';
@@ -476,6 +476,46 @@ interface IssueArtifactContent {
 }
 
 /**
+ * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
+ * way 2, §10 "Homes"; epic plan Task 9).
+ *
+ * The person picks a machine and a harness's login type. Podium makes a home
+ * for the login on that machine and opens the vendor's own sign-in in a
+ * terminal there, with the harness's directory variable pointed at the home:
+ * `claude auth login` (a link, then a code pasted back) or
+ * `codex login --device-auth` (a link and a one-time code). Podium never sees
+ * the login: the home keeps it, and the machine's inventory reports only who
+ * it is (`AgentInventory.logins`).
+ *
+ * The credential row is written when that report arrives, not before, so a
+ * sign-in that is cancelled, fails or is abandoned leaves no credential, and
+ * the home it made is removed again. A home is only ever made on a machine
+ * the person holds custody of or sent the credential to (§8).
+ *
+ * The attempt is a saved row moved on by machine commands and the machine's
+ * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
+ * step shares: the refusal, the status a person reads, and the binding of a
+ * home's reported login to a credential.
+ *
+ * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
+ * the one the credential gets. If the person signed in as an account they
+ * already hold a credential for, the home is attached to that credential; if
+ * they re-signed a credential with another account and hold none for it, that
+ * credential now names the account that signed in. Either way the result
+ * names the account, so the switch is shown, not hidden.
+ */
+
+type SignInOutcome =
+/** A new credential for the account that signed in. */
+'new'
+/** The credential signed in again as the account it already named. */
+ | 'same'
+/** The account already had a credential: the home now belongs to it. */
+ | 'attached'
+/** The credential named another account; it now names the one that signed in. */
+ | 'identity-changed';
+
+/**
  * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
  *
  * A session's seat answers one question: may it talk to the user, or does it ask a
@@ -814,47 +854,6 @@ type ReclaimDiskEstimateState = {
     measuredAt: string;
 };
 
-/**
- * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
- * Flight Deck waterfall's segmented bars.
- *
- * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
- * `workingMsTotal` folds all past stretches into one integer, so "worked,
- * waited for review, worked again" is unreconstructable from `SessionMeta`.
- * The bus, however, already narrates every transition (`session.stateChanged`
- * carries prev AND next), and `podium_events` is subject-indexed. This module
- * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
- * one `session.phase_sample` event per real phase flip, keyed by the session id.
- *
- * The log is observational. Append failures are swallowed for the same reason
- * the concurrency recorder swallows them: a full or read-only event store must
- * never interfere with the agent-state transition it is watching. Absence of
- * rows is a legal state (sessions born before this feature, pruned history) —
- * readers must treat "no samples" as "no segmentation known", not as idle.
- */
-
-interface SessionPhaseSample {
-    /** ISO timestamp of the transition. */
-    at: string;
-    phase: AgentPhase;
-}
-interface SessionActivityHistoryResult {
-    sampledAt: string;
-    /** Missing key = no recorded history for that session (NOT "always idle"). */
-    sessions: Record<string, SessionPhaseSample[]>;
-}
-
-interface AgentConcurrencyBucket {
-    start: string;
-    count: number;
-}
-interface AgentConcurrencyHistoryResult {
-    sampledAt: string;
-    bucketMs: number;
-    peak: number;
-    buckets: AgentConcurrencyBucket[];
-}
-
 interface LinearIssue {
     identifier: string;
     title: string;
@@ -1145,6 +1144,47 @@ interface SetLevelResult {
 }
 
 /**
+ * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
+ * Flight Deck waterfall's segmented bars.
+ *
+ * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
+ * `workingMsTotal` folds all past stretches into one integer, so "worked,
+ * waited for review, worked again" is unreconstructable from `SessionMeta`.
+ * The bus, however, already narrates every transition (`session.stateChanged`
+ * carries prev AND next), and `podium_events` is subject-indexed. This module
+ * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
+ * one `session.phase_sample` event per real phase flip, keyed by the session id.
+ *
+ * The log is observational. Append failures are swallowed for the same reason
+ * the concurrency recorder swallows them: a full or read-only event store must
+ * never interfere with the agent-state transition it is watching. Absence of
+ * rows is a legal state (sessions born before this feature, pruned history) —
+ * readers must treat "no samples" as "no segmentation known", not as idle.
+ */
+
+interface SessionPhaseSample {
+    /** ISO timestamp of the transition. */
+    at: string;
+    phase: AgentPhase;
+}
+interface SessionActivityHistoryResult {
+    sampledAt: string;
+    /** Missing key = no recorded history for that session (NOT "always idle"). */
+    sessions: Record<string, SessionPhaseSample[]>;
+}
+
+interface AgentConcurrencyBucket {
+    start: string;
+    count: number;
+}
+interface AgentConcurrencyHistoryResult {
+    sampledAt: string;
+    bucketMs: number;
+    peak: number;
+    buckets: AgentConcurrencyBucket[];
+}
+
+/**
  * A SESSION'S TRANSCRIPT, READ FROM ITS MACHINE OR FROM THE LAKE (POD-8163).
  *
  * One read for the chat view (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
@@ -1178,46 +1218,6 @@ interface TranscriptSlice {
         machineName: string;
     };
 }
-
-/**
- * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
- * way 2, §10 "Homes"; epic plan Task 9).
- *
- * The person picks a machine and a harness's login type. Podium makes a home
- * for the login on that machine and opens the vendor's own sign-in in a
- * terminal there, with the harness's directory variable pointed at the home:
- * `claude auth login` (a link, then a code pasted back) or
- * `codex login --device-auth` (a link and a one-time code). Podium never sees
- * the login: the home keeps it, and the machine's inventory reports only who
- * it is (`AgentInventory.logins`).
- *
- * The credential row is written when that report arrives, not before, so a
- * sign-in that is cancelled, fails or is abandoned leaves no credential, and
- * the home it made is removed again. A home is only ever made on a machine
- * the person holds custody of or sent the credential to (§8).
- *
- * The attempt is a saved row moved on by machine commands and the machine's
- * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
- * step shares: the refusal, the status a person reads, and the binding of a
- * home's reported login to a credential.
- *
- * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
- * the one the credential gets. If the person signed in as an account they
- * already hold a credential for, the home is attached to that credential; if
- * they re-signed a credential with another account and hold none for it, that
- * credential now names the account that signed in. Either way the result
- * names the account, so the switch is shown, not hidden.
- */
-
-type SignInOutcome = 
-/** A new credential for the account that signed in. */
-'new'
-/** The credential signed in again as the account it already named. */
- | 'same'
-/** The account already had a credential: the home now belongs to it. */
- | 'attached'
-/** The credential named another account; it now names the one that signed in. */
- | 'identity-changed';
 
 /** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
 interface DepReportRef {
@@ -5974,6 +5974,7 @@ type Output_sessions_resurrect = ({
     reason: string;
 }) | ({
     readonly commandId?: string;
+    readonly moved?: true;
     readonly offline?: true;
     readonly ok: boolean;
     readonly reason?: string;
@@ -5985,6 +5986,7 @@ type Output_sessions_resurrect = ({
 });
 type Output_sessions_stop = ({
     deferredKill?: boolean;
+    moved?: true;
     ok: boolean;
     reason?: string;
     worktreeFreed?: "asked" | boolean;
@@ -6093,6 +6095,9 @@ type Output_setup_complete = {
     updateFeed?: string | undefined;
     updateFeedPolling?: boolean | undefined;
     updateScope?: "all" | "fleet-only" | undefined;
+    usage?: undefined | {
+        measureEveryHours: number;
+    };
     workspaceId?: string | undefined;
 };
 type Output_setup_info = ({
@@ -8319,6 +8324,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 sessionId: string;
             };
             output: {
+                moved?: true;
                 ok: boolean;
                 reason?: string;
             };

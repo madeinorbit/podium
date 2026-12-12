@@ -478,6 +478,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
  */
 const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/workspace-usage.ts:estimateRowBytes',
+    'The recurring usage.measure worker job (POD-8505) deliberately counts every row of its workspace in each workspace table, using workspace-leading index ranges when they are cheaper than a scan. Aggregating the small pg_stats catalog also requires its catalog scans and a width-grouping sort. This complete-workspace estimate runs once per configured cadence, outside a write transaction; usageOf and all request paths read only the saved result.',
+  ],
+  [
     'apps/server/src/store/credentials.ts:legacySends',
     'One-time pre-vault boot import of legacy account machine sends; never a per-session or per-command read.',
   ],
