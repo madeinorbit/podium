@@ -6,6 +6,12 @@ import { PairingWelcome } from '../src/client/pairing-welcome'
 Object.defineProperty(Platform, 'OS', { value: 'ios' })
 const noop = () => {}
 createRoot(document.getElementById('root')!).render(
-  <PairingWelcome canCancel={false} error={null} onScan={noop} onManual={noop}
-    onHostedBegin={noop} onCancel={noop} />,
+  <PairingWelcome
+    canCancel={false}
+    error={null}
+    onScan={noop}
+    onManual={noop}
+    onHostedBegin={noop}
+    onCancel={noop}
+  />,
 )

@@ -2,8 +2,8 @@ import type { JSX } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { PODIUM_REPO_URL } from '@/features/tips/github-star-link'
 import { PodiumMark } from '@/lib/icons/PodiumMark'
-import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { pageBuildVersion } from '@/lib/logging/build-version'
+import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 
 export interface AboutPodiumProps {
   open: boolean

@@ -4,12 +4,17 @@ function stagingOrigins() {
   const api = process.env.PODIUM_STAGING_API_ORIGIN
   const app = process.env.PODIUM_STAGING_APP_ORIGIN
   for (const value of [api, app]) {
-    if (!value || !value.startsWith('https://') || new URL(value).origin !== value ||
-        value === production.api || value === production.app) {
+    if (
+      !value ||
+      !value.startsWith('https://') ||
+      new URL(value).origin !== value ||
+      value === production.api ||
+      value === production.app
+    ) {
       throw new Error('Provide staging API and app HTTPS origins without a trailing slash.')
     }
   }
-  return { api, app, signIn: app + '/account/sign-in' }
+  return { api, app, signIn: `${app}/account/sign-in` }
 }
 
 // EAS supplies profile env both when resolving config locally and on the builder.

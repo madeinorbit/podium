@@ -97,7 +97,11 @@ export function createHostedSignIn(deps: HostedSignInDependencies) {
       generation++
       return queue.run(() => deps.remove())
     },
-    async begin(server = hostedOrigins.api, signInUrl = hostedOrigins.signIn, workspaceId?: string) {
+    async begin(
+      server = hostedOrigins.api,
+      signInUrl = hostedOrigins.signIn,
+      workspaceId?: string,
+    ) {
       const current = ++generation
       return queue.run(async () => {
         await deps.remove()

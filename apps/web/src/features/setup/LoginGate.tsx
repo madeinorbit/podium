@@ -86,11 +86,14 @@ function AccountSignInButton({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const origins = nativeDesktopBridge()?.hostedOrigins
-  const destination = origins?.api === httpOrigin ? origins.signIn : accountPageUrl(
-    capabilities,
-    'sign-in',
-    window.location.pathname + window.location.search + window.location.hash,
-  )
+  const destination =
+    origins?.api === httpOrigin
+      ? origins.signIn
+      : accountPageUrl(
+          capabilities,
+          'sign-in',
+          window.location.pathname + window.location.search + window.location.hash,
+        )
   if (!destination) return null
   return (
     <div>
