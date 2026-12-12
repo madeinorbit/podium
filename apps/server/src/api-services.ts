@@ -422,7 +422,7 @@ export interface ApiServices {
   /**
    * The Concertmaster's writes and a teammate's check, on rows: the person's (`assign`,
    * `respond`, POD-8161) and the agent's (`say`, `ack`, `ask`, `update`, `resolve`, `retract`,
-   * POD-8408). An opened ask's push is a worker reaction on its row (`ask-attention.ts`).
+   * POD-8408). An opened ask's inbox notice is a worker reaction on its row (`ask-attention.ts`).
    */
   readonly concertmaster: Pick<
     ConcertmasterService,

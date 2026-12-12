@@ -15,7 +15,7 @@
  *
  * WHERE THEY RUN: the person's are rows and a message on the api services (POD-8161), and so are
  * the agent's (POD-8408), so any process serves them. An opened ask reaches its person from its
- * row: the synced ask, and the push a worker reaction sends (`ask-attention.ts`).
+ * row: the synced ask, and the inbox notice a worker reaction keeps (`ask-attention.ts`).
  *
  * Every write lands in the command's unit of work: the entries through the
  * repository's change-log commit (`feed.concertmaster`), the mark on the

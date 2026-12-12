@@ -23,6 +23,7 @@ import { asIssueId } from '@podium/model/browser'
 import {
   AtSign,
   Bell,
+  CircleHelp,
   DatabaseBackup,
   KeyRound,
   PackageX,
@@ -161,6 +162,7 @@ const KIND_ICON: Record<string, typeof AtSign> = {
   'harness-ledger-rebuilt': DatabaseBackup,
   'projector-lagging': Timer,
   'runtime-event-set-aside': TriangleAlert,
+  'concertmaster-ask': CircleHelp,
 }
 
 const NoticeRow = observer(function NoticeRow({

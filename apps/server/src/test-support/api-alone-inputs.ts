@@ -970,7 +970,7 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   ],
   'sync:concertmaster.ask': [
     {
-      name: 'a question to its person: its push is a reaction on the row',
+      name: 'a question to its person: its notice is a reaction on the row',
       agent: ({ concertmasterId }) => concertmasterId,
       input: () => ({ title: 'api-alone: merge now?' }),
       expect: appliedForAgent,

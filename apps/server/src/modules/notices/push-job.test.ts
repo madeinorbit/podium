@@ -212,6 +212,7 @@ describe('durable inbox notice pushes', () => {
     'harness-ledger-rebuilt',
     'projector-lagging',
     'runtime-event-set-aside',
+    'concertmaster-ask',
   ])('checks current per-kind preferences for %s and sends only bounded notice text', async (noticeKind) => {
     await service.emitNotice(mention({ kind: noticeKind, body: 'x'.repeat(NOTICE_BODY_MAX + 1) }))
     // Flip every kind off after emit; the worker, not the emitting process, owns this decision.
@@ -228,6 +229,7 @@ describe('durable inbox notice pushes', () => {
             credentialShared: false,
             harnessInstalls: false,
             serverHealth: false,
+            concertmasterAsk: false,
           },
         },
       },
@@ -249,6 +251,7 @@ describe('durable inbox notice pushes', () => {
             credentialShared: true,
             harnessInstalls: true,
             serverHealth: true,
+            concertmasterAsk: true,
           },
         },
       },
@@ -263,6 +266,28 @@ describe('durable inbox notice pushes', () => {
         body: '',
       })
     }
+  })
+
+  it("pushes a Concertmaster's ask only while no window of its person is visible", async () => {
+    const ask = (dedupeKey: string) =>
+      mention({
+        kind: 'concertmaster-ask',
+        subject: { kind: 'session', id: 'ses_cm' },
+        title: 'Maestro needs you',
+        body: 'Ship today?',
+        dedupeKey,
+      })
+    await store.database.memberWindowPresence.update(store.workspaceId, owner, 'visible', true)
+    await service.emitNotice(ask('concertmaster-ask:cme_1'))
+    await drain()
+    expect(ntfy).not.toHaveBeenCalled()
+    await store.database.memberWindowPresence.update(store.workspaceId, owner, 'visible', false)
+    await service.emitNotice(ask('concertmaster-ask:cme_2'))
+    await drain()
+    expect(ntfy).toHaveBeenCalledExactlyOnceWith('owner-topic', {
+      title: 'Maestro needs you',
+      body: 'Ship today?',
+    })
   })
 
   it('keeps the default mention, attention and share policy', async () => {

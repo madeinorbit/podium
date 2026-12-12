@@ -29,6 +29,8 @@ export const NOTICE_KINDS = [
   'projector-lagging',
   /** The server set aside a session's runtime event it could not project (POD-7763). */
   'runtime-event-set-aside',
+  /** A Concertmaster asks its person something; open while the ask is (POD-8422). */
+  'concertmaster-ask',
 ] as const
 export type NoticeKind = (typeof NOTICE_KINDS)[number]
 

@@ -636,8 +636,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
 export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spec>([
   // The api services' approvals (POD-8187).
   ['approvals.request', A],
-  // An agent's own conversation, on the api services' rows (POD-8408); an opened ask's push is a
-  // worker reaction on its row (`concertmaster.ask-attention`).
+  // An agent's own conversation, on the api services' rows (POD-8408); an opened ask's inbox
+  // notice is a worker reaction on its row (`concertmaster.ask-attention`, POD-8422).
   ...['say', 'ack', 'ask', 'update', 'resolve', 'retract'].map((name): [string, Spec] => [
     `concertmaster.${name}`,
     A,

@@ -91,7 +91,8 @@ function useNotificationPermission() {
  * WHICH NOTICES REACH YOUR PHONE (POD-6881, spec §13). Every notice shows in
  * the tray; these choose which kinds are also pushed through ntfy above. A
  * mention, a credential that needs attention, a harness Podium installed that
- * stopped updating and a server that needs an admin are on by default.
+ * stopped updating, a server that needs an admin and a Concertmaster's question
+ * are on by default.
  */
 const NOTICE_PUSH_ROWS = [
   {
@@ -118,6 +119,11 @@ const NOTICE_PUSH_ROWS = [
     key: 'serverHealth',
     label: 'Server health',
     description: 'Part of the server stopped keeping up and needs an admin to look.',
+  },
+  {
+    key: 'concertmasterAsk',
+    label: 'Concertmaster questions',
+    description: 'A Concertmaster of yours asks you something while Podium is not on screen.',
   },
 ] as const
 

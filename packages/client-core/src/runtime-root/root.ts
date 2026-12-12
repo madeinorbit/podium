@@ -567,7 +567,15 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         screenFocus: () => this.screenFocus(),
         screenMode: () => this.screenModeBox.get(),
       }),
-      notifications: new NotificationService(this.services.connection.hub, this.visibility),
+      // A new Concertmaster ask raises a system notification from its notice row (POD-8422).
+      notifications: new NotificationService(this.services.connection.hub, this.visibility, {
+        replica: this.replica,
+        webNotifications: () =>
+          resolveUserPreferences(
+            this.replica.row?.('userPreferences', userPreferencesRowId(this.principal.userId)),
+            this.principal.userId,
+          ).notifications.web,
+      }),
       draftResend: new DraftResendService(this.drafts, this.services.connection),
       // Built here, in the constructor: it fills the LiveStore from the disk cache
       // before any screen reads it (POD-8047).

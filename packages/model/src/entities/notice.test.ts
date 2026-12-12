@@ -25,6 +25,7 @@ describe('notice record', () => {
       'harness-ledger-rebuilt',
       'projector-lagging',
       'runtime-event-set-aside',
+      'concertmaster-ask',
     ])
     expect(isEventNoticeKind('mention')).toBe(true)
     expect(isEventNoticeKind('credential-shared')).toBe(true)
@@ -33,6 +34,7 @@ describe('notice record', () => {
     expect(isEventNoticeKind('harness-ledger-rebuilt')).toBe(true)
     expect(isEventNoticeKind('projector-lagging')).toBe(false)
     expect(isEventNoticeKind('runtime-event-set-aside')).toBe(true)
+    expect(isEventNoticeKind('concertmaster-ask')).toBe(false)
   })
 
   it('can be about a credential', () => {

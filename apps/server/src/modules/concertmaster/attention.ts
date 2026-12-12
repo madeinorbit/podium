@@ -5,8 +5,10 @@
  * moments are worth a notification:
  *
  *  - AN ASK OPENS: the agent needs its person. The ask is a synced row every
- *    client of the person has, and a worker reaction on it pushes it once
- *    (`ask-attention.ts`, POD-8408), in whichever process the ask was written.
+ *    client of the person has, and a worker reaction on it keeps an inbox
+ *    notice open while the ask is (`ask-attention.ts`, POD-8408, POD-8422),
+ *    in whichever process the ask was written: the notices path pushes it and
+ *    a hidden window raises it as a system notification.
  *  - A TURN ENDS WITH A SAY: the result of what the person asked for. It goes
  *    out through the one attention path every session uses (`attention.raised`,
  *    which `NotifyService` turns into the in-app `attentionEvent` under the

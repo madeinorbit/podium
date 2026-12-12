@@ -1,108 +1,107 @@
 /**
- * A CONCERTMASTER'S OPENED ASK REACHES ITS PERSON, FROM ROWS (POD-7536, POD-8408).
+ * A CONCERTMASTER'S OPENED ASK REACHES ITS PERSON, FROM ROWS (POD-7536, POD-8408, POD-8422).
  *
  * An ask opened is the moment its person is needed. The ask is a synced record: every client of
- * the person already has the open ask row (the "needs you" list draws it). What a row cannot do
- * is reach a person who has no Podium window open, so the push to their phone is this reaction:
- * a job of the background worker on each inserted Concertmaster entry, whichever process wrote
- * it. No process holds the ask in memory, so the agent's `ask` is served by any process.
+ * the person already has the open ask row (the "needs you" list draws it). What reaches them
+ * outside that list is an INBOX NOTICE of kind `concertmaster-ask`, a condition kind: open while
+ * the ask is open, resolved once it is settled, retracted or gone. Its row goes to the person's
+ * clients on the feed, where a hidden window raises the system notification, and the notices
+ * push (`notices.push`) sends it to their phone under the `concertmasterAsk` switch while no
+ * window of theirs is visible.
  *
- * It reads the rows as they are when it runs: an ask still open, of a session still marked and
- * owned, while the `concertmaster` feature is on. ONE PUSH PER ASK: the push claims a
- * notification fact keyed on the entry in the job's finish, so a second run finds the claim and
- * stays quiet. The push itself is network work after that commit, gated, like every attention
- * push, on whether a window of the person is visible.
+ * This reaction keeps the two in step: a job of the background worker on each insert, status
+ * change or removal of a Concertmaster ask, whichever process wrote it. No process holds the ask
+ * in memory, so the agent's `ask` is served by any process. One job per entry, and every run
+ * reads the rows as they are when it runs, in the transaction that finishes it, so the last run
+ * after a settle always resolves: an ask still open, of a session still marked and owned, while
+ * the `concertmaster` feature is on, has its notice; anything else has none. ONE NOTICE PER ASK:
+ * the notice's key is the entry, and a second open of an open key is a no-op.
  */
 
-import { asUserId, machinePathBasename, type UserId } from '@podium/model'
+import { asUserId, machinePathBasename, parseConcertmasterEntryRowId } from '@podium/model'
 import { isFeatureEnabled } from '../../features'
 import { concertmasterEntries } from '../../migrations/schema'
+import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
-import { NotificationArbiter } from '../../store/notification-facts'
-import { NotificationDelivery, type NotificationPushers } from '../notify/delivery'
-import { DEFAULT_NOTIFICATION_PUSHERS } from '../notify/service'
+import { NoticeService } from '../notices/emit'
 import { defineReaction } from '../reactions/define'
-import { CONCERTMASTER_RESULT_TTL_MS, noticeLine } from './attention'
+import { noticeLine } from './attention'
 
-/** The notification fact an opened ask's push claims. */
-export const concertmasterAskFact = (entryId: string): string => `concertmaster.ask:${entryId}`
+/** The notice key of an ask: one open notice per ask. */
+export const concertmasterAskNoticeKey = (entryId: string): string => `concertmaster-ask:${entryId}`
 
-export interface OpenedAskParts {
-  readonly store: SessionStore
-  readonly pushers: NotificationPushers
-  /** Whether a Podium window of the person is visible: the push then waits for none. */
-  visible(ownerUserId: UserId): Promise<boolean>
-  /** The claim, in the job's finish; answers whether this run won it. */
-  commit(claim: () => Promise<boolean>): Promise<boolean>
-  now(): number
-}
+/** What one run did with an ask's notice. */
+export type AskNoticeOutcome = 'raised' | 'resolved'
 
-/** Push an opened ask to its person once. Answers whether it pushed. */
-export async function pushOpenedAsk(parts: OpenedAskParts, entryId: string): Promise<boolean> {
-  const { store } = parts
+/**
+ * Bring an ask's notice in step with its row: raise it for an open ask whose person should hear
+ * of it, resolve it otherwise. Run in the caller's transaction.
+ */
+export async function reconcileAskNotice(
+  store: SessionStore,
+  entryId: string,
+  now: () => string = () => new Date().toISOString(),
+): Promise<AskNoticeOutcome> {
+  const notices = new NoticeService({ notices: store.notices, now })
+  const key = concertmasterAskNoticeKey(entryId)
   const entry = await store.concertmaster.entry(entryId)
-  if (entry?.kind !== 'ask' || entry.status !== 'open') return false
-  const session = await store.sessions.getSession(entry.sessionId)
-  if (!session?.ownerUserId || session.concertmaster !== true || session.deletedAt) return false
-  if (!isFeatureEnabled('concertmaster', await store.settings.getSettings())) return false
-  const arbiter = new NotificationArbiter(store.notificationFacts, () =>
-    new Date(parts.now()).toISOString(),
-  )
-  const won = await parts.commit(
+  const session =
+    entry?.kind === 'ask' && entry.status === 'open'
+      ? await store.sessions.getSession(entry.sessionId)
+      : undefined
+  const owner = session?.ownerUserId
+  if (
+    entry === undefined ||
+    session === undefined ||
+    !owner ||
+    session.concertmaster !== true ||
+    session.deletedAt ||
+    !isFeatureEnabled('concertmaster', await store.settings.getSettings())
+  ) {
+    await asSystemWrite(async () => await notices.resolveNotices(key))
+    return 'resolved'
+  }
+  const name = session.name || session.title || machinePathBasename(session.cwd) || 'Concertmaster'
+  await asSystemWrite(
     async () =>
-      await arbiter.claim(concertmasterAskFact(entry.id), entry.sessionId, {
-        source: 'concertmaster.ask',
-        ttlMs: CONCERTMASTER_RESULT_TTL_MS,
+      await notices.emitNotice({
+        recipientUserId: asUserId(owner),
+        kind: 'concertmaster-ask',
+        subject: { kind: 'session', id: entry.sessionId, anchor: entry.id },
+        title: `${name} needs you`,
+        body: noticeLine(entry.body),
+        dedupeKey: key,
       }),
   )
-  if (!won) return false
-  const owner = asUserId(session.ownerUserId)
-  const name = session.name || session.title || machinePathBasename(session.cwd) || 'Concertmaster'
-  const settings = await store.settings.getSettingsFor(owner)
-  await new NotificationDelivery({ getSettings: () => settings }, parts.pushers).notifyExternal(
-    { title: `${name} needs you`, body: noticeLine(entry.body) },
-    owner,
-    async () => await parts.visible(owner),
-  )
-  return true
+  return 'raised'
 }
 
 export const concertmasterAskAttention = defineReaction({
   id: 'concertmaster.ask-attention',
-  description: 'Push an opened Concertmaster ask to its person once.',
-  on: { kind: 'concertmasterEntry', sources: [{ table: concertmasterEntries, ops: ['i'] }] },
-  // An ask only: a say, an ack or a person's message schedules nothing. Without the built
-  // record the run reads the row itself.
+  description: "Keep a Concertmaster ask's inbox notice open while the ask is.",
+  on: {
+    kind: 'concertmasterEntry',
+    sources: [
+      {
+        table: concertmasterEntries,
+        ops: ['i', 'u', 'd'],
+        columns: [concertmasterEntries.status],
+      },
+    ],
+  },
+  // An ask only: a say, an ack or a person's message schedules nothing. A removal carries no
+  // built record, and the run reads the row itself.
   when: (change) => {
     const value = change.value as { kind?: unknown } | undefined
-    return change.op === 'upsert' && (value === undefined || value.kind === 'ask')
+    return value === undefined || value.kind === 'ask'
   },
   key: 'record',
   maxItems: 1,
   run: async (ctx) => {
     const store = ctx.store
     if (store === undefined) throw new Error('an ask notice requires a workspace')
-    let finished = false
-    await pushOpenedAsk(
-      {
-        store,
-        pushers: DEFAULT_NOTIFICATION_PUSHERS,
-        now: () => Date.now(),
-        visible: async (owner) =>
-          ctx.signal.aborted ||
-          (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, owner)),
-        commit: async (claim) => {
-          finished = true
-          let won = false
-          await ctx.commit(async () => {
-            won = await claim()
-          }, 'done')
-          return won
-        },
-      },
-      ctx.recordId,
-    )
-    // Finished by the claim's commit, or nothing to push.
-    return finished ? undefined : 'done'
+    // The record id is the feed id: the session, then the entry.
+    const { entryId } = parseConcertmasterEntryRowId(ctx.recordId)
+    return await ctx.commit(async () => await reconcileAskNotice(store, entryId), 'done')
   },
 })

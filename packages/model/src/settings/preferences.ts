@@ -187,8 +187,8 @@ export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
 
 /**
  * PUSH PER NOTICE KIND (POD-6881). A mention, a credential that needs
- * attention and a Podium-installed harness that stopped updating are pushed by
- * default; a credential someone shared is not.
+ * attention, a Podium-installed harness that stopped updating and a
+ * Concertmaster's ask are pushed by default; a credential someone shared is not.
  */
 export const NoticePushPreferences = z.object({
   mention: z.boolean().default(true),
@@ -198,6 +198,8 @@ export const NoticePushPreferences = z.object({
   harnessInstalls: z.boolean().default(true),
   /** The server's own health needs an admin: a runtime projection stopped (POD-7765). */
   serverHealth: z.boolean().default(true),
+  /** A Concertmaster of yours asks you something (POD-8422). */
+  concertmasterAsk: z.boolean().default(true),
 })
 export type NoticePushPreferences = z.infer<typeof NoticePushPreferences>
 

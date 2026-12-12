@@ -376,7 +376,7 @@ export class ConcertmasterService {
       ...(options !== undefined && options.length > 0 ? { options } : {}),
       createdAt,
     })
-    // Its person hears of it from the row: the synced ask, and its push (`ask-attention.ts`).
+    // Its person hears of it from the row: the synced ask, and its notice (`ask-attention.ts`).
     return { number: row.number ?? 0, entryId: row.id }
   }
 

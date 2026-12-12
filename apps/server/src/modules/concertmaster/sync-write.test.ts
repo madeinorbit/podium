@@ -341,8 +341,8 @@ describe('the concertmaster commands on the entry point', () => {
       // The ask's own write republished the session record.
       const after = (await changeRows(o)).filter((row) => row.seq > before)
       expect(after.some((row) => row.entity === 'session' && row.entityId === sessionId)).toBe(true)
-      // Its person hears of it from the row (POD-8408): the ask's write scheduled the worker's
-      // push, and the machine process's bus raises nothing.
+      // Its person hears of it from the row (POD-8408, POD-8422): the ask's write scheduled the
+      // worker's notice, and the machine process's bus raises nothing.
       const pushes = await o.store.database.jobs.ofKind(
         o.store.workspaceId,
         concertmasterAskAttention.jobKind.kind,
