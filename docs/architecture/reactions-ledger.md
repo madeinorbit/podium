@@ -41,6 +41,7 @@ A reaction is admitted only for a semantically asynchronous effect. Atomic calle
 | `housekeeping.sessionUserState-deadline` | sessionUserState | sessionUserState: session_user_state (i,u,d; u of read_at) | record | worker | Re-arm housekeeping when the saved reason changes. |
 | `housekeeping.policy-changed` | instancePreferences | instancePreferences: every change | workspace | worker | Re-arm housekeeping after a policy change. |
 | `notices.push` | inboxNotice | inboxNotice: notices (i) | record | worker | Send a new inbox notice through its recipient’s enabled push channels. |
+| `credentials.terminal-exited` | session | session: sessions (u; u of status) | record | worker | Move a sign-in or login attempt on once its terminal session has exited. |
 
 ## Startup reconciliation
 
