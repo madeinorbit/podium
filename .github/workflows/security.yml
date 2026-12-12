@@ -1,0 +1,44 @@
+name: Vulnerability audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Dependencies and action pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          install_args: bun
+      - name: Validate exception dates and action pins
+        run: |
+          bun scripts/security-policy.ts validate
+          bun scripts/check-action-pins.ts
+      - name: Install OSV-Scanner
+        run: |
+          bash scripts/install-security-tools.sh osv "$RUNNER_TEMP/security-tools"
+          echo "$RUNNER_TEMP/security-tools" >> "$GITHUB_PATH"
+      - name: Audit the lockfile
+        run: bash scripts/audit-dependencies.sh
+      - name: Keep the full advisory report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dependency-vulnerabilities
+          path: security-results/
+          retention-days: 14
+      - name: Install test dependencies without lifecycle scripts
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Test exception expiry and action pins
+        run: bun run test:file -- scripts/security-policy.test.ts scripts/check-action-pins.test.ts

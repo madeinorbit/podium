@@ -16,8 +16,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           install_args: bun
       # Bun's global virtual store is not a directory of its own: it is `links/` INSIDE the
@@ -175,7 +175,7 @@ jobs:
         run: |
           bun run --cwd apps/desktop tauri bundle --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.nsis.outcome == 'success' }}
         with:
           name: windows-nsis-smoke
