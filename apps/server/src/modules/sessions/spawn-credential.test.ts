@@ -345,7 +345,7 @@ describe('a new session', () => {
     const id = await credential(store, { type: 'anthropic.api-key', secret: SECRET_CANARY })
     await setDefault(store, 'claude-code', id)
     const { reg, daemon } = await makeRegistry(store)
-    const spawned = await reg.modules.sessions.createSession({
+    const spawned = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
       initialPrompt: PROMPT_CANARY,
@@ -914,7 +914,7 @@ describe('an old account id and a key another member shared', () => {
     it("records one use of Alice's shared key per start, and none for a later turn", async () => {
       const { store, reg, daemon, aliceKey } = await upgraded(false)
       // A start that can be woken again later: a resume of Bob's conversation.
-      const spawned = await reg.modules.issueSessionLifecycle.resumeSession({
+      const spawned = await reg.live.issueSessionLifecycle.resumeSession({
         agentKind: 'claude-code',
         cwd: '/p',
         resume: RESUME['claude-code'],
@@ -948,7 +948,7 @@ describe('an old account id and a key another member shared', () => {
         geometry: { cols: 80, rows: 24 },
       })
       await runEnded(reg, spawned.sessionId)
-      expect(await reg.modules.sessions.hibernateSession({ sessionId: spawned.sessionId })).toEqual(
+      expect(await reg.live.sessions.hibernateSession({ sessionId: spawned.sessionId })).toEqual(
         { ok: true },
       )
       const { result, frames } = await wake(reg, daemon, spawned.sessionId)
