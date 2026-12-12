@@ -537,6 +537,33 @@ workspace. Each starts its own deployment; `--workspaces=N` and `--out=<folder>`
 order of holder marks and link rows comes from a `harness.audit` table that the run installs with
 triggers in its own database.
 
+`pools.ts <scenario>` (POD-8487) runs the same shape with pools: 2 api, 2 machine, 3 Sync and
+3 worker-only processes, 50 workspaces. The router spreads `/feed` over the Sync pool.
+
+```bash
+PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+  apps/server/src/test-support/many-workspaces/pools.ts a --out=/tmp/pools-a
+```
+
+The scenarios:
+
+- `a`: delivery across Sync processes. Every workspace has one feed on each Sync process, and
+  every feed must carry every change of the log in order.
+- `b`: member access. A disable and a role change through api process 1 reach every Sync
+  process: with the member-access signal, without it, and for the disable with every wake-up
+  dropped, so only the polls remain.
+- `c`: one Sync process is killed and one is stopped. Their feeds must resume elsewhere by their
+  position, healing over `/sync/delta` at each reconnect as a client app does.
+- `d`: 1,000 mixed jobs, a recurring kind among them. Each must run once per due time.
+- `e`: a worker is killed, paused, and stopped both within its stop grace and past it, in the
+  middle of a run.
+- `f`: lane `identity` runs on two workers with identity seams.
+- `g`: the access re-reads of POD-6954-sync-service.md section 9 are counted with several writer
+  processes.
+
+Jobs are counted by a run ledger in the database: a `harness.job_events` trigger and one mark row
+per finished run (`ledger-jobs.ts`). Each run takes one to five minutes on an agent VM.
+
 
 ## The `@podium/server` lane is generated — regenerate it when you add a test
 

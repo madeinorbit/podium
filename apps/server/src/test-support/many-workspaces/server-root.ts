@@ -17,7 +17,13 @@
  * `{ type: 'fault-commit', workspaceId }`: the next committed transaction of that workspace in
  * this process gets a first commit application that throws, as a broken one would. The rest is
  * the server's own path: the workspace is marked unhealthy and drained (`StoreUnhealthyError`,
- * `onWorkspaceUnhealthy`). Without the setting nothing is wrapped.
+ * `onWorkspaceUnhealthy`). Without the setting nothing is wrapped. The same setting lets the
+ * harness drop the wake-up signals the process receives (POD-8487, process-hooks.ts).
+ *
+ * THE POOLS SCENARIOS (POD-8487) add three settings, each off unless named: the harness's job
+ * kinds (`MANY_WORKSPACES_LEDGER_JOBS=1`, ledger-jobs.ts), the identity seams of a hosted root
+ * (`MANY_WORKSPACES_IDENTITY_SEAMS=1`) and the counts of access work
+ * (`MANY_WORKSPACES_ACCESS_FIGURES=1`), all in process-hooks.ts.
  */
 import { addSink } from '@podium/logger'
 import { createStdoutSink } from '@podium/logger/node'
@@ -28,6 +34,14 @@ import {
   pgStatementFigures,
 } from '../../store/executor/pg-statement-figures'
 import { type PostCommitRegistry, PostCommitRunner } from '../../store/executor/post-commit'
+import { defineLedgerJobKinds, LEDGER_JOBS_ENV } from './ledger-jobs'
+import {
+  ACCESS_FIGURES_ENV,
+  acceptWakeUpDrops,
+  countAccessWork,
+  IDENTITY_SEAMS_ENV,
+  identitySeams,
+} from './process-hooks'
 
 /** Set to `1`: an ordinary self-hosted server, not a hosted process. */
 export const SELF_HOSTED_ENV = 'MANY_WORKSPACES_SELF_HOSTED'
@@ -118,6 +132,12 @@ if (import.meta.main) {
   addSink(createStdoutSink({ minLevel: 'info' }))
   if (process.env[FAULTS_ENV] === '1') acceptFaults()
   if (process.env[STATEMENT_FIGURES_ENV] === '1') answerStatementFigures()
+  if (process.env[LEDGER_JOBS_ENV] === '1') defineLedgerJobKinds()
+  if (process.env[ACCESS_FIGURES_ENV] === '1') countAccessWork()
+  const seams =
+    process.env[IDENTITY_SEAMS_ENV] === '1' && process.env.PODIUM_DATABASE_URL
+      ? identitySeams(process.env.PODIUM_DATABASE_URL)
+      : undefined
   const selfHosted = process.env[SELF_HOSTED_ENV] === '1'
   const probe = selfHosted && process.env[START_PROBE_ENV] === '1'
   const idleDropMs = Number(process.env[IDLE_DROP_MS_ENV])
@@ -133,7 +153,9 @@ if (import.meta.main) {
         }),
     ...(probe ? { backgroundWorker: 'off' as const, syncChild: 'off' as const } : {}),
     ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
+    ...(seams ? { workspaces: seams } : {}),
   })
+  if (process.env[FAULTS_ENV] === '1') acceptWakeUpDrops(handle.database.wakeUps)
   const startMs = performance.now() - before
   const stop = () => {
     void handle.close().then(

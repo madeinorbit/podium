@@ -3,8 +3,8 @@
  *
  * One Postgres database, migrated by the deploy step (`podium server migrate --database <url>`),
  * then the pools of cloud-requirements.md section 2, each process a `server-root.ts` of its own:
- * `machine` processes, `api` processes, one Sync process and one worker-only process. No process
- * runs `api` and `machine` together. Every process has `PODIUM_OPERATOR_TOKEN` and
+ * `machine` processes, `api` processes, Sync processes and worker-only processes (one of each by
+ * default; pools in `pools.ts`, POD-8487). No process runs `api` and `machine` together. Every process has `PODIUM_OPERATOR_TOKEN` and
  * `PODIUM_DEVELOPMENT=1`; the `machine` processes listen on the private path of POD-8030
  * (`PODIUM_INTERNAL_*`, a loopback TCP port each) and every process carries its secret.
  *
@@ -78,6 +78,13 @@ export interface HarnessProcess {
   faultCommit(workspaceId: string): Promise<void>
   /** Its statement figures (server-root.ts, `MANY_WORKSPACES_STATEMENT_FIGURES=1`, POD-8545). */
   statementFigures(): Promise<StatementFiguresAnswer>
+  /**
+   * Send one harness message and wait for the first message back of type `answer`
+   * (process-hooks.ts, POD-8487).
+   */
+  ask<T>(message: { readonly type: string }, answer: string, timeoutMs?: number): Promise<T>
+  /** The `access-applied` messages it sent, in order (process-hooks.ts, POD-8487). */
+  readonly events: readonly Record<string, unknown>[]
 }
 
 export interface ClusterOptions {
@@ -297,8 +304,28 @@ export class Cluster {
     })
     const pid = child.pid as number
     let killedHard = false
+    const events: Record<string, unknown>[] = []
+    child.on('message', (message: { type?: string }) => {
+      if (message?.type === 'access-applied') events.push(message as Record<string, unknown>)
+    })
     const entry: HarnessProcess = {
       exited,
+      events,
+      ask: <T>(message: { readonly type: string }, answer: string, timeoutMs = 10_000) =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            child.off('message', onMessage)
+            reject(new Error(`${name}: no ${answer} to ${message.type}`))
+          }, timeoutMs)
+          const onMessage = (reply: { type?: string }) => {
+            if (reply?.type !== answer) return
+            clearTimeout(timer)
+            child.off('message', onMessage)
+            resolve(reply as T)
+          }
+          child.on('message', onMessage)
+          child.send(message)
+        }),
       signal: (signalName) => {
         if (signalName === 'SIGKILL') killedHard = true
         child.kill(signalName)

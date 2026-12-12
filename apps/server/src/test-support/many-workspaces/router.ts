@@ -20,7 +20,8 @@
  *   process for its next dial; `server_at_capacity` assigns a NEW workspace elsewhere; every other
  *   answer is passed on as it is.
  * - Every other HTTP path goes to the `api` processes in round robin, never sticky; `/feed` goes
- *   to the Sync process.
+ *   to the Sync pool in round robin (any Sync process serves any workspace, POD-6954), never
+ *   sticky either.
  *
  * The harness controls the table and the pools (`setPools`, `pin`, `table`). A process that
  * died is taken out of the pool, which removes its entries (R8).
@@ -32,6 +33,13 @@
  * request header (each driver sends its own, from a test range) instead of the socket's peer,
  * and removes the header. A real router never trusts such a header: it is the harness's stand-in
  * for many computers, and nothing else changes.
+ *
+ * ONE NAMED PROCESS (POD-8487). With `pinHeader` set, a request that names a process of the
+ * api or Sync pool in that header goes to that process instead of the next in round robin (the
+ * header is removed). The harness uses it to spread one workspace's client apps over every Sync
+ * process and to send a change through one named api process; a real load balancer spreads
+ * them by chance. A name that is not in the pool (a process that died) falls back to round
+ * robin, as a load balancer's health check would.
  *
  * `single` mode (the self-hosted control): every request to the one server, nothing rewritten but
  * the caller's address.
@@ -62,13 +70,16 @@ export interface MachineTarget extends RouterTarget {
 export interface RouterPools {
   readonly machines: readonly MachineTarget[]
   readonly apis: readonly RouterTarget[]
-  readonly sync: RouterTarget | undefined
+  /** The Sync pool: `/feed` in round robin. */
+  readonly syncs: readonly RouterTarget[]
 }
 
 /** What the router counted: the harness reports it. */
 export interface RouterCounts {
   /** HTTP requests per api process (round robin). */
   readonly apiRequests: Record<string, number>
+  /** `/feed` dials per Sync process. */
+  readonly feedDials: Record<string, number>
   /** Table corrections by cause. */
   readonly corrections: Record<string, number>
   /** Live dials refused before admission (no entry kept). */
@@ -97,14 +108,16 @@ const PASSED_CLOSE = (code: number) =>
   code >= 1000 && code < 5000 && ![1005, 1006, 1015].includes(code)
 
 export class TestRouter {
-  private pools: RouterPools = { machines: [], apis: [], sync: undefined }
+  private pools: RouterPools = { machines: [], apis: [], syncs: [] }
   private readonly entries = new Map<string, string>()
   /** The process a workspace was moved off (4503): its next dial goes elsewhere if it can. */
   private readonly movedOff = new Map<string, string>()
   private nextApi = 0
+  private nextSync = 0
   private server: NativeServer<SocketData> | undefined
   private readonly counts = {
     apiRequests: {} as Record<string, number>,
+    feedDials: {} as Record<string, number>,
     corrections: {} as Record<string, number>,
     refusedDials: 0,
   }
@@ -117,6 +130,8 @@ export class TestRouter {
       readonly slugs?: ReadonlyMap<string, string>
       /** The request header that names the caller's address (the harness's many callers). */
       readonly callerHeader?: string
+      /** The request header that names one api or Sync process to go to (see the file comment). */
+      readonly pinHeader?: string
     } = {},
   ) {}
 
@@ -224,6 +239,7 @@ export class TestRouter {
   stats(): RouterCounts {
     return {
       apiRequests: { ...this.counts.apiRequests },
+      feedDials: { ...this.counts.feedDials },
       corrections: { ...this.counts.corrections },
       refusedDials: this.counts.refusedDials,
     }
@@ -250,6 +266,7 @@ export class TestRouter {
     const headers = new Headers(request.headers)
     headers.delete('host')
     if (this.options.callerHeader) headers.delete(this.options.callerHeader)
+    if (this.options.pinHeader) headers.delete(this.options.pinHeader)
     headers.delete(WORKSPACE_HEADER)
     headers.delete(WORKSPACE_ID_HEADER)
     headers.delete('x-forwarded-for')
@@ -397,9 +414,17 @@ export class TestRouter {
     const live = isLivePath(url.pathname)
     let target: RouterTarget | undefined
     let made = false
+    const pinned = this.options.pinHeader ? request.headers.get(this.options.pinHeader) : null
+    const pick = (pool: readonly RouterTarget[], next: () => number) =>
+      pool.find((entry) => entry.name === pinned) ??
+      (pool.length === 0 ? undefined : pool[next() % pool.length])
     if (single) target = single
-    else if (url.pathname === '/feed') target = this.pools.sync
-    else if (live) {
+    else if (url.pathname === '/feed') {
+      target = pick(this.pools.syncs, () => this.nextSync++)
+      if (target) {
+        this.counts.feedDials[target.name] = (this.counts.feedDials[target.name] ?? 0) + 1
+      }
+    } else if (live) {
       if (workspaceId === undefined) {
         return Response.json({ error: 'workspace_required' }, { status: 400 })
       }
@@ -407,8 +432,7 @@ export class TestRouter {
       target = chosen?.target
       made = chosen?.made ?? false
     } else {
-      const apis = this.pools.apis
-      target = apis.length === 0 ? undefined : apis[this.nextApi++ % apis.length]
+      target = pick(this.pools.apis, () => this.nextApi++)
       if (target) {
         this.counts.apiRequests[target.name] = (this.counts.apiRequests[target.name] ?? 0) + 1
       }

@@ -52,6 +52,15 @@ export interface ProvisionedWorkspace {
   readonly sessionId: SessionId
   /** The session's working folder, which the daemon's bind states. */
   readonly cwd: string
+  /** Members besides the administrator (POD-8487: their access is changed), role `member`. */
+  readonly members: readonly ProvisionedMember[]
+}
+
+/** A member besides the administrator, with a password to sign in with. */
+export interface ProvisionedMember {
+  readonly memberId: string
+  readonly email: string
+  readonly password: string
 }
 
 export const markerOf = (index: number) => `mwmark-${String(index).padStart(3, '0')}-`
@@ -85,6 +94,8 @@ export async function provisionWorkspaces(
     readonly pairing?: (index: number) => 'offline' | 'api'
     /** The first workspace's index (markers), when several provisionings share a database. */
     readonly firstIndex?: number
+    /** Members besides the administrator, each with the role `member` (POD-8487). */
+    readonly members?: number
   } = {},
 ): Promise<ProvisionedWorkspace[]> {
   const selfHosted = options.selfHosted === true
@@ -130,6 +141,7 @@ export async function provisionWorkspaces(
           key,
           sessionId: asSessionId(`${marker}session`),
           cwd: `/work/${marker}checkout`,
+          members: [],
         })
         continue
       }
@@ -152,6 +164,26 @@ export async function provisionWorkspaces(
       const ownerUserId = asUserId(memberId)
       if (!(await store.users.get(ownerUserId))) {
         throw new Error(`workspace ${id}: the accepted member ${memberId} has no member row`)
+      }
+      const members: ProvisionedMember[] = []
+      for (let n = 0; n < (options.members ?? 0); n++) {
+        const memberEmail = `${marker}member-${n}@example.com`
+        const memberPassword = randomBytes(12).toString('hex')
+        const invited = await identity.memberships.invite({
+          actor: { system: 'host' },
+          role: 'member',
+          email: memberEmail,
+        })
+        const accepted = await identity.memberships.accept({
+          token: invited.invitation.token,
+          account: {
+            kind: 'new',
+            name: `${marker}member-${n}`,
+            email: memberEmail,
+            password: memberPassword,
+          },
+        })
+        members.push({ memberId: accepted.memberId, email: memberEmail, password: memberPassword })
       }
       const machineId = asMachineId(sameIds ? SAME_IDS.machineId : `${marker}machine`)
       const key = mintSigningKeyPair()
@@ -219,6 +251,7 @@ export async function provisionWorkspaces(
         key,
         sessionId,
         cwd,
+        members,
       })
     }
   } finally {

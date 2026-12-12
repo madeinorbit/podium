@@ -476,14 +476,14 @@ export class FakeDaemon {
   }
 
   /**
-   * One write through the machine process that holds the link: the inventory report again, with
-   * the next number. Resolves once the server confirmed it saved (`machineReportsSaved`), with
+   * One write through the machine process that holds the link: the inventory report again (or
+   * the one given), with the next number. Resolves once the server confirmed it saved (`machineReportsSaved`), with
    * the time that took and the number confirmed.
    */
-  async report(): Promise<{ ms: number; through: number }> {
+  async report(inventory = fixtureInventory()): Promise<{ ms: number; through: number }> {
     if (!this.linked) throw new Error(`the daemon of ${this.workspace.id} is not linked`)
     const started = performance.now()
-    const saved = await this.reports.send(inventoryValueItems(fixtureInventory()))
+    const saved = await this.reports.send(inventoryValueItems(inventory))
     this.confirmedReport = Math.max(this.confirmedReport, saved.through)
     return { ms: performance.now() - started, through: saved.through }
   }

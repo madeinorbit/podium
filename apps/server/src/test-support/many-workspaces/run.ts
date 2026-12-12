@@ -112,7 +112,7 @@ async function hostedRun(options: HostedOptions): Promise<void> {
         })),
       ),
       apis: cluster.of('api').map((api) => ({ name: api.name, url: api.url })),
-      sync: cluster.of('sync')[0],
+      syncs: cluster.of('sync').map((sync) => ({ name: sync.name, url: sync.url })),
     })
     router.setPools(await pools())
     router.listen()

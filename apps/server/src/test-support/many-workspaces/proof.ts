@@ -65,10 +65,14 @@ import { FAULTS_ENV } from './server-root'
 
 // ---- the rig: one deployment, its workspaces visited -----------------------------------------
 
-interface RigOptions {
+export interface RigOptions {
   readonly workspaces: number
   readonly machines: number
   readonly apis: number
+  /** Sync processes (POD-8487); default 1. */
+  readonly syncs?: number
+  /** Worker-only processes (POD-8487); default 1. */
+  readonly workers?: number
   readonly root: string
   /** Visit only the first this many (the rest stay unloaded). Default: all. */
   readonly visit?: number
@@ -78,9 +82,13 @@ interface RigOptions {
   readonly bare?: number
   /** Extra settings of the machine processes. */
   readonly machineEnv?: Readonly<Record<string, string>>
+  /** Extra settings of each process of a kind (POD-8487); `index` counts within the kind. */
+  readonly envOf?: (kind: 'api' | 'sync' | 'worker', index: number) => Record<string, string>
+  /** Members besides the administrator, per workspace (POD-8487). */
+  readonly members?: number
 }
 
-interface Rig {
+export interface Rig {
   readonly token: string
   readonly database: HarnessDatabase
   readonly audit: DatabaseAudit
@@ -100,13 +108,16 @@ interface Rig {
 
 const machineEnvOf = (options: RigOptions) => ({ ...(options.machineEnv ?? {}) })
 
-async function startRig(options: RigOptions): Promise<Rig> {
+/** The router header that names one api or Sync process (router.ts, POD-8487). */
+export const PIN_HEADER = 'x-harness-process'
+
+export async function startRig(options: RigOptions): Promise<Rig> {
   const token = randomBytes(24).toString('hex')
   number('hardware', hardware())
   const database = await startDatabase()
   const audit = await DatabaseAudit.install(database.url)
   const cluster = new Cluster({ root: options.root, operatorToken: token }, database.url)
-  const router = new TestRouter({ callerHeader: CALLER_HEADER })
+  const router = new TestRouter({ callerHeader: CALLER_HEADER, pinHeader: PIN_HEADER })
   const run = Date.now().toString(36)
   const ids = Array.from(
     { length: options.workspaces },
@@ -116,6 +127,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
   const workspaces = await provisionWorkspaces(database.url, ids, {
     sameIds: options.sameIds === true,
     ...(options.pairing ? { pairing: options.pairing } : {}),
+    ...(options.members ? { members: options.members } : {}),
   })
   const bareIds = Array.from(
     { length: options.bare ?? 0 },
@@ -133,9 +145,16 @@ async function startRig(options: RigOptions): Promise<Rig> {
     return machine
   }
   for (let index = 0; index < options.machines; index++) await startMachine()
-  for (let index = 0; index < options.apis; index++) await cluster.start('api')
-  await cluster.start('sync')
-  await cluster.start('worker')
+  const envOf = (kind: 'api' | 'sync' | 'worker', index: number) => ({
+    env: options.envOf?.(kind, index) ?? {},
+  })
+  for (let index = 0; index < options.apis; index++) await cluster.start('api', envOf('api', index))
+  for (let index = 0; index < (options.syncs ?? 1); index++) {
+    await cluster.start('sync', envOf('sync', index))
+  }
+  for (let index = 0; index < (options.workers ?? 1); index++) {
+    await cluster.start('worker', envOf('worker', index))
+  }
   const pools = async (): Promise<RouterPools> => ({
     machines: await Promise.all(
       cluster.of('machine').map(async (machine) => ({
@@ -145,7 +164,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
       })),
     ),
     apis: cluster.of('api').map((api) => ({ name: api.name, url: api.url })),
-    sync: cluster.of('sync')[0],
+    syncs: cluster.of('sync').map((sync) => ({ name: sync.name, url: sync.url })),
   })
   router.setPools(await pools())
   router.listen()
@@ -180,7 +199,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
   return rig
 }
 
-async function visitAll(
+export async function visitAll(
   drivers: readonly WorkspaceDriver[],
 ): Promise<{ id: string; error: string }[]> {
   const results = await inBatches(drivers, 10, async (driver) => {
@@ -194,7 +213,7 @@ async function visitAll(
   return results.filter((entry): entry is { id: string; error: string } => entry !== undefined)
 }
 
-async function stopRig(rig: Rig): Promise<void> {
+export async function stopRig(rig: Rig): Promise<void> {
   for (const driver of rig.drivers) {
     driver.daemon.keepLinked = false
     driver.client.keepOpen = false
@@ -241,7 +260,7 @@ async function liveWhere(
  * Served, as the machine pool sees it: the daemon link in a running machine process's operator
  * route, both client sockets open, and its own bytes after `since` (a running session).
  */
-async function waitServed(
+export async function waitServed(
   rig: Rig,
   drivers: readonly WorkspaceDriver[],
   since: number,
@@ -285,7 +304,7 @@ async function waitServed(
   }
 }
 
-function keepAlive(drivers: readonly WorkspaceDriver[], on: boolean): void {
+export function keepAlive(drivers: readonly WorkspaceDriver[], on: boolean): void {
   for (const driver of drivers) {
     driver.daemon.keepLinked = on
     driver.client.keepOpen = on
@@ -294,7 +313,7 @@ function keepAlive(drivers: readonly WorkspaceDriver[], on: boolean): void {
 
 // ---- confirmed writes: written while things break, read back after ---------------------------
 
-interface WriteLog {
+export interface WriteLog {
   /** Report numbers the server confirmed saved, highest. */
   reportConfirmed: number
   reportsConfirmed: number
@@ -311,7 +330,7 @@ interface WriteLog {
  * (confirmed by `machineReportsSaved`) and every other second a rename through the api pool
  * (confirmed by its answer). Stop with the returned function; it resolves once all stopped.
  */
-function startWriters(drivers: readonly WorkspaceDriver[]): {
+export function startWriters(drivers: readonly WorkspaceDriver[]): {
   logs: Map<string, WriteLog>
   stop: () => Promise<void>
 } {
@@ -367,7 +386,11 @@ function startWriters(drivers: readonly WorkspaceDriver[]): {
 }
 
 /** Read every confirmed write back from the database: none may be missing. */
-async function readBack(rig: Rig, logs: Map<string, WriteLog>, scenario: string): Promise<void> {
+export async function readBack(
+  rig: Rig,
+  logs: Map<string, WriteLog>,
+  scenario: string,
+): Promise<void> {
   const ids = [...logs.keys()]
   const heads = await rig.audit.query<{ workspace_id: string; saved_through: string | number }>(
     'SELECT workspace_id, saved_through FROM machine_report_heads WHERE workspace_id = ANY($1)',
@@ -1713,7 +1736,7 @@ async function scenarioL(rig: Rig): Promise<void> {
   router.setPools({
     machines: [{ name: m1.name, url: m1.url, holderId: (await versionOf(m1)).process.holderId }],
     apis: cluster.of('api').map((api) => ({ name: api.name, url: api.url })),
-    sync: cluster.of('sync')[0],
+    syncs: cluster.of('sync').map((sync) => ({ name: sync.name, url: sync.url })),
   })
   D.daemon.drop()
   D.client.drop()
@@ -1816,7 +1839,7 @@ async function scenarioL(rig: Rig): Promise<void> {
 
 // ---- entry ---------------------------------------------------------------------------------
 
-function flag(name: string): string | undefined {
+export function flag(name: string): string | undefined {
   const prefix = `--${name}=`
   return process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length)
 }
