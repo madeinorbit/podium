@@ -19,6 +19,7 @@ import { JobRunner } from './modules/jobs/runner'
 import type { SessionStore } from './store'
 import { WorkspaceSuspendedError } from './store/executor/errors'
 import { systemWriteQueries } from './store/executor/sync-drizzle'
+import { WorkspaceUsageStatements } from './store/workspace-usage'
 import { openTestStore } from './test-support/open-test-store'
 import { connectPgTest, testStoreEngine } from './test-support/pg-test-database'
 import { openWorkspaceStores } from './test-support/workspace-stores'
@@ -479,20 +480,18 @@ describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engi
       maxItems: 1,
       runsWhileSuspended: true,
       run: async (ctx) => {
+        // No store is held for it: it writes by the workspace's id, as a system write.
+        expect(ctx.store).toBeUndefined()
         const system = systemWriteQueries(ctx.database.queries, id, systemWrite)
         return await system.createOrJoinTransaction(
           async () =>
             await ctx.commit(async () => {
-              await ctx.store?.sync.appendChanges(
-                [
-                  {
-                    entity: 'agentProfile',
-                    entityId: 'ap_flagged_job',
-                    op: 'upsert',
-                    payload: '{}',
-                  },
-                ],
-                Date.now(),
+              await new WorkspaceUsageStatements(ctx.database.queries.db).measured(
+                id,
+                1,
+                2,
+                0,
+                new Date().toISOString(),
               )
             }, 'done'),
         )
@@ -524,7 +523,7 @@ describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engi
       expect(
         await rowsOf(
           store,
-          `SELECT entity_id FROM changes WHERE workspace_id = '${id}' AND entity_id = 'ap_flagged_job'`,
+          `SELECT stored_row_bytes FROM workspace_usage WHERE workspace_id = '${id}'`,
         ),
       ).toHaveLength(1)
       // A run already in progress when the suspension landed: its write is refused, and the row

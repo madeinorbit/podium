@@ -64,7 +64,7 @@ import type { ReportServerError } from '../../server-errors'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { workspaceSuspendedIn } from '../../store/executor/errors'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
-import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
+import { GLOBAL_CONTEXT, workspaceContext } from '../../store/executor/transaction-context'
 import {
   type ClaimedJob,
   type DueJob,
@@ -818,8 +818,10 @@ export class JobRunner {
           ? undefined
           : // A stored workspace id: the row was scheduled by that workspace's own store.
             (hold.workspaceId as WorkspaceId)
+      // A kind that runs while its workspace is suspended holds no store (POD-8491): a host
+      // loads no suspended workspace, so the kind works through `ctx.database` by its id.
       storeHold =
-        workspaceId === undefined
+        workspaceId === undefined || kind.runsWhileSuspended
           ? undefined
           : this.options.workspaceStore
             ? await this.options.workspaceStore(workspaceId)
@@ -886,7 +888,12 @@ export class JobRunner {
           if (committed) throw new Error(`job ${kind.kind}: ctx.commit runs once per run`)
           committed = true
           const transact = <R>(fn: () => Promise<R>) =>
-            store ? store.transact(fn) : this.database.transactFor(GLOBAL_CONTEXT, fn)
+            store
+              ? store.transact(fn)
+              : this.database.transactFor(
+                  workspaceId === undefined ? GLOBAL_CONTEXT : workspaceContext(workspaceId),
+                  fn,
+                )
           await transact(async () => {
             const value = await write()
             const outcome = typeof how === 'function' ? how(value) : how

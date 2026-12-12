@@ -17,7 +17,7 @@ export async function runUsageMeasure(
   now: () => number = Date.now,
 ): Promise<undefined> {
   const workspace = ctx.workspaceId
-  if (!workspace || !ctx.store || ctx.key !== workspace)
+  if (!workspace || ctx.key !== workspace)
     throw new Error('usage.measure requires its workspace id as the job key')
   const statements = new WorkspaceUsageStatements(ctx.database.queries.db)
   // Accounting must still finish under suspension. Only these short commits carry the pass;
