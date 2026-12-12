@@ -1207,8 +1207,10 @@ export class JobRunner {
       const rest = [...this.active]
       if (rest.length === 0) return
       const handBack = rest.filter((run) => !run.keepHoldAtStop)
-      const statement = Promise.withResolvers<Set<string>>()
-      this.stopRelease = statement.promise
+      let answer: (released: Set<string>) => void = () => undefined
+      this.stopRelease = new Promise<Set<string>>((resolve) => {
+        answer = resolve
+      })
       const stopped = rest.map((run) => {
         if (run.keepHoldAtStop) return run.settled
         this.handedBack.add(run.hold)
@@ -1232,7 +1234,7 @@ export class JobRunner {
           })
           return new Set<string>()
         })
-      statement.resolve(released)
+      answer(released)
       log.info('a stopping job runner handed back its running jobs', {
         holder: this.holder,
         running: rest.length,
