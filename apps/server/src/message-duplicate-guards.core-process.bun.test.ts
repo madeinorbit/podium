@@ -54,6 +54,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(await state(0)).toEqual(pending)
       expect(pending.deliveries).toHaveLength(1)
 
+      // The event and hand-off must not survive an admission that fails before enqueue.
+      expect(await trigger(0, 'messages.admission-rollback')).toEqual({
+        status: 'stored',
+        queued: [DUPLICATE_MESSAGE],
+        admissions: 1,
+        injected: 0,
+      })
+
       // Process 0 writes the confirmation; process 1 reads it without a local attempt.
       await trigger(0, 'messages.duplicate-confirm')
       expect((await state(1)).send).toEqual({ ok: true, disposition: 'delivered' })

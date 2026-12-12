@@ -9,7 +9,7 @@
  *   relays the call as an `agentRelayRequest` frame), from a session.
  * Each to a running session and to an issue, and `issues.mailSend` (`podium
  * issue mail send`), which hands an issue's mail to the same send. The send's delivery attempt is
- * part of it (a send hands the message on before it answers); the flush of
+ * part of the measurement (the fixture settles its after-commit work); the flush of
  * queued mail is pinned in modules/messages/delivery-flush.statement-count.test.ts.
  */
 import { asSessionId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
@@ -55,6 +55,8 @@ interface Fixture {
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
+  // The adapter answers from rows while delivery may still be running (POD-7808).
+  await reg.sessionStore.effectsSettled()
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
   await reg.modules.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -368,7 +370,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
   // a read held between operations answered: +2. 140 -> 142.
   // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 102; with POD-8378 104. 142 -> 104.
-  const trpcSessionStatements = 104
+  // POD-7808: read the saved outcome instead of a local promise, and commit admission with
+  // its queue row. Measured on the agents VM at both sizes: 104 -> 110, still fixed.
+  const trpcSessionStatements = 110
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -449,7 +453,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8372: the session row read the queued turn makes: 187 -> 188.
       // POD-8378: the repo registry read (+2): 188 -> 190.
       // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 138; with POD-8378 140. 190 -> 140.
-      140,
+      // POD-7808: the saved outcome and atomic admission add six fixed round trips.
+      146,
     )
   })
 
@@ -562,7 +567,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8162: the members' sessions are read from rows (an id read, their offers, their
       // observation checkpoints: +3) and who is connected from machine_links (+2): 20 -> 25.
       // POD-8378: the repo registry read (+2): 25 -> 27.
-      27,
+      // POD-7808: the adapter reads its saved outcome once: 27 -> 28.
+      28,
     )
   })
 
@@ -596,7 +602,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
   // a read held between operations answered: +2. 128 -> 130.
   // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 97; with POD-8378 99. 130 -> 99.
-  const relaySessionStatements = 99
+  // POD-7808: the saved outcome and atomic admission cost five fixed statements: 99 -> 104.
+  const relaySessionStatements = 104
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -634,7 +641,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-8372: the session row read the queued turn makes: 169 -> 170.
     // POD-8378: the repo registry read (+2): 170 -> 172.
     // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 127; with POD-8378 129. 172 -> 129.
-    await expectConstantRoundTrips(relayToSession, 129)
+    // POD-7808: five fixed round trips for the saved outcome and atomic admission.
+    await expectConstantRoundTrips(relayToSession, 134)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -651,7 +659,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8162: the members' sessions are read from rows (an id read, their offers, their
       // observation checkpoints: +3) and who is connected from machine_links (+2): 27 -> 32.
       // POD-8378: the repo registry read (+2): 32 -> 34.
-      34,
+      // POD-7808: the adapter reads its saved outcome once: 34 -> 35.
+      35,
     )
   })
 
@@ -671,7 +680,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8162: the members' sessions are read from rows (an id read, their offers, their
       // observation checkpoints): 24 -> 27.
       // POD-8378: the repo registry read (+2): 27 -> 29.
-      29,
+      // POD-7808: the adapter reads its saved outcome once: 29 -> 30.
+      30,
     )
   })
 })

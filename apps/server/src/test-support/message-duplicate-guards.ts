@@ -122,6 +122,41 @@ export const MESSAGE_DUPLICATE_GUARD_SCENARIOS: Readonly<Record<string, EffectOn
     await messages.onQueuedInputApplied(DUPLICATE_MESSAGE, DUPLICATE_SESSION)
     return await messages.handOnOf(DUPLICATE_MESSAGE)
   }),
+  'messages.admission-rollback': scenario(async (store, messages) => {
+    const id = 'msg_rolled_back_admission'
+    const append = store.events.appendEvent
+    store.events.appendEvent = async (event) => {
+      const written = await append.call(store.events, event)
+      if (event.kind === 'session.inbox.send' && event.subject === DUPLICATE_SESSION)
+        throw new Error('message admission fault')
+      return written
+    }
+    try {
+      await messages.send(
+        writer(store),
+        { kind: 'system', name: 'message-guard-test' },
+        {
+          messageId: id,
+          to: { kind: 'session', id: DUPLICATE_SESSION },
+          urgency: 'next-turn',
+          body: 'Roll back its admission',
+        },
+      )
+      throw new Error('the admission fault was not reached')
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'message admission fault') throw error
+    } finally {
+      store.events.appendEvent = append
+    }
+    return {
+      status: (await store.messages.getMessage(id))?.deliveryStatus,
+      queued: (await store.sync.listQueuedMessages(DUPLICATE_SESSION)).map((row) => row.id),
+      admissions: await admissionEvents(store),
+      injected: (
+        await store.events.listEventsSince(0, { kinds: ['message.injected'], subject: id })
+      ).length,
+    }
+  }),
   'messages.duplicate-retract-request': scenario(async (store, messages) => {
     await messages.send(
       writer(store),
