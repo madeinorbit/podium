@@ -228,11 +228,7 @@ export type CoreSessionOp =
   | { op: 'interactions'; sessionId: string }
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }
-  /**
-   * A pairing code minted for the first administrator by this process's registry (POD-8102): a
-   * process with the machine role, since an api process answers `machines.pairingCode` with 503
-   * until POD-8105.
-   */
+  /** A fixture code minted directly by the machine process for the first administrator. */
   | { op: 'pairingCode' }
   /** A repository row of `machineId`, written through the workspace's ledger (POD-8102). */
   | { op: 'addRepo'; machineId: string; path: string }

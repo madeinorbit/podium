@@ -519,6 +519,12 @@ time>`. A failed run keeps its process logs and names their folder. Run with
 `--workspaces=200`, the restart step is the thundering start (scenario i of POD-8096): the load
 gate, live loads per workspace and the event-loop stalls.
 
+`proof.ts pairing` exercises first enrollment on hosted Postgres. Use at least two workspaces.
+Even-numbered drivers use a code minted before the servers start, bound to the database's
+installation ID. Odd-numbered drivers sign in and request a code from the API. Each daemon
+pairs through the router and reconnects with its key. The API builds no live registry.
+The load and restart scenarios still start with enrolled machines so their timings exclude pairing.
+
 `proof.ts <scenario>` (POD-8096) runs one isolation or failure scenario on the same shape:
 `c` cross use with ids the caller lacks, `d` the same ids in several workspaces, `f` a held
 write, `g` a deploy (SIGTERM) and a move back by drain, `h` kill -9, `j` 600 dials with a

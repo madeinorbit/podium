@@ -74,7 +74,6 @@ async function expectApiHoldsNone(cluster: Cluster, machineId: string): Promise<
 
 /** A new machine paired through the machine process, which mints its code. */
 async function paired(cluster: Cluster): Promise<CoreTestDaemon> {
-  // An api process answers `machines.pairingCode` with 503 (POD-8102): the machine process mints it.
   const { code } = (await cluster.session(MACHINE, { op: 'pairingCode' })) as { code: string }
   const daemon = await cluster.pairDaemon(MACHINE, code)
   // Pairing opened a link of its own and closed it: wait until the machine process wrote it off.

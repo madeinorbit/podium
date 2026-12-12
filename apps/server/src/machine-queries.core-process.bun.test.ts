@@ -179,7 +179,6 @@ async function pipeEnv(
 
 /** A daemon paired through process `index` (a process with the machine role). */
 async function pairedThrough(cluster: Cluster, index: number): Promise<CoreTestDaemon> {
-  // Minted there: an api process answers `machines.pairingCode` with 503 until POD-8105.
   const { code } = (await cluster.session(index, { op: 'pairingCode' })) as { code: string }
   return await cluster.pairDaemon(index, code)
 }

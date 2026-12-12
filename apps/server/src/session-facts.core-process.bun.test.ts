@@ -117,8 +117,6 @@ test.each([
 ] as const)('%s: drafts saved by the machine socket survive its crash and appear in API records', async (engine) => {
   const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api', 1: 'machine,worker' } })
   try {
-    // Minted on the machine process: an api process answers `machines.pairingCode` with 503
-    // until POD-8105 (POD-8102).
     const { code } = (await cluster.session(1, { op: 'pairingCode' })) as { code: string }
     const daemon = await cluster.pairDaemon(1, code)
     const sessionId = `draft-roles-${engine}`

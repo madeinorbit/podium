@@ -6,10 +6,10 @@
  * The daemon fan-out runs outside any unit of work, and nothing is recorded for
  * a replay. Its route stays: the shipped mobile app calls it.
  *
- * `machines.pairingCode` mints a one-time enrollment code, in memory: nothing
- * synced. Who may mint which code is the derived gate's: any signed-in member
- * for a new enrollment into their own custody (POD-6883), an administrator or a
- * retained machine's grantee for its replacement.
+ * `machines.pairingCode` saves a one-time enrollment grant in the workspace
+ * database, outside the sync feed. Any signed-in member can enroll a machine
+ * into their own custody (POD-6883). An administrator or a retained machine's
+ * grantee can mint its replacement code.
  *
  * The derived fleet gate (`authz.ts`) runs after the parse, in the handler, as
  * it did on the route.

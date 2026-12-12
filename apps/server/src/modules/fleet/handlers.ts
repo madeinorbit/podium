@@ -408,7 +408,6 @@ export const machineMoveServerHandler = async ({
 export const machinePairingCodeHandler = async ({
   ctx,
   input,
-  ports,
 }: FleetArgs<
   | {
       copyAgentCredentials?: boolean
@@ -432,8 +431,8 @@ export const machinePairingCodeHandler = async ({
   // and usable by nobody, which is the fail-closed arm rather than a crash.
   // The machines from rows (POD-8188): every process mints and checks a code.
   const machines = familyState(ctx).services.machines
-  const pairer = onBehalfOfUser((await fleetAuthzDeps(ctx)).principal)
-  const principal = (await fleetAuthzDeps(ctx)).principal
+  const { principal } = await fleetAuthzDeps(ctx)
+  const pairer = onBehalfOfUser(principal)
   if (input?.clientRegistration) {
     if (principal.kind !== 'user' || principal.capability.role !== 'admin' || pairer === null)
       throw new TRPCError({
@@ -493,7 +492,8 @@ export const machinePairingCodeHandler = async ({
       )
     : await machines.mintPairingCode(grant)
 
-  return { code, joinCommand: await pairingJoinCommand({ ctx, input, ports }, code) }
+  // The tRPC adapter adds the join line once, using the router's port.
+  return { code, joinCommand: null }
 }
 
 /**
@@ -509,7 +509,8 @@ export async function pairingJoinCommand(
     code,
     input?.podiumManaged ?? true,
     ctx.workspaceId,
-    await liveBridge(ctx).updates.fleetDefaultChannel(),
+    // The workspace's settings are available even when only another process runs machines.
+    await familyState(ctx).services.machines.fleetChannel(),
   )
 }
 

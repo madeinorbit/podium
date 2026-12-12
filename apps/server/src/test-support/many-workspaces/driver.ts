@@ -4,8 +4,8 @@
  * For each provisioned workspace, everything goes through the test router, as a client app and a
  * daemon reach a hosted deployment:
  *
- * - a FAKE DAEMON: it links with its machine key, enrolled at provisioning (the real handshake:
- *   the server's challenge, signed). On the link it does what a daemon does after
+ * - a FAKE DAEMON: it signs the server's challenge with its machine key. The pairing scenario
+ *   enrolls that key through a pair handshake first. On the link it does what a daemon does after
  *   a restart: its report handshake, its inventory, the list of sessions it holds (the workspace's
  *   one session, running, with its bind), its command mark. When the server tells it that a
  *   client attached the session (`sessionPriority`), it prints a MARKED byte stream that names its
@@ -45,7 +45,7 @@ import {
   type DaemonMessage,
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
-import { signWithMachine } from '@podium/runtime/machine-credential'
+import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../../router'
@@ -293,6 +293,19 @@ export class FakeDaemon {
     }
     socket.terminate()
     throw new Error(`daemon of ${this.workspace.id} not linked: ${closed ?? 'timed out'}`)
+  }
+
+  /** Enroll the key on a short-lived socket. The real link opens with proof of that key. */
+  async pair(code: string): Promise<void> {
+    const { machineId, marker, key } = this.workspace
+    const { socket } = await this.dial({
+      credential: { kind: 'pairCode', code, publicKey: machinePublicKeyWire(key) },
+      claims: { machineId, name: `${marker}box`, hostname: `${marker}host` },
+    })
+    if (socket.readyState === WebSocket.CLOSED) return
+    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()))
+    socket.close()
+    await closed
   }
 
   /** Link with the machine key and run what a daemon runs on a new link. */
@@ -790,6 +803,10 @@ export class FakeClient {
     })
   }
 
+  async pairingCode(): Promise<string> {
+    return (await this.trpc().machines.pairingCode.mutate({ podiumManaged: false })).code
+  }
+
   /** Rename the session through the api pool; answers the name it wrote. */
   async rename(): Promise<string> {
     const name = `${this.workspace.marker}renamed-${Date.now()}`
@@ -1009,12 +1026,18 @@ export class WorkspaceDriver {
   }
 
   /**
-   * The whole first visit: link the daemon, sign in, open both sockets, attach, see the
-   * marked bytes, rename through the api pool and read the name back (bootstrap and feed).
+   * The first visit signs in, links the daemon, opens both client sockets, attaches, sees the
+   * marked bytes, renames through the api pool and reads the name back (bootstrap and feed).
    */
   async firstVisit(): Promise<{ renamed: string }> {
+    const pairing = this.workspace.pairing
+    if (pairing) {
+      await this.client.signIn()
+      const code = pairing.source === 'api' ? await this.client.pairingCode() : pairing.code
+      await this.daemon.pair(code)
+    }
     await this.daemon.connect()
-    await this.client.signIn()
+    if (!pairing) await this.client.signIn()
     await this.client.openSockets()
     await this.client.attach()
     await this.client.ownBytes()

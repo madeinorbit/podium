@@ -553,7 +553,7 @@ export abstract class MachineReads {
    * The fleet default every unpinned machine follows (POD-1882). Injected so this
    * service never reads config directly and tests can state a fleet default.
    */
-  protected async fleetChannel(): Promise<UpdateChannel> {
+  async fleetChannel(): Promise<UpdateChannel> {
     return resolveMachineChannel(undefined, await this.deps.fleetUpdateChannel?.())
   }
 

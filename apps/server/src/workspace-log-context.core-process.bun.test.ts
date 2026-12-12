@@ -212,14 +212,14 @@ test.each(
     await until(async () => (await clientWarnings()).length >= 2, 'B is warned')
     expect((await clientWarnings()).map((record) => record.workspaceId)).toEqual([A, B])
 
-    // ACCEPTANCE 1 ON P: a bound request of each workspace, with the machine role in M. Its
-    // registry procedure answers 503 here, and the line saying so names the request's workspace.
+    // ACCEPTANCE 1 ON P: replacing a machine that is still active fails in each workspace.
+    // The log line names the request's workspace even though the machine id is the same.
     for (const workspace of [A, B, A]) {
       await expect(
         cluster
           .clientIn(P, workspace, owners[workspace].cookie)
-          .machines.pairingCode.mutate({ podiumManaged: false }),
-      ).rejects.toThrow()
+          .machines.pairingCode.mutate({ replaceMachineId: machineId }),
+      ).rejects.toThrow('replacement requires a revoked machine')
     }
     const failed = (await recordsOf(cluster, P, PROCEDURE_FAILED)).filter(
       (record) => record.path === 'machines.pairingCode',

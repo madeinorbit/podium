@@ -80,7 +80,6 @@ test.each([
 ] as const)('%s: a stop made through the api process asks the held send back, and ends with the result the daemon reports to the machine process after the api process died', async (engine) => {
   const cluster = await startCoreTestCluster(engine, { roles: { [A]: 'api', [M]: 'machine' } })
   try {
-    // Paired on the machine process: an api process answers `machines.pairingCode` with 503.
     const { code } = (await cluster.session(M, { op: 'pairingCode' })) as { code: string }
     const daemon = await cluster.pairDaemon(M, code)
     const reports = daemonReportHistory(DATABASE_ID)

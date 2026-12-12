@@ -2,7 +2,7 @@
  * THE MANY-WORKSPACE PROOF, ONE SCENARIO PER RUN (POD-8096; design POD-8084, task 8b).
  *
  *   bun --conditions=@podium/source apps/server/src/test-support/many-workspaces/proof.ts \
- *     <c|d|f|g|h|j|k|l> [--workspaces=N] [--out=<folder>]
+ *     <pairing|c|d|f|g|h|j|k|l> [--workspaces=N] [--out=<folder>]
  *
  * Each scenario starts its own hosted deployment on the harness of POD-8183 (cluster.ts: machine
  * processes, api processes, a Sync process, a worker-only process, one Postgres database), puts
@@ -10,6 +10,8 @@
  * visits its workspaces (provision.ts, driver.ts), runs, prints `PASS`/`FAIL` and `NUMBER` lines
  * and writes `<out>/result.json` (figures.ts). Scenario i and the measurements are `run.ts`.
  *
+ * - pairing: alternate between a code minted offline and one minted by the api process.
+ *   Every machine pairs through the router, then connects with its key.
  * - c: cross use with ids B does not have, 20 pairs.
  * - d: cross use with the SAME ids (machine, session, member, checkout path) in every workspace;
  *   the per-workspace folders of every process.
@@ -71,6 +73,7 @@ interface RigOptions {
   /** Visit only the first this many (the rest stay unloaded). Default: all. */
   readonly visit?: number
   readonly sameIds?: boolean
+  readonly pairing?: (index: number) => 'offline' | 'api'
   /** Extra workspaces with only their row and machine (scenario j). */
   readonly bare?: number
   /** Extra settings of the machine processes. */
@@ -112,6 +115,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
   const provisionStart = performance.now()
   const workspaces = await provisionWorkspaces(database.url, ids, {
     sameIds: options.sameIds === true,
+    ...(options.pairing ? { pairing: options.pairing } : {}),
   })
   const bareIds = Array.from(
     { length: options.bare ?? 0 },
@@ -1830,6 +1834,34 @@ const SCENARIOS: Record<
   string,
   { options: (n: number | undefined, root: string) => RigOptions; run: (rig: Rig) => Promise<void> }
 > = {
+  pairing: {
+    options: (n, root) => ({
+      workspaces: n ?? 2,
+      machines: 1,
+      apis: 1,
+      root,
+      pairing: (index) => (index % 2 === 0 ? 'offline' : 'api'),
+    }),
+    run: async (rig) => {
+      for (const source of ['offline', 'api']) {
+        const drivers = rig.drivers.filter(({ workspace }) => workspace.pairing?.source === source)
+        const linked = drivers.filter((driver) => driver.daemon.linked).length
+        check(
+          'pairing',
+          linked > 0 && linked === drivers.length,
+          `${linked}/${drivers.length} machines linked with their key after pairing (${source})`,
+        )
+      }
+      for (const api of rig.cluster.of('api')) {
+        const { process } = await versionOf(api)
+        check(
+          'pairing',
+          process.registriesConstructed === 0 && process.liveHost === null,
+          `${api.name} built no registry and has no live host`,
+        )
+      }
+    },
+  },
   c: {
     options: (n, root) => ({ workspaces: n ?? 50, machines: 2, apis: 2, root }),
     run: (rig) => scenarioC(rig, 20),

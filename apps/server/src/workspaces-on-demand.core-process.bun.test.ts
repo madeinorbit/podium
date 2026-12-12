@@ -7,15 +7,15 @@
  *
  * - acceptance 1: each workspace's daemon link and client socket on M, each client seeing only
  *   its own daemon's terminal output; `/sync` and the member check of both through P; P's
- *   `/version`; a registry procedure through P answers `503 machine_role_required`;
+ *   `/version` shows it built no registry;
  * - acceptance 2: the isolation refusals on M;
  * - acceptance 2(f): a desktop stream dial with the other workspace's selector is refused, and a
  *   dial of a workspace not live loads nothing;
  * - acceptance 3: the split shape (P, M, and a worker-only W): a machine command written through
  *   P reaches A's daemon once through M's nudge hub, a pending effect of A is dispatched by M, and
  *   neither P nor W builds a registry;
- * - acceptance 4 (pairing): a code minted while A was live, then A dropped: the pairing loads A
- *   live, redeems the code once, and a second use of it is refused;
+ * - acceptance 4 (pairing): P mints A's code and drops A. M refuses the code in B, loads
+ *   A live on redemption and refuses a second use;
  * - acceptance 5: a clean reload of A runs no recovery pass and leaves no `machine_links` row;
  * - acceptance 6: A's live load fails at the end of `hydrate` 20 times; every caller is refused
  *   with `workspace_unavailable`, B loads meanwhile, and no interval, wake-up listener or store
@@ -58,6 +58,7 @@ import {
   type DaemonMessage,
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
+import { decodeJoin } from '@podium/runtime/join'
 import WebSocket from 'ws'
 import { startCoreSession } from './test-support/core-session-start'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
@@ -422,11 +423,6 @@ test.each(
     const totals = await versionOf(cluster, P)
     expect(totals.process.registriesConstructed).toBe(0)
     expect(totals.process.liveHost).toBeNull()
-    await expect(
-      cluster
-        .clientIn(P, A, owners[A].cookie)
-        .machines.pairingCode.mutate({ podiumManaged: false }),
-    ).rejects.toThrow(/machine_role_required/)
   } finally {
     for (const socket of sockets) socket.terminate()
     await cluster.close()
@@ -1080,21 +1076,30 @@ test.each(
 test.each(
   ENGINES,
 )('%s: a pairing code redeems once, after the live load it causes (acceptance 4)', async (engine) => {
-  const cluster = await split(engine, 500)
+  const cluster = await split(engine, 500, undefined, {
+    PODIUM_PUBLIC_URL: 'https://pair.example.test',
+    PODIUM_UPDATE_CHANNEL: 'edge',
+  })
   try {
-    await memberIn(cluster, A, 'pair-owner')
-    const { code } = (await cluster.workspace(M, { op: 'pairingCode', workspaceId: A })) as {
-      code: string
-    }
-    await until(
-      async () => (await hostsOf(cluster, M)).live?.ids.length === 0,
-      'A drops after minting the code',
-    )
+    const owner = await memberIn(cluster, A, 'pair-owner')
+    const client = cluster.clientIn(P, A, owner.cookie)
+    const { code, joinCommand } = await client.machines.pairingCode.mutate({ podiumManaged: false })
+    expect(joinCommand).toContain('--channel edge')
+    expect(decodeJoin(joinCommand?.split(' --join ')[1] ?? '')).toMatchObject({
+      workspaceId: A,
+      pairCode: code,
+      podiumManaged: false,
+    })
+    await until(async () => (await hostsOf(cluster, P)).data.ids.length === 0, 'A drops on P')
+    const api = (await versionOf(cluster, P)).process
+    expect(api.registriesConstructed).toBe(0)
+    expect(api.liveHost).toBeNull()
+    await expect(cluster.pairDaemon(M, code, B)).rejects.toThrow(/auth-failed/)
+    expect((await hostsOf(cluster, M)).live?.loads).toBe(0)
     expect(await cluster.workspace(P, { op: 'peekPairingCode', workspaceId: A, code })).toBe(true)
-    const liveLoads = (await hostsOf(cluster, M)).live?.loads ?? 0
     const daemon = await cluster.pairDaemon(M, code, A)
     const after = await hostsOf(cluster, M)
-    expect(after.live?.loads).toBe(liveLoads + 1)
+    expect(after.live?.loads).toBe(1)
     expect(await cluster.workspace(P, { op: 'peekPairingCode', workspaceId: A, code })).toBe(false)
     const again = await cluster.pairDaemon(M, code, A).then(
       () => 'paired',
@@ -1102,7 +1107,9 @@ test.each(
     )
     console.log(`[POD-8102] a second use of the code: ${again}`)
     expect(again).toContain('auth-failed')
-    expect(daemon.machineId).toBeTruthy()
+    expect(await client.machines.list.query()).toContainEqual(
+      expect.objectContaining({ id: daemon.machineId, owned: true }),
+    )
   } finally {
     await cluster.close()
   }

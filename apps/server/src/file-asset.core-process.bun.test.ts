@@ -118,7 +118,6 @@ test.each([
     env: await pipeEnv(engine, roles),
   })
   try {
-    // An api process answers `machines.pairingCode` with 503 (POD-8102): process 1 mints it.
     const { code } = (await cluster.session(1, { op: 'pairingCode' })) as { code: string }
     const daemon = await cluster.pairDaemon(1, code)
     const machineId = daemon.machineId

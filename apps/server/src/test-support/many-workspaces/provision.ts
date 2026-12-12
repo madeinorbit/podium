@@ -4,8 +4,8 @@
  * What a hosting platform does before anyone uses a workspace, done here on the database before
  * the server processes start: the workspace's row (`StoreDatabase.provisionWorkspace`), its first
  * administrator with a password (an invitation accepted, through the workspace's own identity),
- * its one machine enrolled with the machine's public key (owned by that administrator, as a pair
- * leaves it), and one session row on that machine, which the machine's daemon reports as running
+ * its machine enrolled with the machine's public key (unless the scenario tests pairing itself),
+ * and one session row on that machine, which the machine's daemon reports as running
  * when it links (the path a daemon takes after a server restart). No server process runs yet, so
  * nothing is loaded anywhere.
  *
@@ -31,6 +31,7 @@ import {
 import { machinePublicKeyWire } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { PairingManager } from '../../hub/pairing'
 import { openServerIdentity } from '../../identity/server-identity'
 import { composeWorkspaceLedger } from '../../ledger-composition'
 import { StoreDatabase, storeWakeUpOptions } from '../../store'
@@ -46,6 +47,8 @@ export interface ProvisionedWorkspace {
   readonly password: string
   readonly machineId: MachineId
   readonly key: SigningKeyPair
+  /** When set, the machine still needs to pair on its first visit. */
+  readonly pairing?: { source: 'api' } | { source: 'offline'; code: string }
   readonly sessionId: SessionId
   /** The session's working folder, which the daemon's bind states. */
   readonly cwd: string
@@ -78,6 +81,8 @@ export async function provisionWorkspaces(
     readonly selfHosted?: boolean
     readonly sameIds?: boolean
     readonly bare?: boolean
+    /** Leave the machine unenrolled. Choose when to mint its code for each workspace. */
+    readonly pairing?: (index: number) => 'offline' | 'api'
     /** The first workspace's index (markers), when several provisionings share a database. */
     readonly firstIndex?: number
   } = {},
@@ -150,18 +155,35 @@ export async function provisionWorkspaces(
       }
       const machineId = asMachineId(sameIds ? SAME_IDS.machineId : `${marker}machine`)
       const key = mintSigningKeyPair()
-      await store.machines.enrollMachine({
-        id: machineId,
-        name: `${marker}box`,
-        hostname: `${marker}host`,
-        tokenHash: '',
-        credentialKind: 'ed25519',
-        publicKey: machinePublicKeyWire(key),
-        ownerUserId,
-        podiumManaged: false,
-        assignment: { server: false, agentExecution: true },
-        assignmentEvidence: { version: 1, source: 'enrollment', requestId: `${marker}enroll` },
-      })
+      const source = options.pairing?.(index)
+      let pairing: ProvisionedWorkspace['pairing']
+      if (source === 'offline') {
+        // Enrollment checks the installation even for a code minted before any server starts.
+        const { installationId } = await database.installationIdentity()
+        const manager = new PairingManager({ store, installationId })
+        const ownerAuthzGeneration = await store.users.authzGenerationOf(ownerUserId)
+        const code = await manager.mint({
+          ownerUserId,
+          ...(ownerAuthzGeneration === undefined ? {} : { ownerAuthzGeneration }),
+          podiumManaged: false,
+        })
+        pairing = { source, code }
+      } else if (source === 'api') {
+        pairing = { source }
+      } else {
+        await store.machines.enrollMachine({
+          id: machineId,
+          name: `${marker}box`,
+          hostname: `${marker}host`,
+          tokenHash: '',
+          credentialKind: 'ed25519',
+          publicKey: machinePublicKeyWire(key),
+          ownerUserId,
+          podiumManaged: false,
+          assignment: { server: false, agentExecution: true },
+          assignmentEvidence: { version: 1, source: 'enrollment', requestId: `${marker}enroll` },
+        })
+      }
       const sessionId = asSessionId(sameIds ? SAME_IDS.sessionId : `${marker}session`)
       const cwd = sameIds ? SAME_IDS.cwd : `/work/${marker}checkout`
       await seedSessionRow(store, fixtureWriteScope(), {
@@ -192,6 +214,7 @@ export async function provisionWorkspaces(
         marker,
         email,
         password,
+        ...(pairing ? { pairing } : {}),
         machineId,
         key,
         sessionId,
@@ -206,8 +229,8 @@ export async function provisionWorkspaces(
 }
 
 /**
- * Read every workspace back through a new handle, as a server process will: its code, its
- * administrator and its session. A failure names what did not reach the database.
+ * Read every workspace back through a new handle, as a server process will. A pairing
+ * workspace must have no machine yet, and any code minted offline must already be readable.
  */
 async function checkProvisioned(
   location: string,
@@ -221,8 +244,15 @@ async function checkProvisioned(
   try {
     for (const workspace of provisioned) {
       const store = await database.workspace(workspace.id)
+      const { pairing } = workspace
+      const machine = await store.machines.getMachine(workspace.machineId)
+      if (pairing && machine) throw new Error(`workspace ${workspace.id} already has its machine`)
       const missing = [
-        (await store.machines.getMachine(workspace.machineId)) ? '' : 'machine',
+        pairing || machine ? '' : 'machine',
+        pairing?.source === 'offline' &&
+        !(await store.machinePairingCodes.peek(pairing.code, Date.now()))
+          ? 'pairing code'
+          : '',
         (await store.users.earliestAdmin()) ? '' : 'administrator',
         (await store.sessions.getSession(workspace.sessionId)) ? '' : 'session',
       ].filter(Boolean)
