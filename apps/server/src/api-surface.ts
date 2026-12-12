@@ -277,6 +277,13 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   // The recorders' saved events (POD-8408).
   'trpc:sessions.concurrencyHistory',
   'trpc:sessions.activityHistory',
+  // The Concertmaster agent's own conversation, sent as the agent (POD-8408).
+  'sync:concertmaster.say',
+  'sync:concertmaster.ack',
+  'sync:concertmaster.ask',
+  'sync:concertmaster.update',
+  'sync:concertmaster.resolve',
+  'sync:concertmaster.retract',
   // Session and machine reads from rows (POD-8162).
   'trpc:sessions.list',
   'trpc:sessions.status',
@@ -630,14 +637,12 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
 export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spec>([
   // The api services' approvals (POD-8187).
   ['approvals.request', A],
-  // An agent's own conversation, on the api services' rows (POD-8408).
-  ...['say', 'ack', 'update', 'resolve', 'retract'].map((name): [string, Spec] => [
+  // An agent's own conversation, on the api services' rows (POD-8408); an opened ask's push is a
+  // worker reaction on its row (`concertmaster.ask-attention`).
+  ...['say', 'ack', 'ask', 'update', 'resolve', 'retract'].map((name): [string, Spec] => [
     `concertmaster.${name}`,
     A,
   ]),
-  // An opened ask raises its person's attention on the machine process's bus: the attention
-  // path from rows is the coordinator's to decide (POD-8408 asked POD-6951).
-  ['concertmaster.ask', spec('b', 'POD-6951')],
   // The person's writes, on rows (POD-8161): the desktop notification follows the column.
   ['concertmaster.assign', A],
   ['concertmaster.respond', A],

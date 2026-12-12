@@ -3020,7 +3020,6 @@ export class SessionRegistry {
         await data.services.sessionColumns.setConcertmaster(writer, sessionId, on),
       send: async (writer, from, input) => await messagesSvc.send(writer, from, input),
       message: async (id) => await messagesSvc.message(id),
-      asked: async (sessionId, ask) => await concertmasterAttention.asked(sessionId, ask),
       // Its person's zone (POD-7719): the owner's own preference row, never the
       // instance blob's (an instance has no time zone of its own).
       timeZone: async (sessionId) => {

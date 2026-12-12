@@ -28,6 +28,7 @@ import {
   rowsOf,
   submit,
 } from '../sync-write/outbox-test-support'
+import { concertmasterAskAttention } from './ask-attention'
 
 afterEach(() => disposeOracles())
 
@@ -340,16 +341,14 @@ describe('the concertmaster commands on the entry point', () => {
       // The ask's own write republished the session record.
       const after = (await changeRows(o)).filter((row) => row.seq > before)
       expect(after.some((row) => row.entity === 'session' && row.entityId === sessionId)).toBe(true)
-      await vi.waitFor(() =>
-        expect(raised).toEqual([
-          {
-            sessionId,
-            ownerUserId: owner,
-            title: expect.stringMatching(/ needs you$/),
-            body: 'Which database?',
-          },
-        ]),
+      // Its person hears of it from the row (POD-8408): the ask's write scheduled the worker's
+      // push, and the machine process's bus raises nothing.
+      const pushes = await o.store.database.jobs.ofKind(
+        o.store.workspaceId,
+        concertmasterAskAttention.jobKind.kind,
       )
+      expect(pushes).toHaveLength(1)
+      expect(raised).toEqual([])
 
       // A second ask keeps the oldest as the anchor.
       await agentSubmit(o, sessionId, 'concertmaster.ask', {
@@ -425,7 +424,7 @@ describe('the concertmaster commands on the entry point', () => {
       expect(raised).toHaveLength(1)
     })
 
-    it("reaches its person's hidden window as a notification: the ask, then the turn's say", async () => {
+    it("reaches its person's hidden window as a notification: the turn's say", async () => {
       const o = await makeOracle()
       await enable(o)
       const sessionId = await owned(o)
@@ -438,18 +437,6 @@ describe('the concertmaster commands on the entry point', () => {
         sent.filter(
           (message) => message.type === 'attentionEvent' && message.sessionId === sessionId,
         )
-
-      await agentSubmit(o, sessionId, 'concertmaster.ask', { title: 'Ship the sidebar today?' })
-      await vi.waitFor(() =>
-        expect(notices()).toEqual([
-          {
-            type: 'attentionEvent',
-            sessionId,
-            title: expect.stringMatching(/ needs you$/),
-            body: 'Ship the sidebar today?',
-          },
-        ]),
-      )
 
       // A turn reported by the daemon: working, a say, then idle.
       const state = (phase: 'working' | 'idle'): AgentRuntimeState => ({
@@ -466,7 +453,6 @@ describe('the concertmaster commands on the entry point', () => {
       await report(state('idle'))
       await vi.waitFor(() =>
         expect(notices().map((notice) => 'body' in notice && notice.body)).toEqual([
-          'Ship the sidebar today?',
           'The sidebar is merged.',
         ]),
       )

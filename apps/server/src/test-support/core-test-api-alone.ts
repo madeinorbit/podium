@@ -31,6 +31,7 @@ import {
   asMutationId,
   asSessionId,
   asUserId,
+  INSTANCE_PREFERENCES_ROW_ID,
   SESSION_INTERRUPT_KIND,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
@@ -104,6 +105,11 @@ export type CoreApiAloneOp =
    * Answers the message id.
    */
   | { op: 'queuedMessage'; sessionId: string; body: string; held: boolean }
+  /**
+   * Turn the Concertmaster feature on and mark `sessionId` a Concertmaster, as its person does
+   * (POD-8408): the instance preference and `concertmaster.assign`, each a sync write.
+   */
+  | { op: 'concertmaster'; sessionId: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -276,6 +282,33 @@ export function coreTestApiAlone(deps: {
     return sent.message.id
   }
 
+  async function markConcertmaster(id: string): Promise<null> {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const owner = (await store.sessions.getSession(asSessionId(id)))?.ownerUserId
+    if (!owner) throw new Error(`session ${id} has no owner`)
+    const person = userCommandPrincipal(store.workspaceId, asUserId(owner), 'admin')
+    const writes: [string, unknown][] = [
+      [
+        'records.instancePreferences.edit',
+        { id: INSTANCE_PREFERENCES_ROW_ID, patch: { experimental: { concertmaster: true } } },
+      ],
+      ['concertmaster.assign', { sessionId: id, on: true }],
+    ]
+    for (const [command, input] of writes) {
+      const reply = await services.syncWrite.submit(
+        {
+          mutationId: asMutationId(`mut_api_alone_${command}_${id}`),
+          command,
+          version: 1,
+          input,
+        },
+        person,
+        'trpc',
+      )
+      if (reply.outcome !== 'applied') throw new Error(`${command}: ${JSON.stringify(reply)}`)
+    }
+    return null
+  }
   async function seedIssue(op: Extract<CoreApiAloneOp, { op: 'issue' }>): Promise<string> {
     if (services === undefined) throw new Error('this core holds no data composition')
     const writer = services.issues.reports.store.serverWriter
@@ -437,6 +470,8 @@ export function coreTestApiAlone(deps: {
         return await fireAutomation(op.automationId)
       case 'queuedMessage':
         return await seedQueuedMessage(op)
+      case 'concertmaster':
+        return await markConcertmaster(op.sessionId)
       case 'resident': {
         const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined

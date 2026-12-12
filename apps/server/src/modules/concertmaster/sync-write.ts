@@ -14,8 +14,8 @@
  * unknown. An agent's call is refused: a person's answer is theirs to give.
  *
  * WHERE THEY RUN: the person's are rows and a message on the api services (POD-8161), and so are
- * the agent's (POD-8408), so any process serves them. All but `ask`: an opened ask raises its
- * person's attention on the machine process's bus, so it still reaches that process's service.
+ * the agent's (POD-8408), so any process serves them. An opened ask reaches its person from its
+ * row: the synced ask, and the push a worker reaction sends (`ask-attention.ts`).
  *
  * Every write lands in the command's unit of work: the entries through the
  * repository's change-log commit (`feed.concertmaster`), the mark on the
@@ -26,7 +26,6 @@ import { concertmasterCommands } from '@podium/commands'
 import { asSessionId, type SessionId } from '@podium/model'
 import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { senderFromInboxPrincipal } from '../messages/service'
 import { inboxPrincipalFromCommand } from '../sessions/inbox'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -36,16 +35,10 @@ import {
   type SyncWriteRegistry,
   type SyncWriteTarget,
 } from '../sync-write/registry'
-import {
-  CONCERTMASTER_NOT_SERVED,
-  ConcertmasterRefusal,
-  type ConcertmasterService,
-} from './service'
+import { ConcertmasterRefusal } from './service'
 
 export interface ConcertmasterSyncDeps {
-  /** The machine process's service: an opened ask, whose attention is raised on its bus. */
-  modules(): RegistryModules
-  /** Every other write, on rows in any process (POD-8161, POD-8408). */
+  /** Every write, on rows in any process (POD-8161, POD-8408). */
   services(): Pick<ApiServices, 'concertmaster' | 'sessionPrincipals'>
 }
 
@@ -82,14 +75,6 @@ export function registerConcertmasterCommands(
   registry: SyncWriteRegistry,
   deps: ConcertmasterSyncDeps,
 ): void {
-  const service = (): ConcertmasterService => {
-    const found = deps.modules().concertmaster
-    if (found === undefined) {
-      throw new SyncWriteRefused({ kind: 'unauthorized', message: CONCERTMASTER_NOT_SERVED })
-    }
-    return found
-  }
-
   const agentTarget = (_input: unknown, { principal }: { principal: CommandPrincipal }) =>
     actorOf(principal) === undefined ? NO_ACTOR : NO_TARGET
 
@@ -126,7 +111,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().ask(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.ask(actor(ctx.principal), input)),
       })),
   })
   registry.register({

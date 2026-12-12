@@ -264,13 +264,31 @@ export function drivenRows(): DrivenRow[] {
       return {
         entry: row.entry,
         cases,
-        send: (to, input, which) =>
-          sendProcedure(to, 'sync.submit', 'mutation', {
-            mutationId: (input as { mutationId: string }).mutationId,
+        send: async (to, input, which) => {
+          const sent = input as { mutationId: string; input: unknown; agent?: string }
+          // An agent's write reaches `sync.submit` as its relay call does (POD-8408).
+          if (sent.agent !== undefined) {
+            return {
+              status: 200,
+              body: await to.op({
+                op: 'agent',
+                sessionId: sent.agent,
+                call: {
+                  kind: 'sync',
+                  command: name,
+                  mutationId: sent.mutationId,
+                  input: sent.input,
+                },
+              }),
+            }
+          }
+          return await sendProcedure(to, 'sync.submit', 'mutation', {
+            mutationId: sent.mutationId,
             command: name,
             version: which.version ?? 1,
-            input: (input as { input: unknown }).input,
-          }),
+            input: sent.input,
+          })
+        },
       }
     }
     throw new Error(`${row.entry}: the harness drives tRPC and sync.submit rows only`)
@@ -388,6 +406,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** A UUID and an ISO time inside a longer string. */
 const ISO_TIME_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g
 const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+/** A Concertmaster entry's id, its time then its own minted part (`concertmasterEntryId`). */
+const ENTRY_ID_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z_[0-9A-Za-z-]+/g
 
 /**
  * How {@link normalize} shows an id-like string: `undefined` keeps it (the process's database
@@ -450,7 +470,12 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
     }
     // A fault's sentence names its log reference and the times of the row it tried, fresh in
     // each process (POD-7617).
-    return value.replace(UUID_IN_TEXT, (id) => ids(id) ?? id).replace(ISO_TIME_IN_TEXT, '<time>')
+    // A Concertmaster entry's id inside its record's id: its time and its minted part, each
+    // process its own (POD-8408).
+    return value
+      .replace(ENTRY_ID_IN_TEXT, (id) => ids(id) ?? id)
+      .replace(UUID_IN_TEXT, (id) => ids(id) ?? id)
+      .replace(ISO_TIME_IN_TEXT, '<time>')
   }
   if (typeof value === 'number') {
     if (key === 'seq') return '<seq>'
@@ -1071,6 +1096,32 @@ export async function startApiAlone(
       })) as string
     const heldMessageId = await queued('api-alone held by the machine', true)
     const queuedMessageId = await queued('api-alone queued behind it', false)
+    // A Concertmaster with two open asks, #1 and #2, its agent's (POD-8408).
+    const concertmasterId = `sess-api-alone-${mintDeviceId('cm_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: {
+        sessionId: concertmasterId,
+        machineId: daemon.machineId,
+        status: 'live',
+        agentKind: 'claude-code',
+      },
+    })
+    await world.apiAlone(M, { op: 'concertmaster', sessionId: concertmasterId })
+    for (const title of ['api-alone: which branch?', 'api-alone: run the migration?']) {
+      const asked = (await world.apiAlone(M, {
+        op: 'agent',
+        sessionId: concertmasterId,
+        call: {
+          kind: 'sync',
+          command: 'concertmaster.ask',
+          mutationId: `mut_api_alone_ask_${title.length}`,
+          input: { title },
+        },
+      })) as { ok?: { outcome?: string } }
+      if (asked.ok?.outcome !== 'applied')
+        throw new Error(`the machine process opened no ask: ${JSON.stringify(asked)}`)
+    }
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
@@ -1118,6 +1169,7 @@ export async function startApiAlone(
       unresumableAgentId,
       heldMessageId,
       queuedMessageId,
+      concertmasterId,
       automationId,
       columnSessionId,
       movableSessionId,
@@ -1204,7 +1256,11 @@ export async function startApiAlone(
       const input = which.input(fixtures)
       const sent =
         row.entry.startsWith('sync:') && input !== undefined
-          ? { mutationId: asMutationId(mintDeviceId('mut_')), input }
+          ? {
+              mutationId: asMutationId(mintDeviceId('mut_')),
+              input,
+              ...(which.agent !== undefined ? { agent: which.agent(fixtures) } : {}),
+            }
           : input
       const answerA = await row.send(a, sent, which)
       const answerC = await row.send(c, sent, which)

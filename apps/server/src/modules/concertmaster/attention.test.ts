@@ -73,14 +73,6 @@ const turnEnd = (
 ) => attention.stateChanged({ sessionId: SESSION, ownerUserId: OWNER, prev, next })
 
 describe('ConcertmasterAttention', () => {
-  it('raises "needs you" with the ask as its body when an ask opens', async () => {
-    const r = rig()
-    await r.attention.asked(SESSION, { number: 3, title: 'Ship today?' })
-    expect(r.raised).toEqual([
-      { sessionId: SESSION, ownerUserId: OWNER, title: 'Maestro needs you', body: 'Ship today?' },
-    ])
-  })
-
   it("notifies a turn's last say once, claiming it for a week", async () => {
     const r = rig({ latest: say('e1', 'The fix is merged.\nmore detail') })
     await turnEnd(r.attention)

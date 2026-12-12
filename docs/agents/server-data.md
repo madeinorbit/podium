@@ -366,6 +366,12 @@ timestamp to answer whether the member is visible. One operational row per works
 each window's expiry, so hiding one window cannot erase another edge's window. Updates prune
 expired windows, write no change-log row, and take no workspace write lock.
 
+A Concertmaster's opened ask (`reaction.concertmaster.ask-attention`, POD-8408) watches
+inserts of `concertmasterEntry`, so any process may write the ask. The worker re-reads the
+entry, its session and the feature, claims one notification fact per ask in the job's finish,
+then pushes like an attention push, gated on window visibility. Clients draw the open ask from
+its synced row.
+
 Inbox notice pushes (`reaction.notices.push`, POD-7939) watch inserts of `inboxNotice` only.
 The job commits with the new notice; duplicates, reads and resolutions schedule no new send.
 The worker re-reads the open notice, recipient preferences and current channel routes. Like

@@ -48,6 +48,8 @@ export interface ApiAloneFixtures {
    *  held by the machine's daemon, the second queued behind it, which no machine has had. */
   readonly heldMessageId: string
   readonly queuedMessageId: string
+  /** A running Concertmaster, the feature on, with its agent's open asks #1 and #2 (POD-8408). */
+  readonly concertmasterId: string
   /** An enabled one-off automation of the person in `/srv/repo`, fresh sessions, armed for
    *  {@link API_ALONE_AUTOMATION_RUN_AT}; the harness fires it (POD-8400). */
   readonly automationId: string
@@ -127,6 +129,12 @@ export interface ApiAloneCase {
   /** The branch it drives, named in a failure. */
   readonly name: string
   readonly input: (fixtures: ApiAloneFixtures) => unknown
+  /**
+   * The session whose AGENT sends it (POD-8408): a `sync:` entry then reaches each process's
+   * `sync.submit` as that agent's relay call does, with the session behind its capability.
+   * Absent: the signed-in person sends it over HTTP.
+   */
+  readonly agent?: (fixtures: ApiAloneFixtures) => string
   /** A `sync:` entry's contract version (`sync.submit`'s `version`); 1 when absent. */
   readonly version?: number
   /** Expected new session runs; each must become live and emit the fake PTY's first frames. */
@@ -158,6 +166,15 @@ export const WAIT_RECORDS = {
   pending: 'eff-api-alone-wait-pending',
   endsWhileWaiting: 'eff-api-alone-wait-ends',
 } as const
+
+/** An agent's write must apply in each process, not be refused the same way in both (POD-8408). */
+function appliedForAgent(shown: {
+  readonly answer: { readonly status: number; readonly body: unknown }
+  readonly added: Readonly<Record<string, readonly string[]>>
+}): string[] {
+  const outcome = (shown.answer.body as { ok?: { outcome?: unknown } } | null)?.ok?.outcome
+  return outcome === 'applied' ? [] : [`the write did not apply: ${JSON.stringify(shown.answer)}`]
+}
 
 /**
  * What a message to a session must show (POD-8383): a successful answer, its queued row, and the
@@ -934,6 +951,63 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       perProcess: { keys: ['sampledAt'], why: "the window ends at the answering process's clock" },
     },
   ],
+  // The Concertmaster's agent writes its own conversation, on rows (POD-8408).
+  'sync:concertmaster.say': [
+    {
+      name: 'a message to its person',
+      agent: ({ concertmasterId }) => concertmasterId,
+      input: () => ({ body: 'api-alone: the branch is ready' }),
+      expect: appliedForAgent,
+    },
+  ],
+  'sync:concertmaster.ack': [
+    {
+      name: "a receipt of its person's message",
+      agent: ({ concertmasterId }) => concertmasterId,
+      input: () => ({ body: 'on it' }),
+      expect: appliedForAgent,
+    },
+  ],
+  'sync:concertmaster.ask': [
+    {
+      name: 'a question to its person: its push is a reaction on the row',
+      agent: ({ concertmasterId }) => concertmasterId,
+      input: () => ({ title: 'api-alone: merge now?' }),
+      expect: appliedForAgent,
+    },
+    {
+      name: 'a decision with its options',
+      agent: ({ concertmasterId }) => concertmasterId,
+      input: () => ({ kind: 'decision', title: 'api-alone: which one?', options: ['a', 'b'] }),
+      expect: appliedForAgent,
+    },
+  ],
+  'sync:concertmaster.update': [
+    {
+      name: "an open ask's words",
+      agent: ({ concertmasterId }) => concertmasterId,
+      // #3: the ask case's question. The writes run in name order (ack, ask, assign, resolve,
+      // retract, say, update), so #1 is resolved by then.
+      input: () => ({ number: 3, title: 'api-alone: merge now, or after the review?' }),
+      expect: appliedForAgent,
+    },
+  ],
+  'sync:concertmaster.resolve': [
+    {
+      name: 'an open ask answered in the chat',
+      agent: ({ concertmasterId }) => concertmasterId,
+      input: () => ({ number: 1, answer: 'main' }),
+      expect: appliedForAgent,
+    },
+  ],
+  'sync:concertmaster.retract': [
+    {
+      name: 'an open ask taken back',
+      agent: ({ concertmasterId }) => concertmasterId,
+      input: () => ({ number: 2, reason: 'not needed after all' }),
+      expect: appliedForAgent,
+    },
+  ],
   'trpc:perf.snapshot': [
     {
       name: "the answering process's diagnostics",
@@ -1433,9 +1507,14 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       input: () => ({ worktreePath: '/srv/repo', machineId: 'mach-api-alone-absent' }),
     },
   ],
-  // The person's Concertmaster writes, on rows (POD-8161): the feature is off in the fixture.
+  // The person's Concertmaster writes, on rows (POD-8161). The fixture turns the feature on for
+  // its Concertmaster (POD-8408), so marking any other session would change what later cases
+  // read: the case marks that Concertmaster again.
   'sync:concertmaster.assign': [
-    { name: 'the feature is off', input: ({ sessionId }) => ({ sessionId, on: true }) },
+    {
+      name: 'a session that is a Concertmaster already',
+      input: ({ concertmasterId }) => ({ sessionId: concertmasterId, on: true }),
+    },
     {
       name: 'a session that does not exist',
       input: () => ({ sessionId: ABSENT_SESSION, on: true }),
@@ -1576,11 +1655,16 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
     {
       name: 'a message no machine has had: withdrawn here',
       input: ({ queuedMessageId }) => ({ id: queuedMessageId }),
+      // The answer is the stamped request (a unit of work); the withdrawal follows its commit,
+      // so the saved message shows it.
       expect: ({ answer, added }) => {
-        const data = (answer.body as { result?: { data?: { deliveryStatus?: unknown } } } | null)
-          ?.result?.data
+        const id = (answer.body as { result?: { data?: { id?: unknown } } } | null)?.result?.data
+          ?.id
+        const cancelled = (added.messages ?? []).some(
+          (row) => typeof id === 'string' && row.includes(id) && row.includes('"cancelled"'),
+        )
         return [
-          ...(answer.status === 200 && data?.deliveryStatus === 'cancelled'
+          ...(answer.status === 200 && cancelled
             ? []
             : [`the message was not cancelled: ${answer.status} ${JSON.stringify(answer.body)}`]),
           ...(retractsAdded(added) === 0 ? [] : ['a withdrawal here asked the machine']),

@@ -108,12 +108,6 @@ export interface ConcertmasterDeps {
   /** A stored message by id, for the delivered-message record. */
   message(id: string): Promise<MessageRow | null>
   /**
-   * An ask was opened: raise its person's attention (POD-7536). Called inside
-   * the ask's write; what it raises goes out once that write commits. Never
-   * fails the ask. Absent = nothing is raised (a test, a hand-built server).
-   */
-  asked?(sessionId: SessionId, ask: { number: number; title: string }): Promise<void>
-  /**
    * The time zone of the session's person (POD-7719): its owner's `timeZone`
    * preference, an IANA name. Undefined or empty: not known, and the rules say
    * so. Absent = never known (a test, a hand-built server).
@@ -382,7 +376,7 @@ export class ConcertmasterService {
       ...(options !== undefined && options.length > 0 ? { options } : {}),
       createdAt,
     })
-    await this.deps.asked?.(sessionId, { number: row.number ?? 0, title })
+    // Its person hears of it from the row: the synced ask, and its push (`ask-attention.ts`).
     return { number: row.number ?? 0, entryId: row.id }
   }
 

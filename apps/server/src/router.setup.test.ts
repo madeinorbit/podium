@@ -651,7 +651,9 @@ describe('setup tRPC', () => {
       expect((await harness!.settings.getSettings()).deployment.updateChannel).toBe('edge')
       expect(await other.settings.getSettings()).toEqual(beforeOther)
       expect(readFileSync(join(dir, 'config.json'), 'utf8')).toBe(beforeConfig)
-      expect(refresh).toHaveBeenCalledExactlyOnceWith('edge')
+      // A hosted workspace's channel is its own row: rollout runs only on a self-hosted server, so
+      // no update target follows it (POD-8160 option c; POD-8408).
+      expect(refresh).not.toHaveBeenCalled()
     })
 
     it('keeps the static setup.options and setup.commandFor helpers available', async () => {

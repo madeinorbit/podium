@@ -421,13 +421,12 @@ export interface ApiServices {
   readonly messageGate: MessageGate
   /**
    * The Concertmaster's writes and a teammate's check, on rows: the person's (`assign`,
-   * `respond`, POD-8161) and the agent's (`say`, `ack`, `update`, `resolve`, `retract`, POD-8408).
-   * Not `ask`: this one raises no attention for an opened ask, so that stays the machine
-   * process's.
+   * `respond`, POD-8161) and the agent's (`say`, `ack`, `ask`, `update`, `resolve`, `retract`,
+   * POD-8408). An opened ask's push is a worker reaction on its row (`ask-attention.ts`).
    */
   readonly concertmaster: Pick<
     ConcertmasterService,
-    'assign' | 'respond' | 'teammate' | 'say' | 'ack' | 'update' | 'resolve' | 'retract'
+    'assign' | 'respond' | 'teammate' | 'say' | 'ack' | 'ask' | 'update' | 'resolve' | 'retract'
   >
   /** The mail policy: the delivery's apply-time check and the gate's ceiling, one object. */
   readonly mailPolicy: PrincipalMailPolicyPorts
