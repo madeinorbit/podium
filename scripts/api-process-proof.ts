@@ -22,7 +22,8 @@ const parts: { name: string; code: number; ms: number }[] = []
 const summary = () => {
   const ms = Math.round(performance.now() - started)
   const complete = engine === undefined
-  const passed = parts.length === engines.length * 2 && parts.every((part) => part.code === 0)
+  const expectedParts = engines.length * 2 + (engines.includes('pg') ? 1 : 0)
+  const passed = parts.length === expectedParts && parts.every((part) => part.code === 0)
   const withinBudget = ms < 30 * 60_000
   writeFileSync(
     join(out, 'run.json'),
@@ -77,6 +78,18 @@ for (const selected of engines) {
       'all',
       `--engine=${selected}`,
       `--out=${join(out, `scenarios-${selected}`)}`,
+    ],
+    {},
+  )
+}
+if (engines.includes('pg')) {
+  await run(
+    'slow-reader',
+    [
+      '--no-env-file',
+      '--conditions=@podium/source',
+      'apps/server/src/test-support/api-process-proof/slow-reader.ts',
+      `--out=${out}`,
     ],
     {},
   )

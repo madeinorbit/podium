@@ -571,12 +571,24 @@ The proof that an `api` process holds no session, terminal or machine connection
 reached from** (the boundary in `scripts/api-boundary.ts`, the roots it walks, a request
 handler that starts to need a live object). Run it only on an agent VM, one part at a time.
 
+```bash
+bun run test:api-process-proof -- --out=/tmp/api-proof
+```
+
+This command runs the surface and scenarios on Postgres, then on SQLite, then C0's slow
+reader, sequentially. `run.json` records every exit code and elapsed time, and the command
+fails if a part fails or the total exceeds 30 minutes. `--engine=pg` or `--engine=sqlite`
+runs a diagnostic subset and marks the report incomplete. Real-daemon and fresh-installer
+evidence, and the deliberately broken boundary fixture, are recorded separately on the issue.
+
 1. **The surface run**, `apps/server/src/api-process-proof.core-process.bun.test.ts`. It skips
    unless `API_PROCESS_PROOF=1`. On each engine it starts the api-alone processes (two api
    processes A and B, a machine process M, the reference C) with the test router in front, and
    sends at least one real request to **every** row of `API_SURFACE`: the driven rows with their
    api-alone cases, the other tRPC and `sync.submit` rows with an input sampled from their
-   schema, each HTTP row with a request of its own, each socket by dialling it. Each answer is
+   schema, each HTTP row with a request of its own, each socket by dialling it. A generated
+   input must get a successful application answer: equal validation refusals do not establish
+   coverage. Each answer is
    compared with C's. A verdict-d row is sent again with M stopped and must answer its refusal.
    A verdict-e path must be served through the router and refused by A and B themselves. After
    the run, A's and B's live census must show nothing built and their heaps no `Session`,
@@ -590,7 +602,9 @@ handler that starts to need a live object). Run it only on an agent VM, one part
    ```
 
    `API_PROCESS_PROOF_ROWS=<entry>,<entry>` drives only those rows, to repeat a family after
-   its fix. The run prints a `ROW` line per row and writes `surface-<engine>.json`.
+   its fix. `API_PROCESS_PROOF_ENGINE=pg|sqlite` selects one engine. The run prints a `ROW`
+   line per row, checkpoints `surface-<engine>.partial.json` after each row, and writes
+   `surface-<engine>.json` when the run finishes.
 
 2. **The scenarios**, `apps/server/src/test-support/api-process-proof/scenarios.ts`, a script
    on the many-workspace deployment. It runs scenarios 1 to 7: lost updates, mixed load against
@@ -605,6 +619,13 @@ handler that starts to need a live object). Run it only on an agent VM, one part
    ```
 
    A single scenario is `scenarios.ts 4` (Postgres) or `scenarios.ts 1 --engine=sqlite`.
+
+3. **C0's slow reader**, `test-support/api-process-proof/slow-reader.ts`. The production
+   send pump runs in a separate TCP machine fixture process, and the deployment router sends
+   its 50 MiB bootstrap to a raw client that reads at 100 KiB/s. It checks every chunk in
+   order and no disconnect, and writes `slow-reader.json`. This isolates the transport;
+   the fixture generates bootstrap data and runs no database or ClientMux. `--smoke` uses
+   4 MiB at 512 KiB/s for diagnosis and marks that result outside the acceptance shape.
 
 
 ## The `@podium/server` lane is generated — regenerate it when you add a test
