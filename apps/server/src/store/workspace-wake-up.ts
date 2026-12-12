@@ -199,10 +199,16 @@ function jobKey(workspace: string): WakeUpKey {
 /** The `job` signal's key of an install-level job. */
 export const INSTALL_JOB_KEY = '-install-'
 
-function parseNamedKey(key: WakeUpKey): { workspaceId: WorkspaceId; id: string } | undefined {
+/**
+ * A named key read back: its workspace and id. Elements after the second are the next build's
+ * (POD-8484: two consecutive builds share the transport during a rolling deploy) and are ignored.
+ */
+export function parseNamedKey(
+  key: WakeUpKey,
+): { workspaceId: WorkspaceId; id: string } | undefined {
   try {
     const parsed: unknown = JSON.parse(key)
-    if (!Array.isArray(parsed) || parsed.length !== 2) return undefined
+    if (!Array.isArray(parsed) || parsed.length < 2) return undefined
     const [workspaceId, id] = parsed as unknown[]
     if (typeof workspaceId !== 'string' || typeof id !== 'string') return undefined
     return { workspaceId: workspaceId as WorkspaceId, id }

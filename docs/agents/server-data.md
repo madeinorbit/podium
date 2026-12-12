@@ -33,8 +33,10 @@ use the normal write funnel and a durable completion receipt.
 §2.7]. SQLite migrates at boot from `apps/server/src/migrations/drizzle/`; Postgres has its
 own chain in `apps/server/src/migrations/pg/drizzle/`, starting from one baseline generated
 from the Postgres schema twin and never edited by hand. On hosted Postgres migrating is a
-deploy step, `podium server migrate --database <url>`; a server only checks the ledger at
-boot. The baseline is named after the newest SQLite migration it covers, so **every new
+deploy step, `podium server migrate --database <url>`; a server only checks the ledger and the
+schema floor at boot ("The schema window" under [Workspaces](#workspaces)). The migrator waits
+at most `--lock-timeout` (5 s) for a lock live traffic holds and exits 75 when it gives up,
+having applied nothing; the deploy runs it again. The baseline is named after the newest SQLite migration it covers, so **every new
 SQLite migration changes the Postgres chain too**:
 
 1. Edit `apps/server/src/migrations/schema.ts` and its twin `migrations/pg/schema.ts`
@@ -110,6 +112,43 @@ ON CONFLICT (workspace_id, kind) DO UPDATE SET generation = sync_kind.generation
 ```
 
 (`WHERE true` settles SQLite's parse of an upsert over a `SELECT`.) A bump that names one workspace, or no workspace, is wrong: on a hosted database it would leave the other workspaces' clients on stale records.
+
+**The schema window** [POD-8484, `apps/server/src/migrations/schema-window.ts`]. During a rolling
+deploy two consecutive builds, N and N+1, serve one database side by side for minutes, in every
+role, and a rollback starts N on the database N+1 migrated. So **N and N+1 must both run on the
+database after N+1's migrations.** Client apps and daemons are not part of this rule: an older
+one gets the update notice.
+
+- **Expand-only by default.** A migration adds tables, columns with defaults and indexes; N
+  ignores what it does not know (`bun run audit:expand-only` checks it).
+- **The schema floor.** Every build carries `SCHEMA_LEVEL`. The install table `schema_floor` holds
+  one row, the database's floor (no row is 0). A booting server refuses a database whose floor
+  is above its level, and one that lacks a migration it defines; it serves a database with
+  migrations it does not define and logs them. On Postgres the ledger records each migration's
+  class (`expand`, `contract`, `backfill-job`) next to its name.
+- **A contract step** (a drop, a rename, a rebuild, a rewrite N still reads or writes) ships a
+  release after the code that stopped needing what it removes. That earlier release raises
+  `SCHEMA_LEVEL`; the contract migration carries the line `-- podium:contract` and raises the
+  floor to the level its build carries, with the statement `schemaFloorRaise(level)` writes (the
+  same text on both engines). The build before it still starts; the one before that refuses.
+- **A data migration** (INSERT, UPDATE or DELETE on a table it did not create) rewrites rows
+  that N keeps writing in the old shape while N+1 runs. It is one of two things:
+  - **(a) a contract step**: `-- podium:contract` and the floor raise, so it ships a release
+    after the code that writes the new shape and nothing writes the old shape any more; or
+  - **(b) a backfill job**: the migration carries `-- podium:backfill-job` and only schedules a
+    job (an `INSERT INTO jobs`); the job rewrites the rows after the deploy, through the store,
+    and bumps the kind generations itself. Write the job so a row N writes in the old shape
+    during the deploy is still found (run it again, or make the read accept both shapes).
+
+  A job row needs no mark (an older runner skips kinds it does not know). A reviewed exception
+  that writes no row old code writes (a new key) goes in the chain's `dmlExemptions` in
+  `scripts/audit-expand-only-migrations.ts`, with its reason. The gate fails anything else.
+- **The wire between processes** follows the same rule: a shape read from the other build
+  accepts fields it does not know and drops them; a kind it does not know is refused with a
+  typed answer the caller treats as not available here. Job kinds, machine command kinds and
+  bodies, the machine query pipe, wake-up signals and change-log record kinds are the surfaces;
+  each has a two-builds test, listed in `docs/agents/testing.md` under "Two builds on one
+  database".
 
 **A process serves many workspaces.** No start option, plugin hook or role names one workspace
 (POD-8095): a hosted process starts with none loaded, and loads each on its first request,

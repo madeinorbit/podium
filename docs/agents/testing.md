@@ -571,6 +571,27 @@ Measurements and rationale: [POD-520 cache shards](pod-520-server-test-cache-sha
 [POD-523 pre-migrated store fixture](pod-523-pre-migrated-store-fixture.md),
 [POD-527 runner reuse](pod-527-runner-reuse.md).
 
+## Two builds on one database
+
+The schema window (POD-8484; `docs/agents/server-data.md`, "The schema window") has one test
+per surface two consecutive builds share. Run the ones a change touches; a change to a surface's
+shape (a new job kind, command kind, pipe field, wake-up signal, record kind) or to a migration's
+class runs its test:
+
+| Surface | Test | Lane |
+|---|---|---|
+| Schema floor, boot check, ledger class, migrate lock timeout (Postgres) | `apps/server/src/migrations/pg/runner.test.ts`, "the schema window" | `bun run test:lane -- server-store-pg apps/server/src/migrations/pg/runner.test.ts` |
+| Schema floor (SQLite) | `apps/server/src/migrations/schema-window.test.ts` | `bun run test:file -- <path>` |
+| Contract and data-migration marks | `scripts/audit-expand-only-migrations.test.ts`, and `bun run audit:expand-only --probe` | `bun run test:file -- <path>` |
+| Job kinds | `apps/server/src/store/jobs.test.ts`, "two consecutive builds on one jobs table" | `bun run test:file -- <path>` (both engines) |
+| Machine command kinds and bodies | `apps/server/src/modules/machine-commands/machine-commands.test.ts`, "two consecutive builds" | `bun run test:file -- <path>` |
+| The pipe between processes | `apps/server/src/modules/machine-queries/pipe.test.ts`, "two consecutive builds" | `bun run test:file -- <path>` |
+| Wake-up signals | `apps/server/src/store/wake-up-two-builds.test.ts` | `bun run test:file -- <path>` |
+| Change-log record kinds and fields | `packages/sync/src/change-log.test.ts`, "rows written by the next build" | `bun run test:file -- <path>` |
+
+`audit:expand-only` runs in CI (with `migration:check`), not in the lean gate; run it on a
+migration change.
+
 ## Shared-host resource guard
 
 The shared forked Vitest configuration defaults to at most two workers and keeps one worker available as the floor. This is the safe default for a shared development host, so a test run leaves headroom for the live Podium instance and other agent sessions. Set `PODIUM_TEST_WORKERS=<positive integer>` to choose another ceiling, or `PODIUM_TEST_WORKERS=auto` to restore Vitest's CPU-count default on a dedicated CI/test host. `fileParallelism` remains enabled.

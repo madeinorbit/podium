@@ -31,6 +31,7 @@ import {
   PipeBroken,
   type RelayCall,
   type RelayHandler,
+  type RelayResult,
   resolveLinkHolderPipeSettings,
 } from './pipe'
 
@@ -84,6 +85,43 @@ describe('the local adapter', () => {
     expect(result).toEqual({ ok: true, answer: { text: 'there' } })
     expect(received).toEqual([CALL])
     expect(caller.privateTo(holder.address as string)).toBe(true)
+  })
+
+  it('two consecutive builds: fields of the next build are dropped, its new reasons read as failed (POD-8484)', async () => {
+    const dir = stateDir()
+    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    const received: RelayCall[] = []
+    const answers: unknown[] = [
+      { ok: true, answer: { text: 'there' }, servedBy: 'next' },
+      { ok: false, reason: 'quota-spent', message: 'Not now.' },
+      { held: false, until: 5 },
+    ]
+    await holder.listen(
+      async (call) => {
+        received.push(call)
+        return answers[received.length - 1] as RelayResult
+      },
+      (call) => ({ holder: 'a', loaded: call.workspaceId === 'ws-1', since: 1 }) as never,
+    )
+    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const address = holder.address as string
+    const signal = new AbortController().signal
+    // The next build's call: one field more. The holder reads the call without it.
+    const nextCall = { ...CALL, priority: 'high' } as RelayCall
+    await expect(caller.call(address, nextCall, { signal })).resolves.toEqual({
+      ok: true,
+      answer: { text: 'there' },
+    })
+    expect(received[0]).toEqual(CALL)
+    await expect(caller.call(address, nextCall, { signal })).resolves.toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'Not now.',
+    })
+    await expect(caller.call(address, nextCall, { signal })).resolves.toEqual({ held: false })
+    await expect(
+      caller.holds(address, { workspaceId: 'ws-1', holder: 'b', asOf: 2 } as never, { signal }),
+    ).resolves.toEqual({ holder: 'a', loaded: true })
   })
 
   it('a second live process over the same state folder takes a socket of its own', async () => {

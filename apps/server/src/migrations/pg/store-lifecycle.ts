@@ -5,8 +5,9 @@
  * loaded only for a `postgres://` location, so a SQLite store never loads postgres.js.
  *
  * WHAT IT DOES AT OPEN. The ledger check (`preparePgStoreSchema`): a database behind
- * this build, or carrying a migration it does not know, is refused, because on hosted
- * migrating is a deploy step (`podium server migrate`). With `migrateAtBoot` (tests and
+ * this build is refused, because on hosted migrating is a deploy step (`podium server
+ * migrate`), and so is one whose schema floor is above this build's level; one carrying
+ * migrations of the next build is served (the schema window, `../schema-window.ts`). With `migrateAtBoot` (tests and
  * local development) it migrates instead. Then one pool and the store's executor over it,
  * on the Postgres query layer and the full twin of the store's tables.
  *

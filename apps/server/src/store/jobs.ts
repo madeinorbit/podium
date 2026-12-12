@@ -785,7 +785,7 @@ export class JobsRepository {
    * The next due rows of `lane`, in due order: one statement. With `workspaces`, only the rows
    * of those workspaces (a runner that serves a set, POD-8092); the caller issues no statement
    * for an empty set. Rows of the kinds in `skip` are passed over (a runner with no room for
-   * them, POD-7905).
+   * them, POD-7905, or kinds of another build it does not know, POD-8484).
    */
   async due(
     lane: JobLane,

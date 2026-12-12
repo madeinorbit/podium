@@ -647,6 +647,91 @@ describe('a held kind', () => {
   })
 })
 
+describe('two consecutive builds on one jobs table (POD-8484)', () => {
+  it("an old-build runner and a new-build runner each run their own kinds and skip the other's", async () => {
+    const ran: string[] = []
+    const define = (registry: JobKinds, kind: string, build: string) =>
+      registry.define({
+        kind,
+        payload: NO_PAYLOAD,
+        maxItems: 1,
+        run: async (ctx) => {
+          ran.push(`${build}:${kind}:${ctx.key}`)
+          return 'done'
+        },
+      })
+    // Build N knows `test.both` and `test.retired` (N+1 removed it); N+1 knows `test.both` and
+    // `test.added` (N has never heard of it).
+    const oldKinds = createJobKinds(new Map())
+    const newKinds = createJobKinds(new Map())
+    define(oldKinds, 'test.both', 'old')
+    define(oldKinds, 'test.retired', 'old')
+    define(newKinds, 'test.both', 'new')
+    define(newKinds, 'test.added', 'new')
+    const row = (kind: string, key: string, dueAt: number): ScheduleJobRow => ({
+      workspace: '',
+      kind,
+      key,
+      lane: 'worker',
+      dueAt,
+      payloadJson: null,
+    })
+    // Three rows of the new kind first in due order, more than the old runner's scan bound.
+    await database.jobs.scheduleMany([
+      row('test.added', 'a0', 1),
+      row('test.added', 'a1', 1),
+      row('test.added', 'a2', 1),
+      row('test.retired', 'r0', 1_000),
+      row('test.both', 'b0', 2_000),
+    ])
+    const old = new JobRunner({
+      database,
+      kinds: oldKinds,
+      lane: 'worker',
+      holder: 'old',
+      pollMs: 60_000,
+      scanLimit: 2,
+    })
+    const next = new JobRunner({
+      database,
+      kinds: newKinds,
+      lane: 'worker',
+      holder: 'new',
+      pollMs: 60_000,
+      scanLimit: 2,
+    })
+    const due = vi.spyOn(database.jobs, 'due')
+
+    // The old runner's first scan reads only rows it does not know; it learns the kind, and
+    // the next scans pass them over in the statement and reach its own rows. (A bounded loop:
+    // the fixture's own seeded rows may take a scan of their own.)
+    await old.pollOnce()
+    await old.settled()
+    expect(ran).toEqual([])
+    expect(old.diagnostics().unknownKinds).toContain('test.added')
+    for (let i = 0; i < 6 && ran.length < 2; i++) {
+      await old.pollOnce()
+      await old.settled()
+    }
+    expect(due.mock.lastCall?.[3]).toContain('test.added')
+    expect(ran.sort()).toEqual(['old:test.both:b0', 'old:test.retired:r0'])
+    expect(await database.jobs.get('', 'test.added', 'a0')).toMatchObject({ holder: null })
+
+    // The new runner runs its own kind and leaves the old build's alone.
+    ran.length = 0
+    await database.jobs.schedule(row('test.retired', 'r1', 1))
+    for (let i = 0; i < 4; i++) {
+      await next.pollOnce()
+      await next.settled()
+    }
+    expect(ran.sort()).toEqual(['new:test.added:a0', 'new:test.added:a1', 'new:test.added:a2'])
+    expect(next.diagnostics().unknownKinds).toContain('test.retired')
+    expect(await database.jobs.get('', 'test.retired', 'r1')).toMatchObject({ holder: null })
+    await old.close(500)
+    await next.close(500)
+  })
+})
+
 describe('held runs have their own pool (POD-7905)', () => {
   /** A held kind whose runs wait for their signal, as a long poll does. */
   const defineHeldPoll = (kind: string, holdMs = 60_000) =>

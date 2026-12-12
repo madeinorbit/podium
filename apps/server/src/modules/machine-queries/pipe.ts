@@ -39,6 +39,13 @@
  *   shared secret from its environment (`PODIUM_INTERNAL_*`, docs/configuration.md); every call
  *   carries the secret, compared in constant time, and a call without it is answered 401.
  *
+ * TWO BUILDS ON ONE PIPE (POD-8484). During a rolling deploy the asker and the link holder may be
+ * consecutive builds. So every shape here reads an object with fields it does not know (they
+ * are dropped; a field a build adds is optional and safe to ignore), a refusal reason it does not
+ * know reads as `failed` with its sentence, and a query kind the holder does not define is
+ * answered `{ ok: false, reason: 'unknown-kind' }` (`service.ts`), which the asker treats as not
+ * available here.
+ *
  * PRIVATE. A kind that may carry a secret crosses only a pipe judged private
  * ({@link LinkHolderPipe.privateTo}): a Unix socket, a loopback address, an `https` address, or a
  * deployment that declares its internal path encrypted (`PODIUM_INTERNAL_ENCRYPTED`).
@@ -95,27 +102,29 @@ export const RelayCall = z
     /** A live control call's id (POD-8123): the frame's id on the machine, sent at most once. */
     callId: z.string().uuid().optional(),
   })
-  .strict()
+  // Not strict: a field of the next build is dropped, not a refused call (POD-8484).
+  .strip()
 export type RelayCall = z.infer<typeof RelayCall>
 
 /** What a call answers: the link holder's result, or that it holds no link to the machine. */
 export const RelayResult = z.union([
-  z.object({ ok: z.literal(true), answer: z.unknown() }).strict(),
+  z.object({ ok: z.literal(true), answer: z.unknown() }).strip(),
   z
     .object({
       ok: z.literal(false),
-      reason: MachineQueryReason,
+      // A reason the next build added reads as `failed`, its sentence kept (POD-8484).
+      reason: MachineQueryReason.catch('failed'),
       message: z.string().max(MACHINE_QUERY_MESSAGE_MAX).optional(),
     })
-    .strict(),
-  z.object({ held: z.literal(false) }).strict(),
+    .strip(),
+  z.object({ held: z.literal(false) }).strip(),
   /** A live control action the holder sent, and whether it happened is not known (POD-8123). */
   z
     .object({
       unknown: z.literal(true),
       message: z.string().max(MACHINE_QUERY_MESSAGE_MAX).optional(),
     })
-    .strict(),
+    .strip(),
 ])
 export type RelayResult = z.infer<typeof RelayResult>
 
@@ -125,13 +134,13 @@ export type RelayHandler = (call: RelayCall, signal: AbortSignal) => Promise<Rel
 /** The `holds` question: does the process named `holder` hold `workspaceId` live? */
 export const HoldsCall = z
   .object({ workspaceId: PipeWorkspace, holder: z.string().min(1).max(256) })
-  .strict()
+  .strip()
 export type HoldsCall = z.infer<typeof HoldsCall>
 
 /** The answer: the id of the process that answered, and whether it has the workspace live. */
 export const HoldsAnswer = z
   .object({ holder: z.string().min(1).max(256), loaded: z.boolean() })
-  .strict()
+  .strip()
 export type HoldsAnswer = z.infer<typeof HoldsAnswer>
 
 /** The listener's side of `holds`: answered from memory, at once. */
@@ -342,7 +351,8 @@ async function postTo<T>(
   body: RelayCall | HoldsCall,
   signal: AbortSignal,
   secret: string | undefined,
-  shape: z.ZodType<T>,
+  // Input `unknown`: a shape may read a value of the next build into one of its own (`.catch`).
+  shape: z.ZodType<T, z.ZodTypeDef, unknown>,
   options: { readonly fresh?: boolean } = {},
 ): Promise<T> {
   let url: string

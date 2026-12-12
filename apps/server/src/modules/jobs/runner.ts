@@ -567,8 +567,15 @@ export class JobRunner {
     // Serving no workspace now: no statement names one.
     if (set?.length === 0) return
     this.scans += 1
+    // Rows of the kinds it has no room for, and of the kinds it met and does not know (the next
+    // build's, in a rolling deploy or after a rollback, POD-8484), are passed over in the
+    // statement: they would otherwise fill the scan's limit and keep this runner's own due rows
+    // out of every scan.
     const due = shuffle(
-      await this.database.jobs.due(this.lane, this.scanLimit, set, this.kindsWithoutRoom()),
+      await this.database.jobs.due(this.lane, this.scanLimit, set, [
+        ...this.kindsWithoutRoom(),
+        ...this.unknownKinds,
+      ]),
       this.random,
     )
     this.options.afterScan?.()

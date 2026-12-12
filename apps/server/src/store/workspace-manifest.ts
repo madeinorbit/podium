@@ -280,6 +280,13 @@ export const TABLE_MANIFEST = {
     reason:
       "a workspace's lifecycle history (POD-8490): provisioned, suspended, lifted, deletion and purge, written with the change it records and never purged, so it outlives the workspace; no row is synced to a client app",
   },
+  schema_floor: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'singleton',
+    reason:
+      "the database's schema floor (POD-8484): one row, raised only by a contract migration's own SQL; a build whose schema level is below it refuses to start. One per database, read at boot and by the migrator; never synced",
+  },
   jobs: {
     class: 'install',
     origin: 'schema',
@@ -600,6 +607,7 @@ export const INSTALL_TABLE_EXPORTS = {
   workspace_state: 'workspaceState',
   workspace_suspensions: 'workspaceSuspensions',
   workspace_lifecycle_events: 'workspaceLifecycleEvents',
+  schema_floor: 'schemaFloor',
 } as const satisfies Partial<Record<InstallTableName, string>>
 export type InstallTableExport = (typeof INSTALL_TABLE_EXPORTS)[keyof typeof INSTALL_TABLE_EXPORTS]
 

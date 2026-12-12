@@ -7,6 +7,7 @@ import {
   minAvailableSeq,
   readChangesRange,
   retainsAfter,
+  sequencedChangesOf,
 } from './change-log'
 import { ModelAuthority as Authority } from './conformance/model-records'
 import {
@@ -228,5 +229,30 @@ describe('bounded change-log ranges', () => {
     await expect(collect(readChangesRange(fixture().store, 0, 3, size))).rejects.toBeInstanceOf(
       RangeError,
     )
+  })
+})
+
+describe('rows written by the next build (POD-8484)', () => {
+  it('leaves out a record kind this build does not know and keeps a known record with fields it does not know', () => {
+    const rows: ChangeLogReadRow[] = [
+      row(1),
+      {
+        seq: 2,
+        entity: 'nextBuildKind' as ChangeLogReadRow['entity'],
+        entityId: 'x1',
+        op: 'upsert',
+        payload: '{"a":1}',
+      },
+      {
+        seq: 3,
+        entity: 'session',
+        entityId: 's3',
+        op: 'upsert',
+        payload: JSON.stringify({ n: 3, addedLater: true }),
+      },
+    ]
+    const changes = sequencedChangesOf(rows)
+    expect(changes.map((change) => change.seq)).toEqual([1, 3])
+    expect(changes[1]).toMatchObject({ value: { n: 3, addedLater: true } })
   })
 })

@@ -4134,3 +4134,15 @@ export const workspaceUsage = pgTable(
     ),
   ],
 )
+
+export const schemaFloor = pgTable(
+  'schema_floor',
+  {
+    id: int8('id').notNull().$type<SqliteRow<'schemaFloor'>['id']>(),
+    floor: int8('floor').notNull().$type<SqliteRow<'schemaFloor'>['floor']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'schema_floor_pk', columns: [table.id] }),
+    check('schema_floor_one_row', sql`id = 1`),
+  ],
+)

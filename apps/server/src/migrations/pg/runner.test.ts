@@ -10,15 +10,20 @@
 
 import postgres from 'postgres'
 import { afterEach, describe, expect, it } from 'vitest'
+import { captureLogs } from '../../test-support/capture-logs'
 import { emptyPgTestDatabase, testStoreEngine } from '../../test-support/pg-test-database'
 import type { DrizzleMigration } from '../index'
+import { BACKFILL_JOB_MARK, CONTRACT_MARK, SCHEMA_LEVEL, schemaFloorRaise } from '../schema-window'
 import {
   checkPgLedger,
   isRewrite,
+  MIGRATE_EXIT_LOCK_TIMEOUT,
   migratePg,
   migrationStatements,
   PG_MIGRATIONS,
+  PgMigrationLockTimeout,
   PgMigrationRefusal,
+  parseDurationMs,
   pgMigrateCommand,
   planPgMigrations,
   preparePgStoreSchema,
@@ -29,6 +34,20 @@ const migration = (name: string, sql: string): DrizzleMigration => ({ name, sql 
 const A = migration('20270101000000_a', 'CREATE TABLE a (id bigint PRIMARY KEY);')
 const B = migration('20270102000000_b', 'CREATE TABLE b (id bigint PRIMARY KEY);')
 const C = migration('20270103000000_c', 'CREATE TABLE c (id bigint PRIMARY KEY);')
+
+/** The schema window's table, as the real chain creates it (POD-8484). */
+const FLOOR = migration(
+  '20270100000000_schema-floor',
+  'CREATE TABLE schema_floor (id bigint PRIMARY KEY CHECK (id = 1), floor bigint NOT NULL);',
+)
+/** The level of the build these tests play: this build's. */
+const L = SCHEMA_LEVEL
+/** The next build's contract step: drops what build L no longer uses and raises the floor. */
+const contractAt = (level: number) =>
+  migration(
+    '20270104000000_contract',
+    `${CONTRACT_MARK}\n${schemaFloorRaise(level)}\n--> statement-breakpoint\nDROP TABLE c;`,
+  )
 
 describe('the plan', () => {
   it('applies what the ledger lacks, in name order', () => {
@@ -54,6 +73,16 @@ describe('the plan', () => {
       outOfOrder: [B.name],
       outOfOrderRewrites: [B.name],
     })
+  })
+
+  it('reads a migrate time flag in ms, s or m, and nothing else', () => {
+    expect(parseDurationMs('500ms')).toBe(500)
+    expect(parseDurationMs('5s')).toBe(5_000)
+    expect(parseDurationMs('2m')).toBe(120_000)
+    expect(parseDurationMs('250')).toBe(250)
+    for (const bad of [undefined, '', '0', '-1s', '1.5s', '5h', 's']) {
+      expect(parseDurationMs(bad)).toBeUndefined()
+    }
   })
 
   it('reads the rewrite mark only as a line of its own', () => {
@@ -133,21 +162,165 @@ describe.skipIf(testStoreEngine() !== 'pg')('the runner on Postgres', () => {
     expect(await tables(sql)).toEqual(built)
   })
 
-  it('refuses a database that has applied a migration this build does not define', async () => {
-    const { sql } = await fresh()
-    await migratePg(sql, [A])
-    await sql.unsafe(
-      "INSERT INTO drizzle.__drizzle_migrations (hash, created_at, name) VALUES ('', 0, '20270201000000_from_a_newer_build')",
-    )
-    const refused = migratePg(sql, [A, B])
-    await expect(refused).rejects.toBeInstanceOf(PgMigrationRefusal)
-    await expect(refused).rejects.toMatchObject({ reason: 'newer-than-build' })
-    await expect(refused).rejects.toThrow(
-      /20270201000000_from_a_newer_build.*downgrades are not supported/,
-    )
-    // Nothing applied: B's table is absent and the ledger is as it was.
-    expect(await tables(sql)).toEqual(['a'])
-    expect(await checkPgLedger(sql, [A, B]).catch((error) => error.reason)).toBe('newer-than-build')
+  describe('the schema window (POD-8484)', () => {
+    it('a build at level L starts on a database with an expand migration it does not know, and logs it', async () => {
+      const { url, sql } = await fresh()
+      // The next build migrated: one expand-only migration more than this build defines.
+      await migratePg(sql, [FLOOR, A, B], { level: L + 1 })
+      const logs = captureLogs()
+      try {
+        expect(await checkPgLedger(sql, [FLOOR, A], L)).toEqual({
+          applied: 3,
+          unknown: [{ name: B.name, class: 'expand' }],
+          floor: 0,
+        })
+        // The boot entry serves it too, and so does this build's deploy step (a rollback).
+        expect(await preparePgStoreSchema(url, { migrations: [FLOOR, A], level: L })).toEqual([])
+        expect(await migratePg(sql, [FLOOR, A], { level: L })).toEqual([])
+        const warned = logs.records.filter((record) =>
+          String(record.msg).includes('migrations this build does not define'),
+        )
+        expect(warned.length).toBeGreaterThanOrEqual(2)
+        expect(JSON.stringify(warned[0])).toContain(`${B.name} (expand)`)
+      } finally {
+        logs.restore()
+      }
+      expect(await ledger(sql)).toEqual([FLOOR.name, A.name, B.name])
+    })
+
+    it('the same build refuses a database whose floor is L+1, at boot and at its deploy step', async () => {
+      const { url, sql } = await fresh()
+      // Build L+1 ships a contract step at its own level: the floor rises to L+1.
+      expect(await migratePg(sql, [FLOOR, A, B, C, contractAt(L + 1)], { level: L + 1 })).toEqual([
+        FLOOR.name,
+        A.name,
+        B.name,
+        C.name,
+        contractAt(L + 1).name,
+      ])
+      const refusedCheck = checkPgLedger(sql, [FLOOR, A, B, C], L)
+      await expect(refusedCheck).rejects.toBeInstanceOf(PgMigrationRefusal)
+      await expect(refusedCheck).rejects.toMatchObject({ reason: 'floor-above-build' })
+      await expect(refusedCheck).rejects.toThrow(
+        new RegExp(`schema floor is ${L + 1}, above this build's schema level ${L}`),
+      )
+      await expect(
+        preparePgStoreSchema(url, { migrations: [FLOOR, A, B, C], level: L }),
+      ).rejects.toMatchObject({ reason: 'floor-above-build' })
+      await expect(migratePg(sql, [FLOOR, A, B, C], { level: L })).rejects.toMatchObject({
+        reason: 'floor-above-build',
+      })
+      // Build L+1 itself serves it.
+      expect((await checkPgLedger(sql, [FLOOR, A, B, C, contractAt(L + 1)], L + 1)).floor).toBe(
+        L + 1,
+      )
+    })
+
+    it('a floor never goes down: a later contract step at a lower level leaves it', async () => {
+      const { sql } = await fresh()
+      await migratePg(sql, [FLOOR, A, C, contractAt(L + 1)], { level: L + 1 })
+      const lower = migration('20270105000000_lower', `${CONTRACT_MARK}\n${schemaFloorRaise(L)}`)
+      await migratePg(sql, [FLOOR, A, C, contractAt(L + 1), lower], { level: L + 1 })
+      const [row] = await sql.unsafe<{ floor: string }[]>('SELECT floor FROM schema_floor')
+      expect(Number(row?.floor)).toBe(L + 1)
+    })
+
+    it('records each applied migration with its class in the ledger', async () => {
+      const { sql } = await fresh()
+      const backfill = migration(
+        '20270105000000_backfill',
+        `${BACKFILL_JOB_MARK}\nCREATE TABLE jobs_probe (id bigint);`,
+      )
+      await migratePg(sql, [FLOOR, A, C, contractAt(L), backfill], { level: L })
+      const rows = await sql.unsafe<{ name: string; class: string }[]>(
+        'SELECT name, class FROM drizzle.__drizzle_migrations ORDER BY id',
+      )
+      expect(rows.map((row) => [row.name, row.class])).toEqual([
+        [FLOOR.name, 'expand'],
+        [A.name, 'expand'],
+        [C.name, 'expand'],
+        [contractAt(L).name, 'contract'],
+        [backfill.name, 'backfill-job'],
+      ])
+    })
+
+    it('adds the class column to a ledger an older build created, and reads its rows as unrecorded', async () => {
+      const { sql } = await fresh()
+      await sql.unsafe('CREATE SCHEMA drizzle')
+      await sql.unsafe(
+        `CREATE TABLE drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL,
+          created_at bigint, name text, applied_at timestamp with time zone DEFAULT now())`,
+      )
+      await sql.unsafe('CREATE TABLE a (id bigint PRIMARY KEY)')
+      await sql.unsafe(
+        `INSERT INTO drizzle.__drizzle_migrations (hash, created_at, name) VALUES ('', 0, '${A.name}')`,
+      )
+      // Read before any migrate of this build: the older ledger has no class column.
+      expect((await checkPgLedger(sql, [], L)).unknown).toEqual([{ name: A.name, class: null }])
+      expect(await migratePg(sql, [A, B], { level: L })).toEqual([B.name])
+      const rows = await sql.unsafe<{ name: string; class: string | null }[]>(
+        'SELECT name, class FROM drizzle.__drizzle_migrations ORDER BY id',
+      )
+      expect(rows.map((row) => [row.name, row.class])).toEqual([
+        [A.name, null],
+        [B.name, 'expand'],
+      ])
+    })
+
+    it('a migration blocked by a lock live traffic holds exits with the lock-timeout code within the timeout, applying nothing', async () => {
+      const { url, sql } = await fresh()
+      await migratePg(sql, [A])
+      // Live traffic: a transaction that read table a and has not ended holds ACCESS SHARE,
+      // which the ALTER TABLE's ACCESS EXCLUSIVE waits for.
+      const live = connect(url)
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let reading: () => void = () => {}
+      const read = new Promise<void>((resolve) => {
+        reading = resolve
+      })
+      const traffic = live.begin(async (tx) => {
+        await tx.unsafe('SELECT count(*) FROM a')
+        reading()
+        await held
+      })
+      await read
+      const alter = migration('20270104000000_alter', 'ALTER TABLE a ADD COLUMN note text;')
+      const lines: string[] = []
+      const io = {
+        out: (line: string) => lines.push(line),
+        err: (line: string) => lines.push(line),
+      }
+      const started = performance.now()
+      const code = await pgMigrateCommand(['--database', url, '--lock-timeout', '500ms'], io, [
+        A,
+        alter,
+      ])
+      const elapsed = performance.now() - started
+      release()
+      await traffic
+      expect(code).toBe(MIGRATE_EXIT_LOCK_TIMEOUT)
+      expect(elapsed).toBeLessThan(5_000)
+      expect(lines.join('\n')).toMatch(/waited more than 500 ms for a lock held by live traffic/)
+      // Nothing applied: the column is absent and the ledger is as it was.
+      expect(await ledger(sql)).toEqual([A.name])
+      const [column] = await sql.unsafe<{ n: number }[]>(
+        "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'a' AND column_name = 'note'",
+      )
+      expect(column?.n).toBe(0)
+      // The thrown error, for a caller of the function.
+      const again = live.begin(async (tx) => {
+        await tx.unsafe('SELECT count(*) FROM a')
+        await expect(migratePg(sql, [A, alter], { lockTimeoutMs: 200 })).rejects.toBeInstanceOf(
+          PgMigrationLockTimeout,
+        )
+      })
+      await again
+      // With the lock gone it applies.
+      expect(await migratePg(sql, [A, alter])).toEqual([alter.name])
+    })
   })
 
   it('serialises two migrators on one fresh database without an error', async () => {
@@ -182,7 +355,7 @@ describe.skipIf(testStoreEngine() !== 'pg')('the runner on Postgres', () => {
     await expect(checkPgLedger(sql, [A, B])).rejects.toThrow(
       /behind this build: 1 migration\(s\) not applied \(20270102000000_b\)/,
     )
-    expect(await checkPgLedger(sql, [A])).toBe(1)
+    expect(await checkPgLedger(sql, [A])).toEqual({ applied: 1, unknown: [], floor: 0 })
     // The boot entry checks by default and migrates only when asked.
     await expect(preparePgStoreSchema(url, { migrations: [A, B] })).rejects.toMatchObject({
       reason: 'behind-build',

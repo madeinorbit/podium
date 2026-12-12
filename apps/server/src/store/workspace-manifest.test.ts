@@ -272,6 +272,8 @@ describe('workspace table manifest', () => {
       'member_invites',
       'member_window_presence',
       'meta',
+      // The schema window (POD-8484): the database's schema floor.
+      'schema_floor',
       'schema_version',
       'server_secrets',
       'user_credentials',

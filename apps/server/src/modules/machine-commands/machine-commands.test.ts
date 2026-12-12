@@ -619,6 +619,43 @@ describe('the hand-over', () => {
   })
 })
 
+describe('two consecutive builds (POD-8484)', () => {
+  it("a kind of the next build waits for the process that knows it, in order; the next build's body fields pass", async () => {
+    const next = createMachineCommandKinds()
+    next.define({ kind: 'test.probe', schema: z.object({ n: z.number() }), recheck: true })
+    const nextKind = 'test.next' as MachineCommandKind
+    next.define({ kind: nextKind, schema: z.object({ n: z.number() }) })
+    // The next build creates its new kind, then an old kind with a field this build lacks.
+    await createMachineCommand(
+      h.store,
+      { id: 'c1', machineId: M1, kind: nextKind, partition: 'session:s1', body: { n: 1 } },
+      { kinds: next, now: h.clock },
+    )
+    await create('c2', M1, { body: { n: 2, addedLater: true } })
+    // This build cannot create the next build's kind: a typed refusal.
+    const refused = await createMachineCommand(
+      h.store,
+      { id: 'c3', machineId: M1, kind: nextKind, partition: 'session:s2', body: { n: 3 } },
+      { kinds: h.kinds, now: h.clock },
+    ).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(MachineCommandRefusedError)
+    expect(refused).toMatchObject({ refusal: 'unknown-kind' })
+    // This build's process holds the socket: nothing goes from the unknown kind on.
+    await mark(M1, 0)
+    expect(commandsSent(M1)).toEqual([])
+    expect(await stateOf('c1')).toBe('waiting')
+    // The next build's process takes the socket: both go, in order, the added field kept.
+    await stopService()
+    clearFrames()
+    h.service = newService(undefined, next)
+    await mark(M1, 0)
+    expect(commandsSent(M1).map((c) => [c.id, c.kind, c.body])).toEqual([
+      ['c1', 'test.next', { n: 1 }],
+      ['c2', 'test.probe', { n: 2, addedLater: true }],
+    ])
+  })
+})
+
 describe('reports', () => {
   it('applies a start and a result once and runs the end handler once, sending nothing back', async () => {
     await create('c1')

@@ -4964,3 +4964,21 @@ export const workspaceLifecycleEvents = sqliteTable(
     primaryKey({ columns: [table.workspaceId, table.id], name: 'workspace_lifecycle_events_pk' }),
   ],
 )
+
+/**
+ * THE SCHEMA FLOOR (POD-8484, `./schema-window.ts`): the lowest schema level a build must carry
+ * to serve this database. One row, `id` 1, raised only by a contract migration's own SQL
+ * (`schemaFloorRaise`); no row reads as 0. A build whose `SCHEMA_LEVEL` is below it refuses to
+ * start. An INSTALL table; never synced.
+ */
+export const schemaFloor = sqliteTable(
+  'schema_floor',
+  {
+    id: integer().notNull(),
+    floor: integer().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.id], name: 'schema_floor_pk' }),
+    check('schema_floor_one_row', sql`id = 1`),
+  ],
+)
