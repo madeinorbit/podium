@@ -715,7 +715,7 @@ role may claim. Where lane `worker` runs:
   The server supervises it: a crash or a missed heartbeat (30 s) restarts it with backoff
   (0, 1, 3, 10, 30 s), `/version` shows its state under `components.backgroundWorker`, and a
   stop asks it to hand its jobs back (at once, unless `PODIUM_WORKER_STOP_GRACE_MS` is set; see
-  [Stopping a pool process](#stopping-a-pool-process)) and kills it if it has not exited 3.25 s
+  [Stopping a pool process](#stopping-a-pool-process)) and kills it if it has not exited 3.5 s
   after that grace. The child exits by itself
   as soon as its parent is gone, without writing anything; a job it held is retaken after its
   hold runs out. On SQLite the child is a second writer of the same file.
@@ -738,7 +738,7 @@ is doing finish within a bound of its own (POD-8483):
 |---|---|---|
 | `PODIUM_API_STOP_GRACE_MS` | `20000` | `api`: every new request, `/version` included, is answered 503 at once (`/ready` too); the requests in flight finish, for up to this long; then the remaining connections are closed. A long poll still open then is cut and repeated by its client. |
 | `PODIUM_SYNC_STOP_WINDOW_MS` | `10000` | `sync`: `/ready`, `/health` and `/feed` answer 503 at once; the feed sockets open then are closed with 1012 (service restart) in batches spread evenly over this window, at most one batch every 100 ms. A client app redials after a random delay of 0 to 2 s and resumes by its position on another Sync process. |
-| `PODIUM_WORKER_STOP_GRACE_MS` | `20000` | background worker: it claims no job; the runs in flight finish, for up to this long; then the rest are aborted and their rows handed back in one statement, due at once for another worker. A kind marked `keepHoldAtStop` keeps its hold, as after a crash. |
+| `PODIUM_WORKER_STOP_GRACE_MS` | `20000` | background worker: it claims no job; the runs in flight finish, for up to this long; then the rest are aborted, get 250 ms to stop where they are, and their rows are handed back in one statement, due at once for another worker. A kind marked `keepHoldAtStop` keeps its hold, as after a crash. |
 
 The defaults apply to a pool process: a process with a role list (`PODIUM_SERVER_ROLES`), and a
 Sync process on a public listener. A self-hosted server with no role list, its Sync child and its

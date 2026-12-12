@@ -107,10 +107,10 @@ export function backgroundWorkerStopGraceMs(env: Record<string, string | undefin
 
 /**
  * How long the server waits for its stopping child before it kills it: the grace, the aborted
- * runs' unwinding, and three seconds to close the store.
+ * runs' unwinding before and after their hand-back, and three seconds to close the store.
  */
 export function backgroundWorkerStopBoundMs(env: Record<string, string | undefined> = process.env) {
-  return backgroundWorkerStopGraceMs(env) + ABORTED_RUN_SETTLE_MS + 3_000
+  return backgroundWorkerStopGraceMs(env) + 2 * ABORTED_RUN_SETTLE_MS + 3_000
 }
 
 export interface BackgroundWorkerOptions {

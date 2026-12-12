@@ -398,6 +398,8 @@ export class JobRunner {
   /** The runs a stopping runner hands back in one statement, and that statement (POD-8483). */
   private readonly handedBack = new Set<JobHold>()
   private stopRelease: Promise<Set<string>> | undefined
+  /** Called by a handed-back run that has stopped and waits for the stop's statement. */
+  private readonly atRelease = new Map<JobHold, () => void>()
   private ranSinceSummary = false
 
   constructor(private readonly options: JobRunnerOptions) {
@@ -962,6 +964,7 @@ export class JobRunner {
   private async releaseAfterAbort(hold: JobHold): Promise<JobRunResult['outcome']> {
     // Handed back by the stop's one statement: its answer is this run's.
     if (this.handedBack.has(hold) && this.stopRelease) {
+      this.atRelease.get(hold)?.()
       const released = await this.stopRelease
       return released.has(holdId(hold.workspaceId, hold.kind, hold.key)) ? 'released' : 'lost'
     }
@@ -1181,12 +1184,13 @@ export class JobRunner {
 
   /**
    * Stop (POD-8483): no new claims, and the runs in flight get `graceMs` to finish. The runs still
-   * going then are aborted, and their rows handed back in ONE statement, each due at once for
-   * another runner; an aborted run's late finish changes nothing, since every finish is guarded
-   * by holder and attempt. A kind with `keepHoldAtStop` is aborted but not handed back: its row
-   * stays held until the hold lapses, as after a crash, because an effect it already sent may
-   * still land (POD-8106). The aborted runs get `settleMs` to unwind before their stores are let
-   * go; a run still going after that keeps no store (POD-8296).
+   * going then are aborted and get `settleMs` to reach their stopping point (a held kind's page
+   * in progress commits), so the row stays theirs while they still write. Then their rows are
+   * handed back in ONE statement, each due at once for another runner; a run still going by then
+   * is handed back all the same, and its late finish changes nothing, since every finish is
+   * guarded by holder and attempt. A kind with `keepHoldAtStop` is aborted but not handed back:
+   * its row stays held until the hold lapses, as after a crash, because an effect it already sent
+   * may still land (POD-8106). A run still going after the stop keeps no store (POD-8296).
    */
   close(graceMs = 0, settleMs = ABORTED_RUN_SETTLE_MS): Promise<void> {
     if (this.closing) return this.closing
@@ -1203,8 +1207,19 @@ export class JobRunner {
       const rest = [...this.active]
       if (rest.length === 0) return
       const handBack = rest.filter((run) => !run.keepHoldAtStop)
-      for (const run of handBack) this.handedBack.add(run.hold)
-      this.stopRelease = this.database.jobs
+      const statement = Promise.withResolvers<Set<string>>()
+      this.stopRelease = statement.promise
+      const stopped = rest.map((run) => {
+        if (run.keepHoldAtStop) return run.settled
+        this.handedBack.add(run.hold)
+        return new Promise<void>((resolve) => {
+          this.atRelease.set(run.hold, resolve)
+          void run.settled.then(resolve, resolve)
+        })
+      })
+      for (const run of rest) run.abort.abort(new Error('the process is stopping'))
+      await within(Promise.all(stopped), settleMs)
+      const released = await this.database.jobs
         .releaseMany(
           this.holder,
           handBack.map((run) => run.hold),
@@ -1217,14 +1232,14 @@ export class JobRunner {
           })
           return new Set<string>()
         })
-      for (const run of rest) run.abort.abort(new Error('the process is stopping'))
-      const released = await this.stopRelease
+      statement.resolve(released)
       log.info('a stopping job runner handed back its running jobs', {
         holder: this.holder,
         running: rest.length,
         handedBack: released.size,
         graceMs,
       })
+      // The handed-back runs answer from the statement now; give them a moment to record it.
       await within(Promise.all(rest.map((run) => run.settled)), settleMs)
       for (const run of this.active) {
         this.identityHolds.get(run.hold)?.release()

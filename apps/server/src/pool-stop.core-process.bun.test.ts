@@ -7,7 +7,9 @@
  *   them in any one second, and each client resumes on another Sync process by its position,
  *   without a full bootstrap.
  * - worker: a held run that outlives the grace is handed back and another worker claims it
- *   within one poll, not after its hold; a run that ends within the grace finishes.
+ *   within one poll, not after its hold; a run that ends within the grace finishes. A mail
+ *   delivery run (`messages.deliver`, POD-8471) stopped in the middle of its walk is handed back
+ *   the same way, and the other worker finishes the target with each row handed on once.
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -16,7 +18,9 @@ import {
   openFeedClient,
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
+import type { ParkedMailState } from './test-support/core-test-delivery'
 import { TEST_HELD_JOB, TEST_HELD_JOB_HOLD_MS, TEST_JOB } from './test-support/core-test-job-kinds'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { CORE_TEST_SLOW_WRITE_ENV, SLOW_WRITE_PATH } from './test-support/core-test-slow-write'
 
 async function until<T>(
@@ -234,3 +238,67 @@ test('worker: SIGTERM hands back a held run that outlives the grace and another 
     await cluster.close()
   }
 }, 240_000)
+
+test('worker: SIGTERM in the middle of a mail delivery walk hands the target back; the other worker finishes it within a poll, each row handed on once', async () => {
+  const pollMs = 50
+  // As POD-8471's kill test: worker 1 stalls for good after two hand-ons of its walk.
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 4,
+    roles: { 0: 'api', 1: 'worker', 2: 'worker', 3: 'machine' },
+    jobPollMs: pollMs,
+    env: { 1: { PODIUM_CORE_TEST_DELIVERY_STALL_AFTER: '2' } },
+  })
+  const ids = [0, 1, 2, 3].map((i) => `parked-stop-${i}-${crypto.randomUUID()}`)
+  const parked = async () =>
+    (await cluster.session(0, {
+      op: 'delivery',
+      input: { action: 'parkedState', ids },
+    })) as ParkedMailState
+  try {
+    await cluster.stop(2)
+    // The session's machine, with no process holding it: the pass writes its commands.
+    const daemon = await enrollCoreTestMachine(cluster, 3)
+    await cluster.stop(3)
+    await cluster.session(0, {
+      op: 'delivery',
+      input: { action: 'parked', machineId: daemon.machineId, ids },
+    })
+    await until('worker 1 hands on two rows', async () => {
+      const state = await parked()
+      return state.messages.filter((row) => row.deliveryStatus !== 'stored').length >= 2
+    })
+    const midWalk = await parked()
+    expect(midWalk.messages.filter((row) => row.deliveryStatus === 'stored')).toHaveLength(2)
+    const holder = midWalk.job?.holder
+    expect(holder).toBeTruthy()
+    await cluster.start(2)
+    await until('process 2 runs its job runner', async () =>
+      (await cluster.jobDiagnostics(2)).runners.some((runner) => runner.lane === 'worker'),
+    )
+
+    const stopAt = Date.now()
+    await cluster.stop(1)
+    const stoppedAt = Date.now()
+    // The cluster's grace (1 s), the settle, the hand-back: not the hold.
+    expect(stoppedAt - stopAt).toBeLessThan(8_000)
+    await until('the row leaves worker 1', async () => {
+      const job = (await parked()).job
+      return job === null || (job.holder !== null && job.holder !== holder)
+    })
+    const takenMs = Date.now() - stoppedAt
+    await until('worker 2 finishes the target', async () => (await parked()).job === null, 30_000)
+    console.log(
+      `[POD-8483] delivery stop took ${stoppedAt - stopAt} ms; worker 2 had the target ` +
+        `${takenMs} ms later (poll ${pollMs})`,
+    )
+    expect(takenMs).toBeLessThan(pollMs * 1.2 + 1_500)
+    const state = await parked()
+    expect(state.messages.filter((row) => row.deliveryStatus === 'stored')).toEqual([])
+    expect([...state.queued].sort()).toEqual([...ids].sort())
+    expect(Object.keys(state.delivers).sort()).toEqual([...ids].sort())
+    expect(Object.values(state.delivers).filter((tries) => tries > 1)).toEqual([])
+    expect(state.runs).toEqual([{ id: expect.any(String), machineId: daemon.machineId }])
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)

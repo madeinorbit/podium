@@ -1220,6 +1220,45 @@ describe('the runner', () => {
     ).toHaveLength(3)
   })
 
+  it('keeps an aborted held run its row until it stops at its page, then hands it back (POD-8483)', async () => {
+    const events: string[] = []
+    kinds.define({
+      kind: 'test.paged',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      held: true,
+      // As messages.deliver: the page in progress ends, the signal is read between pages.
+      run: async (ctx) => {
+        await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve))
+        await sleep(100)
+        events.push('page committed')
+        return 'more'
+      },
+    })
+    await database.jobs.schedule({
+      workspace: '',
+      kind: 'test.paged',
+      key: 'target',
+      lane: 'worker',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
+    await runner.pollOnce()
+    expect(runner.diagnostics().running).toBe(1)
+    const realReleaseMany = database.jobs.releaseMany.bind(database.jobs)
+    const releaseMany = vi
+      .spyOn(database.jobs, 'releaseMany')
+      .mockImplementation(async (holder, holds) => {
+        events.push('handed back')
+        return await realReleaseMany(holder, holds)
+      })
+    await runner.close(0, 1_000)
+    expect(events).toEqual(['page committed', 'handed back'])
+    expect(releaseMany).toHaveBeenCalledTimes(1)
+    expect(await database.jobs.get('', 'test.paged', 'target')).toMatchObject({ holder: null })
+  })
+
   it('hands back in one statement only the holds still its own (POD-8483)', async () => {
     for (const key of ['mine', 'taken']) {
       await database.jobs.schedule({
