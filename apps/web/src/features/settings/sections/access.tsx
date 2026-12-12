@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { type AuthCapabilities, accountPageUrl } from '@podium/client-core/accounts'
 import { relativeTime } from '@podium/client-core/focus'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
@@ -54,6 +55,7 @@ export function filterSignIns(
 
 /** Admin-only, including direct renders outside the settings rail. */
 export function AccessSection(): JSX.Element | null {
+  const { setupRoutes } = useServerCapabilities()
   const viewer = useAdminSections()
   if (viewer.status === 'error') return <AdminViewerError viewer={viewer} />
   if (viewer.status === 'loading')
@@ -63,7 +65,7 @@ export function AccessSection(): JSX.Element | null {
       </p>
     )
   if (!viewer.sections.includes('access')) return null
-  return <AccessPage />
+  return setupRoutes ? <AccessPage /> : <HostAccess />
 }
 
 const AccessPage = observer(function AccessPage() {
@@ -102,7 +104,8 @@ const AccessPage = observer(function AccessPage() {
   return <HostAccess network={network} />
 })
 
-const HostAccess = observer(function HostAccess({ network }: { network: NetworkSettingsView }) {
+const HostAccess = observer(function HostAccess({ network }: { network?: NetworkSettingsView }) {
+  const { hostSignIn, hosted } = useServerCapabilities()
   const trpc = useSettingsTrpc()
   const answer = useMemo(
     () => new RequestAnswer<AccessAnswer & AccessSignIns & { capabilities: AuthCapabilities }>(),
@@ -163,16 +166,16 @@ const HostAccess = observer(function HostAccess({ network }: { network: NetworkS
   )
   return (
     <>
-      <SettingsPageSection id="network">
+      {network && <SettingsPageSection id="network">
         <NetworkSection view={network} />
-      </SettingsPageSection>
-      <SettingsPageSection id="instance-login">
+      </SettingsPageSection>}
+      {hostSignIn && <SettingsPageSection id="instance-login">
         <InstanceLoginSection
           trpc={trpc}
           capabilities={data?.capabilities}
           onChanged={() => void reload()}
         />
-      </SettingsPageSection>
+      </SettingsPageSection>}
       <SettingsPageSection id="access">
         <Section
           list
@@ -229,16 +232,15 @@ const HostAccess = observer(function HostAccess({ network }: { network: NetworkS
               <p className="settings-list-note settings-prose">
                 Showing {data.signIns.length} of {total} sign-ins
                 {total > data.signIns.length ? ', latest expiry first' : ''}.
-                {filter === 'phones' && ` ${visible.length} phones in this list.`} Host recovery
-                sign-ins are listed under Advanced.
+                {filter === 'phones' && ` ${visible.length} phones in this list.`}{hostSignIn && ' Host recovery sign-ins are listed under Advanced.'}
               </p>
             </>
           )}
         </Section>
       </SettingsPageSection>
-      <SettingsPageSection id="access-advanced">
-        <Section title="Advanced" hint="Set by this deployment’s configuration.">
-          <AdvancedNetworkRows view={network} />
+      {(network || (data?.capabilities?.organisations && data.capabilities.accountUrl)) && <SettingsPageSection id="access-advanced">
+        <Section title={hosted ? 'Podium Cloud' : 'Advanced'} hint={network ? "Set by this deployment’s configuration." : undefined}>
+          {network && <AdvancedNetworkRows view={network} />}
           {data?.capabilities?.organisations && data.capabilities.accountUrl && (
             <Row
               label="Organisations"
@@ -249,9 +251,9 @@ const HostAccess = observer(function HostAccess({ network }: { network: NetworkS
               </a>
             </Row>
           )}
-          {advanced.map(signInRow)}
+          {hostSignIn && advanced.map(signInRow)}
         </Section>
-      </SettingsPageSection>
+      </SettingsPageSection>}
     </>
   )
 })

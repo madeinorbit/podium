@@ -15,12 +15,12 @@ import { startBundledServerSearch } from './server-follow'
  * The shell then moves the window there.
  */
 export function RemoteServerSearchPage({ serverUrl }: { serverUrl: string }): JSX.Element {
-  const [status, setStatus] = useState('Looking for your server…')
+  const [status, setStatus] = useState('Looking for the workspace…')
   useEffect(() => {
     const bridge = nativeDesktopBridge()
     const identity = bridge?.serverIdentity
     if (!bridge?.moveServer || !identity) {
-      setStatus('This app cannot look for your server. Restart Podium once it is back.')
+      setStatus('Restart Podium when the connection is back.')
       return
     }
     return startBundledServerSearch({
@@ -43,15 +43,15 @@ export function RemoteServerSearchPage({ serverUrl }: { serverUrl: string }): JS
   return (
     <BootScreen
       eyebrow="Server / connecting"
-      headline={'Connecting to\nyour server'}
-      prose="Podium could not reach your server at its last address. If it moved — a tunnel that restarted, a server that was transferred — this window finds it and opens it on its own."
+      headline={'Connecting to\nthe workspace'}
+      prose="Podium could not reach the workspace at its last address. Check your connection and try again."
       fields={[
         { label: 'Last address', value: host },
         { label: 'Status', value: status },
       ]}
-      trace={{ from: 'Desktop app', to: 'Your server' }}
+      trace={{ from: 'Desktop app', to: 'Workspace' }}
       pending
-      reassurance="Nothing on your server is lost while this window looks for it."
+      reassurance="Your work is still saved in the workspace."
       primary={{
         label: 'Restart Podium',
         onClick: () => void restartPodiumShell(),

@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MachineFacts } from '@podium/model'
 import { useCallback, useRef, useState } from 'react'
 
@@ -37,8 +38,8 @@ export function findNewMachine(
 /**
  * Route-neutral controller for pairing a machine.
  *
- * A mint reads setup info alongside the bearer code so every caller gets the
- * server URL and its complete one-line join command from the same operation.
+ * The pairing response owns the workspace-bound join command. Self-hosted
+ * installations also offer to change the public address.
  * New-machine detection compares the live fleet projection with a baseline
  * captured immediately before the user starts pairing.
  */
@@ -53,6 +54,7 @@ export function useMachinePairing({
   isNewMachineEligible?: (machine: MachineFacts) => boolean
   initialPodiumManaged?: boolean
 }): MachinePairingController {
+  const { setupRoutes } = useServerCapabilities()
   const [pairingCode, setPairingCode] = useState<string | null>(null)
   const [joinCommand, setJoinCommand] = useState<string | null>(null)
   const [setupInfo, setSetupInfo] = useState<MachinePairingSetupInfo | null>(null)
@@ -80,7 +82,7 @@ export function useMachinePairing({
       try {
         const [pairing, info] = await Promise.all([
           trpc.machines.pairingCode.mutate({ copyAgentCredentials, podiumManaged: managed }),
-          trpc.setup.info.query(),
+          setupRoutes ? trpc.setup.info.query() : null,
         ])
         if (currentRequest !== requestId.current) return
         setPairingCode(pairing.code)
@@ -93,7 +95,7 @@ export function useMachinePairing({
         if (currentRequest === requestId.current) setLoading(false)
       }
     },
-    [podiumManaged, trpc],
+    [podiumManaged, trpc, setupRoutes],
   )
 
   const watchForNewMachine = useCallback(

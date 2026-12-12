@@ -2,7 +2,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Toaster } from '@/components/ui/sonner'
 import { Row } from '@/features/settings/sections/shared'
-import './settings-frame-store'
+import { hosted } from './settings-frame-store'
+import { legacyServerCapabilities, ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DensityProvider } from '@/app/density'
@@ -78,4 +80,4 @@ function Harness() {
     </ThemeProvider>
   )
 }
-createRoot(document.getElementById('root')!).render(<Harness />)
+createRoot(document.getElementById('root')!).render(<ServerCapabilitiesContext.Provider value={hosted ? cloudServer : legacyServerCapabilities}><Harness /></ServerCapabilitiesContext.Provider>)

@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import {
   type AuthCapabilities,
   accountPageUrl,
@@ -66,6 +67,7 @@ export function LoginScreen({
   onAuthed: (bearer: string | null) => void | Promise<void>
   onChangeServer?: (() => void) | undefined
 }) {
+  const { hosted, setupRoutes } = useServerCapabilities()
   const { profile } = useServerProfile()
   const [email, setEmail] = useState('')
   const passwordInput = useRef<TextInput>(null)
@@ -179,7 +181,7 @@ export function LoginScreen({
       automaticOffset
     >
       <AsciiWordmark color={ok ? C.success : C.text} fontSize={3.9} />
-      <Text style={styles.host}>{`Sign in to ${originHost(httpOrigin)}`.toUpperCase()}</Text>
+      <Text style={styles.host}>{`Sign in to ${hosted ? 'Podium Cloud' : originHost(httpOrigin)}`.toUpperCase()}</Text>
       {notice && !ok && (
         <Text accessibilityRole="alert" style={[styles.status, { color: C.textDim }]}>
           {notice}
@@ -260,7 +262,7 @@ export function LoginScreen({
       )}
       {!ok && capabilities.passwordReset === 'admin-link' && (
         <Text style={styles.status}>
-          {prompt === 'password'
+          {prompt === 'password' && setupRoutes
             ? 'Forgot it? Run podium setup on the machine that runs Podium.'
             : 'Forgot your password? Ask an admin for a reset link.'}
         </Text>

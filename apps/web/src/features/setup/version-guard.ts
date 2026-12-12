@@ -199,8 +199,8 @@ export async function checkServerVersion(
       source: 'boot-digest',
       severe: false,
       message:
-        `Your server is running an older version of Podium than this app ` +
-        `(wire ${server.wireVersion} against ${CLIENT_WIRE_VERSION}). Update your server to continue.`,
+        `The server is running an older version of Podium than this app ` +
+        `(wire ${server.wireVersion} against ${CLIENT_WIRE_VERSION}). Try again after the service updates.`,
     })
     return 'server-behind'
   }

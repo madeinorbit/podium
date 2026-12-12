@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useCommands } from '@podium/client-core/react'
 import type { MachineModel } from '@podium/client-graph'
 import { observer } from '@podium/client-graph/react'
@@ -41,6 +42,7 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
   machine: MachineModel
 }) {
   const { trpc, setSettingsTab } = useSettingsClient()
+  const { hostMachine } = useServerCapabilities()
   const deviceHosting = useEnableHosting(trpc)
   const hosting = nativeDesktopBridge()?.machineId === machine.id ? deviceHosting : null
   const { closeTakeover } = useSettingsFrame()
@@ -146,12 +148,12 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
                   Replaced by {replacement?.name ?? machine.supersededBy}
                 </span>
               )}
-              {view.runsServer && (
+              {hostMachine && view.runsServer && (
                 <span className="block">This machine also runs the Podium server.</span>
               )}
               {view.status.detail && <span className="block">{view.status.detail}</span>}
               {view.componentsNote && <span className="block">{view.componentsNote}</span>}
-              {(view.agentChangesOnRestart || view.serverChangesOnRestart) && (
+              {(view.agentChangesOnRestart || (hostMachine && view.serverChangesOnRestart)) && (
                 <span className="block">Changes on restart.</span>
               )}
               {machine.services?.topology?.legacyUnits.some((unit) =>

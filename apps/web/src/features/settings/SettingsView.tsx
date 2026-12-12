@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import {
   canonicalSettingsPage,
   isSettingsPage,
@@ -150,9 +151,7 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
       <SettingsPageSection id="hibernation">
         <HibernationSettingsSection settings={settings} patch={patch} />
       </SettingsPageSection>
-      <SettingsPageSection id="trusted-networks">
-        <TrustedNetworksSettingsSection settings={settings} patch={patch} />
-      </SettingsPageSection>
+      <TrustedNetworksSettingsSection settings={settings} patch={patch} />
     </>
   ),
   projects: ({ settings, patch, secrets, secretBusy, secretError, setSecret, clearSecret }) => (
@@ -219,7 +218,8 @@ function TrustedNetworksSettingsSection({
   patch,
 }: Pick<SectionContext, 'settings' | 'patch'>) {
   const permitted = useSettingsPermitted('records.instancePreferences.edit')
-  return permitted ? <TrustedNetworksSection settings={settings} patch={patch} /> : null
+  const { setupRoutes } = useServerCapabilities()
+  return permitted && setupRoutes ? <SettingsPageSection id="trusted-networks"><TrustedNetworksSection settings={settings} patch={patch} /></SettingsPageSection> : null
 }
 
 function IdleSessionLimits({ settings, patch }: Pick<SectionContext, 'settings' | 'patch'>) {

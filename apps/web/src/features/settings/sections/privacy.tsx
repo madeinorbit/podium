@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 /** Workspace-wide reporting consent and server transcript retention. */
 import type { PodiumSettings } from '@podium/runtime'
 import { observer } from 'mobx-react-lite'
@@ -327,7 +328,8 @@ function TranscriptMirrorRow({
         ? 'config.json sets this for the whole deployment and overrides this setting.'
         : null
   const checked = forcedBy ? (resolvedOn ?? true) : (settings.transcripts.mirror ?? true)
-  const label = 'Keep a copy of every transcript on the server'
+  const { hosted } = useServerCapabilities()
+  const label = hosted ? 'Keep a copy of every transcript in Podium Cloud' : 'Keep a copy of every transcript on the server'
 
   return (
     <Row

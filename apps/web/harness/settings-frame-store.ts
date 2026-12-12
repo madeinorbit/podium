@@ -15,9 +15,10 @@ import { observable, runInAction } from 'mobx'
 import { useMemo, useSyncExternalStore } from 'react'
 import { headerEntities } from '../../../packages/client-graph/src/header-entities'
 import { liveFixture } from '../../../packages/client-graph/src/live-fixture'
-import { passwordCapabilities } from '../src/test-support/auth-capabilities'
+import { accountCapabilities, passwordCapabilities } from '../src/test-support/auth-capabilities'
 
 const params = new URLSearchParams(location.search)
+export const hosted = params.has('hosted')
 export const member = params.get('as') === 'member'
 const selected = observable.map<string, string | null>([['page', params.get('page')]])
 export const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
@@ -302,7 +303,7 @@ const signIns = populated
         id: 'session-browser',
         memberId: 'demo',
         memberName: 'Alex Morgan',
-        kind: 'login',
+        kind: 'browser',
         deviceName: 'Work browser',
         platform: 'linux',
         createdAt: '2026-11-11T08:00:00Z',
@@ -313,7 +314,7 @@ const signIns = populated
         id: 'session-phone',
         memberId: 'member',
         memberName: 'Sam Lee',
-        kind: 'mobile',
+        kind: 'phone',
         deviceName: 'Sam’s phone',
         platform: 'ios',
         createdAt: '2026-11-10T08:00:00Z',
@@ -388,7 +389,7 @@ if (populated) {
       custodian: member ? 'member' : 'demo',
       owned: true,
       transferable: true,
-      hostsServer: true,
+      hostsServer: !hosted,
       use: 'granted',
       online: true,
       appVersion: '0.3.1',
@@ -436,7 +437,7 @@ if (populated) {
         arch: 'x64',
         loggedOutHarnesses: [],
         grants: [],
-        serviceAssignment: { server: machine.id === 'studio', agentExecution: true },
+        serviceAssignment: { server: !hosted && machine.id === 'studio', agentExecution: true },
         services: {
           server: { policy: 'enabled', state: 'available' },
           agentExecution: { policy: 'enabled', state: 'available' },
@@ -494,6 +495,7 @@ window.fetch = (async (input: RequestInfo | URL) => {
     if (params.get('viewer') === 'error')
       return Response.json({ error: 'Unavailable' }, { status: 503 })
     return Response.json({
+      capabilities: {addMachine: true},
       sections: member ? [] : ['people', 'access', 'machines', 'instance', 'audit'],
     })
   }
@@ -517,6 +519,7 @@ window.fetch = (async (input: RequestInfo | URL) => {
           ]
         : [],
     })
+  if (path === '/auth/status' && hosted) return Response.json({capabilities:accountCapabilities, authed:true, needsAuth:true, userId:'demo', prompt:'email-password'})
   if (path === '/auth/status' && passwordless)
     return Response.json({
       needsAuth: false,

@@ -27,7 +27,7 @@ export function SetupStaleBuild({
     <BootScreen
       eyebrow="Update / required"
       headline={'This copy of Podium\nis too old to open your work.'}
-      prose="The app fell back to the interface built into it, and your server is not answering. That built-in copy is older than the data already on this device, so opening it could misread your work. Start your Podium server, or connect this device to it once, and Podium will update itself."
+      prose="The app fell back to the interface built into it, and the workspace is unreachable. That built-in copy is older than the data already on this device, so opening it could misread your work. Reconnect to the workspace once so Podium can update itself."
       fields={[
         {
           label: 'Built-in interface',

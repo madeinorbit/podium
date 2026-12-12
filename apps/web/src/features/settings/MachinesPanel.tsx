@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useUi } from '@podium/client-core/react'
 import { observer } from '@podium/client-graph/react'
 import { Plus } from 'lucide-react'
@@ -19,6 +20,7 @@ import { useSettingsClient } from './stable-access'
 
 /** The machine list stays mounted behind pane takeovers, preserving native hosting state. */
 export const MachinesPanel = observer(function MachinesPanel() {
+  const { hosted, serverTransfer } = useServerCapabilities()
   const ui = useUi()
   const machines = useSettingsMachines()
   const { trpc } = useSettingsClient()
@@ -29,7 +31,8 @@ export const MachinesPanel = observer(function MachinesPanel() {
   const view = useMemo(() => new MachinesSettings(machines, admin), [machines, admin])
   useMemberRoster(true)
   const hosting = useEnableHosting(trpc)
-  const thisMachineId = nativeDesktopBridge()?.machineId
+  const desktop = nativeDesktopBridge()
+  const thisMachineId = desktop?.machineId
   const alreadyPaired = machines.some((machine) => machine.id === thisMachineId)
 
   useEffect(() => {
@@ -50,7 +53,7 @@ export const MachinesPanel = observer(function MachinesPanel() {
               openTakeover({
                 title: 'Add a machine',
                 description:
-                  'Install Podium on another computer and connect it here. It takes about a minute.',
+                  hosted ? 'Connect a computer to run agents in this workspace.' : 'Install Podium on another computer and connect it here. It takes about a minute.',
                 content: <AddMachineFlow />,
               })
             }
@@ -61,7 +64,17 @@ export const MachinesPanel = observer(function MachinesPanel() {
         </SettingsPageActions>
       )}
       {hosting && !alreadyPaired && <HostThisDeviceCard hosting={hosting} />}
-      <ActiveServerMove canRecover={admin} />
+      {hosted && canAdd && desktop?.launchMode === 'client' && !alreadyPaired && (
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <p className="settings-prose">Run agents on this computer with Podium Cloud.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => openTakeover({
+            title:'Add this computer',
+            description:'Connect this computer to your workspace with a one-time command.',
+            content:<AddMachineFlow thisComputer />,
+          })}>Add this computer</Button>
+        </div>
+      )}
+      {serverTransfer && <ActiveServerMove canRecover={admin} />}
       <Section list>
         {view.visible.map((machine) => (
           <MachineListRow

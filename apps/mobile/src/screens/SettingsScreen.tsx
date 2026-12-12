@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { accountPageUrl } from '@podium/client-core/accounts'
 import { relativeTime } from '@podium/client-core/focus'
 import {
@@ -280,7 +281,9 @@ const SettingsHome = observer(function SettingsHome() {
   const deviceFeed = useConnectedDevices()
   const demoFleet = useDemoFleet()
 
-  const host = hostOf(httpOrigin)
+  const { hosted } = useServerCapabilities()
+  const auth = useAuthStatus()?.capabilities
+  const host = hosted ? 'Podium Cloud' : hostOf(httpOrigin)
   const machines = demoFleet?.visibleCount ?? machineCount
   // Accessibility sizes wrap the server card's status lines instead of cutting them.
   const { fontScale } = useWindowDimensions()
@@ -347,7 +350,7 @@ const SettingsHome = observer(function SettingsHome() {
             </View>
           </Card>
 
-          <GroupHeader label="Server" />
+          <GroupHeader label={hosted ? 'Workspace' : 'Server'} />
           <Card>
             <NavRow
               icon={Monitor}
@@ -355,10 +358,16 @@ const SettingsHome = observer(function SettingsHome() {
               value={deviceCountLabel(deviceFeed)}
               onPress={() => router.push('/settings/devices')}
             />
+            {hosted && auth?.organisations && auth.accountUrl ? (
+              <NavRow icon={Monitor} label="Manage organisations" onPress={() => {
+                const url = accountPageUrl(auth, 'workspaces')
+                if (url) void Linking.openURL(url)
+              }} />
+            ) : null}
             {native ? (
               <NavRow
                 icon={Plus}
-                label="Servers"
+                label={hosted ? "Connections" : "Servers"}
                 onPress={() => router.push('/settings/servers')}
               />
             ) : null}
@@ -384,11 +393,11 @@ const SettingsHome = observer(function SettingsHome() {
                   accessibilityLabel={`Remove ${profile.name}`}
                 >
                   <Icon as={Trash2} size={ROW_ICON} color={color.dangerText} />
-                  <Text style={styles.destructiveLabel}>Remove this server</Text>
+                  <Text style={styles.destructiveLabel}>{hosted ? 'Remove this workspace' : 'Remove this server'}</Text>
                 </PressableScale>
               </Card>
               <Text style={styles.footer}>
-                Signs this phone out of {host}. Nothing on the server is deleted.
+                Signs this phone out of {host}. {hosted ? 'Your workspace data is unchanged.' : 'Nothing on the server is deleted.'}
               </Text>
             </>
           ) : !native ? (
@@ -406,7 +415,8 @@ const SettingsDevices = observer(function SettingsDevices() {
   const { profile } = useServerProfile()
   const capabilities = useAuthStatus()?.capabilities
   const deviceFeed = useConnectedDevices()
-  const devices = deviceFeed.sessions ?? []
+  const { hostSignIn, hosted } = useServerCapabilities()
+  const devices = (deviceFeed.sessions ?? []).filter(device => hostSignIn || device.kind !== 'host')
   return (
     <DetailScreen title="Where you’re signed in">
       {capabilities?.accountUrl ? (
@@ -436,7 +446,7 @@ const SettingsDevices = observer(function SettingsDevices() {
         ) : null}
       </Card>
       <Text style={styles.footer}>
-        This list belongs to the signed-in account on {profile.name}.{' '}
+        This list belongs to the signed-in account on {hosted ? 'Podium Cloud' : profile.name}.{' '}
         {capabilities?.accountUrl
           ? 'Manage device sign-ins in your account.'
           : 'Pairing and revocation stay in Settings → Account on the desktop.'}
@@ -449,6 +459,7 @@ const SettingsServers = observer(function SettingsServers() {
   const { profile, profiles, isEphemeralOverride, beginAddServer, switchProfile, renameProfile } =
     useServerProfile()
   const connected = useConnected()
+  const { hosted } = useServerCapabilities()
   const [profileName, setProfileName] = useState(profile.name)
   const account = useAccountActions()
   // At large sizes the name and origin wrap and the Insecure badge moves under
@@ -456,7 +467,7 @@ const SettingsServers = observer(function SettingsServers() {
   const stacked = useWindowDimensions().fontScale >= STACKED_ROW_SCALE
   const lines = stacked ? 0 : 1
   return (
-    <DetailScreen title="Servers">
+    <DetailScreen title={hosted ? 'Connections' : 'Servers'}>
       <Card>
         {profiles.map((row) => (
           <PressableScale
@@ -481,7 +492,7 @@ const SettingsServers = observer(function SettingsServers() {
               </Text>
               <Text style={styles.rowDetail} numberOfLines={lines}>
                 {row.id === profile.id && !connected ? 'Reconnecting · ' : ''}
-                {row.userId ? `${row.httpOrigin} · ${row.userId}` : row.httpOrigin}
+                {hosted && row.id === profile.id ? 'Podium Cloud' : row.userId ? `${row.httpOrigin} · ${row.userId}` : row.httpOrigin}
               </Text>
               {stacked && row.transport === 'insecure-lan' ? (
                 <Text style={styles.rowWarning}>Insecure</Text>
@@ -500,7 +511,7 @@ const SettingsServers = observer(function SettingsServers() {
         </Text>
       ) : (
         <>
-          <GroupHeader label="This server" />
+          <GroupHeader label={hosted ? 'This workspace' : 'This server'} />
           <Card>
             <View style={styles.renameRow}>
               <TextInput
@@ -513,7 +524,7 @@ const SettingsServers = observer(function SettingsServers() {
                 style={styles.renameButton}
                 onPress={() => void renameProfile(profile.id, profileName)}
                 accessibilityRole="button"
-                accessibilityLabel="Rename server"
+                accessibilityLabel={hosted ? 'Rename workspace connection' : 'Rename server'}
               >
                 <Text style={styles.tintLabel}>Rename</Text>
               </PressableScale>
@@ -540,6 +551,7 @@ const SettingsServers = observer(function SettingsServers() {
 })
 
 const SettingsVersion = observer(function SettingsVersion() {
+  const { hosted } = useServerCapabilities()
   const {
     machineIds,
     machineCount,
@@ -555,7 +567,7 @@ const SettingsVersion = observer(function SettingsVersion() {
   return (
     <DetailScreen title="Version">
       <Card>
-        <Row label="Server build" value={buildStamp.text.replace(/\n/g, ' · ')} />
+        <Row label={hosted ? 'Service' : 'Server build'} value={hosted ? 'Podium Cloud' : buildStamp.text.replace(/\n/g, ' · ')} />
         <Row label="Queued sends" value={String(outboxSize)} />
         <Row label="Needs recovery" value={String(outboxDeadLetterCount)} />
         <Row label="Sync cursor" value={String(cursor ?? 'none')} />
@@ -575,8 +587,7 @@ const SettingsVersion = observer(function SettingsVersion() {
         ) : null}
       </Card>
       <Text style={styles.footer}>
-        This phone shows status only. Fleet, network, host, and update changes stay on authorized
-        desktop or server surfaces.
+        {hosted ? 'Manage machines and apply machine updates in the web or desktop app.' : 'This phone shows status only. Fleet, network, host, and update changes stay on authorized desktop or server surfaces.'}
       </Text>
       <Text style={[styles.footer, styles.footerGap]}>
         Notifications: set an ntfy topic in the desktop app's settings to get pushed when an agent

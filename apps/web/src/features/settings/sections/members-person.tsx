@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { relativeTime } from '@podium/client-core/focus'
 import type { MemberModel } from '@podium/client-graph/requested-models'
 import { Server } from 'lucide-react'
@@ -282,7 +283,9 @@ const PersonDevices = observer(function PersonDevices({
   onSignOutEverywhere: () => void
   children: React.ReactNode
 }) {
-  const now = useClock(30_000, person.devices.length > 0)
+  const { hostSignIn } = useServerCapabilities()
+  const devices = person.devices.filter(device => hostSignIn || device.kind !== 'host')
+  const now = useClock(30_000, devices.length > 0)
   const [revoking, setRevoking] = useState<string>()
   const [error, setError] = useState<{ id: string; message: string }>()
   const revoke = async (id: string) => {
@@ -307,7 +310,7 @@ const PersonDevices = observer(function PersonDevices({
       action={
         !person.self &&
         person.allows('signOutEverywhere') &&
-        (person.devices.length > 0 || data.devicesTruncated) ? (
+        (devices.length > 0 || data.devicesTruncated) ? (
           <Button variant="ghost" size="sm" onClick={onSignOutEverywhere}>
             Sign out everywhere
           </Button>
@@ -331,8 +334,8 @@ const PersonDevices = observer(function PersonDevices({
               {data.devices.answer.signInsTotal} workspace sign-ins. This list may be incomplete.
             </p>
           )}
-          {person.devices.length ? (
-            person.devices.map((device) => (
+          {devices.length ? (
+            devices.map((device) => (
               <div key={device.id}>
                 <EntityRow
                   leading={<SignInIcon kind={device.kind} />}

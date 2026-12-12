@@ -1,3 +1,4 @@
+import type { ClientServerCapabilities } from '@podium/model'
 import type { AuthCapabilities } from '@podium/client-core/accounts'
 export const passwordCapabilities: AuthCapabilities = {
   version: 1,
@@ -25,4 +26,13 @@ export const accountCapabilities: AuthCapabilities = {
   adminSignOutEverywhere: false,
   adminEndDeviceSignIn: false,
   accountUrl: 'https://accounts.example/account',
+}
+
+export const cloudServer: ClientServerCapabilities = {
+  hosted: true,
+  serverUpdates: false,
+  serverTransfer: false,
+  setupRoutes: false,
+  hostSignIn: false,
+  hostMachine: false,
 }

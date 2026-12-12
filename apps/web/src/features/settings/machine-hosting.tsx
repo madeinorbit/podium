@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { JSX } from 'react'
 import { useState } from 'react'
 import { pairNativeDesktop } from '@/app/native-pairing'
@@ -19,6 +20,8 @@ export interface EnableHosting {
 export function useEnableHosting(trpc: import('@/app/trpc').Trpc): EnableHosting | null {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { setupRoutes } = useServerCapabilities()
+  if (!setupRoutes) return null
   const bridge = nativeDesktopBridge()
   if (bridge?.launchMode !== 'client' || !bridge.enableHosting) return null
   const enableHosting = bridge.enableHosting

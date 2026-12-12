@@ -1,3 +1,4 @@
+import {legacyServerCapabilities, offlineServerCapabilities, ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
 import type { ServerReadiness } from '@podium/model'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type ReadinessDisplayState, ReadinessScreen } from '../components/ReadinessScreen'
@@ -109,6 +110,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
     state !== 'checking' &&
     state !== 'unreachable' &&
     state !== 'offline' &&
+    state.server?.capabilities.hosted !== true &&
     state.state === 'degraded' &&
     state.reason === 'agent_unavailable'
   useEffect(() => {
@@ -177,15 +179,18 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
 
   const retry = useCallback(() => setAttempt((value) => value + 1), [])
   if (state === 'checking') return null
-  if (state === 'offline') return <>{children}</>
-  if (state !== 'unreachable') {
-    if (state.state === 'ready') return <>{children}</>
-    if (state.state === 'degraded' && acceptedDegraded) return <>{children}</>
+  if (state === 'offline' || (state !== 'unreachable' &&
+    (state.state === 'ready' || (state.state === 'degraded' && (acceptedDegraded || state.server?.capabilities.hosted))))) {
+    // An empty hosted workspace is ready for its first machine.
+    const capabilities = state === 'offline' || serverProfile?.activation === 'offline-cache'
+      ? offlineServerCapabilities
+      : state.server?.capabilities ?? legacyServerCapabilities
+    return <ServerCapabilitiesContext.Provider value={capabilities}>{children}</ServerCapabilitiesContext.Provider>
   }
   let displayState: ReadinessDisplayState
   if (state === 'unreachable') displayState = state
+  else if (state.server?.capabilities.setupRoutes === false) displayState = 'workspace-unavailable'
   else if (state.reason === 'configuration_invalid') displayState = 'configuration_invalid'
-  else if (state.state === 'ready') return <>{children}</>
   else displayState = state.state
   return (
     <LaunchReadyView screen="server-unavailable">

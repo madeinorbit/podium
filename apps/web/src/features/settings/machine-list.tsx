@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { hostMemoryView } from '@podium/client-core/values'
 import { observer } from '@podium/client-graph/react'
 import { Server } from 'lucide-react'
@@ -64,7 +65,8 @@ export const MachineListRow = observer(function MachineListRow({
   onOpen: () => void
 }) {
   const machine = view.machine
-  const role = [view.runsServer ? 'Server' : null, isThisMachine ? 'this computer' : null]
+  const { hostMachine, setupRoutes } = useServerCapabilities()
+  const role = [hostMachine && view.runsServer ? 'Server' : null, isThisMachine ? 'this computer' : null]
     .filter(Boolean)
     .join(' · ')
   return (
@@ -95,7 +97,7 @@ export const MachineListRow = observer(function MachineListRow({
           </span>
           {view.unencrypted && (
             <span className="settings-micro mt-1 block text-warning">
-              {UNENCRYPTED_MACHINE_NOTE}
+              {setupRoutes ? UNENCRYPTED_MACHINE_NOTE : 'Use an encrypted connection to receive credentials.'}
             </span>
           )}
           <MachineSummary view={view} />
