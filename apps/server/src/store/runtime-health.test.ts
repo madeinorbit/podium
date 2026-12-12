@@ -1,3 +1,4 @@
+import { addSink, createRingBufferSink, useHostedLogging } from '@podium/logger'
 import { asMachineId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
@@ -229,6 +230,49 @@ describe('runtime delivery health', () => {
 })
 
 describe('runtime process health', () => {
+  it('keeps the complete runtime summary through hosted sink scrubbing, once per minute', async () => {
+    let now = 0
+    const health = new ProcessRuntimeHealth({
+      live: () => ({ liveWorkspaces: 2, sessionsInMemory: 3 }),
+      jobLag: async () => [{ kind: 'test.delayed', lane: 'worker', lagMs: 5000 }],
+      commandAge: async () => [
+        {
+          kind: 'test.waiting',
+          oldestUndeliveredAgeMs: 5000,
+          undelivered: 1,
+          waitingForOfflineMachine: 1,
+        },
+      ],
+      now: () => now,
+      counters: new RuntimeCounters(),
+    })
+    opened.push(health)
+    const ring = createRingBufferSink({ capacity: 8 })
+    const removeSink = addSink(ring)
+    const releaseHosted = useHostedLogging()
+    try {
+      const snapshot = await health.snapshot()
+      now = 60_000
+      await Promise.all([health.summary(snapshot), health.summary(snapshot)])
+      const records = () =>
+        ring
+          .snapshot()
+          .filter((record) => record.ns === 'server:runtime' && record.msg === 'runtime health')
+      expect(records()).toHaveLength(1)
+      expect(records()[0]?.process).toEqual({ load: snapshot.load })
+      expect(records()[0]?.runtime).toEqual(snapshot.runtime)
+      now += 59_999
+      await health.summary(snapshot)
+      expect(records()).toHaveLength(1)
+      now += 1
+      await health.summary(snapshot)
+      expect(records()).toHaveLength(2)
+    } finally {
+      releaseHosted()
+      removeSink()
+    }
+  })
+
   it('keeps reason counters and a bounded latency distribution without retaining ids', () => {
     const counters = new RuntimeCounters()
     counters.holderRefused('holder_not_answering')
