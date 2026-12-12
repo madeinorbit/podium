@@ -78,7 +78,16 @@ export function identitySeamDeps(
 ): IdentitySeamDeps {
   return {
     recoveryOnly: opts.recoveryOnly === true,
-    memberRows: store.users.memberRows,
+    memberRows: {
+      ...store.users.memberRows,
+      // An invitation the catch-up applies goes on the audit trail (POD-8457), once: it
+      // runs in the transaction that steps the cursor, so a version the cursor has passed
+      // was noted by an earlier run.
+      invited: async (change) => {
+        if ((await store.settings.appliedMembershipVersion()) >= change.version) return
+        await store.users.noteInvitation(change)
+      },
+    },
     appliedCursor: {
       transaction: (run) => store.transact(run),
       read: () => store.settings.appliedMembershipVersion(),

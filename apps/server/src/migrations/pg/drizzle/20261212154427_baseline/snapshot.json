@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "97f58433-737a-4996-8c85-acfc4af344f8",
+  "id": "1fe1e267-3487-406f-8850-900e01d2329f",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -24790,6 +24790,41 @@
           "opclass": null
         },
         {
+          "value": "created_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "settings_audit_events_created",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "settings_audit_events"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
           "value": "session_id",
           "isExpression": false,
           "asc": true,
@@ -28126,7 +28161,7 @@
       "table": "settings_audit_events"
     },
     {
-      "value": "actor_kind IN ('user', 'agent', 'machine', 'system')",
+      "value": "actor_kind IN ('user', 'agent', 'machine', 'system', 'platform')",
       "name": "settings_audit_events_actor_kind",
       "entityType": "checks",
       "schema": "public",

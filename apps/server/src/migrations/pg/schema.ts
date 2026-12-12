@@ -3431,10 +3431,12 @@ export const settingsAuditEvents = pgTable(
     index('settings_audit_events_command').on(table.workspaceId, table.command, table.id),
     index('settings_audit_events_person').on(table.workspaceId, table.onBehalfOf, table.id),
     index('settings_audit_events_result').on(table.workspaceId, table.outcome, table.id),
+    // The retention's order (POD-8457): rows older than 400 days leave oldest first.
+    index('settings_audit_events_created').on(table.workspaceId, table.createdAt, table.id),
     check('settings_audit_events_outcome', sql`outcome IN ('applied', 'refused')`),
     check(
       'settings_audit_events_actor_kind',
-      sql`actor_kind IN ('user', 'agent', 'machine', 'system')`,
+      sql`actor_kind IN ('user', 'agent', 'machine', 'system', 'platform')`,
     ),
     check(
       'settings_audit_events_system_has_no_human',

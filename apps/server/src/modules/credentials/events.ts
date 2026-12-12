@@ -21,6 +21,10 @@ export const CREDENTIAL_EVENT_KINDS = [
   'switch',
   'refuse',
   'attention',
+  // A session started on the credential: one per start, never per turn (POD-8457).
+  'use',
+  // The vault's data key and every secret under it were deleted (POD-8457).
+  'vaultReset',
 ] as const
 export type CredentialEventKind = (typeof CREDENTIAL_EVENT_KINDS)[number]
 
@@ -35,10 +39,16 @@ export interface SystemCredentialActor {
 
 export const MEMBERSHIP_ACTOR: SystemCredentialActor = { system: 'membership' }
 
+/** An agent session acting for a member: it started a session on the credential. */
+export interface AgentCredentialActor {
+  agentSessionId: SessionId
+  onBehalfOf: UserId
+}
+
 export interface CredentialEvent {
   kind: CredentialEventKind
   credentialId: CredentialId | null
-  actorUserId: UserId | SystemCredentialActor
+  actorUserId: UserId | SystemCredentialActor | AgentCredentialActor
   sessionId?: SessionId
   machineId?: MachineId
   /** A short reason a person can read, e.g. a refusal code. Never a secret. */
@@ -58,7 +68,13 @@ export async function recordCredentialEvent(
     outcome: i.kind === 'refuse' ? 'refused' : 'applied',
     ...(typeof i.actorUserId === 'string'
       ? { actorKind: 'user' as const, actorId: i.actorUserId, onBehalfOf: i.actorUserId }
-      : { actorKind: 'system' as const, actorId: i.actorUserId.system, onBehalfOf: null }),
+      : 'agentSessionId' in i.actorUserId
+        ? {
+            actorKind: 'agent' as const,
+            actorId: `session:${i.actorUserId.agentSessionId}`,
+            onBehalfOf: i.actorUserId.onBehalfOf,
+          }
+        : { actorKind: 'system' as const, actorId: i.actorUserId.system, onBehalfOf: null }),
     detail: {
       credentialId: i.credentialId,
       ...(i.sessionId === undefined ? {} : { sessionId: i.sessionId }),

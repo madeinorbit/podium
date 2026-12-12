@@ -609,7 +609,9 @@ export function membershipOperations(
             memberId: row.memberId,
             now: runtime.now(),
           })
-          await engine.write({ ...row, status: 'removed' }, 'update', { system: 'organisation' })
+          await engine.write({ ...row, status: 'removed' }, 'update', {
+            system: input.by === 'account-deleted' ? 'account-deleted' : 'organisation',
+          })
         })
       }
     },

@@ -176,6 +176,9 @@ export const identityMembershipEvent = sqliteTable(
     status: text('status').notNull(),
     authorizationVersion: integer('authorization_version').notNull(),
     invitedEmail: text('invited_email'),
+    // Who made THIS change, as `encodeChangeActor` writes it (`member:<id>`, `system:<name>`):
+    // the catch-up in another process attributes the change by it (POD-8457). Rows written
+    // before that hold the membership's creator, which the decoder does not read as an actor.
     createdBy: text('created_by'),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.version] })],

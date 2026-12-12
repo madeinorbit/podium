@@ -259,17 +259,20 @@ export async function authenticateDaemon(
         pairingGrant.replaceIncarnation,
       )
       if (!changed) return 'taken'
-      if (current)
-        await deps.store.settingsAudit.append({
-          command: 'machines.replace',
-          outcome: 'applied',
-          actorKind: 'user',
-          actorId: ownerUserId,
-          onBehalfOf: ownerUserId,
-          detail: { machineId: frame.machineId, previousRevokedAt: current.revokedAt },
-          redactedPaths: [],
-          createdAt: now,
-        })
+      // A replacement names the revoked row it brings back; a first pairing is an event
+      // of its own (POD-8457): who paired which machine. No key, no code.
+      await deps.store.settingsAudit.append({
+        command: current ? 'machines.replace' : 'machines.enroll',
+        outcome: 'applied',
+        actorKind: 'user',
+        actorId: ownerUserId,
+        onBehalfOf: ownerUserId,
+        detail: current
+          ? { machineId: frame.machineId, previousRevokedAt: current.revokedAt }
+          : { machineId: frame.machineId },
+        redactedPaths: [],
+        createdAt: now,
+      })
       return current ? 'replaced' : 'enrolled'
     })
     if (enrolled === 'minter') return { ok: false, reason: 'invalid or expired code' }

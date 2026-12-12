@@ -21,6 +21,7 @@ import { attributionOf, systemPrincipal } from '../../command-principal'
 import { composedLedgerOf } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { moved } from '../../store/messages'
+import { SETTINGS_AUDIT_MAX_AGE_MS } from '../../store/settings-audit'
 import { tryObservedWorktreeGc } from '../issues/service/worktree-gc'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
@@ -76,7 +77,13 @@ export async function runHousekeeping(
           maxAgeDays: EVENT_RETENTION_MAX_AGE_DAYS,
           maxRows: EVENT_RETENTION_MAX_ROWS,
         })
-        return await store.events.pruneEventBatch(plan, ctx.maxItems)
+        const events = await store.events.pruneEventBatch(plan, ctx.maxItems)
+        // The security trail's retention rides the same run (POD-8457): 400 days.
+        const audit = await store.settingsAudit.pruneOlderThan(
+          new Date(nowMs - SETTINGS_AUDIT_MAX_AGE_MS).toISOString(),
+          ctx.maxItems,
+        )
+        return Math.max(events, audit)
       },
       (n) => full(n, ctx.maxItems),
     )

@@ -27,6 +27,7 @@ const instanceService = (state: {
   store?: {
     settings: import('../../store/settings').SettingsRepository
     hostMachine?: import('../../host-machine').HostMachine
+    settingsAudit?: Pick<import('../../store/settings-audit').SettingsAuditRepository, 'append'>
   }
   loginRequired?: (() => boolean | Promise<boolean>) | undefined
   loginPolicy?: (() => Promise<import('./service').InstanceLoginPolicy>) | undefined
@@ -55,6 +56,7 @@ const instanceService = (state: {
     capabilities: state.capabilities,
     emitter: state.telemetry?.emitter as never,
     settings: state.store?.settings,
+    audit: state.store?.settingsAudit,
     hostMachine: state.store?.hostMachine,
     users: state.users,
     credentials: state.credentials,

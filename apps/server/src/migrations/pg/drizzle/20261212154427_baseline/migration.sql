@@ -1627,7 +1627,7 @@ CREATE TABLE "settings_audit_events" (
 	"workspace_id" text COLLATE "C" NOT NULL,
 	CONSTRAINT "settings_audit_events_workspace_id_id_unique" UNIQUE("workspace_id","id"),
 	CONSTRAINT "settings_audit_events_outcome" CHECK (outcome IN ('applied', 'refused')),
-	CONSTRAINT "settings_audit_events_actor_kind" CHECK (actor_kind IN ('user', 'agent', 'machine', 'system')),
+	CONSTRAINT "settings_audit_events_actor_kind" CHECK (actor_kind IN ('user', 'agent', 'machine', 'system', 'platform')),
 	CONSTRAINT "settings_audit_events_system_has_no_human" CHECK (actor_kind <> 'system' OR on_behalf_of IS NULL)
 );
 --> statement-breakpoint
@@ -2161,6 +2161,7 @@ CREATE INDEX "idx_sessions_stopping" ON "sessions" ("workspace_id") WHERE "stopp
 CREATE INDEX "settings_audit_events_command" ON "settings_audit_events" ("workspace_id","command","id");--> statement-breakpoint
 CREATE INDEX "settings_audit_events_person" ON "settings_audit_events" ("workspace_id","on_behalf_of","id");--> statement-breakpoint
 CREATE INDEX "settings_audit_events_result" ON "settings_audit_events" ("workspace_id","outcome","id");--> statement-breakpoint
+CREATE INDEX "settings_audit_events_created" ON "settings_audit_events" ("workspace_id","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_snoozes_session" ON "snoozes" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_subscriptions_subscriber_event" ON "subscriptions" ("workspace_id","subscriber_id","source_kind","event");--> statement-breakpoint
 CREATE INDEX "idx_subscriptions_match" ON "subscriptions" ("workspace_id","event","source_kind","source_ref");--> statement-breakpoint

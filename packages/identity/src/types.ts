@@ -460,7 +460,19 @@ export interface MembershipOperations {
   accountOfActiveMember(memberId: string): Promise<string | undefined>
 }
 
-export type Actor = { memberId: string } | { system: 'host' | 'setup' | 'organisation' | 'upgrade' }
+export type Actor =
+  | { memberId: string }
+  | { system: 'host' | 'setup' | 'organisation' | 'account-deleted' | 'upgrade' }
+
+/**
+ * The system actors that only the hosted platform has: an organisation's rule (an account
+ * left or was removed from the organisation that owns the workspace) and an account's
+ * deletion. A workspace records their changes as made by the platform (POD-8457).
+ */
+export const PLATFORM_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
+  'organisation',
+  'account-deleted',
+])
 
 export type AccountRef =
   | { kind: 'existing'; accountId: string }
@@ -497,6 +509,12 @@ export interface MembershipSnapshot {
 /** Implemented by the server over its users repository. Nothing else may call write(). */
 export interface MemberRows {
   write(change: MemberWrite): Promise<void>
+  /**
+   * A membership became invited in another process, which the catch-up applies here
+   * (section 11.2). No member row changes; the workspace may record the invitation, at most
+   * once per version. Absent: invitations from elsewhere are not noted.
+   */
+  invited?(change: MemberWrite): Promise<void>
   /**
    * Whether a member row with this id exists, in any state. An invitation may
    * name a member that has no membership yet only when its row exists (a

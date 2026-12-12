@@ -95,6 +95,7 @@ import { soleMemberFor } from '../../sole-member'
 import type { SessionRow, SessionStore } from '../../store'
 import { NO_LIFECYCLE } from '../../store/types'
 import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
+import { recordCredentialEvent } from '../credentials/events'
 import { openBranchTransfer, type StartTransfer, startRevisionOf } from '../issues/branch-transfer'
 import { startTransferId } from '../issues/branch-transfer-ids'
 import { readIssue } from '../issues/issue-reader'
@@ -1063,6 +1064,20 @@ export class SessionSpawn {
         // row's own write: one still waiting on the server is never sent after the start.
         await cancelWorktreeFrees(this.ports.store, machineId, placed.cwd)
         await this.ports.store.sessions.insertSession(scope, placed)
+        // THE CREDENTIAL'S USE ON THE TRAIL (POD-8457): one row per session start, with the
+        // row it starts, never per turn; who started it, which session, which machine.
+        if (named.credentialId) {
+          await recordCredentialEvent(this.ports.store, {
+            kind: 'use',
+            credentialId: named.credentialId,
+            actorUserId:
+              principal.kind === 'agent'
+                ? { agentSessionId: principal.parentBindingId, onBehalfOf: ownerUserId }
+                : ownerUserId,
+            sessionId,
+            machineId,
+          })
+        }
         if (birth) await this.rows.allocateRef(scope, sessionId, birth)
         await input.withStart?.(scope)
         if (waitsOn !== undefined) return

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { HostMachine } from '../../host-machine'
 import { resolveAboveDatabase, type SettingsRepository } from '../../store/settings'
+import { LOGIN_POLICY_COMMAND, type SettingsAuditRepository } from '../../store/settings-audit'
 import type { UserAccountRow } from '../../store/users'
 
 /**
@@ -112,6 +113,8 @@ export interface InstanceDeps {
   /** Whether this server owns an install. Omitted only in standalone service fixtures. */
   readonly hostMachine?: HostMachine
   readonly settings?: SettingsRepository | undefined
+  /** The security trail: open mode turned on or off is recorded there (POD-8457). */
+  readonly audit?: Pick<SettingsAuditRepository, 'append'> | undefined
   readonly emitter?: Pick<TelemetryEmitter, 'buildUsageReport' | 'recordGithubStar'> | undefined
   /**
    * THE ACCOUNT SEAM (POD-1554). `auth.*` stopped being process-wide the moment a
@@ -791,6 +794,17 @@ export class InstanceService {
     await this.confirmCurrentPassword(credentials, callerUserId, input.current)
     this.assertNotForced('authOpenMode', 'login policy')
     await this.updateDeployment({ authOpenMode: !input.required })
+    // Who let everyone in, or closed the door again (POD-8457). Never the password.
+    await this.deps.audit?.append({
+      command: LOGIN_POLICY_COMMAND,
+      outcome: 'applied',
+      actorKind: 'user',
+      actorId: callerUserId,
+      onBehalfOf: callerUserId,
+      detail: { required: input.required },
+      redactedPaths: ['current'],
+      createdAt: new Date().toISOString(),
+    })
     return { loginRequired: (await this.deps.loginRequired?.()) ?? input.required }
   }
 

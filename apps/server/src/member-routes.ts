@@ -253,11 +253,14 @@ export function registerMemberRoutes(
       email: result.membership.invitedEmail,
       role: result.membership.role,
     }
-    await users.audit('members.invite', asUserId(actor.memberId), {
-      inviteId: invite.id,
-      memberId: invite.memberId,
-      role: invite.role,
-    })
+    // Memberships in a database of their own reach this workspace through the identity
+    // catch-up, which records every invitation, this one included (POD-8457).
+    if (options.identity.membershipStorage !== 'separate')
+      await users.audit('members.invite', asUserId(actor.memberId), {
+        inviteId: invite.id,
+        memberId: invite.memberId,
+        role: invite.role,
+      })
     return c.json({ invite, url: linkFor(c, invite.token).href, mailSent: result.mailed })
   })
   routes.post('/revoke', async (c) => {

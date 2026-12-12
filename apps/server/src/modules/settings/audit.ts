@@ -44,6 +44,7 @@ import {
 } from '@podium/commands'
 import type { CommandPrincipal } from '../../command-principal'
 import {
+  INSTANCE_ACCESS_EDIT,
   type SettingsAuditOutcome,
   type SettingsAuditRepository,
   settingsAuditRow,
@@ -69,6 +70,8 @@ const AUDITED_CONTRACTS: Readonly<Record<string, AnyCommandContract | undefined>
   ...SETTINGS_CONTRACTS,
   [USER_PREFERENCES_EDIT]: RECORD_CONTRACTS[USER_PREFERENCES_EDIT],
   [INSTANCE_PREFERENCES_EDIT]: RECORD_CONTRACTS[INSTANCE_PREFERENCES_EDIT],
+  // The same edit, when it changes who gets in (POD-8457): redacted by the same contract.
+  [INSTANCE_ACCESS_EDIT]: RECORD_CONTRACTS[INSTANCE_PREFERENCES_EDIT],
 }
 
 export interface SettingsAuditPort {

@@ -66,6 +66,7 @@ import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from '../credentials/ac
 import type { ChatgptTokenSet } from '../credentials/chatgpt-plan/openai'
 import { CREDENTIAL_COMMANDS_TRPC } from '../credentials/commands'
 import { DurableStops } from '../credentials/durable-stops'
+import { recordCredentialEvent } from '../credentials/events'
 import { CREDENTIAL_RESOURCE_KIND, mayUse } from '../credentials/may-use'
 import { sealCredentialSecret } from '../credentials/vault'
 import { createJobKinds } from '../jobs/kinds'
@@ -336,6 +337,35 @@ describe('a new session', () => {
   })
 
   // Acceptance 8: named beats default beats none.
+  // POD-8457, acceptance 6: no audit row holds a secret value or the text of a prompt.
+  it('writes the trail without the secret or the prompt it started with', async () => {
+    const SECRET_CANARY = 'sk-FAKE-audit-canary-secret-7f3a'
+    const PROMPT_CANARY = 'audit canary prompt 91c2: please read the payroll file'
+    const store = await openTestStore(':memory:')
+    const id = await credential(store, { type: 'anthropic.api-key', secret: SECRET_CANARY })
+    await setDefault(store, 'claude-code', id)
+    const { reg, daemon } = await makeRegistry(store)
+    const spawned = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+      initialPrompt: PROMPT_CANARY,
+    })
+    await runStarted(reg, spawned.sessionId)
+    // The secret canary really went where a leak would come from.
+    expect(delivered(spawns(daemon).at(-1))).toEqual({ ANTHROPIC_API_KEY: SECRET_CANARY })
+    const owner = await firstAdminMemberId(store)
+    for (const kind of ['add', 'share', 'unshare', 'remove'] as const)
+      await recordCredentialEvent(store, { kind, credentialId: id, actorUserId: owner })
+    const rows = await store.settingsAudit.list(10_000)
+    expect(rows.map((row) => row.command)).toEqual(
+      expect.arrayContaining(['credentials.use', 'credentials.deliver', 'credentials.add']),
+    )
+    const trail = JSON.stringify(rows)
+    expect(trail).not.toContain(SECRET_CANARY)
+    expect(trail).not.toContain(PROMPT_CANARY)
+    expect(trail).not.toContain('payroll')
+  })
+
   it('takes the credential the launch names over the default', async () => {
     const store = await openTestStore(':memory:')
     const a = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
@@ -877,6 +907,56 @@ describe('an old account id and a key another member shared', () => {
       const spawned = await launchAsBob(reg)
       expect(spawned.credentialId).toBe(aliceKey)
       expect(delivered(spawns(daemon).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
+    })
+
+    // POD-8457, acceptance 3: the use of a shared credential is on the trail once per start,
+    // naming the session and the credential; the session's next turn adds nothing.
+    it("records one use of Alice's shared key per start, and none for a later turn", async () => {
+      const { store, reg, daemon, aliceKey } = await upgraded(false)
+      // A start that can be woken again later: a resume of Bob's conversation.
+      const spawned = await reg.modules.issueSessionLifecycle.resumeSession({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        resume: RESUME['claude-code'],
+        conversationId: 'c1',
+        ownerUserId: BOB,
+      })
+      await runStarted(reg, spawned.sessionId)
+      expect(delivered(spawns(daemon).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
+      const uses = async () =>
+        (await store.settingsAudit.list(1000)).filter((row) => row.command === 'credentials.use')
+      expect(await uses()).toEqual([
+        expect.objectContaining({
+          outcome: 'applied',
+          actorKind: 'user',
+          actorId: BOB,
+          onBehalfOf: BOB,
+          detail: {
+            credentialId: aliceKey,
+            sessionId: spawned.sessionId,
+            machineId: store.hostMachine!.id,
+          },
+        }),
+      ])
+      // The next turn of the same session: bound, hibernated and woken on the same key.
+      await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'bind',
+        sessionId: spawned.sessionId,
+        cmd: 'claude',
+        cwd: '/p',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      })
+      await runEnded(reg, spawned.sessionId)
+      expect(await reg.modules.sessions.hibernateSession({ sessionId: spawned.sessionId })).toEqual(
+        { ok: true },
+      )
+      const { result, frames } = await wake(reg, daemon, spawned.sessionId)
+      expect(result).toMatchObject({ ok: true })
+      expect(delivered(frames[0])).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
+      expect(await uses()).toHaveLength(1)
+      // The trail never holds the key itself.
+      expect(JSON.stringify(await store.settingsAudit.list(1000))).not.toContain(FAKE_A)
     })
 
     it('is refused not-found once Alice unshares, and her key is never sent', async () => {

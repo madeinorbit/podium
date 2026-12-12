@@ -73,6 +73,31 @@ export interface MembershipEngine {
 /** A system actor for changes nobody in the workspace made: a profile change of the account. */
 const ACCOUNT_CHANGE: Actor = { system: 'host' }
 
+const SYSTEM_ACTORS: ReadonlySet<string> = new Set([
+  'host',
+  'setup',
+  'organisation',
+  'account-deleted',
+  'upgrade',
+])
+
+/**
+ * Who made a change, as its event row keeps it (`created_by`): `member:<id>` or
+ * `system:<name>`. The catch-up in another process reads it back, so the member
+ * rows record the change as made by its actor and not by the platform (POD-8457).
+ */
+export function encodeChangeActor(actor: Actor): string {
+  return 'system' in actor ? `system:${actor.system}` : `member:${actor.memberId}`
+}
+
+/** The actor {@link encodeChangeActor} wrote; undefined for an event written before it. */
+export function decodeChangeActor(value: string | null): Actor | undefined {
+  if (value?.startsWith('member:') && value.length > 'member:'.length)
+    return { memberId: value.slice('member:'.length) }
+  const system = value?.startsWith('system:') ? value.slice('system:'.length) : undefined
+  return system !== undefined && SYSTEM_ACTORS.has(system) ? ({ system } as Actor) : undefined
+}
+
 export function createMembershipEngine(runtime: Runtime): MembershipEngine {
   type Binding = Omit<BoundWorkspace, 'release' | 'binding'> & {
     binding: MemberRowsBinding
@@ -173,8 +198,9 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
     }
     const row: MembershipRow = { ...facts, version, authorizationVersion }
     // The latest membership alone cannot retain an intervening removal or
-    // disable. Its replay record commits and rolls back with the membership.
-    await insertMembershipEvent(db).run(row)
+    // disable. Its replay record commits and rolls back with the membership,
+    // and names who made this change.
+    await insertMembershipEvent(db).run({ ...row, createdBy: encodeChangeActor(actor) })
     // A workspace database elsewhere follows it from the notice (section 11.3).
     await runtime.changed({ kind: 'membership', workspaceId: facts.workspaceId })
     const workspace = bound.get(facts.workspaceId)
@@ -212,9 +238,14 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
       // and cursor together. Bindings without a transaction retain harmless,
       // idempotent replay after a crash between the two writes.
       for (const row of rows) {
-        const actor = actors.get(row.version) ?? { system: 'organisation' }
+        // Noted in this process, else as the change's event names it, else (an event
+        // written before events named their actor) the organisation's.
+        const actor: Actor = actors.get(row.version) ??
+          decodeChangeActor(row.createdBy) ?? { system: 'organisation' }
         const apply = async () => {
-          await applyMembership(binding.rows, snapshotOf(row, profileOfJoined(row), actor))
+          await applyMembership(binding.rows, snapshotOf(row, profileOfJoined(row), actor), {
+            caughtUp: true,
+          })
           await binding.cursor.write(row.version)
         }
         if (binding.cursor.transaction) await binding.cursor.transaction(apply)

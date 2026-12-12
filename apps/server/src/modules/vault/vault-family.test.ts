@@ -112,7 +112,7 @@ describe('vault.status and vault.reset', () => {
     expect(await withSecret(store, fresh.id, async (s) => s)).toBe('FAKE-sk-fresh-0002')
 
     const events = (await store.settingsAudit.list(1000)).filter(
-      (row) => row.command === 'credentials.attention',
+      (row) => row.command === 'credentials.vaultReset',
     )
     expect(events).toHaveLength(1)
     expect(events[0]?.onBehalfOf).toBe(firstAdminMemberId())

@@ -60,8 +60,20 @@ export type SettingsAuditOutcome = 'applied' | 'refused'
 /** ADR 9 D1's principal kinds, as the column's closed vocabulary. `machine` has
  *  no producer in this family today and is admitted anyway so the column matches
  *  the taxonomy rather than the current call sites — a narrower CHECK would have
- *  to be migrated the day one appears. */
-export type SettingsAuditActorKind = 'user' | 'agent' | 'machine' | 'system'
+ *  to be migrated the day one appears. `platform` is the hosted platform acting on
+ *  a workspace (POD-8457): its organisation rules and account deletions, which the
+ *  identity catch-up applies, and an operator's support access. Its id names the
+ *  platform's actor (`organisation`, `account-deleted`, an operator); like a system
+ *  row it never names a member of the workspace as the human. */
+export type SettingsAuditActorKind = 'user' | 'agent' | 'machine' | 'system' | 'platform'
+
+/**
+ * HOW LONG THE TRAIL KEEPS A ROW (POD-8457): 400 days, then the event-log-prune job
+ * removes it. Nothing else updates or deletes a row but the removal of the whole
+ * workspace (`settings-audit.immutability.test.ts` holds both).
+ */
+export const SETTINGS_AUDIT_MAX_AGE_DAYS = 400
+export const SETTINGS_AUDIT_MAX_AGE_MS = SETTINGS_AUDIT_MAX_AGE_DAYS * 24 * 60 * 60_000
 
 export interface SettingsAuditRow {
   readonly command: string
@@ -121,6 +133,39 @@ export function settingsAuditRow(input: {
   }
 }
 
+/**
+ * AN OPERATOR'S SUPPORT ACCESS, AS THE WORKSPACE'S ADMINS READ IT (POD-8457 for
+ * POD-8432). The hosted platform opens and closes it; the row names the operator as a
+ * `platform` actor with no human of the workspace, and holds no secret: the reason is
+ * the operator's own words, the ticket a reference.
+ */
+export function supportAccessRow(input: {
+  operatorId: string
+  action: 'opened' | 'closed'
+  /** Why, in the operator's words; never workspace content. */
+  reason?: string
+  ticket?: string
+  /** When an opened access ends by itself. */
+  expiresAt?: string
+  now: string
+}): SettingsAuditRow {
+  return {
+    command: SUPPORT_ACCESS_COMMAND,
+    outcome: 'applied',
+    actorKind: 'platform',
+    actorId: `operator:${input.operatorId}`,
+    onBehalfOf: null,
+    detail: {
+      action: input.action,
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      ...(input.ticket !== undefined ? { ticket: input.ticket } : {}),
+      ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+    },
+    redactedPaths: [],
+    createdAt: input.now,
+  }
+}
+
 // Every query this repository runs, prepared once per store [POD-6147].
 
 const appendAudit = prepared((db, t) =>
@@ -154,18 +199,49 @@ const auditInOrder = prepared((db, t) =>
  * THE SECURITY EVENTS (POD-6299; design §2.6): member, role, admission, custody
  * and machine events, the secret writes and comment moderation. Preference
  * patches are not security events, and their detail carries preference values.
+ * POD-8457 adds what a hosted workspace needs on top: every credential event (a
+ * credential's use at a session start included), the instance settings that change
+ * who gets in (open mode, the networks trusted with credentials), and support access.
  */
-export const SECURITY_EVENT_PREFIXES = ['members.', 'machines.'] as const
-export const SECURITY_EVENT_COMMANDS = [
-  'takeover',
+export const SECURITY_EVENT_PREFIXES = [
+  'members.',
+  'machines.',
+  'credentials.',
+  'support.',
+] as const
+
+/** An operator's support access to a workspace, opened or closed (POD-8432 writes it). */
+export const SUPPORT_ACCESS_COMMAND = 'support.access'
+
+/** An instance preference edit that changes who gets in (POD-8457; see instance-record.ts). */
+export const INSTANCE_ACCESS_EDIT = 'records.instancePreferences.editAccess'
+
+/** Open mode on or off (`auth.setLoginRequired`). */
+export const LOGIN_POLICY_COMMAND = 'auth.setLoginRequired'
+
+const CREDENTIAL_COMMANDS = [
   'settings.setSecret',
   'settings.clearSecret',
   'accounts.unsend',
-  'issues.editComment',
-  'issues.deleteComment',
+] as const
+const COMMENT_COMMANDS = ['issues.editComment', 'issues.deleteComment'] as const
+const ACCESS_COMMANDS = [LOGIN_POLICY_COMMAND, INSTANCE_ACCESS_EDIT] as const
+
+export const SECURITY_EVENT_COMMANDS = [
+  'takeover',
+  ...CREDENTIAL_COMMANDS,
+  ...COMMENT_COMMANDS,
+  ...ACCESS_COMMANDS,
 ] as const
 
-export const SECURITY_EVENT_KINDS = ['people', 'machines', 'credentials', 'comments'] as const
+export const SECURITY_EVENT_KINDS = [
+  'people',
+  'machines',
+  'credentials',
+  'comments',
+  'access',
+  'support',
+] as const
 export type SecurityEventKind = (typeof SECURITY_EVENT_KINDS)[number]
 export interface SecurityEventFilters {
   /** The human actor, including agents acting on this member's behalf. */
@@ -189,17 +265,20 @@ const securityEventsNewestFirst = preparedFamily((db, t, shape: SecurityEventSha
       : kind === 'machines'
         ? or(prefix('machines.'), eq(t.settingsAuditEvents.command, 'takeover'))
         : kind === 'credentials'
-          ? inArray(t.settingsAuditEvents.command, [
-              'settings.setSecret',
-              'settings.clearSecret',
-              'accounts.unsend',
-            ])
+          ? or(
+              prefix('credentials.'),
+              inArray(t.settingsAuditEvents.command, [...CREDENTIAL_COMMANDS]),
+            )
           : kind === 'comments'
-            ? inArray(t.settingsAuditEvents.command, ['issues.editComment', 'issues.deleteComment'])
-            : or(
-                ...SECURITY_EVENT_PREFIXES.map(prefix),
-                inArray(t.settingsAuditEvents.command, [...SECURITY_EVENT_COMMANDS]),
-              )
+            ? inArray(t.settingsAuditEvents.command, [...COMMENT_COMMANDS])
+            : kind === 'access'
+              ? inArray(t.settingsAuditEvents.command, [...ACCESS_COMMANDS])
+              : kind === 'support'
+                ? prefix('support.')
+                : or(
+                    ...SECURITY_EVENT_PREFIXES.map(prefix),
+                    inArray(t.settingsAuditEvents.command, [...SECURITY_EVENT_COMMANDS]),
+                  )
   return db
     .select()
     .from(t.settingsAuditEvents)
@@ -216,6 +295,29 @@ const securityEventsNewestFirst = preparedFamily((db, t, shape: SecurityEventSha
     )
     .orderBy(desc(t.settingsAuditEvents.id))
     .limit(sql.placeholder('limit'))
+    .prepare()
+})
+
+/**
+ * The rows past the trail's age, oldest first, at most `limit` (POD-8457). ONE
+ * statement: the bound and the order live in a subquery over the id, served by
+ * `settings_audit_events_created (workspace_id, created_at, id)`.
+ */
+const pruneOldestAudit = prepared((db, t) => {
+  const oldest = db
+    .select({ id: t.settingsAuditEvents.id })
+    .from(t.settingsAuditEvents)
+    .where(
+      inWorkspace(
+        t.settingsAuditEvents,
+        lt(t.settingsAuditEvents.createdAt, param(t.settingsAuditEvents.createdAt, 'cutoff')),
+      ),
+    )
+    .orderBy(asc(t.settingsAuditEvents.createdAt), asc(t.settingsAuditEvents.id))
+    .limit(sql.placeholder('limit'))
+  return db
+    .delete(t.settingsAuditEvents)
+    .where(inWorkspace(t.settingsAuditEvents, inArray(t.settingsAuditEvents.id, oldest)))
     .prepare()
 })
 
@@ -288,6 +390,18 @@ export class SettingsAuditRepository {
       actor: filters.actor,
     })
     return rows.map((r) => ({ id: r.id, ...this.rowOf(r) }))
+  }
+
+  /**
+   * THE RETENTION (POD-8457): removes rows created before `cutoff`, oldest first, at
+   * most `limit`, and answers how many. The event-log-prune job is its only caller.
+   * With the removal of the whole workspace it is the only way a row leaves: the
+   * trail has no update and no other delete.
+   */
+  async pruneOlderThan(cutoff: string, limit: number): Promise<number> {
+    if (!Number.isInteger(limit) || limit <= 0) throw new RangeError('limit must be positive')
+    const result = await pruneOldestAudit(this.db).run({ cutoff, limit })
+    return Number(result.changes)
   }
 
   async list(limit = 100): Promise<SettingsAuditRow[]> {

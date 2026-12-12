@@ -84,3 +84,62 @@ describe('audit facts used in sentences', () => {
     ).toEqual({})
   })
 })
+
+describe('hosted events (POD-8457)', () => {
+  it('names the platform as the actor of its own changes, with no human', () => {
+    const projected = projectSecurityEvent(
+      {
+        ...row('members.remove', { memberId: 'ana' }),
+        actorKind: 'platform',
+        actorId: 'organisation',
+        onBehalfOf: null,
+      },
+      names,
+    )
+    expect(projected.actor).toEqual({
+      kind: 'platform',
+      id: 'organisation',
+      name: 'The organisation (Podium Cloud)',
+    })
+    expect(projected.onBehalfOf).toBeNull()
+    expect(projected.target).toEqual({ kind: 'member', id: 'ana', name: 'Ana Ruiz' })
+  })
+
+  it('names the credential a session started on, the session and the machine', () => {
+    const projected = projectSecurityEvent(
+      row('credentials.use', {
+        credentialId: 'cred_1',
+        sessionId: 'session-1',
+        machineId: 'machine-1',
+        secret: 'private-secret',
+      }),
+      names,
+    )
+    expect(projected.target).toEqual({ kind: 'credential', id: 'cred_1', name: 'A credential' })
+    expect(projected.facts).toEqual({ session: 'session-1', machine: 'build-box' })
+    expect(JSON.stringify(projected)).not.toContain('private')
+  })
+
+  it('reads support access as opened or closed by Podium support, never its reason', () => {
+    const projected = projectSecurityEvent(
+      {
+        ...row('support.access', {
+          action: 'opened',
+          reason: 'private reason',
+          expiresAt: '2026-11-11T12:00:00Z',
+        }),
+        actorKind: 'platform',
+        actorId: 'operator:op-1',
+        onBehalfOf: null,
+      },
+      names,
+    )
+    expect(projected.actor).toEqual({
+      kind: 'platform',
+      id: 'operator:op-1',
+      name: 'Podium support',
+    })
+    expect(projected.facts).toEqual({ action: 'opened', until: '2026-11-11T12:00:00Z' })
+    expect(JSON.stringify(projected)).not.toContain('private')
+  })
+})

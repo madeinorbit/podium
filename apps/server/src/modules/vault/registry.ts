@@ -50,10 +50,10 @@ export const VAULT_COMMANDS_TRPC = {
       state.requireAdmin()
       const affected = await state.vault.reset()
       await state.recordEvent({
-        kind: 'attention',
+        kind: 'vaultReset',
         credentialId: null,
         actorUserId: state.callerUserId,
-        detail: `vault-reset: ${affected.length} credential(s) need attention`,
+        detail: `${affected.length} credential(s) need attention`,
       })
       return { needsAttention: affected.length, state: state.vault.status().state }
     }) satisfies VaultHandler<z.infer<(typeof VAULT_CONTRACTS)['reset']['input']>, unknown>,

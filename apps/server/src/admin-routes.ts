@@ -35,6 +35,7 @@ import {
   SECURITY_EVENT_KINDS,
   type SecurityEventRow,
   type SettingsAuditRepository,
+  SUPPORT_ACCESS_COMMAND,
 } from './store/settings-audit'
 import type { UsersRepository } from './store/users'
 import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
@@ -61,16 +62,16 @@ export interface ViewerCapabilities {
 /** How many sign-ins and events one answer carries at most. */
 export const ADMIN_PAGE_LIMIT = 200
 
-/** One named party in an event: a member, an agent session, the system. */
+/** One named party in an event: a member, an agent session, the system, the hosted platform. */
 export interface AuditParty {
-  kind: 'member' | 'agent' | 'machine' | 'system'
+  kind: 'member' | 'agent' | 'machine' | 'system' | 'platform'
   id: string | null
   name: string
 }
 
 /** What an event acted on. */
 export interface AuditTarget {
-  kind: 'member' | 'machine' | 'invite' | 'secret' | 'task' | 'instance'
+  kind: 'member' | 'machine' | 'invite' | 'secret' | 'task' | 'instance' | 'credential'
   id: string | null
   name: string
 }
@@ -120,7 +121,9 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
         ? { kind: 'agent', id: row.actorId, name: 'An agent' }
         : row.actorKind === 'machine'
           ? { kind: 'machine', id: row.actorId, name: 'A machine' }
-          : { kind: 'system', id: null, name: detail.by === 'host' ? 'This host' : 'Podium' }
+          : row.actorKind === 'platform'
+            ? { kind: 'platform', id: row.actorId, name: platformName(row.actorId) }
+            : { kind: 'system', id: null, name: detail.by === 'host' ? 'This host' : 'Podium' }
   const facts: Record<string, string> = {}
   const role = (key: string) => {
     const value = text(detail[key])
@@ -145,12 +148,25 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
     if (detail.verb === 'see' || detail.verb === 'use' || detail.verb === 'manage')
       facts.verb = detail.verb
   }
+  if (row.command.startsWith('credentials.')) {
+    // A credential event names the credential, and where and for which session it was used.
+    const sessionId = text(detail.sessionId)
+    if (sessionId) facts.session = sessionId
+    if (machineId) facts.machine = names.machines.get(machineId) ?? machineId
+  }
+  if (row.command === SUPPORT_ACCESS_COMMAND) {
+    if (detail.action === 'opened' || detail.action === 'closed') facts.action = detail.action
+    const until = text(detail.expiresAt)
+    if (until) facts.until = until
+  }
   // Removal can record both the person and a machine whose custody was released.
   if (row.command === 'members.remove' && machineId && memberId)
     facts.member = names.members.get(memberId) ?? 'Removed member'
   if (row.command === 'settings.setSecret' || row.command === 'settings.clearSecret') {
     // The secret's KEY names which one; its value was never stored here.
     target = { kind: 'secret', id: null, name: text(input.key) ?? 'A secret' }
+  } else if (row.command.startsWith('credentials.') && text(detail.credentialId)) {
+    target = { kind: 'credential', id: text(detail.credentialId) ?? null, name: 'A credential' }
   } else if (row.command === 'issues.editComment' || row.command === 'issues.deleteComment') {
     target = { kind: 'task', id: text(detail.issueId) ?? null, name: 'A comment' }
   } else if (
@@ -171,11 +187,22 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
     command: row.command,
     result: row.outcome,
     actor,
-    // A system row has no human by construction (ADR 9 D8 S5).
-    onBehalfOf: row.actorKind === 'system' ? null : memberParty(row.onBehalfOf, names),
+    // A system row has no human by construction (ADR 9 D8 S5); nor has a platform row.
+    onBehalfOf:
+      row.actorKind === 'system' || row.actorKind === 'platform'
+        ? null
+        : memberParty(row.onBehalfOf, names),
     target,
     facts,
   }
+}
+
+/** The hosted platform's actor as an admin reads it (POD-8457). */
+function platformName(actorId: string | null): string {
+  if (actorId === 'organisation') return 'The organisation (Podium Cloud)'
+  if (actorId === 'account-deleted') return 'Account deletion (Podium Cloud)'
+  if (actorId?.startsWith('operator:')) return 'Podium support'
+  return 'Podium Cloud'
 }
 
 export function registerAdminRoutes(

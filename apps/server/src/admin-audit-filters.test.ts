@@ -32,9 +32,36 @@ const fixtures = [
   { command: 'members.disable', person: 'alice', kind: 'people', refused: true, agent: true },
   { command: 'machines.enrollSetup', person: 'system', kind: 'machines', refused: false },
   { command: 'members.remove', person: 'alice', kind: 'people', refused: true },
+  // POD-8457: a credential's use, the settings that change who gets in, support access.
+  { command: 'credentials.use', person: 'bob', kind: 'credentials', refused: false },
+  { command: 'credentials.share', person: 'alice', kind: 'credentials', refused: true },
+  { command: 'auth.setLoginRequired', person: 'alice', kind: 'access', refused: false },
+  {
+    command: 'records.instancePreferences.editAccess',
+    person: 'alice',
+    kind: 'access',
+    refused: true,
+  },
+  {
+    command: 'support.access',
+    person: 'system',
+    kind: 'support',
+    refused: false,
+    platform: true,
+  },
+  {
+    command: 'members.join',
+    person: 'system',
+    kind: 'people',
+    refused: false,
+    platform: true,
+  },
   // These look like security events but must never enter any filtered page.
   { command: 'settings.updatePreferences', person: 'alice', kind: null, refused: true },
+  { command: 'records.instancePreferences.edit', person: 'alice', kind: null, refused: false },
   { command: 'membersXinvite', person: 'alice', kind: null, refused: true },
+  { command: 'credentialsXuse', person: 'bob', kind: null, refused: false },
+  { command: 'supportXaccess', person: 'system', kind: null, refused: false },
 ] as const
 
 beforeAll(async () => {
@@ -54,11 +81,14 @@ beforeAll(async () => {
   for (const row of fixtures) {
     const person = row.person === 'alice' ? alice : row.person === 'bob' ? bob : null
     const agent = 'agent' in row && row.agent
+    const platform = 'platform' in row && row.platform
     await store.settingsAudit.append({
       command: row.command,
       outcome: row.refused ? 'refused' : 'applied',
-      actorKind: agent ? 'agent' : person ? 'user' : 'system',
-      actorId: agent ? 'session:audit-agent' : (person ?? 'system:setup'),
+      actorKind: agent ? 'agent' : person ? 'user' : platform ? 'platform' : 'system',
+      actorId: agent
+        ? 'session:audit-agent'
+        : (person ?? (platform ? 'operator:audit-support' : 'system:setup')),
       onBehalfOf: person,
       detail: { input: { key: 'apiKeys.test', value: 'never-send-this' }, text: 'private comment' },
       redactedPaths: [],
@@ -92,7 +122,15 @@ async function page(query: URLSearchParams) {
 
 describe('security event filters run before the page limit', () => {
   for (const person of [undefined, 'alice', 'bob'] as const) {
-    for (const kind of [undefined, 'people', 'machines', 'credentials', 'comments'] as const) {
+    for (const kind of [
+      undefined,
+      'people',
+      'machines',
+      'credentials',
+      'comments',
+      'access',
+      'support',
+    ] as const) {
       for (const refusedOnly of [false, true]) {
         it(`pages actor=${person ?? 'anyone'} kind=${kind ?? 'all'} refusedOnly=${refusedOnly}`, async () => {
           const query = new URLSearchParams({ limit: '2', refusedOnly: String(refusedOnly) })
