@@ -20,8 +20,9 @@ describe('metadata oplog e2e (live server)', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-e2e-'))
     process.env.PODIUM_STATE_DIR = stateDir
     saveConfig({ mode: 'all-in-one' })
+    // The deployed shape (POD-8168): `/client` is the machine child's, through the parent's pipe.
     server = await startServer({
-      apiAndMachineInOneProcessForTests: true,
+      machineChild: 'child',
       skipSyncWorkerForTests: true,
       port: 0,
     })

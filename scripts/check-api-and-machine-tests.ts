@@ -70,7 +70,6 @@ export const ALLOWED_TESTS: readonly string[] = [
   'apps/server/src/server.update-adoption.test.ts',
   'apps/server/src/server.vault-key.test.ts',
   'apps/server/src/server.without-host.bun.test.ts',
-  'apps/server/src/sync-e2e.test.ts',
   'apps/server/src/workflow-cli.e2e.test.ts',
   'scripts/client-supervisor-registration.integration.test.ts',
   'scripts/existing-client-recovery.integration.bun.test.ts',
