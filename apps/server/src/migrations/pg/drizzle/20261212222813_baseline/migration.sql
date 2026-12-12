@@ -588,6 +588,15 @@ CREATE TABLE "identity_workspace_revision" (
 	"revision" integer NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "install_vault_key" (
+	"id" bigint,
+	"key_id" text COLLATE "C" NOT NULL,
+	"wrapped_data_key" text COLLATE "C" NOT NULL,
+	"created_at" timestamp(3) with time zone NOT NULL,
+	CONSTRAINT "install_vault_key_pk" PRIMARY KEY("id"),
+	CONSTRAINT "install_vault_key_one_row" CHECK (id = 1)
+);
+--> statement-breakpoint
 CREATE TABLE "issue_comments" (
 	"id" text COLLATE "C",
 	"issue_id" text COLLATE "C" NOT NULL,

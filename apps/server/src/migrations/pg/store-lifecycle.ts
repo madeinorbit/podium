@@ -30,6 +30,7 @@
  * attach a write must drain what it captured, on both engines.
  */
 
+import type { InstallSecretCodec } from '@podium/runtime/install-vault'
 import {
   INSTALLATION_META_KEY,
   INSTALLATION_PRIVATE_KEY,
@@ -124,7 +125,7 @@ export async function ensureInstallationIdentity(
  */
 async function pgUpdateSigningKey(
   executor: RootStoreExecutor<QueryClient>,
-  opts: { allowCreate: boolean },
+  opts: { allowCreate: boolean; secrets: InstallSecretCodec },
 ): Promise<UpdateSigningKey> {
   return await executor.transact(async (tx) => {
     const rows = (await tx.drizzle.all(
@@ -135,8 +136,14 @@ async function pgUpdateSigningKey(
     const stored = new Map(rows.map((row) => [row.key, row.value]))
     const { key, write } = decideUpdateSigningKey(
       {
+        // The key is sealed by the install vault (POD-8454); the anchor is public and plain.
         ...(stored.has(UPDATE_SIGNING_KEY_SECRETS.key)
-          ? { key: stored.get(UPDATE_SIGNING_KEY_SECRETS.key) }
+          ? {
+              key: opts.secrets.open(
+                UPDATE_SIGNING_KEY_SECRETS.key,
+                stored.get(UPDATE_SIGNING_KEY_SECRETS.key) as string,
+              ),
+            }
           : {}),
         ...(stored.has(UPDATE_SIGNING_KEY_SECRETS.anchor)
           ? { anchor: stored.get(UPDATE_SIGNING_KEY_SECRETS.anchor) }
@@ -146,7 +153,12 @@ async function pgUpdateSigningKey(
     )
     const now = new Date().toISOString()
     for (const [name, value] of [
-      [UPDATE_SIGNING_KEY_SECRETS.key, write.key],
+      [
+        UPDATE_SIGNING_KEY_SECRETS.key,
+        write.key === undefined
+          ? undefined
+          : opts.secrets.seal(UPDATE_SIGNING_KEY_SECRETS.key, write.key),
+      ],
       [UPDATE_SIGNING_KEY_SECRETS.anchor, write.anchor],
     ] as const) {
       if (value === undefined) continue

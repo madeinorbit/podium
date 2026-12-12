@@ -4,9 +4,10 @@
  * The composition root a hosted deployment has, and nothing more: `startServerProcess` with
  * `mode: 'hosted'`, the roles from `PODIUM_SERVER_ROLES`, every other setting from the
  * environment the harness gives it (the database, the operator token, the private path of
- * POD-8030, the router's address). No test-only option and no test seam: the harness controls
- * the process only through its operator route and `/version`, and reads its log (NDJSON on
- * stdout). With `MANY_WORKSPACES_SELF_HOSTED=1` it is an ordinary self-hosted server instead
+ * POD-8030, the router's address). One test-only option and no test seam:
+ * `identityWithoutSeamForTests` (POD-8454), since OSS has no hosted identity core to hand each
+ * workspace, so its processes run under `NODE_ENV=test`. The harness controls the process only
+ * through its operator route and `/version`, and reads its log (NDJSON on stdout). With `MANY_WORKSPACES_SELF_HOSTED=1` it is an ordinary self-hosted server instead
  * (SQLite, no role named), as `podium server` starts one.
  *
  * It tells its parent its port over IPC once it serves, and stops on SIGTERM.
@@ -123,7 +124,13 @@ if (import.meta.main) {
   const before = performance.now()
   const handle = await startServerProcess({
     port: 0,
-    ...(selfHosted ? {} : { mode: 'hosted' as const, trustedProxyHops: 1 }),
+    ...(selfHosted
+      ? {}
+      : {
+          mode: 'hosted' as const,
+          identityWithoutSeamForTests: true as const,
+          trustedProxyHops: 1,
+        }),
     ...(probe ? { backgroundWorker: 'off' as const, syncChild: 'off' as const } : {}),
     ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
   })

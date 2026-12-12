@@ -95,6 +95,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       server = await startServer({
         port: 0,
         mode: 'hosted',
+        identityWithoutSeamForTests: true,
         trustedProxyHops: 1,
         idleDropMs: IDLE_DROP_MS,
         skipSyncWorkerForTests: true,

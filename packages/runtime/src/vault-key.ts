@@ -146,6 +146,13 @@ function unseal(key: Buffer, wrapped: Buffer): Buffer {
   return Buffer.concat([decipher.update(body), decipher.final()])
 }
 
+/** {@link KeyProvider} with synchronous calls: the file is read and the AES runs in process. */
+export interface SyncKeyProvider {
+  readonly keyId: string
+  wrap(k: Buffer): Buffer
+  unwrap(w: Buffer): Buffer
+}
+
 /**
  * The outside key held in a file.
  *
@@ -157,10 +164,10 @@ function unseal(key: Buffer, wrapped: Buffer): Buffer {
  * lost must not silently get a new one. With `createIfMissing: false` (hosted), a
  * missing file fails immediately and this provider never creates a key.
  */
-export async function fileKeyProvider(
+export function fileKeyProviderSync(
   path: string,
   options: { createIfMissing?: boolean } = {},
-): Promise<KeyProvider> {
+): SyncKeyProvider {
   let key: Buffer | null = existsSync(path) ? readKeyFile(path) : null
   const missing = (): VaultKeyError =>
     new VaultKeyError(
@@ -175,7 +182,7 @@ export async function fileKeyProvider(
     get keyId() {
       return key ? keyIdOf(key) : 'file:absent'
     },
-    async wrap(dataKey: Buffer): Promise<Buffer> {
+    wrap(dataKey: Buffer): Buffer {
       if (!key) {
         if (existsSync(path)) key = readKeyFile(path)
         else {
@@ -185,13 +192,28 @@ export async function fileKeyProvider(
       }
       return seal(key, dataKey)
     },
-    async unwrap(wrapped: Buffer): Promise<Buffer> {
+    unwrap(wrapped: Buffer): Buffer {
       if (!key) {
         if (!existsSync(path)) throw missing()
         key = readKeyFile(path)
       }
       return unseal(key, wrapped)
     },
+  }
+}
+
+/** {@link fileKeyProviderSync} behind the vault's asynchronous {@link KeyProvider}. */
+export async function fileKeyProvider(
+  path: string,
+  options: { createIfMissing?: boolean } = {},
+): Promise<KeyProvider> {
+  const provider = fileKeyProviderSync(path, options)
+  return {
+    get keyId() {
+      return provider.keyId
+    },
+    wrap: async (dataKey) => provider.wrap(dataKey),
+    unwrap: async (wrapped) => provider.unwrap(wrapped),
   }
 }
 

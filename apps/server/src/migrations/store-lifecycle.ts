@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
+import type { InstallSecretCodec } from '@podium/runtime/install-vault'
 import { MACHINE_UPDATE_GRANT_ENV, readMachineUpdateJournal } from '@podium/runtime/machine-update'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { releaseCarriesNewMigrations } from '@podium/runtime/update-schema'
@@ -192,7 +193,11 @@ export interface StoreLifecycle {
    * The installation's update signing key, read or (when `allowCreate`) minted, in the
    * store's `server_secrets` (`@podium/runtime/update-signing-key`).
    */
-  updateSigningKey(opts: { allowCreate: boolean }): Promise<UpdateSigningKey>
+  updateSigningKey(opts: {
+    allowCreate: boolean
+    /** Opens and seals the key's row: the server's install vault (POD-8454). */
+    secrets: InstallSecretCodec
+  }): Promise<UpdateSigningKey>
 }
 
 /**
@@ -502,9 +507,9 @@ export async function openSqliteSecondWriterLifecycle(
     async closeSnapshots() {},
     // The booting server created the key in this file's `server_secrets`: read it, never
     // mint one. On this connection, inside an exclusive lease so nothing else runs on it.
-    updateSigningKey: async () =>
+    updateSigningKey: async (opts) =>
       await store.exclusive(async () =>
-        readOrCreateUpdateSigningKey(database, { allowCreate: false }),
+        readOrCreateUpdateSigningKey(database, { allowCreate: false, secrets: opts.secrets }),
       ),
   }
 }
@@ -580,9 +585,9 @@ export async function openSqliteReaderLifecycle(
     latestDatabaseSnapshot: () => undefined,
     discoverDatabaseSnapshots: () => false,
     async closeSnapshots() {},
-    updateSigningKey: async () =>
+    updateSigningKey: async (opts) =>
       await store.exclusive(async () =>
-        readOrCreateUpdateSigningKey(database, { allowCreate: false }),
+        readOrCreateUpdateSigningKey(database, { allowCreate: false, secrets: opts.secrets }),
       ),
   }
 }

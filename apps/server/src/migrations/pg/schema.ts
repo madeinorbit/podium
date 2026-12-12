@@ -2999,6 +2999,24 @@ export const serverSecrets = pgTable('server_secrets', {
   updatedAt: isoTimestamp('updated_at').notNull().$type<SqliteRow<'serverSecrets'>['updatedAt']>(),
 })
 
+export const installVaultKey = pgTable(
+  'install_vault_key',
+  {
+    id: int8('id').notNull().$type<SqliteRow<'installVaultKey'>['id']>(),
+    keyId: textC('key_id').notNull().$type<SqliteRow<'installVaultKey'>['keyId']>(),
+    wrappedDataKey: textC('wrapped_data_key')
+      .notNull()
+      .$type<SqliteRow<'installVaultKey'>['wrappedDataKey']>(),
+    createdAt: isoTimestamp('created_at')
+      .notNull()
+      .$type<SqliteRow<'installVaultKey'>['createdAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'install_vault_key_pk', columns: [table.id] }),
+    check('install_vault_key_one_row', sql`id = 1`),
+  ],
+)
+
 export const sessionActivity = pgTable(
   'session_activity',
   {

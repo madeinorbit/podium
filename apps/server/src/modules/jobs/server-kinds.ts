@@ -50,4 +50,7 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
 
   // A canceled operation's cleanup retry (POD-8127).
   await import('../operations/cleanup-job')
+
+  // Sealing stored secrets still in plain text (POD-8454).
+  await import('../credentials/secrets-seal-job')
 }

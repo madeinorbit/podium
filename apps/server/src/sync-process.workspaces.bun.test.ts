@@ -8,8 +8,9 @@
  * In-process rather than in the Core cluster: a cluster Core loads the database's one workspace.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -56,6 +57,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   let sync: SyncProcessHandle
   const cookies = new Map<WorkspaceId, string>()
   const priorStateDir = process.env.PODIUM_STATE_DIR
+  const priorVaultKeyFile = process.env.PODIUM_VAULT_KEY_FILE
   const errors: ServerErrorReport[] = []
 
   /** Name the setup step that failed: a Postgres error carries no frame of this file. */
@@ -70,6 +72,12 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   beforeAll(async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-workspaces-'))
     process.env.PODIUM_STATE_DIR = stateDir
+    // This file's own vault key, as its own state folder: the writer seals the install secrets
+    // here before the run's per-file key would change under it at the first test (POD-8454).
+    process.env.PODIUM_VAULT_KEY_FILE = join(stateDir, 'vault.key')
+    writeFileSync(process.env.PODIUM_VAULT_KEY_FILE, `${randomBytes(32).toString('base64')}\n`, {
+      mode: 0o600,
+    })
     database =
       engine === 'pg'
         ? await bunPgTestDatabase()
@@ -132,6 +140,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       },
       location: database.url,
       mode: 'hosted',
+      identityWithoutSeamForTests: true,
       port: 0,
       host: '127.0.0.1',
       trustedProxyHops: 1,
@@ -148,6 +157,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await database?.drop()
     if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
     else process.env.PODIUM_STATE_DIR = priorStateDir
+    if (priorVaultKeyFile === undefined) delete process.env.PODIUM_VAULT_KEY_FILE
+    else process.env.PODIUM_VAULT_KEY_FILE = priorVaultKeyFile
     rmSync(stateDir, { recursive: true, force: true })
   }, 60_000)
 
@@ -294,7 +305,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       import { installProcessSafetyNet } from ${JSON.stringify(new URL('../../../packages/runtime/src/process-safety.ts', import.meta.url).pathname)};
       installProcessSafetyNet('sync-report-test');
       const reports = [];
-      const sync = await startSyncProcess({ location: ${JSON.stringify(database.url)}, mode: 'hosted', port: 0,
+      const sync = await startSyncProcess({ location: ${JSON.stringify(database.url)}, mode: 'hosted', identityWithoutSeamForTests: true, port: 0,
         onServerError(report) { reports.push(report); }
       });
       setTimeout(() => { throw new TypeError('private Sync uncaught text'); }, 0);
@@ -629,6 +640,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     const scale: SyncProcessHandle = await startSyncProcess({
       location: database.url,
       mode: 'hosted',
+      identityWithoutSeamForTests: true,
       trustedProxyHops: 1,
       composeForTests: async (id, compose) => {
         if (real.has(id)) {

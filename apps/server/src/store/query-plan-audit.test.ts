@@ -214,6 +214,10 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/session-tool-tokens.ts:deleteAllTokens',
+    "A vault reset only (POD-8454): it deletes the key every session tool token is derived from, so it deletes all of the workspace's tokens with it. An operator action, never on a request path.",
+  ],
+  [
     'apps/server/src/store/jobs.ts:lagOfLane',
     "Groups only this lane's currently due queue rows through idx_jobs_due; at most 256 kind totals, no retained history (POD-8485).",
   ],

@@ -158,6 +158,13 @@ export type CoreMemberOp =
   | { op: 'credential'; memberId: string }
   | { op: 'credentialState'; credentialId: string }
   | { op: 'vaultStatus' }
+  /**
+   * The sealed secrets this process opens, as digests: the workspace's tool token key (minted
+   * sealed on first use) and the installation key; and whether no row is left plain (POD-8454).
+   */
+  | { op: 'sealedSecretDigests' }
+  /** Seal the install secrets still in plain text in this process, as the job does (POD-8454). */
+  | { op: 'sealInstallSecrets' }
   | { op: 'useMachine'; memberId: string; machineId: string }
   /** Give a member a verb on a credential, as its owner (POD-8188). */
   | { op: 'shareCredential'; credentialId: string; memberId: string; verb: 'use' | 'manage' }
@@ -1503,6 +1510,19 @@ export async function startCoreTestCluster(
     },
     async vaultState(index: number) {
       return await coreAt(index).member({ op: 'vaultStatus' })
+    },
+    /** What process `index` opens of the sealed secrets, as digests, never the values (POD-8454). */
+    async sealedSecretDigests(index: number) {
+      return (await coreAt(index).member({ op: 'sealedSecretDigests' })) as {
+        toolTokenKey: string
+        installationKey: string
+        /** No row of the workspace's, or of the install's, sealed secrets is in plain text. */
+        sealed: { workspace: boolean; install: boolean }
+      }
+    },
+    /** Seal the install secrets still in plain text inside process `index`; how many it sealed. */
+    async sealInstallSecrets(index: number): Promise<number> {
+      return (await coreAt(index).member({ op: 'sealInstallSecrets' })) as number
     },
     /** Read and verify the test credential without passing its secret between processes. */
     async memberCredentialState(index: number, credentialId: string) {

@@ -116,7 +116,12 @@ const repositoryAfterSplit = (db: Db): ServerSecretsRepository => {
   const split = DRIZZLE_MIGRATIONS.find((m) => m.name.endsWith('_workspace-meta-split'))
   if (split === undefined) throw new Error('the workspace meta split is not in the manifest')
   runDrizzleMigrations(db, [...throughThisMigration(), split])
-  return new ServerSecretsRepository(workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID))
+  return new ServerSecretsRepository(
+    workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
+    () => {
+      throw new Error('this test reads no install secrets')
+    },
+  )
 }
 
 const tableExists = (db: Db, name: string): boolean =>

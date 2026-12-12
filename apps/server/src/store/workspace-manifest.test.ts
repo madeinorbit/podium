@@ -268,6 +268,8 @@ describe('workspace table manifest', () => {
     expect([...INSTALL_TABLES].sort()).toEqual([
       '__drizzle_migrations',
       'counted_limits',
+      // The install vault's wrapped data key (POD-8454): the install secrets are sealed under it.
+      'install_vault_key',
       'jobs',
       'member_invites',
       'member_window_presence',

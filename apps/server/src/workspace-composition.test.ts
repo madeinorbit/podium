@@ -18,7 +18,10 @@ import {
   parseMachineAccessRowId,
 } from '@podium/model'
 import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
-import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
+import {
+  instanceInstallSecrets,
+  readOrCreateUpdateSigningKey,
+} from '@podium/runtime/update-signing-key'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -149,7 +152,7 @@ describe('composeData and composeLive on SQLite', () => {
     })
     await seeding.close()
     // An installation with an enrolled machine already has its update key.
-    readOrCreateUpdateSigningKey(stateDir)
+    readOrCreateUpdateSigningKey(stateDir, { secrets: instanceInstallSecrets })
     database = await StoreDatabase.open(location, HOST, {
       bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
     })

@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { IdentitySeam } from './identity/server-identity'
 import { startServer } from './server'
 import type { StartServerOptions } from './server-options'
+import { startSyncProcess } from './sync-process'
 
 describe('the permanent holds of a hosted test server', () => {
   const prior = process.env.NODE_ENV
@@ -42,6 +43,26 @@ describe('the permanent holds of a hosted test server', () => {
         effectsRunnerOffForTests: true,
       }),
     ).rejects.toThrow('effectsRunnerOffForTests is for tests only')
+  })
+
+  it('refuses a hosted start without its identity seam, and the test-only way around it outside tests (POD-8454)', async () => {
+    const seamless = /a hosted server needs its identity seam \(start option workspaces\.identity\)/
+    process.env.NODE_ENV = 'test'
+    await expect(
+      startServer({ apiAndMachineInOneProcessForTests: true, port: 0, mode: 'hosted' }),
+    ).rejects.toThrow(seamless)
+    await expect(
+      startSyncProcess({ location: ':memory:', mode: 'hosted', port: 0 }),
+    ).rejects.toThrow(seamless)
+    process.env.NODE_ENV = 'production'
+    await expect(
+      startServer({
+        apiAndMachineInOneProcessForTests: true,
+        port: 0,
+        mode: 'hosted',
+        identityWithoutSeamForTests: true,
+      }),
+    ).rejects.toThrow('identityWithoutSeamForTests is for tests only')
   })
 
   it('has no start option that names one workspace or one identity (POD-8095)', () => {

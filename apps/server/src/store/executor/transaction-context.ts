@@ -11,7 +11,8 @@ import type { WorkspaceId } from '@podium/model'
  * `currentStoreContext()` (POD-6958's Postgres driver takes the workspace's write
  * lock from it), and the per-workspace write slot reads it at admission.
  *
- * A global context may write only `meta`, `server_secrets`,
+ * A global context may write only `meta`, `server_secrets`, the install vault's key row
+ * `install_vault_key` (POD-8454),
  * the job queue `jobs` (POD-7291), operational `member_window_presence` leases (POD-7342),
  * account and pairing budgets `counted_limits` (POD-7831),
  * and the provisioning insert of a workspace's

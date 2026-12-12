@@ -1,6 +1,5 @@
 import { readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomBytes } from 'node:crypto'
 import type { WorkspaceId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 
@@ -40,15 +39,20 @@ export function importFingerprintKey(
       }
       // Preserve precisely the bytes the legacy reader used, including its hex
       // decoding semantics. Never replace an existing file with a fresh key.
-      const key = raw === undefined ? randomBytes(32) : Buffer.from(raw.trim(), 'hex')
-      db.prepare(
-        'INSERT INTO workspace_secrets (workspace_id, key, value, updated_at) VALUES (?, ?, ?, ?)',
-      ).run(
-        workspaceId,
-        FINGERPRINT_SECRET_KEY,
-        key.toString('hex'),
-        new Date().toISOString(),
-      )
+      // Without a file nothing is written: the first reader mints the key sealed
+      // (`ServerSecretsRepository.fingerprintKey`, POD-8454). An imported key is
+      // written plain here, on the migration connection, and sealed by the job
+      // `secrets.seal`.
+      if (raw !== undefined) {
+        db.prepare(
+          'INSERT INTO workspace_secrets (workspace_id, key, value, updated_at) VALUES (?, ?, ?, ?)',
+        ).run(
+          workspaceId,
+          FINGERPRINT_SECRET_KEY,
+          Buffer.from(raw.trim(), 'hex').toString('hex'),
+          new Date().toISOString(),
+        )
+      }
       db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run(
         FINGERPRINT_IMPORT_MARKER,
         raw === undefined ? 'complete' : 'pending-cleanup',
@@ -67,9 +71,6 @@ export function importFingerprintKey(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(
-      'complete',
-      FINGERPRINT_IMPORT_MARKER,
-    )
+    db.prepare('UPDATE meta SET value = ? WHERE key = ?').run('complete', FINGERPRINT_IMPORT_MARKER)
   }
 }

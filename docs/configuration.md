@@ -418,6 +418,12 @@ key refuses the hosted boot. A root using `startBackgroundWorker` passes
 `mode: 'hosted'` to apply the same requirement.
 `podium vault status` shows the path and the state.
 
+Back the key file up with the database, every time. Besides the stored credentials,
+it opens the installation's identity key and its update signing key (POD-8454): a
+self-hosted server whose key file is lost cannot start on its database, and no
+reset brings those two back. A start without the file fails with an error naming
+the path and telling you to restore it from your backup.
+
 ## `PODIUM_LOOP_PROFILE` — layered, but not a layered key
 
 `loopProfile` in `config.json`, `PODIUM_LOOP_PROFILE` in the environment, four

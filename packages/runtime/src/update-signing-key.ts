@@ -1,14 +1,16 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { stateDir } from './config'
+import { type InstallSecretCodec, openInstallVaultSync } from './install-vault'
+import { resolveInstanceId } from './instance'
 import { openDatabase, type SqlDatabase } from './sqlite'
 import {
   acceptsUpdateKeyRotation,
+  type UpdateKeyRotation,
   updateKeyRotationPayload,
   verifyUpdateKeyRotation,
-  type UpdateKeyRotation,
 } from './update-key-trust'
+import { resolveVaultKeyPath } from './vault-key'
 
 /** The one update-signing identity owned by this server instance. */
 export interface UpdateSigningKey {
@@ -101,19 +103,65 @@ const ANCHOR = 'updates.signingKeyAnchor'
 const IMPORT_MARKER = 'update_signing_key_imported_v1'
 
 function readSecret(db: SqlDatabase, name: string): string | undefined {
-  return (db.prepare('SELECT value FROM server_secrets WHERE key = ?').get(name) as
-    { value: string } | undefined)?.value
+  return (
+    db.prepare('SELECT value FROM server_secrets WHERE key = ?').get(name) as
+      | { value: string }
+      | undefined
+  )?.value
 }
 
 function writeSecret(db: SqlDatabase, name: string, value: string): void {
-  db.prepare('INSERT INTO server_secrets (key, value, updated_at) VALUES (?, ?, ?) ' +
-    'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
-    .run(name, value, new Date().toISOString())
+  db.prepare(
+    'INSERT INTO server_secrets (key, value, updated_at) VALUES (?, ?, ?) ' +
+      'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+  ).run(name, value, new Date().toISOString())
 }
 
+/**
+ * The key's row is sealed by the install vault (POD-8454); the anchor is the key's PUBLIC half
+ * and stays plain: sealing a trust anchor would only add a way to lose it.
+ */
+function readKey(db: SqlDatabase, secrets: InstallSecretCodec): string | undefined {
+  const stored = readSecret(db, KEY)
+  return stored === undefined ? undefined : secrets.open(KEY, stored)
+}
+
+function writeKey(db: SqlDatabase, secrets: InstallSecretCodec, value: string): void {
+  writeSecret(db, KEY, secrets.seal(KEY, value))
+}
+
+/**
+ * The install vault of this machine's instance, over `db`: the outside key file the instance's
+ * server uses (`PODIUM_VAULT_KEY_FILE`, else the instance's default path). A command run
+ * without a server (`podium update-key`) seals with it; it never creates the key file.
+ */
+export function instanceInstallSecrets(db: SqlDatabase): InstallSecretCodec {
+  return openInstallVaultSync(
+    db,
+    resolveVaultKeyPath(process.env, resolveInstanceId(process.env)),
+    {
+      create: true,
+    },
+  )
+}
+
+/** The install vault of the database with the outside key at `keyPath`, creating both when absent. */
+export function installSecretsAt(keyPath: string): (db: SqlDatabase) => InstallSecretCodec {
+  return (db) => openInstallVaultSync(db, keyPath, { create: true, createKeyFile: true })
+}
+
+/** The codec, or how to make it once the database is open. */
+export type UpdateKeySecrets = InstallSecretCodec | ((db: SqlDatabase) => InstallSecretCodec)
+
+const codecFor = (db: SqlDatabase, secrets: UpdateKeySecrets): InstallSecretCodec =>
+  typeof secrets === 'function' ? secrets(db) : secrets
+
 function assertAnchor(anchor: string | undefined, key: UpdateSigningKey): void {
-  if (anchor !== undefined && anchor !== key.publicKey &&
-      !acceptsUpdateKeyRotation(anchor, key.publicKey, key.rotations)) {
+  if (
+    anchor !== undefined &&
+    anchor !== key.publicKey &&
+    !acceptsUpdateKeyRotation(anchor, key.publicKey, key.rotations)
+  ) {
     throw new Error('persisted update signing key does not match its public anchor')
   }
 }
@@ -123,8 +171,12 @@ function assertAnchor(anchor: string | undefined, key: UpdateSigningKey): void {
  * phase lets a crash after commit finish deleting files without re-importing them.
  */
 export function importUpdateSigningKey(db: SqlDatabase, dir: string): void {
-  const marker = () => (db.prepare('SELECT value FROM meta WHERE key = ?')
-    .get(IMPORT_MARKER) as { value: string } | undefined)?.value
+  const marker = () =>
+    (
+      db.prepare('SELECT value FROM meta WHERE key = ?').get(IMPORT_MARKER) as
+        | { value: string }
+        | undefined
+    )?.value
   if (marker() === 'complete') return
   const path = join(dir, FILE_NAME)
   const anchorPath = join(dir, PUBLIC_ANCHOR_FILE_NAME)
@@ -137,8 +189,13 @@ export function importUpdateSigningKey(db: SqlDatabase, dir: string): void {
       if (raw !== undefined) {
         const key = parsePersistedKey(path, raw)
         assertAnchor(anchor, key)
+        // On the migration connection no vault is open: the key is written plain and the job
+        // `secrets.seal` seals it once a server's install vault is (POD-8454).
         const existing = readSecret(db, KEY)
-        if (existing !== undefined && JSON.stringify(parsePersistedKey(KEY, existing)) !== JSON.stringify(key)) {
+        if (
+          existing !== undefined &&
+          JSON.stringify(parsePersistedKey(KEY, existing)) !== JSON.stringify(key)
+        ) {
           throw new Error('update signing key import conflicts with database key')
         }
         assertAnchor(readSecret(db, ANCHOR), key)
@@ -164,12 +221,17 @@ export function importUpdateSigningKey(db: SqlDatabase, dir: string): void {
 function withDatabase<T>(source: SqlDatabase | string, fn: (db: SqlDatabase) => T): T {
   if (typeof source !== 'string') return fn(source)
   const path = join(source, 'podium.db')
-  if (!existsSync(path)) throw new Error('update signing key requires an initialized installation database')
+  if (!existsSync(path))
+    throw new Error('update signing key requires an initialized installation database')
   const db = openDatabase(path)
   // Another server process may be writing the same file: wait for its write, as the other short
   // connections do, instead of failing the start with SQLITE_BUSY.
   db.exec('PRAGMA busy_timeout = 5000')
-  try { return fn(db) } finally { db.close() }
+  try {
+    return fn(db)
+  } finally {
+    db.close()
+  }
 }
 
 /** The two `server_secrets` rows the update signing key is kept in. */
@@ -195,22 +257,39 @@ export function decideUpdateSigningKey(
   if (raw !== undefined) {
     const key = parsePersistedKey(KEY, raw)
     if (!opts.confirmNoPins) {
-      if (anchor === undefined) throw new Error('persisted update signing key is missing its public anchor')
+      if (anchor === undefined)
+        throw new Error('persisted update signing key is missing its public anchor')
       assertAnchor(anchor, key)
       return { key, write: {} }
     }
     return { key, write: { anchor: key.publicKey } }
   }
   if (opts.allowCreate === false || (anchor !== undefined && !opts.confirmNoPins)) {
-    throw new Error('refusing to mint a replacement update signing key: enrolled machines may still trust the missing key. Restore the installation database; if no machine ever pinned it, run `podium update-key initialize --confirm-no-pins`.')
+    throw new Error(
+      'refusing to mint a replacement update signing key: enrolled machines may still trust the missing key. Restore the installation database; if no machine ever pinned it, run `podium update-key initialize --confirm-no-pins`.',
+    )
   }
   const key = mintUpdateSigningKey()
   return { key, write: { key: JSON.stringify(key), anchor: key.publicKey } }
 }
 
-function readOrCreate(db: SqlDatabase, opts: { allowCreate?: boolean; confirmNoPins?: boolean }): UpdateSigningKey {
-  const { key, write } = decideUpdateSigningKey({ key: readSecret(db, KEY), anchor: readSecret(db, ANCHOR) }, opts)
-  if (write.key !== undefined) writeSecret(db, KEY, write.key)
+/**
+ * How the key is read and written: `secrets` opens and seals its row. A server passes its open
+ * install vault; a command without one, {@link instanceInstallSecrets}.
+ */
+export interface UpdateSigningKeyOptions {
+  allowCreate?: boolean
+  confirmNoPins?: boolean
+  secrets: UpdateKeySecrets
+}
+
+function readOrCreate(db: SqlDatabase, opts: UpdateSigningKeyOptions): UpdateSigningKey {
+  const secrets = codecFor(db, opts.secrets)
+  const { key, write } = decideUpdateSigningKey(
+    { key: readKey(db, secrets), anchor: readSecret(db, ANCHOR) },
+    opts,
+  )
+  if (write.key !== undefined) writeKey(db, secrets, write.key)
   if (write.anchor !== undefined) writeSecret(db, ANCHOR, write.anchor)
   return key
 }
@@ -229,27 +308,39 @@ function transaction<T>(db: SqlDatabase, fn: () => T): T {
 
 /** Read or initialize the installation's key atomically in server_secrets. */
 export function readOrCreateUpdateSigningKey(
-  source: SqlDatabase | string = stateDir(),
-  opts: { allowCreate?: boolean; confirmNoPins?: boolean } = {},
+  source: SqlDatabase | string,
+  opts: UpdateSigningKeyOptions,
 ): UpdateSigningKey {
-  return withDatabase(source, db => transaction(db, () => readOrCreate(db, opts)))
+  return withDatabase(source, (db) => transaction(db, () => readOrCreate(db, opts)))
 }
 
 /** Deliberate rotation preserves the full old-key-signed path for offline pins. */
-export function rotateUpdateSigningKey(source: SqlDatabase | string = stateDir()): UpdateSigningKey {
-  return withDatabase(source, db => transaction(db, () => {
-    const current = readOrCreate(db, { allowCreate: false })
-    const next = mintUpdateSigningKey()
-    const privateKey = createPrivateKey({
-      key: Buffer.from(current.privateKey, 'base64'), format: 'der', type: 'pkcs8',
-    })
-    const rotation: UpdateKeyRotation = {
-      from: current.publicKey,
-      to: next.publicKey,
-      signature: sign(null, updateKeyRotationPayload(current.publicKey, next.publicKey), privateKey).toString('base64'),
-    }
-    const rotated = { ...next, rotations: [...current.rotations, rotation] }
-    writeSecret(db, KEY, JSON.stringify(rotated))
-    return rotated
-  }))
+export function rotateUpdateSigningKey(
+  source: SqlDatabase | string,
+  opts: { secrets: UpdateKeySecrets },
+): UpdateSigningKey {
+  return withDatabase(source, (db) =>
+    transaction(db, () => {
+      const secrets = codecFor(db, opts.secrets)
+      const current = readOrCreate(db, { allowCreate: false, secrets })
+      const next = mintUpdateSigningKey()
+      const privateKey = createPrivateKey({
+        key: Buffer.from(current.privateKey, 'base64'),
+        format: 'der',
+        type: 'pkcs8',
+      })
+      const rotation: UpdateKeyRotation = {
+        from: current.publicKey,
+        to: next.publicKey,
+        signature: sign(
+          null,
+          updateKeyRotationPayload(current.publicKey, next.publicKey),
+          privateKey,
+        ).toString('base64'),
+      }
+      const rotated = { ...next, rotations: [...current.rotations, rotation] }
+      writeKey(db, secrets, JSON.stringify(rotated))
+      return rotated
+    }),
+  )
 }

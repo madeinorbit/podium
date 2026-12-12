@@ -53,6 +53,13 @@ export interface StartServerOptions {
     readonly identityCore?: Pick<IdentityCore, 'workspace'>
   }
   /**
+   * TESTS ONLY, refused outside `NODE_ENV=test` (POD-8454): a hosted process without
+   * `workspaces.identity` builds each workspace's identity core on its own database, as a
+   * self-hosted server does, minting a sign-in signing secret per workspace. A hosted start
+   * without the seam is refused unless a test sets this.
+   */
+  identityWithoutSeamForTests?: true
+  /**
    * TESTS ONLY (NODE_ENV=test, refused otherwise): workspaces this hosted process holds for
    * its whole life, as a self-hosted server holds its one (`permanent` holds in each host the
    * process has). The Core test fixture holds the workspace it provisioned, so the cluster

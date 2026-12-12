@@ -52,7 +52,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
         bootWorkspace: WORKSPACE,
       })
       await provisioning.close()
-      server = await startServer({ port: 0, mode: 'hosted', holdForTests: [WORKSPACE] })
+      server = await startServer({
+        port: 0,
+        mode: 'hosted',
+        identityWithoutSeamForTests: true,
+        holdForTests: [WORKSPACE],
+      })
       const { memberships, core } = server.identity
       // The root creates a hosted workspace with its first admin.
       await memberships.adopt({

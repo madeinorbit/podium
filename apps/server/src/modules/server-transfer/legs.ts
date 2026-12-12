@@ -289,6 +289,12 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         idempotencyKey: input.idempotencyKey,
         ...(input.vaultDataKey !== undefined ? { vaultDataKey: input.vaultDataKey } : {}),
         ...(input.vaultCheck !== undefined ? { vaultCheck: input.vaultCheck } : {}),
+        ...(input.installVaultDataKey !== undefined
+          ? { installVaultDataKey: input.installVaultDataKey }
+          : {}),
+        ...(input.installVaultCheck !== undefined
+          ? { installVaultCheck: input.installVaultCheck }
+          : {}),
       }))
       if (answer.kind === 'not-sent') {
         // No link here, or the send refused it (credential management §7): the target saw no

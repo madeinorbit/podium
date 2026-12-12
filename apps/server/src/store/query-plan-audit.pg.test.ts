@@ -204,6 +204,10 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/session-tool-tokens.ts:deleteAllTokens',
+    "A vault reset only (POD-8454): it deletes the key every session tool token is derived from, so it deletes all of the workspace's tokens with it. An operator action, never on a request path.",
+  ],
+  [
     'apps/server/src/store/blob-deletions.ts:next',
     'The first due_at entry of the workspace covering index, LIMIT 1: a head seek independent of the retained file count (POD-8560).',
   ],

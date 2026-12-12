@@ -207,6 +207,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'created_at',
     text: 'resource_kind resource_id grantee verb owner visibility actor_kind actor_id on_behalf_of workspace_id',
   },
+  install_vault_key: {
+    timestamp: 'created_at',
+    text: 'key_id wrapped_data_key',
+  },
   issue_comments: {
     timestamp: 'created_at edited_at',
     json: 'mentions',

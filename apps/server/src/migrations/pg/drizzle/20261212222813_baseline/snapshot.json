@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "b5263e2d-3162-469c-8ce9-224f7428e1af",
+  "id": "5356b473-290b-4d32-8cc0-29a0567b77e9",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -255,6 +255,12 @@
     {
       "isRlsEnabled": false,
       "name": "identity_workspace_revision",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "install_vault_key",
       "entityType": "tables",
       "schema": "public"
     },
@@ -6336,6 +6342,58 @@
       "entityType": "columns",
       "schema": "public",
       "table": "identity_workspace_revision"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "install_vault_key"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "key_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "install_vault_key"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "wrapped_data_key",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "install_vault_key"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "install_vault_key"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -26849,6 +26907,16 @@
     },
     {
       "columns": [
+        "id"
+      ],
+      "nameExplicit": true,
+      "name": "install_vault_key_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "install_vault_key"
+    },
+    {
+      "columns": [
         "workspace_id",
         "id"
       ],
@@ -28320,6 +28388,13 @@
       "entityType": "checks",
       "schema": "public",
       "table": "credentials"
+    },
+    {
+      "value": "id = 1",
+      "name": "install_vault_key_one_row",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "install_vault_key"
     },
     {
       "value": "type IN ('blocked-by', 'related', 'discovered-from', 'supersedes', 'duplicates')",

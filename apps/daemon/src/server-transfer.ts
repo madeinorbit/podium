@@ -33,6 +33,11 @@ import {
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { configPath, stateDir } from '@podium/runtime/config'
 import { fsyncPathAsync } from '@podium/runtime/fsync'
+import {
+  readWrappedInstallDataKey,
+  restoreWrappedInstallDataKey,
+  writeWrappedInstallDataKey,
+} from '@podium/runtime/install-vault'
 import { bumpInstallationGeneration } from '@podium/runtime/installation-identity'
 import { resolveInstanceId } from '@podium/runtime/instance'
 import { validatePublicUrl } from '@podium/runtime/setup'
@@ -964,9 +969,13 @@ function exactServingProof(
  * line or an error message.
  */
 interface VaultHandover {
-  dataKey: Buffer
+  /** The workspace vault's data key; null when the source had none to hand over. */
+  dataKey: Buffer | null
   provider: KeyProvider
-  check: string
+  /** The workspace key's check value; the source compares it to its own. */
+  check: string | undefined
+  /** The install vault's data key and its check (POD-8454); null when the source had none. */
+  install: { dataKey: Buffer; check: string } | null
 }
 
 class VaultCheckRefusal extends Error {
@@ -982,20 +991,41 @@ async function removeCreatedKeyFile(meta: StageMeta): Promise<void> {
   await rm(meta.vault.keyPath, { force: true })
 }
 
+/** One handed-over data key and its check value, checked for shape; null when none was sent. */
+function handedKey(
+  key: string | null | undefined,
+  check: string | undefined,
+  name: string,
+): { dataKey: Buffer; check: string } | null {
+  if (key === undefined || key === null) {
+    if (check !== undefined)
+      fail('invalid-request', `a ${name} check value was sent without a data key`)
+    return null
+  }
+  if (check === undefined)
+    fail('invalid-request', `a ${name} data key was sent without its check value`)
+  const dataKey = Buffer.from(key, 'base64')
+  if (dataKey.length !== 32) {
+    dataKey.fill(0)
+    fail('invalid-request', `the ${name} data key has the wrong length`)
+  }
+  return { dataKey, check }
+}
+
 async function prepareVaultHandover(
   meta: StageMeta,
   msg: Extract<ControlMessage, { type: 'serverTransferPromoteRequest' }>,
 ): Promise<VaultHandover | null> {
-  if (msg.vaultDataKey === undefined || msg.vaultDataKey === null) {
-    if (msg.vaultCheck !== undefined)
-      fail('invalid-request', 'a vault check value was sent without a data key')
-    return null
-  }
-  if (msg.vaultCheck === undefined)
-    fail('invalid-request', 'a vault data key was sent without its check value')
-  const dataKey = Buffer.from(msg.vaultDataKey, 'base64')
+  const workspace = handedKey(msg.vaultDataKey, msg.vaultCheck, 'vault')
+  let install: { dataKey: Buffer; check: string } | null
   try {
-    if (dataKey.length !== 32) fail('invalid-request', 'the vault data key has the wrong length')
+    install = handedKey(msg.installVaultDataKey, msg.installVaultCheck, 'install vault')
+  } catch (error) {
+    workspace?.dataKey.fill(0)
+    throw error
+  }
+  if (!workspace && !install) return null
+  try {
     const keyPath = resolveVaultKeyPath(process.env, resolveInstanceId(process.env))
     if (meta.vault?.keyPath !== keyPath) {
       await removeCreatedKeyFile(meta)
@@ -1012,22 +1042,53 @@ async function prepareVaultHandover(
         `the vault key file on this machine cannot be used: ${error instanceof Error ? error.message : 'unreadable'}`,
       )
     }
-    const opened = await provider.unwrap(await provider.wrap(dataKey))
-    const check = vaultCheckValue(opened, msg.transferId)
-    opened.fill(0)
-    if (check !== msg.vaultCheck) throw new VaultCheckRefusal(check)
-    return { dataKey, provider, check }
+    const checkOf = async (dataKey: Buffer): Promise<string> => {
+      const opened = await provider.unwrap(await provider.wrap(dataKey))
+      try {
+        return vaultCheckValue(opened, msg.transferId)
+      } finally {
+        opened.fill(0)
+      }
+    }
+    if (workspace) {
+      const check = await checkOf(workspace.dataKey)
+      if (check !== workspace.check) throw new VaultCheckRefusal(check)
+    }
+    if (install && (await checkOf(install.dataKey)) !== install.check) {
+      fail('refused', 'the install vault data key does not open to the check value the source sent')
+    }
+    return { dataKey: workspace?.dataKey ?? null, provider, check: workspace?.check, install }
   } catch (error) {
-    dataKey.fill(0)
+    workspace?.dataKey.fill(0)
+    install?.dataKey.fill(0)
     // Nothing live was touched yet: a key file made for this attempt goes again.
     if (meta.state === 'validated') await removeCreatedKeyFile(meta)
     throw error
   }
 }
 
-type CopiedVaultRow = { keyId: string; wrapped: Buffer } | null
+type WrappedRow = { keyId: string; wrapped: Buffer } | null
+/** The rows the hand-over replaced, as copied; a key absent here was not touched. */
+type CopiedVaultRow = { workspace?: WrappedRow; install?: WrappedRow }
 
-/** Write the wrapped key into the installed database and prove it opens. */
+/** Prove the stored wrapped key opens to the handed-over key. */
+async function provedStored(
+  stored: WrappedRow,
+  provider: KeyProvider,
+  transferId: string,
+  check: string,
+  name: string,
+): Promise<void> {
+  if (!stored || stored.keyId !== provider.keyId)
+    fail('internal', `the installed database does not hold the wrapped ${name} data key`)
+  const opened = await provider.unwrap(stored.wrapped)
+  const observed = vaultCheckValue(opened, transferId)
+  opened.fill(0)
+  if (observed !== check)
+    fail('internal', `the stored ${name} data key does not open to the handed-over key`)
+}
+
+/** Write the wrapped keys into the installed database and prove they open. */
 async function installVaultKey(
   handover: VaultHandover,
   transferId: string,
@@ -1035,22 +1096,41 @@ async function installVaultKey(
 ): Promise<void> {
   const db = openDatabase(join(stateDir(), 'podium.db'))
   try {
-    copied(readWrappedDataKey(db))
-    await writeWrappedDataKey(db, handover.provider, handover.dataKey)
-    const stored = readWrappedDataKey(db)
-    if (!stored || stored.keyId !== handover.provider.keyId)
-      fail('internal', 'the installed database does not hold the wrapped vault data key')
-    const opened = await handover.provider.unwrap(stored.wrapped)
-    const check = vaultCheckValue(opened, transferId)
-    opened.fill(0)
-    if (check !== handover.check)
-      fail('internal', 'the stored vault data key does not open to the handed-over key')
+    const before: CopiedVaultRow = {}
+    if (handover.dataKey) before.workspace = readWrappedDataKey(db)
+    if (handover.install) before.install = readWrappedInstallDataKey(db)
+    copied(before)
+    if (handover.dataKey && handover.check) {
+      await writeWrappedDataKey(db, handover.provider, handover.dataKey)
+      await provedStored(
+        readWrappedDataKey(db),
+        handover.provider,
+        transferId,
+        handover.check,
+        'vault',
+      )
+    }
+    if (handover.install) {
+      // The install's own secrets are sealed under this key (POD-8454).
+      writeWrappedInstallDataKey(
+        db,
+        handover.provider.keyId,
+        await handover.provider.wrap(handover.install.dataKey),
+      )
+      await provedStored(
+        readWrappedInstallDataKey(db),
+        handover.provider,
+        transferId,
+        handover.install.check,
+        'install vault',
+      )
+    }
   } finally {
     db.close()
   }
 }
 
-/** Undo the hand-over: the copied row back, a key file this transfer created gone. */
+/** Undo the hand-over: the copied rows back, a key file this transfer created gone. */
 async function rollBackVaultHandover(
   meta: StageMeta,
   copied: CopiedVaultRow | undefined,
@@ -1058,12 +1138,15 @@ async function rollBackVaultHandover(
   if (copied !== undefined) {
     const db = openDatabase(join(stateDir(), 'podium.db'))
     try {
-      if (copied)
-        db.prepare('UPDATE vault_key SET key_id = ?, wrapped_data_key = ? WHERE id = 1').run(
-          copied.keyId,
-          copied.wrapped.toString('base64'),
-        )
-      else db.prepare('DELETE FROM vault_key').run()
+      if (copied.workspace !== undefined) {
+        if (copied.workspace)
+          db.prepare('UPDATE vault_key SET key_id = ?, wrapped_data_key = ? WHERE id = 1').run(
+            copied.workspace.keyId,
+            copied.workspace.wrapped.toString('base64'),
+          )
+        else db.prepare('DELETE FROM vault_key').run()
+      }
+      if (copied.install !== undefined) restoreWrappedInstallDataKey(db, copied.install)
     } finally {
       db.close()
     }
@@ -1158,7 +1241,8 @@ async function promote(
     meta.promotionPlan ??= await buildPromotionInventory(meta)
     await writeJson(metaPath(msg.transferId), meta)
   } catch (error) {
-    handover?.dataKey.fill(0)
+    handover?.dataKey?.fill(0)
+    handover?.install?.dataKey.fill(0)
     if (meta.state === 'validated') await removeCreatedKeyFile(meta)
     throw error
   }
@@ -1205,7 +1289,7 @@ async function promote(
     await crashPoint(ctx, 'after-health-before-proof')
 
     meta.servingProof = observed
-    if (handover) meta.vaultCheck = handover.check
+    if (handover?.check) meta.vaultCheck = handover.check
     meta.state = 'promoted'
     await writeJson(metaPath(msg.transferId), meta)
     await releaseLock(msg.transferId)
@@ -1243,7 +1327,8 @@ async function promote(
     }
     throw error
   } finally {
-    handover?.dataKey.fill(0)
+    handover?.dataKey?.fill(0)
+    handover?.install?.dataKey.fill(0)
   }
 }
 

@@ -122,6 +122,7 @@ test('hosted Postgres: no instance key or transfer reads, release-only daemon he
     starting = startServer({
       ...options,
       mode: 'hosted',
+      identityWithoutSeamForTests: true,
       apiAndMachineInOneProcessForTests: true,
       holdForTests: [asWorkspaceId(workspace.id)],
     })
@@ -235,7 +236,12 @@ test('hosted Postgres: no instance key or transfer reads, release-only daemon he
     server = undefined
     // Every pool has the same unbound readiness endpoint, including non-API listeners.
     for (const role of ['api', 'machine', 'worker'] as const) {
-      server = await startServer({ ...options, mode: 'hosted', roles: [role] })
+      server = await startServer({
+        ...options,
+        mode: 'hosted',
+        identityWithoutSeamForTests: true,
+        roles: [role],
+      })
       const poolOrigin = `http://127.0.0.1:${server.port}`
       const poolReady = await fetch(`${poolOrigin}/ready`)
       expect(poolReady.status).toBe(200)
@@ -243,6 +249,19 @@ test('hosted Postgres: no instance key or transfer reads, release-only daemon he
       expect((await fetch(`${poolOrigin}/health`)).status).toBe(200)
       await server.close()
       server = undefined
+    }
+    // Hosted never creates an update key (POD-8454): after every pool has booted and served,
+    // no `updates.*` row exists. (The sign-in signing secret is checked with a hosted identity
+    // seam in workspace-composition.pg.bun.test.ts: this fixture has no seam, so its workspace
+    // runs the self-hosted identity core, which makes one.)
+    const after = connectPgTest(database.url)
+    try {
+      const rows = await after.unsafe<{ key: string }>(
+        "SELECT key FROM server_secrets WHERE substr(key, 1, 8) = 'updates.'",
+      )
+      expect(rows.map((row) => row.key)).toEqual([])
+    } finally {
+      await after.close({ timeout: 5 })
     }
   } finally {
     feeds.release()

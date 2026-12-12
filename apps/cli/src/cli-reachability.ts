@@ -36,6 +36,7 @@ import { join } from 'node:path'
 import { resolveConnectBaseUrl, resolveConnectEnabled, stateDir } from '@podium/runtime/config'
 import type { CheckResult } from '@podium/runtime/connect-check'
 import { connectClient } from '@podium/runtime/connect-client'
+import { openInstallVaultSync } from '@podium/runtime/install-vault'
 import {
   INSTALLATION_FILE,
   INSTALLATION_META_KEY,
@@ -43,7 +44,9 @@ import {
   type InstallationIdentity,
   parseInstallationIdentity,
 } from '@podium/runtime/installation-identity'
+import { resolveInstanceId } from '@podium/runtime/instance'
 import { openDatabase } from '@podium/runtime/sqlite'
+import { resolveVaultKeyPath } from '@podium/runtime/vault-key'
 import type { SetupIO } from './setup-ui'
 
 /** This box's installation identity, if it has one yet. Never throws. */
@@ -58,11 +61,17 @@ export function loadCheckIdentity(dir: string = stateDir()): InstallationIdentit
         .prepare('SELECT value FROM server_secrets WHERE key = ?')
         .get(INSTALLATION_PRIVATE_KEY) as { value: string } | undefined
       if (typeof meta?.value === 'string' && typeof secret?.value === 'string') {
+        // Sealed by the install vault (POD-8454): opened with this instance's vault key file,
+        // as its server opens it. A vault that cannot open it is "no opinion" too.
+        const privateKey = openInstallVaultSync(
+          db,
+          resolveVaultKeyPath(process.env, resolveInstanceId(process.env)),
+        ).open(INSTALLATION_PRIVATE_KEY, secret.value)
         return parseInstallationIdentity(
           'database',
           JSON.stringify({
             ...((JSON.parse(meta.value) as Record<string, unknown> | null) ?? {}),
-            privateKey: secret.value,
+            privateKey,
           }),
         )
       }

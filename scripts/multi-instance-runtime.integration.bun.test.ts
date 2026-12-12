@@ -1,5 +1,8 @@
 import { prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
-import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
+import {
+  instanceInstallSecrets,
+  readOrCreateUpdateSigningKey,
+} from '@podium/runtime/update-signing-key'
 import { completePreauthorizedSetup } from '../apps/server/src/setup-enrollment'
 import { legacyAbducoBin } from '../packages/pty/src/legacy-abduco-fixture'
 /**
@@ -159,7 +162,10 @@ async function seedNamedState(spec: InstanceSpec): Promise<void> {
   const request = prepareInstanceSetup(spec)
   const store = await openTestStore(path, asMachineId(machineId))
   const installation = await store.secrets.installationIdentity()
-  readOrCreateUpdateSigningKey(spec.stateDir, { allowCreate: true })
+  readOrCreateUpdateSigningKey(spec.stateDir, {
+    allowCreate: true,
+    secrets: instanceInstallSecrets,
+  })
   try {
     const identity = await openTestIdentity(store)
     await completePreauthorizedSetup(

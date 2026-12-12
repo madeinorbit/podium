@@ -7,7 +7,7 @@
  * rows and the bytes of the database file and its sidecars.
  */
 
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -391,6 +391,34 @@ describe('the old plaintext keys after the move into the vault', () => {
     expect(stages.slice(0, 3)).toEqual(['step', 'step, 0.01 s', 'step, 0.02 s'])
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(stages.length).toBe(seen)
+  })
+
+  it('seals the internal keys and the install secrets before it compacts, leaving none of their plain bytes (POD-8454)', async () => {
+    const { dbPath, keyPath } = place()
+    await plantOldDatabase(dbPath, keyPath)
+    const fingerprint = randomBytes(32).toString('hex')
+    const toolKey = randomBytes(32).toString('hex')
+    const identitySecret = 'FAKE-identity-signing-secret-destroy-0014'
+    sql(dbPath, (db) => {
+      const secret = db.prepare(
+        `INSERT OR REPLACE INTO workspace_secrets (workspace_id, key, value, updated_at) VALUES ('${SELF_HOSTED_WORKSPACE_ID}', ?, ?, ?)`,
+      )
+      secret.run('settings.fingerprintKey', fingerprint, '2026-01-01T00:00:00.000Z')
+      secret.run('sessionTools.tokenKey', toolKey, '2026-01-01T00:00:00.000Z')
+      db.prepare(
+        'INSERT OR REPLACE INTO server_secrets (key, value, updated_at) VALUES (?, ?, ?)',
+      ).run('identity.signingSecret', identitySecret, '2026-01-01T00:00:00.000Z')
+    })
+    const held = (value: string) => databaseBytes(dbPath).includes(Buffer.from(value))
+    // The canary: each is there in plain text before the step.
+    for (const value of [fingerprint, toolKey, identitySecret]) expect(held(value)).toBe(true)
+
+    const store = await openAt(dbPath, keyPath)
+    expect(store.legacyPlaintextReport).toMatchObject({ ran: true, compaction: 'clean' })
+    for (const value of [fingerprint, toolKey, identitySecret]) expect(held(value)).toBe(false)
+    expect((await store.secrets.fingerprintKey()).toString('hex')).toBe(fingerprint)
+    expect((await store.secrets.sessionToolTokenKey()).toString('hex')).toBe(toolKey)
+    expect(await store.secrets.identitySigningSecret({ create: false })).toBe(identitySecret)
   })
 
   it('every moved key still opens from the vault after the step', async () => {

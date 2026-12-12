@@ -590,6 +590,8 @@ describe('ServerTransferService vault key hand-over', () => {
     state: () => state,
     loadedStatus: () => ({ keyPath }),
     exportDataKey: () => (state === 'ready' ? Buffer.from(dataKey) : null),
+    // The install vault's key (POD-8454): none here, so the promote carries `null`.
+    exportInstallDataKey: () => null,
   })
   const capableTarget = () => ({
     exists: true,
@@ -632,6 +634,25 @@ describe('ServerTransferService vault key hand-over', () => {
     }
     return found
   }
+
+  it("hands the install vault's data key over with the workspace's (POD-8454)", async () => {
+    const fake = fakeRpc()
+    const inputs = handingOver(fake)
+    const installKey = Buffer.alloc(32, 0x5a)
+    const result = await makeService(fake.rpc, {
+      vault: { ...vault(), exportInstallDataKey: () => Buffer.from(installKey) },
+      targetState: capableTarget,
+      targetLinkKind: async () => 'encrypted',
+    }).transfer(input, allow)
+
+    expect(result).toMatchObject({ ok: true, state: 'committed' })
+    expect(inputs.at(-1)).toMatchObject({
+      vaultDataKey: dataKey.toString('base64'),
+      installVaultDataKey: installKey.toString('base64'),
+      installVaultCheck: vaultCheckValue(installKey, result.transferId),
+    })
+    expect(await filesHolding(join(root, '.server-transfer'), installKey)).toEqual([])
+  })
 
   it('hands the data key over in promotion and deletes its own key file at finalize', async () => {
     const fake = fakeRpc()

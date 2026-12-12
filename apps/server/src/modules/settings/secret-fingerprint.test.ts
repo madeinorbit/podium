@@ -199,17 +199,19 @@ describe('database fingerprint key migration', () => {
     expect(key(db)).toEqual(SERVER_KEY)
   })
 
-  it('creates distinct persistent database keys without creating files', () => {
+  it('without a legacy file writes no key: the first reader mints it sealed (POD-8454)', () => {
     const a = fixture()
-    const b = fixture()
     importFingerprintKey(a.db, SELF_HOSTED_WORKSPACE_ID, a.root)
-    importFingerprintKey(b.db, SELF_HOSTED_WORKSPACE_ID, b.root)
-    const first = key(a.db)
-    expect(first.length).toBe(32)
-    expect(first).not.toEqual(key(b.db))
+    expect(a.db.prepare('SELECT * FROM workspace_secrets').all()).toEqual([])
+    expect(
+      a.db.prepare('SELECT value FROM meta WHERE key = ?').get(FINGERPRINT_IMPORT_MARKER),
+    ).toEqual({
+      value: 'complete',
+    })
+    // A file that appears later is not imported: the key is the one its first reader mints.
+    writeFileSync(a.path, OTHER_KEY.toString('hex'))
     importFingerprintKey(a.db, SELF_HOSTED_WORKSPACE_ID, a.root)
-    expect(key(a.db)).toEqual(first)
-    expect(existsSync(a.path)).toBe(false)
+    expect(a.db.prepare('SELECT * FROM workspace_secrets').all()).toEqual([])
   })
 
   // The boot imports a legacy key file beside a self-hosted install's database; a Postgres

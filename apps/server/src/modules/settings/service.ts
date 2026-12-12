@@ -17,6 +17,7 @@ import { ModelCatalog, type ModelCatalogSnapshot } from '../../model-catalog'
 import type { SessionStore } from '../../store'
 import type { SettingsAuditOutcome } from '../../store/settings-audit'
 import type { EventBus } from '../bus'
+import { VaultLockedError } from '../credentials/vault'
 import { recordSettingsCommand, type SettingsAuditPort } from './audit'
 import { secretPresence } from './secret-fingerprint'
 
@@ -404,9 +405,18 @@ export class SettingsService {
     // thing that knows them); this adds the fingerprint, which needs the
     // server-held MAC key. `secretPresence` returns all-null for an empty value,
     // so an absent row cannot acquire a fingerprint by accident.
-    const serverKey = await this.fingerprintKey()
+    // The MAC key is sealed (POD-8454): with the vault locked it cannot be opened, and the list
+    // still says what is present, with no fingerprint.
+    const serverKey = await Promise.resolve()
+      .then(() => this.fingerprintKey())
+      .catch((error: unknown) => {
+        if (error instanceof VaultLockedError) return undefined
+        throw error
+      })
+    const rows = await this.secrets.presence()
+    if (serverKey === undefined) return rows
     return await Promise.all(
-      (await this.secrets.presence()).map(async (row) =>
+      rows.map(async (row) =>
         secretPresence(row.key, await this.secrets.getOrEmpty(row.key), serverKey, row.updatedAt),
       ),
     )

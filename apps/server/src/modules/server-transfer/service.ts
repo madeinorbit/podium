@@ -1236,18 +1236,32 @@ export class ServerTransferService {
    * The data key is read for this request only and wiped here; the base64 copy
    * lives in the request alone, never in the record or the journal.
    */
-  private vaultFields(transferId: string): { vaultDataKey?: string | null; vaultCheck?: string } {
+  private vaultFields(transferId: string): {
+    vaultDataKey?: string | null
+    vaultCheck?: string
+    installVaultDataKey?: string | null
+    installVaultCheck?: string
+  } {
     const vault = this.deps.vault
     if (!vault) return {}
-    const dataKey = vault.exportDataKey()
-    if (!dataKey) return { vaultDataKey: null }
-    try {
-      return {
-        vaultDataKey: dataKey.toString('base64'),
-        vaultCheck: vaultCheckValue(dataKey, transferId),
+    const handed = (key: Buffer | null) => {
+      if (!key) return null
+      try {
+        return { key: key.toString('base64'), check: vaultCheckValue(key, transferId) }
+      } finally {
+        key.fill(0)
       }
-    } finally {
-      dataKey.fill(0)
+    }
+    // The install's secrets are sealed under their own data key (POD-8454): it moves too.
+    const workspace = handed(vault.exportDataKey())
+    const install = handed(vault.exportInstallDataKey())
+    return {
+      ...(workspace
+        ? { vaultDataKey: workspace.key, vaultCheck: workspace.check }
+        : { vaultDataKey: null }),
+      ...(install
+        ? { installVaultDataKey: install.key, installVaultCheck: install.check }
+        : { installVaultDataKey: null }),
     }
   }
 

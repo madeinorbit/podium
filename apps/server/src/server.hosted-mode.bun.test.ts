@@ -80,7 +80,9 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
       apiAndMachineInOneProcessForTests: true,
       port: 0,
       mode,
-      ...(mode === 'hosted' ? { holdForTests: [HOSTED_WORKSPACE] } : {}),
+      ...(mode === 'hosted'
+        ? { holdForTests: [HOSTED_WORKSPACE], identityWithoutSeamForTests: true as const }
+        : {}),
       skipSyncWorkerForTests: true,
     })
     // A hosted workspace is created with its first admin by the root (in the

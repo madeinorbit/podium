@@ -280,6 +280,13 @@ export const TABLE_MANIFEST = {
     reason:
       "a workspace's lifecycle history (POD-8490): provisioned, suspended, lifted, deletion and purge, written with the change it records and never purged, so it outlives the workspace; no row is synced to a client app",
   },
+  install_vault_key: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'singleton',
+    reason:
+      "the install's vault data key (POD-8454), wrapped by the outside key file: it seals the install's own secrets in server_secrets. One row per database; vault_key is a workspace's and stays workspace class",
+  },
   schema_floor: {
     class: 'install',
     origin: 'schema',
@@ -381,7 +388,7 @@ export const TABLE_MANIFEST = {
     origin: 'schema',
     idgen: 'natural',
     reason:
-      "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret); a workspace's own secrets moved to workspace_secrets (POD-7013)",
+      "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret), sealed under install_vault_key's data key but the public update key anchor (POD-8454); a workspace's own secrets moved to workspace_secrets (POD-7013)",
     hard: true,
   },
   session_context_use: workspace('natural', "a session's saved context measurement (POD-8046)"),
@@ -608,6 +615,7 @@ export const INSTALL_TABLE_EXPORTS = {
   workspace_suspensions: 'workspaceSuspensions',
   workspace_lifecycle_events: 'workspaceLifecycleEvents',
   schema_floor: 'schemaFloor',
+  install_vault_key: 'installVaultKey',
 } as const satisfies Partial<Record<InstallTableName, string>>
 export type InstallTableExport = (typeof INSTALL_TABLE_EXPORTS)[keyof typeof INSTALL_TABLE_EXPORTS]
 

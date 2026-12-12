@@ -21,8 +21,15 @@
  * wiped afterwards. The server keeps no plaintext.
  */
 
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { CredentialId } from '@podium/model'
+import {
+  DATA_KEY_BYTES,
+  openWithDataKey,
+  type SecretBinding,
+  sealWithDataKey,
+  vaultDataKeyId,
+} from '@podium/runtime/vault-envelope'
 import type { KeyProvider } from '@podium/runtime/vault-key'
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
@@ -36,10 +43,8 @@ import {
   VaultResetError,
 } from '../../store/credentials'
 
+export type { SecretBinding } from '@podium/runtime/vault-envelope'
 export type { SealedSecret } from '../../store/credentials'
-
-/** What a sealed secret is bound to. Changing any of the three fails the open. */
-export type SecretBinding = { credentialId: string; type: string; version: number }
 
 export type VaultState = 'ready' | 'empty' | 'locked'
 
@@ -88,21 +93,9 @@ export class SecretUnavailableError extends Error {
   }
 }
 
-const KEY_BYTES = 32
-const NONCE_BYTES = 12
-const TAG_BYTES = 16
+const KEY_BYTES = DATA_KEY_BYTES
 const RESET_REASON = 'vault-reset'
-
-function dataKeyIdOf(dataKey: Buffer): string {
-  return `dk_${createHmac('sha256', dataKey).update('podium vault data key id').digest('hex').slice(0, 16)}`
-}
-
-function aadOf(bound: SecretBinding): Buffer {
-  return Buffer.from(
-    `podium.vault.v1\0${bound.credentialId}\0${bound.type}\0${bound.version}`,
-    'utf8',
-  )
-}
+const dataKeyIdOf = vaultDataKeyId
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
@@ -292,16 +285,17 @@ export class Vault implements VaultKeyCheck {
     await this.creating
   }
 
+  /** Make sure a data key is open, creating it when the vault has none; refuses when locked. */
+  async ready(): Promise<void> {
+    await this.ensureDataKey()
+    if (!this.dataKey) throw this.refusal()
+  }
+
   async seal(bound: SecretBinding, plaintext: Buffer): Promise<SealedSecret> {
     await this.ensureDataKey()
     const dataKey = this.dataKey
-    const keyId = this.dataKeyId
-    if (!dataKey || !keyId) throw this.refusal()
-    const nonce = randomBytes(NONCE_BYTES)
-    const cipher = createCipheriv('aes-256-gcm', dataKey, nonce)
-    cipher.setAAD(aadOf(bound))
-    const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
-    return { ciphertext: Buffer.concat([body, cipher.getAuthTag()]), nonce, keyId }
+    if (!dataKey || !this.dataKeyId) throw this.refusal()
+    return sealWithDataKey(dataKey, bound, plaintext)
   }
 
   /** Seal outside the writer. Retry a rolled-back save once under the new key. */
@@ -332,13 +326,7 @@ export class Vault implements VaultKeyCheck {
         message: 'This secret was sealed under a data key the vault no longer holds.',
       })
     }
-    if (sealed.ciphertext.length < TAG_BYTES) throw new Error('The sealed secret is truncated.')
-    const body = sealed.ciphertext.subarray(0, sealed.ciphertext.length - TAG_BYTES)
-    const tag = sealed.ciphertext.subarray(sealed.ciphertext.length - TAG_BYTES)
-    const decipher = createDecipheriv('aes-256-gcm', dataKey, sealed.nonce)
-    decipher.setAAD(aadOf(bound))
-    decipher.setAuthTag(tag)
-    return Buffer.concat([decipher.update(body), decipher.final()])
+    return openWithDataKey(dataKey, bound, sealed)
   }
 
   /** The data key itself, for the server transfer only (epic Task 22). */

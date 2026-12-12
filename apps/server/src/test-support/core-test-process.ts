@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { coreTestRecurringTimer } from './core-test-recurring-timers'
 import { seedSessionRow } from './session-row-seed'
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
@@ -301,6 +302,8 @@ const startingServer = startServer({
     : {}),
   port: 0,
   mode: selfHosted ? 'self-hosted' : 'hosted',
+  // The Core runs the self-built identity core in every workspace it loads (POD-8454).
+  ...(selfHosted ? {} : { identityWithoutSeamForTests: true as const }),
   trustedProxyHops: 1,
   ...(!selfHosted && onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
   ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
@@ -899,6 +902,20 @@ process.on('message', (command: CoreTestCommand) => {
     if (command.op === 'rechecks') return server.registry.memberAccess.rechecks
     if (command.op === 'visibilityRechecks') return server.registry.memberAccess.visibilityRechecks
     if (command.op === 'vaultStatus') return (await store.vault.status()).state
+    if (command.op === 'sealInstallSecrets') return await server.database.sealInstallSecrets()
+    if (command.op === 'sealedSecretDigests') {
+      const digest = (value: Buffer | string) => createHash('sha256').update(value).digest('hex')
+      const toolTokenKey = await store.secrets.sessionToolTokenKey()
+      const identity = await server.database.installationIdentity()
+      return {
+        toolTokenKey: digest(toolTokenKey),
+        installationKey: digest(identity.privateKey),
+        sealed: {
+          workspace: !(await store.secrets.hasPlaintext()),
+          install: !(await server.database.installSecrets.hasPlaintext()),
+        },
+      }
+    }
     if (command.op === 'credential') {
       const credential = await insertCredentialWithSecret(
         store,

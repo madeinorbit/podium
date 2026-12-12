@@ -172,6 +172,8 @@ export interface TransferVault {
   loadedStatus(): { keyPath: string }
   /** The data key; null when the vault has none it can open. The caller wipes it. */
   exportDataKey(): Buffer | null
+  /** The install vault's data key (POD-8454); null when it has none it can open. The caller wipes it. */
+  exportInstallDataKey(): Buffer | null
 }
 
 /** Dedicated machine-scoped port. POD-1748 owns its protocol implementation. */
@@ -236,6 +238,10 @@ export interface ServerTransferRpc {
       vaultDataKey?: string | null
       /** `vaultCheckValue(dataKey, transferId)`; present exactly when a key is sent. */
       vaultCheck?: string
+      /** SECRET: the install vault's data key, base64 (POD-8454); null when it has none. */
+      installVaultDataKey?: string | null
+      /** `vaultCheckValue(installDataKey, transferId)`; present exactly when a key is sent. */
+      installVaultCheck?: string
     },
     targetMachineId: MachineId,
   ): Promise<

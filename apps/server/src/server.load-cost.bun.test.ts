@@ -81,6 +81,7 @@ describe('the cost of a load on Postgres', () => {
     server = await startServer({
       port: 0,
       mode: 'hosted',
+      identityWithoutSeamForTests: true,
       skipSyncWorkerForTests: true,
       idleDropMs: 0,
     })

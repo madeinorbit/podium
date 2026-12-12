@@ -112,6 +112,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       server = await startServer({
         port: 0,
         mode: 'hosted',
+        identityWithoutSeamForTests: true,
         trustedProxyHops: 1,
         idleDropMs: 60_000,
         skipSyncWorkerForTests: true,
@@ -336,7 +337,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }, 60_000)
 
     it('refuses malformed router settings when either hosted process starts', async () => {
-      const options = { port: 0, mode: 'hosted', routerAddresses: ['fd00::/129'] } as const
+      const options = {
+        port: 0,
+        mode: 'hosted',
+        identityWithoutSeamForTests: true,
+        routerAddresses: ['fd00::/129'],
+      } as const
       const message = 'PODIUM_ROUTER_ADDRESSES must contain IP addresses or CIDR prefixes'
       await expect(startServer(options)).rejects.toThrow(message)
       await expect(startSyncProcess({ ...options, location: storeLocation() })).rejects.toThrow(

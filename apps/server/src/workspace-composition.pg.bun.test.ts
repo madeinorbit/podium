@@ -22,6 +22,7 @@ import { resolveServerRole } from './roles'
 import { serverCapabilities } from './server-mode'
 import type { InstallationFacts } from './server-process-context'
 import { StoreDatabase } from './store'
+import { connectPgTest } from './test-support/pg-test-database'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import { cookieOf } from './test-support/test-identity'
 import { composeData, type DataComposition, type DataProcess } from './workspace-composition'
@@ -150,8 +151,25 @@ test('opens the identity of a fresh hosted workspace whose catch-up writes a mem
       },
     }) as unknown as WorkspaceIdentity
 
+  // The sign-in signing secret is the self-hosted core's (POD-8454); the seam-less composition
+  // of the test above made one. A hosted workspace with its seam makes none.
+  const secrets = connectPgTest(database.url)
+  const identitySecrets = async () =>
+    Number(
+      (
+        await secrets.unsafe<{ n: string | number }>(
+          "SELECT count(*) AS n FROM server_secrets WHERE key = 'identity.signingSecret'",
+        )
+      )[0]?.n,
+    )
+  await secrets.unsafe("DELETE FROM server_secrets WHERE key = 'identity.signingSecret'")
   const api = await composeData(hostedProcess(seam), CATCH_UP)
   opened.push(api)
+  try {
+    expect(await identitySecrets()).toBe(0)
+  } finally {
+    await secrets.close({ timeout: 5 })
+  }
 
   expect(api.identity.local).toBe(false)
   expect(await api.store.settings.appliedMembershipVersion()).toBe(1)

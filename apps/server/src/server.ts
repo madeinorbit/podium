@@ -205,7 +205,11 @@ import {
   serverErrors,
 } from './server-errors'
 import { configuredMcpUrl, MCP_URL_ENV, serverMcpUrl } from './server-mcp-url'
-import { type ServerCapabilities, serverCapabilities } from './server-mode'
+import {
+  assertHostedIdentitySeam,
+  type ServerCapabilities,
+  serverCapabilities,
+} from './server-mode'
 import type { StartServerOptions } from './server-options'
 import {
   type InstallationFacts,
@@ -904,6 +908,14 @@ async function bootServer(
       'effectsRunnerOffForTests is for tests only: it is refused outside NODE_ENV=test',
     )
   }
+  // A HOSTED PROCESS TAKES ITS IDENTITY FROM THE SEAM (POD-8454): without it, every workspace
+  // it loads would build the self-hosted identity core and mint its own sign-in secret.
+  assertHostedIdentitySeam({
+    hosted,
+    composes: roles.has('api') || roles.has('machine'),
+    seam: opts.workspaces !== undefined,
+    withoutSeamForTests: opts.identityWithoutSeamForTests,
+  })
   // THE PERMANENT WORKSPACES: the self-hosted one, or a test's. A worker-only process holds
   // none: the background worker builds no composition (design 2.6).
   const permanentIds: readonly WorkspaceId[] =
@@ -2502,7 +2514,10 @@ async function bootServer(
         ? {}
         : { sync: '/feed is relayed to the Sync child' }),
       ...(children.machinePipe
-        ? { machine: '/client, /daemon, /machine and /desktop-stream/ are relayed to the machine child' }
+        ? {
+            machine:
+              '/client, /daemon, /machine and /desktop-stream/ are relayed to the machine child',
+          }
         : {}),
     })
     // Signing a device out closes its sockets in every workspace of this process at once.

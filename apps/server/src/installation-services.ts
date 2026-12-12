@@ -168,6 +168,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       state: () => store.vault.state(),
       loadedStatus: () => store.vault.loadedStatus(),
       exportDataKey: () => store.vault.exportDataKey(),
+      exportInstallDataKey: () => store.database.installSecrets.installVault.exportDataKey(),
     },
     targetLinkKind: (machineId) => parts.daemonLinks.daemonLinkKind(machineId),
     localPromotedTransfer: () => readPromotedTargetMetadata(stateDir()),

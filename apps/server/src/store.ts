@@ -36,6 +36,7 @@ import {
 import { syncServerTables } from './migrations/sync-server-tables'
 import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/expiry'
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
+import { SECRETS_SEAL } from './modules/credentials/secrets-seal'
 import { Vault } from './modules/credentials/vault'
 import {
   ARTIFACT_UPLOAD_EXPIRY,
@@ -137,7 +138,7 @@ import { normalizeRepoPath, ReposRepository } from './store/repos'
 import { runtimeCommandAge } from './store/runtime-health-reads'
 import { SavedReadingsRepository } from './store/saved-readings'
 import {
-  readInstallationIdentity,
+  InstallSecrets,
   ServerSecretsRepository,
   VAULT_SEALED_SECRET_KEYS,
 } from './store/server-secrets'
@@ -526,6 +527,8 @@ export class StoreDatabase {
       // The local wake-up socket is served (or connected to) before anything writes, so a
       // further writer never commits while nobody could hear it.
       await store.localWakeUps?.start()
+      // Before anything reads an install secret (POD-8454).
+      await store.openInstallVault()
       const backfillStarted = performance.now()
       // A reader (POD-7766) boots nothing: its workspaces open on demand, read only. Nor does
       // a store opened with no boot workspace (POD-8089).
@@ -620,6 +623,7 @@ export class StoreDatabase {
       transport = this.localWakeUps
     }
     this.jobs = new JobsRepository(this.queries)
+    this.installSecrets = new InstallSecrets(this.queries)
     this.countedLimits = createCountedLimits(this.identityCodesDatabase())
     this.memberWindowPresence = new MemberWindowPresenceRepository(this.queries)
     this.wakeUps = new WakeUpHub({
@@ -829,7 +833,47 @@ export class StoreDatabase {
 
   /** The installation identity: one row of the database, whatever workspace (POD-8102). */
   async installationIdentity(): Promise<InstallationIdentity> {
-    return await readInstallationIdentity(this.queries.db)
+    return await this.installSecrets.installationIdentity()
+  }
+
+  /**
+   * THE INSTALL'S SECRETS (POD-8454): the rows of `server_secrets`, sealed by the install
+   * vault ({@link openInstallVault}).
+   */
+  readonly installSecrets: InstallSecrets
+
+  /**
+   * Open the install vault: the install's data key in `install_vault_key`, wrapped by the
+   * outside key file every workspace's vault uses. Like a workspace's vault it never fails the
+   * boot because of the key file: a locked or empty vault says why in its status, and a sealed
+   * install secret then fails its read, naming the vault's state. A writer schedules the
+   * sealing of the install secrets still in plain text (`secrets.seal`, install scope).
+   */
+  private async openInstallVault(): Promise<void> {
+    const { vaultKeyPath, createVaultKey, queryOnly } = this.vaultBoot
+    const vault = await Vault.open({
+      keyPath: vaultKeyPath,
+      provider: () => fileKeyProvider(vaultKeyPath, { createIfMissing: createVaultKey }),
+      store: this.installSecrets.keyStore,
+    })
+    this.installSecrets.useVault(vault)
+    const status = vault.loadedStatus()
+    if (status.problem) {
+      log.warn('the install vault cannot use its key', {
+        state: status.state,
+        keyPath: vaultKeyPath,
+        problem: status.problem,
+      })
+    }
+    if (queryOnly) return
+    if (await this.installSecrets.hasPlaintext()) {
+      await scheduleJob(this, SECRETS_SEAL, { payload: undefined })
+    }
+  }
+
+  /** The install job `secrets.seal`'s work: seal the install secrets still in plain text. */
+  async sealInstallSecrets(): Promise<number> {
+    return await this.installSecrets.sealInPlace()
   }
 
   /** Queue totals for the workspaces this process already holds; does not open stores. */
@@ -1108,6 +1152,23 @@ export class StoreDatabase {
     if (options.destroy === false) return { ran: false }
     const state = readLegacyPlaintextState(this.db)
     if (state === 'done' && !hasLegacyPlaintextRows(this.db)) return { ran: false }
+    // When old rows are left to destroy, the file is compacted below: the plain secrets, the
+    // workspace's and the install's, are sealed first, so their old bytes go with it. Otherwise
+    // the job `secrets.seal` does it (POD-8454).
+    if (hasLegacyPlaintextRows(this.db)) {
+      if (store.vault.state() !== 'locked') {
+        try {
+          await store.secrets.sealInPlace()
+        } catch (error) {
+          log.error('sealing the server secrets failed', { err: error })
+        }
+      }
+      try {
+        await this.sealInstallSecrets()
+      } catch (error) {
+        log.error('sealing the install secrets failed', { err: error })
+      }
+    }
     const { destroy, leftInPlace } = await legacyValuesToDestroy({
       users: store.users,
       credentials: store.credentials,
@@ -1230,7 +1291,11 @@ export class StoreDatabase {
 
   /** The installation's update signing key, read or (when `allowCreate`) minted. */
   async updateSigningKey(opts: { allowCreate: boolean }): Promise<UpdateSigningKey> {
-    return await this.lifecycle.updateSigningKey(opts)
+    // Its row is sealed by the install vault (POD-8454).
+    return await this.lifecycle.updateSigningKey({
+      ...opts,
+      secrets: await this.installSecrets.codec(),
+    })
   }
 
   /** Account-level one-time codes have no workspace. Only the cleanup worker uses this port. */
@@ -1579,7 +1644,7 @@ export class SessionStore {
     // The same ownership cell as the handle's: a write this store opens is fenced as theirs.
     this.liveOwnership = this.queries.ownership
     this.context = workspaceContext(workspaceId, this.liveOwnership)
-    this.secrets = new ServerSecretsRepository(this.queries)
+    this.secrets = new ServerSecretsRepository(this.queries, () => database.installSecrets)
 
     // Compose the per-aggregate repositories. The three cross-aggregate edges are
     // injected as late-bound lambdas, bound WITHIN the set being built: sessions
@@ -1766,8 +1831,8 @@ export class SessionStore {
   }
 
   /**
-   * Open the vault, then seal the server secrets it protects and move the keys
-   * stored before it. On self-hosted, a missing or unusable key never fails the boot: the vault
+   * Open the vault, and schedule the sealing of the workspace's secrets still in plain text
+   * (`secrets.seal`, POD-8454). On self-hosted, a missing or unusable key never fails the boot: the vault
    * reports why (`podium vault status`) and the credentials it holds read
    * "needs attention". A read-only (recovery) boot writes nothing.
    */
@@ -1783,6 +1848,7 @@ export class SessionStore {
           this.queries.createOrJoinTransaction(async () => {
             const affected = await this.credentials.deleteVaultKeyAndSecrets(reason)
             await this.secrets.clearSealed()
+            await this.sessionToolTokens.clearAll()
             return affected
           }),
       },
@@ -1799,10 +1865,12 @@ export class SessionStore {
       })
     }
     if (readOnly) return
-    try {
-      await this.secrets.sealInPlace()
-    } catch (error) {
-      log.error('sealing the server secrets failed', { err: error })
+    // A row still in plain text is sealed by the job on the worker, not here (POD-8454).
+    if (await this.secrets.hasPlaintext()) {
+      await scheduleJob(this.database, SECRETS_SEAL, {
+        workspaceId: this.workspaceId,
+        payload: undefined,
+      })
     }
   }
 

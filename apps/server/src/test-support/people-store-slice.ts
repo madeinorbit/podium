@@ -113,7 +113,9 @@ function repositoriesOver(queries: SliceStore['queries'], tableWrites: TableWrit
     credentials: new CredentialsRepository(queries, () => undefined),
     users: new UsersRepository(queries, machines, grants, signInCarryOver),
     signInCarryOver,
-    secrets: new ServerSecretsRepository(queries),
+    secrets: new ServerSecretsRepository(queries, () => {
+      throw new Error('this slice holds no install secrets')
+    }),
     settings: new SettingsRepository(queries),
     settingsAudit: new SettingsAuditRepository(queries),
     agentProfiles: new AgentProfilesRepository(queries),

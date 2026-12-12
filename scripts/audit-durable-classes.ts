@@ -478,6 +478,7 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'credential_placements', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'credential_machines', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'vault_key', kind: 'drizzle-table', row: 'server-owned-secrets' },
+  { store: 'install_vault_key', kind: 'drizzle-table', row: 'server-owned-secrets' },
   { store: 'notices', kind: 'drizzle-table', row: 'notices' },
   {
     store: 'sync_capture_guard',

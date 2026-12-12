@@ -158,3 +158,30 @@ export class HostedModeRefusal extends TRPCError {
     this.feature = feature
   }
 }
+
+/**
+ * A HOSTED PROCESS THAT LOADS WORKSPACES NEEDS ITS IDENTITY SEAM (POD-8454). Without
+ * `workspaces.identity`, each workspace it loads would build the self-hosted identity core on
+ * its own database and mint a sign-in signing secret of its own: hosted keeps sign-in in the
+ * shared identity core. Such a start is refused, unless a test asks for it explicitly with
+ * `identityWithoutSeamForTests`, itself refused outside `NODE_ENV=test`.
+ */
+export function assertHostedIdentitySeam(input: {
+  hosted: boolean
+  /** The process loads workspace compositions (api, machine or Sync). */
+  composes: boolean
+  seam: boolean
+  withoutSeamForTests: true | undefined
+}): void {
+  if (input.withoutSeamForTests !== undefined && process.env.NODE_ENV !== 'test') {
+    throw new Error(
+      'identityWithoutSeamForTests is for tests only: it is refused outside NODE_ENV=test',
+    )
+  }
+  if (!input.hosted || !input.composes || input.seam || input.withoutSeamForTests) return
+  throw new Error(
+    'a hosted server needs its identity seam (start option workspaces.identity) and has none: ' +
+      'refusing to start, since without it each workspace would build a self-hosted identity ' +
+      'core and mint its own sign-in secret',
+  )
+}

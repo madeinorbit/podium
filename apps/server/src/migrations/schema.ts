@@ -667,6 +667,27 @@ export const serverSecrets = sqliteTable('server_secrets', {
 })
 
 /**
+ * THE INSTALL'S VAULT DATA KEY (POD-8454): the key that seals the install's own secrets in
+ * `server_secrets`, wrapped by the same outside key as every workspace's data key
+ * (`vault_key`). One row (`id` is always 1). No row: the install vault is empty and creates
+ * its data key at the first seal. A row the outside key cannot open: the install vault is
+ * locked, and the install secrets sealed under it cannot be read.
+ */
+export const installVaultKey = sqliteTable(
+  'install_vault_key',
+  {
+    id: integer().notNull(),
+    keyId: text('key_id').notNull(),
+    wrappedDataKey: text('wrapped_data_key').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.id], name: 'install_vault_key_pk' }),
+    check('install_vault_key_one_row', sql`id = 1`),
+  ],
+)
+
+/**
  * ONE WORKSPACE'S OWN SECRETS (POD-6959 design 2.1, POD-7013): the settings
  * secrets of `SERVER_SECRET_KEYS`, the
  * settings fingerprint key and its members' native login transfers.

@@ -39,11 +39,12 @@ import {
   writeDevPublisherState,
 } from '../../server/src/modules/updates/dev-publisher-state'
 import {
+  instanceInstallSecrets,
   readOrCreateDevArtifactToken,
   readOrCreateUpdateSigningKey,
 } from '../../server/src/modules/updates/signing-key'
-import { SessionStore } from '../../server/src/store'
 import type { AppRouter } from '../../server/src/router'
+import { SessionStore } from '../../server/src/store'
 
 const repoRoot = resolve(import.meta.dirname, '../../..')
 const harnessRelativePath = 'apps/desktop/scripts/verify-update-ui-runtime.ts'
@@ -58,7 +59,9 @@ const tauriDir = join(desktopDir, 'src-tauri')
 const x11Driver = join(desktopDir, 'scripts/x11-window-drive.py')
 const outputArg = process.argv.find((arg) => arg.startsWith('--out='))
 const prepare = process.argv.includes('--prepare')
-const topologyArg = process.argv.find((arg) => arg.startsWith('--topology='))?.slice('--topology='.length)
+const topologyArg = process.argv
+  .find((arg) => arg.startsWith('--topology='))
+  ?.slice('--topology='.length)
 const topology = topologyArg ?? 'both'
 if (!['both', 'all-in-one', 'daemon'].includes(topology)) {
   throw new Error(`unknown native proof topology ${topologyArg}`)
@@ -477,7 +480,7 @@ function spawnManaged(
     process.stderr.write(`[${label}] ${text}`)
   })
   child.once('error', (error) => {
-    const text = `[process error] ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`
+    const text = `[process error] ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`
     output.push(text)
     process.stderr.write(`[${label}] ${text}`)
   })
@@ -505,7 +508,13 @@ function retainFailureSnapshot(value: Fixture, label: string, managed?: ManagedP
     }
   }
   const logs: Json = {}
-  for (const name of ['desktop-native.ndjson', 'daemon.ndjson', 'daemon.log', 'server.ndjson', 'parent.ndjson']) {
+  for (const name of [
+    'desktop-native.ndjson',
+    'daemon.ndjson',
+    'daemon.log',
+    'server.ndjson',
+    'parent.ndjson',
+  ]) {
     logs[name] = readTail(join(value.state, 'logs', name))
   }
   writeJson(join(value.root, 'failure-snapshot.json'), {
@@ -587,7 +596,7 @@ function assertX11DriverContract(): void {
     'def geometry(',
     'def click(',
     'XTestFakeButtonEvent',
-    '\"title\", \"id\", \"geometry\", \"type\", \"click\"',
+    '"title", "id", "geometry", "type", "click"',
   ]
   const missing = requiredWitnesses.filter((witness) => !source.includes(witness))
   if (missing.length > 0) {
@@ -721,9 +730,7 @@ async function processFailureRecord(pid: number): Promise<Json> {
     processParent(pid).catch(() => undefined),
     processEnvironment(pid).catch(() => ({})),
   ])
-  const commandLine = commandLineRaw
-    ?.split(String.fromCharCode(0))
-    .filter(Boolean)
+  const commandLine = commandLineRaw?.split(String.fromCharCode(0)).filter(Boolean)
   const environmentKeys = [
     'PODIUM_STATE_DIR',
     'PODIUM_INSTANCE',
@@ -765,7 +772,8 @@ async function listenerOwnerPids(port: number): Promise<number[]> {
     for (const descriptor of descriptors) {
       try {
         const target = await readlink(`/proc/${entry}/fd/${descriptor}`)
-        const match = target.startsWith('socket:[') && target.endsWith(']') ? target.slice(8, -1) : undefined
+        const match =
+          target.startsWith('socket:[') && target.endsWith(']') ? target.slice(8, -1) : undefined
         if (match && inodes.has(match)) {
           owners.push(Number(entry))
           break
@@ -790,7 +798,13 @@ async function listenerFailureEvidence(value: Fixture): Promise<Json> {
     hook: defaults.hook,
     agentRelay: defaults.agentRelay,
   }
-  if (typeof configured.port === 'number' && Number.isInteger(configured.port) && configured.port > 0 && configured.port <= 65_535) ports.server = configured.port
+  if (
+    typeof configured.port === 'number' &&
+    Number.isInteger(configured.port) &&
+    configured.port > 0 &&
+    configured.port <= 65_535
+  )
+    ports.server = configured.port
   const configuredUrl =
     typeof configured.serverUrl === 'string'
       ? configured.serverUrl
@@ -938,30 +952,30 @@ async function retainProcessEvidence(
   error?: unknown,
 ): Promise<void> {
   try {
-  const pids = await statePids(value.state).catch(() => [])
-  const processes = await Promise.all(pids.map((pid) => processFailureRecord(pid)))
-  writeJson(join(value.root, 'failure-snapshot-process.json'), {
-    capturedAt: new Date().toISOString(),
-    label,
-    error:
-      error instanceof Error
-        ? { name: error.name, message: error.message, stack: error.stack ?? null }
-        : error === undefined
-          ? null
-          : String(error),
-    managed: managed
-      ? {
-          pid: managed.child.pid ?? null,
-          exitCode: managed.child.exitCode,
-          signalCode: managed.child.signalCode,
-        }
-      : null,
-    processes,
-    listeners: await listenerFailureEvidence(value),
-  })
+    const pids = await statePids(value.state).catch(() => [])
+    const processes = await Promise.all(pids.map((pid) => processFailureRecord(pid)))
+    writeJson(join(value.root, 'failure-snapshot-process.json'), {
+      capturedAt: new Date().toISOString(),
+      label,
+      error:
+        error instanceof Error
+          ? { name: error.name, message: error.message, stack: error.stack ?? null }
+          : error === undefined
+            ? null
+            : String(error),
+      managed: managed
+        ? {
+            pid: managed.child.pid ?? null,
+            exitCode: managed.child.exitCode,
+            signalCode: managed.child.signalCode,
+          }
+        : null,
+      processes,
+      listeners: await listenerFailureEvidence(value),
+    })
   } catch (snapshotError) {
     console.error(
-      `[native failure snapshot unavailable] ${snapshotError instanceof Error ? snapshotError.stack ?? snapshotError.message : String(snapshotError)}`,
+      `[native failure snapshot unavailable] ${snapshotError instanceof Error ? (snapshotError.stack ?? snapshotError.message) : String(snapshotError)}`,
     )
   }
 }
@@ -1004,7 +1018,10 @@ async function pair(
 function copyPublicationIdentity(from: string, to: string, sha: string, version: string): void {
   mkdirSync(to, { recursive: true })
   // Seed the old binary's legacy format. Its upgrade imports this exact pin.
-  const key = readOrCreateUpdateSigningKey(from, { allowCreate: false })
+  const key = readOrCreateUpdateSigningKey(from, {
+    allowCreate: false,
+    secrets: instanceInstallSecrets,
+  })
   writeFileSync(join(to, 'update-signing-key.json'), JSON.stringify(key), { mode: 0o600 })
   writeFileSync(join(to, 'update-signing-key.pub'), key.publicKey, { mode: 0o600 })
   cpSync(join(from, 'dev-artifact-token'), join(to, 'dev-artifact-token'))
@@ -1244,7 +1261,7 @@ async function prepareCandidate(buildRoot: string): Promise<{
   mkdirSync(publicationState, { recursive: true })
   const publicationStore = await SessionStore.open(join(publicationState, 'podium.db'))
   await publicationStore.close()
-  const key = readOrCreateUpdateSigningKey(publicationState)
+  const key = readOrCreateUpdateSigningKey(publicationState, { secrets: instanceInstallSecrets })
   const token = readOrCreateDevArtifactToken(publicationState)
   const targetVersion = allocateDevPublishVersion({
     stateDir: publicationState,
@@ -2111,7 +2128,9 @@ async function runDaemonTopology(
     capture(display.name, screenshots.daemonCurrent)
     const desktopConfig = readJson(join(desktop.state, 'config.json'))
     const primaryConfig = readJson(join(primary.state, 'config.json'))
-    const connectivity = readJson(join(desktop.state, 'machine.json')).connectivity as Json | undefined
+    const connectivity = readJson(join(desktop.state, 'machine.json')).connectivity as
+      | Json
+      | undefined
     const daemonPid = await readPid(desktop.state, 'daemon')
     if (!daemonPid) throw new Error('desktop daemon pid missing after shell restart')
     const daemonEnv = await processEnvironment(daemonPid)

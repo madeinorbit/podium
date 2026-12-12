@@ -112,7 +112,7 @@ import { composeReadLedger } from './read-composition'
 import { createProcessReadiness, processReadinessResponse } from './ready-route'
 import { ProcessRuntimeHealth } from './runtime-health'
 import { type ReportServerError, type ServerErrorHook, serverErrors } from './server-errors'
-import type { ServerMode } from './server-mode'
+import { assertHostedIdentitySeam, type ServerMode } from './server-mode'
 import type { StartServerOptions } from './server-options'
 import { syncStopWindowMs } from './stop-grace'
 import type { SessionStore } from './store'
@@ -151,6 +151,8 @@ export interface SyncProcessOptions {
   readonly host?: string
   /** The identity seam of each hosted workspace, asked at every load. Self-hosted: none. */
   readonly workspaces?: StartServerOptions['workspaces']
+  /** Tests only: hosted without the seam (`StartServerOptions.identityWithoutSeamForTests`). */
+  readonly identityWithoutSeamForTests?: true
   /** The effect kinds the server serves, for `kindTokens`. Default {@link SERVED_EFFECT_KINDS}. */
   readonly effectKinds?: readonly string[]
   /** The machine a self-hosted server runs on, for the same-machine rule. Hosted: null. */
@@ -341,6 +343,12 @@ async function bootSyncProcess(
 ): Promise<SyncProcessHandle> {
   const mode = options.mode ?? 'self-hosted'
   const routerAddresses = resolveRouterAddresses(process.env, options.routerAddresses)
+  assertHostedIdentitySeam({
+    hosted: mode === 'hosted',
+    composes: true,
+    seam: options.workspaces !== undefined,
+    withoutSeamForTests: options.identityWithoutSeamForTests,
+  })
   const effectKinds = options.effectKinds ?? SERVED_EFFECT_KINDS
   const hostMachine: HostMachine = mode === 'hosted' ? null : (options.hostMachine ?? null)
   const trustedProxyHops = options.trustedProxyHops ?? 0

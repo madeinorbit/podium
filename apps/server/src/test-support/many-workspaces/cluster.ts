@@ -244,6 +244,9 @@ export class Cluster {
       if (this.databaseUrl === undefined) throw new Error('a hosted pool needs the database')
       env.PODIUM_DATABASE_URL = this.databaseUrl
       env.PODIUM_SERVER_ROLES = ROLES[kind]
+      // Its root sets `identityWithoutSeamForTests`, refused outside a test (POD-8454). With its
+      // roles named, a test environment changes nothing else of its start (no child either way).
+      env.NODE_ENV = 'test'
       env[OPERATOR_TOKEN_ENV] = this.options.operatorToken
       env.PODIUM_ROUTER_ADDRESSES = '127.0.0.1'
       env.PODIUM_INTERNAL_SECRET = this.internalSecret

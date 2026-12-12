@@ -1,6 +1,7 @@
 /**
- * Self-hosted starts whatever state its vault key is in (POD-6889); hosted
- * requires its provisioned shared key before any role starts (POD-8407).
+ * Self-hosted starts whatever state its vault key is in (POD-6889), until a secret it needs to
+ * start is sealed under that key (POD-8454); hosted requires its provisioned shared key before
+ * any role starts (POD-8407).
  */
 
 import { randomBytes } from 'node:crypto'
@@ -22,7 +23,7 @@ import {
   backgroundWorkerCommand,
   startBackgroundWorker,
 } from './background-worker'
-import { sealCredentialSecret, VaultLockedError, withSecret } from './modules/credentials/vault'
+import { sealCredentialSecret, withSecret } from './modules/credentials/vault'
 import { startServer } from './server'
 import { startServerProcess } from './server-process'
 import { SYNC_CHILD_MODE_ENV, syncChildCommand } from './sync-child'
@@ -90,12 +91,15 @@ describe('booting with a vault key that cannot be used', () => {
     'sync',
   ] as const)('refuses a hosted %s process without its shared key before opening the database', async (role) => {
     const { stateDir, keyPath } = prepare()
-    const starting = startServerProcess({ mode: 'hosted', roles: [role], port: 0 }).then(
-      (handle) => {
-        cleanups.push(() => handle.close())
-        return handle
-      },
-    )
+    const starting = startServerProcess({
+      mode: 'hosted',
+      identityWithoutSeamForTests: true,
+      roles: [role],
+      port: 0,
+    }).then((handle) => {
+      cleanups.push(() => handle.close())
+      return handle
+    })
     await expect(starting).rejects.toMatchObject({
       name: 'VaultKeyError',
       reason: 'missing',
@@ -142,7 +146,12 @@ describe('booting with a vault key that cannot be used', () => {
     writeFileSync(keyPath, `${randomBytes(32).toString('base64')}\n`, { mode: 0o600 })
     const original = readFileSync(keyPath)
 
-    const handle = await startServer({ mode: 'hosted', roles: ['api'], port: 0 })
+    const handle = await startServer({
+      mode: 'hosted',
+      identityWithoutSeamForTests: true,
+      roles: ['api'],
+      port: 0,
+    })
     cleanups.push(() => handle.close())
     expect((await fetch(`http://127.0.0.1:${handle.port}/readiness`)).status).toBe(200)
     expect(readFileSync(keyPath)).toEqual(original)
@@ -179,7 +188,10 @@ describe('booting with a vault key that cannot be used', () => {
     expect(status.problem).toContain('chmod 600')
   })
 
-  it('starts locked when the key file is gone, and creates no new key', async () => {
+  // The install's secrets are sealed under the key the file wraps (POD-8454): the sign-in
+  // signing secret the first start minted cannot be opened without it, so the start fails,
+  // naming the file and asking for it back. Nothing replaces the key or the secret.
+  it('refuses to start when the key file is gone, names it, and creates no new key', async () => {
     const { keyPath } = prepare()
     const first = await boot()
     const admin = await firstAdminMemberId(first.store)
@@ -192,23 +204,11 @@ describe('booting with a vault key that cannot be used', () => {
     await first.close()
     rmSync(keyPath)
 
-    const { store, readiness } = await boot()
-    expect(readiness.dataPlane).toBe('available')
-    expect(store.vault.state()).toBe('locked')
-    expect((await store.vault.status()).problem).toContain(keyPath)
-    expect((await store.credentials.latestSecret(stored.id))?.openable).toBe(false)
-    await expect(withSecret(store, stored.id, async (s) => s)).rejects.toThrow(/needs attention/)
-
-    const another = await store.credentials.insert({
-      ownerUserId: admin,
-      label: 'New',
-      type: 'openai.api-key',
-    })
-    const refusal = await sealCredentialSecret(store, another, 'FAKE-sk-boot-0002', 0).catch(
-      (error: unknown) => error,
-    )
-    expect(refusal).toBeInstanceOf(VaultLockedError)
-    expect((refusal as Error).message).toContain(keyPath)
+    const refusal = await boot().catch((error: unknown) => error)
+    const chain: string[] = []
+    for (let error = refusal; error instanceof Error; error = error.cause) chain.push(error.message)
+    expect(chain.join('\n')).toContain(keyPath)
+    expect(chain.join('\n')).toContain('Restore it from your backup')
     expect(existsSync(keyPath)).toBe(false)
   })
 })

@@ -35,6 +35,7 @@ import { removeRecord, writeRecord } from '@podium/runtime/run-registry'
 import { developmentSourceVersion } from '@podium/runtime/source-version'
 import { openDatabase } from '@podium/runtime/sqlite'
 import {
+  instanceInstallSecrets,
   readOrCreateUpdateSigningKey,
   rotateUpdateSigningKey,
 } from '@podium/runtime/update-signing-key'
@@ -531,7 +532,10 @@ describe('daemon connection credential state machine', () => {
     signingDir.exec(
       'CREATE TABLE server_secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)',
     )
-    const original = readOrCreateUpdateSigningKey(signingDir)
+    signingDir.exec(
+      'CREATE TABLE install_vault_key (id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1), key_id TEXT NOT NULL, wrapped_data_key TEXT NOT NULL, created_at TEXT NOT NULL)',
+    )
+    const original = readOrCreateUpdateSigningKey(signingDir, { secrets: instanceInstallSecrets })
     const firstOptions = localOptions(() => {}, { machineToken: 'stage-one-token' })
     const identityDir = firstOptions.identityDir as string
     firstOptions.testServer = {
@@ -549,7 +553,7 @@ describe('daemon connection credential state machine', () => {
     await first.start()
     await first.close()
 
-    const rotated = rotateUpdateSigningKey(signingDir)
+    const rotated = rotateUpdateSigningKey(signingDir, { secrets: instanceInstallSecrets })
     signingDir.close()
     const secondOptions = localOptions(() => {}, { identityDir })
     secondOptions.testServer = {
