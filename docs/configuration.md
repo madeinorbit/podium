@@ -450,7 +450,7 @@ worker child.
 |---|---|
 | `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. It loads a workspace's data (its store, files and identity) on the first request that names it and drops it when idle; it never holds a workspace's session objects, so a tRPC procedure that needs them answers `503 machine_role_required` there. |
 | `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, the in-process daemon link an all-in-one daemon uses, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). It loads a workspace's live state (its sessions, machines and messaging) after a link or client socket is admitted, and runs that workspace's loops: the effect runner and its sweep, machine nudges and commands, the delivery and queued-input sweeps, the quota sampler and backfill, the operations cleanup. On a self-hosted server it also runs the update target's resolution and refresh and the update reconciler's boot sweep. |
-| `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health` and `/version` only. It cannot be listed with another role. |
+| `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health`, `/ready` and `/version` only. It cannot be listed with another role. |
 | `worker` | Background work that needs no workspace loaded: the background jobs (below), the sweep of temp files left by interrupted writes and, in a process that also holds the self-hosted workspace, the sign-in carry-over sweep, the transcript lake conversion and the recovery-snapshot catalogue. A worker-only process builds no workspace composition and no session registry. |
 
 **Workspaces load on demand.** A process serves many workspaces. A hosted process is started
@@ -536,13 +536,13 @@ What a process without a role does not do: it opens none of that role's
 listeners, sockets, timers or loops. Concretely:
 
 - Without `api` or `machine` there is no public listener. A worker-only process
-  listens on `127.0.0.1` on a port of its own, which answers `/health` and the
+  listens on `127.0.0.1` on a port of its own, which answers `/health`, `/ready`, `/version` and the
   janitor's maintenance channel only.
 - With `machine` but not `api`, the listener answers `/client`, `/daemon` and
-  `/machine` upgrades and `/health`, and every other HTTP path (`/feed` included)
+  `/machine` upgrades, `/health`, `/ready` and `/version`, and every other HTTP path (`/feed` included)
   with 404.
 - With `api` but not `machine`, socket paths answer 404.
-- A `sync` process answers `/feed`, `/health` and `/version`, and every other path
+- A `sync` process answers `/feed`, `/health`, `/ready` and `/version`, and every other path
   with 404.
 
 ### `PODIUM_INTERNAL_*` — the pipe between server processes
@@ -751,6 +751,23 @@ not a reason to take an affordance away — so an older server changes nothing.
 The setup wizard skips a step the environment has already answered rather than
 drawing a dead control on the one screen a first-time operator has no context to
 interpret.
+
+## `/health` and `/ready`
+
+Every process, including Sync and worker-only processes, answers `GET /ready` without a
+workspace selector. It returns 200 with `{"ready":true}` after the store opens, the Postgres
+migration ledger check passes (or SQLite migrations finish), and the workspace wake-up listener
+is connected or its polling fallback is enabled. Otherwise it returns 503 with
+`{"ready":false,"reason":"store"}`, `"ledger"` or `"wake-up"`. Shutdown changes the answer
+immediately to 503 with `{"ready":false,"reason":"stopping"}`, while the listener remains open.
+Readiness responses are not cached and never wait for release feeds or setup completion.
+
+On hosted servers, `GET /health` is liveness: 200 plain text `ok` as soon as the process listens,
+including while release targets are unresolved. On self-hosted servers it retains the packaged
+restart gate: 503 `resolving update targets` until the boot resolution finishes, then 200 `ok`.
+Sync retains its JSON liveness answer, `{"ok":true,"role":"sync"}`. Routers and rolling deploys
+should use `/ready` to decide whether a process may receive traffic. See
+[hosted process readiness](cloud/process-readiness.md) for the hosted update and recovery rules.
 
 ## `/readiness`
 

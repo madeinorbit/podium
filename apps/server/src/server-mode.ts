@@ -69,6 +69,12 @@ export interface ServerCapabilities {
    * `SELF_HOSTED_ONLY_MESSAGE`.
    */
   readonly serverUpdates: boolean
+  /** Replacing or restarting this process's own installation. */
+  readonly selfUpdate: boolean
+  /** Reading, minting and advertising an installation update signing key. */
+  readonly instanceSigningKey: boolean
+  /** Moving server authority and recovering from its portable transfer journal. */
+  readonly serverTransfer: boolean
   /**
    * The installation holds exactly one workspace, so the installation's id can
    * name that workspace to devices (identity/replica-boundary.ts). A hosted
@@ -99,6 +105,9 @@ export function serverCapabilities(
       hostSetup: false,
       devUpdateFeed: false,
       serverUpdates: false,
+      selfUpdate: false,
+      instanceSigningKey: false,
+      serverTransfer: false,
       installationNamesWorkspace: false,
     }
   }
@@ -115,6 +124,9 @@ export function serverCapabilities(
     hostSetup: true,
     devUpdateFeed: hostMachine,
     serverUpdates: true,
+    selfUpdate: true,
+    instanceSigningKey: true,
+    serverTransfer: true,
     installationNamesWorkspace: true,
   }
 }

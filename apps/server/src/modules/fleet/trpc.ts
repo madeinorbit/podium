@@ -82,6 +82,16 @@ export const hubRoleGuard = t.middleware(async ({ ctx, next }) => {
 
 const hubProc = t.procedure.use(hubRoleGuard)
 
+const serverTransferGuard = t.middleware(async ({ ctx, next }) => {
+  if (familyState(ctx).capabilities?.serverTransfer === false) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'not available: server transfer is disabled',
+    })
+  }
+  return await next()
+})
+
 // ---------------------------------------------------------------------------
 // The shape, derived from the dotted names rather than restated
 // ---------------------------------------------------------------------------
@@ -189,7 +199,10 @@ const isEffect = (name: FleetCommandName): boolean =>
 
 function buildProcedure(name: FleetCommandName, ports: FleetPorts): unknown {
   const { contract, handler } = FLEET_COMMANDS[name]
-  const use: readonly RouteMiddleware[] = contract.serverRole === 'hub' ? [hubRoleGuard] : []
+  const use: readonly RouteMiddleware[] = [
+    ...(contract.serverRole === 'hub' ? [hubRoleGuard] : []),
+    ...(name === 'machines.moveServer' ? [serverTransferGuard] : []),
+  ]
   if (isFleetSyncCommand(name)) return syncAdapter(name, use)
   if (name === 'machines.pairingCode') return pairingCodeProcedure(ports, use)
   if (isPlain(name)) return plainRoute(name, { use })

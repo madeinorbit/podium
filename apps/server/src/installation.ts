@@ -360,7 +360,7 @@ export async function startInstallation(
   process: ServerProcess,
   api: DataComposition,
 ): Promise<Installation> {
-  const { hostMachine, recoveryOnly, rehearsal, runs, started } = process
+  const { capabilities, hostMachine, recoveryOnly, rehearsal, runs, started } = process
   const { store, credentials, identity } = api
   const env = globalThis.process.env
   // Artifacts stored before the blob store under names that are not key segments move to
@@ -379,13 +379,17 @@ export async function startInstallation(
   const installationIdentity = await store.secrets.installationIdentity()
   const installationPublicKey = installationPublicKeyWire(installationIdentity)
   // In the store's server_secrets, read through its lifecycle port (POD-6994).
-  const updateSigningKey = await process.database.updateSigningKey({
-    allowCreate: !recoveryOnly && (await store.machines.listMachines()).length === 0,
-  })
-  const activeServerMove = (await store.operations.active()).find(
-    (row) => row.kind === 'server-move',
-  )?.operation
-  reconcileSafeServerTransferBoot(stateDir(), activeServerMove)
+  const updateSigningKey = capabilities.instanceSigningKey
+    ? await process.database.updateSigningKey({
+        allowCreate: !recoveryOnly && (await store.machines.listMachines()).length === 0,
+      })
+    : undefined
+  if (capabilities.serverTransfer) {
+    const activeServerMove = (await store.operations.active()).find(
+      (row) => row.kind === 'server-move',
+    )?.operation
+    reconcileSafeServerTransferBoot(stateDir(), activeServerMove)
+  }
   // BUILD IDENTITY and PUBLISHER CAPABILITY are different facts. A development
   // server normally runs from the installed bundle (therefore uses installed
   // swap/rollback/handover) while PODIUM_DEV_SOURCE_ROOT gives it the checkout
@@ -411,7 +415,7 @@ export async function startInstallation(
    * rely on a container happening to have no parent supervisor.
    */
   const requestCoordinatorRestart =
-    !hostMachine || process.fleetOnly
+    !capabilities.selfUpdate || !hostMachine || process.fleetOnly
       ? undefined
       : development.runningFromSource
         ? createSourceRedeployRequest({ instanceId: process.instanceId })
@@ -421,7 +425,11 @@ export async function startInstallation(
             pendingVersion: () => pendingCoordinatorVersion,
           })
   const prepareCoordinatorUpdate =
-    !hostMachine || process.fleetOnly || development.runningFromSource
+    !capabilities.selfUpdate ||
+    !hostMachine ||
+    process.fleetOnly ||
+    development.runningFromSource ||
+    !updateSigningKey
       ? undefined
       : createInstalledCoordinatorUpdate({
           pinnedPubkey: updateSigningKey.publicKey,
@@ -605,7 +613,10 @@ export async function startInstallation(
     lake,
     // The server move, the update reconciler and their operation kinds: one installation's,
     // so only a server with its own machine has them (POD-8148).
-    services: process.capabilities.hostMachine ? buildInstallationServices : undefined,
+    services:
+      capabilities.hostMachine && capabilities.serverTransfer
+        ? buildInstallationServices
+        : undefined,
     signInCarryOver,
     connect,
     tunnelHealth,
@@ -801,7 +812,7 @@ export async function startLiveInstallation(
     // The publish handoff (spec §6 step 4). Publisher and updater share this
     // process on a source host, so "go and pull what I just wrote" is a call.
     refreshDevTarget: async () => await process.channelTargets.refreshTarget('dev'),
-    signingKey: installation.updateSigningKey.privateKey,
+    signingKey: installation.updateSigningKey?.privateKey,
     locks: registry.services.locks,
   })
   // COMPOSITION-OWNED, because only this root knows both halves: the resolver
@@ -818,6 +829,7 @@ export async function startLiveInstallation(
     !rehearsal &&
     env.PODIUM_E2E_DISABLE_LOCAL_UPDATE_PARTICIPANT !== '1' &&
     !development.runningFromSource &&
+    installation.updateSigningKey &&
     prepareCoordinatorUpdate &&
     requestCoordinatorRestart
       ? startLocalUpdateParticipant({
@@ -878,7 +890,9 @@ export async function startLiveInstallation(
   }
 
   const adoptionStarted = performance.now()
-  const bootTargetPromotion = readNewestTargetPromotionMetadata(stateDir())
+  const bootTargetPromotion = capabilities.serverTransfer
+    ? readNewestTargetPromotionMetadata(stateDir())
+    : undefined
   /**
    * ADOPT WHATEVER THE PREVIOUS PROCESS WAS DOING (POD-2097/POD-2098, spec §3.4).
    *
@@ -924,7 +938,8 @@ export async function startLiveInstallation(
       discardDatabaseBackupSeed: () => registry.sessionStore.discardUpdateBackupSeed(),
       latestDatabaseSnapshot: () => registry.sessionStore.latestDatabaseSnapshot(),
       ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
-      legacyTransferActive: () => legacyTransferInProgress(stateDir()),
+      legacyTransferActive: () =>
+        capabilities.serverTransfer && legacyTransferInProgress(stateDir()),
       ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
       ...(devPublisher.requestWebRebuild
         ? { requestWebRebuild: devPublisher.requestWebRebuild }
@@ -944,7 +959,7 @@ export async function startLiveInstallation(
   // Preserve the parent supervisor's rollback/refusal context for update adoption.
   const parentReport = readParentOutcome()?.why
   const durableUsers = registry.sessionStore.users
-  const serverMoveCrash = serverMoveFaultHook()
+  const serverMoveCrash = capabilities.serverTransfer ? serverMoveFaultHook() : undefined
   if (!recoveryOnly)
     await registry.live.operations.engine.adoptOnBoot(
       async (row) => {
@@ -1064,7 +1079,9 @@ export async function startLiveInstallation(
     })
 
   bootStage('machines updates adoption', adoptionStarted)
-  const deferredSourceJournal = registry.live.serverTransfer?.status()
+  const deferredSourceJournal = capabilities.serverTransfer
+    ? registry.live.serverTransfer?.status()
+    : undefined
   const deferredSourceMove =
     deferredSourceJournal &&
     ['preparing', 'staged', 'validated', 'fence-pending'].includes(deferredSourceJournal.state) &&

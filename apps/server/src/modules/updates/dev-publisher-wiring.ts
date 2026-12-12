@@ -215,7 +215,7 @@ export async function wireDevBundlePublisher(deps: {
    */
   readonly artifactSize?: (path: string) => Promise<number | undefined>
   readonly artifactToken: string
-  readonly signingKey: string
+  readonly signingKey: string | undefined
   readonly setTarget: (target: UpdateTarget) => Promise<void>
   /**
    * Retract the `dev` target and record a reason a client may be shown. Called
@@ -252,6 +252,8 @@ export async function wireDevBundlePublisher(deps: {
   ) => ReturnType<typeof createDevBundlePublisher>
 }): Promise<DevPublisherWiring> {
   const sourceRoot = deps.sourceRoot
+  if (sourceRoot && !deps.signingKey)
+    throw new Error('development publication requires an instance signing key')
   const artifactOrigin = deps.artifactOrigin
   // The sync callbacks below consume only a resolved value. Refresh it at boot
   // and at every async build/publication producer; never start a pass with an
@@ -327,7 +329,7 @@ export async function wireDevBundlePublisher(deps: {
         instanceId,
         publisherStateDir: publisherStateDirectory,
         headSha: () => headSha?.read() ?? readHeadSha(sourceRoot),
-        signingKey: deps.signingKey,
+        ...(deps.signingKey ? { signingKey: deps.signingKey } : {}),
         ...(releaseTiming ? { timing: releaseTiming } : {}),
         lock: createServerDevBundleLock(sourceRoot, deps.locks),
         // The instant a build is admitted, the read model must say `preparing`

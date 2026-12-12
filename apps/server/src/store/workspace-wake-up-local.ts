@@ -194,6 +194,7 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
   let mode: LocalWakeUpTransport['mode'] = 'connecting'
   let receive: ((key: WakeUpKey, signal: WakeUpSignal) => void) | undefined
   let onReady: (() => void) | undefined
+  let onDisconnected: (() => void) | undefined
   /** Ready happened before `listen` registered: call `onReady` there. */
   let readyPending = false
   const ready = () => {
@@ -296,6 +297,8 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
         }
         if (!closed) {
           mode = 'connecting'
+          readyPending = false
+          onDisconnected?.()
           if (wasConnected) log.info('workspace wake-up socket closed; connecting again')
           scheduleReconnect()
         }
@@ -348,9 +351,10 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
       return dropped
     },
 
-    listen(onReceive, onReadyCallback) {
+    listen(onReceive, onReadyCallback, onDisconnectedCallback) {
       receive = onReceive
       onReady = onReadyCallback
+      onDisconnected = onDisconnectedCallback
       if (readyPending) {
         readyPending = false
         onReadyCallback()

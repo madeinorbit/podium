@@ -86,6 +86,7 @@ function admitStaleAssetLog(now: number): { admit: boolean; suppressed: number }
 const BACKEND_PREFIXES = [
   '/trpc',
   '/health',
+  '/ready',
   '/version',
   '/readiness',
   '/setup',

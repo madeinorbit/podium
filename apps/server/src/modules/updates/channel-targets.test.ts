@@ -32,6 +32,21 @@ const target = (version: string, url = 'https://feed.example/a'): UpdateTarget =
   },
 })
 
+describe('release-only target trust', () => {
+  it('rejects instance and unlabelled targets when there is no instance signing key', async () => {
+    const targets = new ChannelTargets({ now: Date.now, instanceSigningKey: false })
+    await expect(
+      targets.setTarget('stable', { ...target('0.4.2'), trust: 'instance' }),
+    ).rejects.toThrow('release-trust')
+    await expect(targets.setTargetFromProducer('stable', target('0.4.2'))).rejects.toThrow(
+      'release-trust',
+    )
+    expect(targets.target('stable')).toBeUndefined()
+    await targets.setTarget('stable', { ...target('0.4.2'), trust: 'release' })
+    expect(targets.target('stable')?.trust).toBe('release')
+  })
+})
+
 function workspace(
   targets: ChannelTargets,
   ids: readonly string[],

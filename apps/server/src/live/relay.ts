@@ -233,7 +233,11 @@ import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/q
 import { QuotaReports } from '../modules/quota-history/reports'
 import { sessionRecordLiveFor } from '../modules/records/session-record-live'
 import { serverMoveLegs as createServerMoveLegs } from '../modules/server-transfer/legs'
-import { PortableStateFence } from '../modules/server-transfer/portable-fence'
+import {
+  PortableStateFence,
+  type PortableStateFenceHandle,
+  UNFENCED_PORTABLE_STATE,
+} from '../modules/server-transfer/portable-fence'
 import type { ServerTransferService } from '../modules/server-transfer/service'
 import { accessStopOf, registerAccessStopHandlers } from '../modules/sessions/access-stop-command'
 import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
@@ -325,7 +329,7 @@ type RegistryData = WorkspaceLedger & {
   readonly events: DataEvents
   /** The workspace's user files and the fence over them. */
   readonly files: BlobStore
-  readonly fence: PortableStateFence
+  readonly fence: PortableStateFenceHandle
   /** The log writers this registry opened because it was given none; closed at its dispose. */
   readonly ownLogWriters: ProcessLogWriters | undefined
   readonly logWriters: ProcessLogWriters
@@ -451,7 +455,7 @@ interface SessionRegistryOptions {
    */
   files?: BlobStore
   backgroundFileWork?: { pause(): Promise<void>; resume(): void }
-  portableStateFence?: PortableStateFence
+  portableStateFence?: PortableStateFenceHandle
   /** Live model-list probe (grok/cursor/opencode `models`). Injected in tests so the
    *  catalog never shells out; defaults to the real CLI probe. */
   /** Inbound daemon pairing codes — a HUB-role capability injected from server
@@ -900,8 +904,16 @@ export class SessionRegistry {
     // A registry built alone resolves its own targets, as a process does (POD-8192).
     const channelTargets =
       options.channelTargets ??
-      openChannelTargets({ now, devChannelFeed: () => options.devChannelFeed?.() })
-    const fence = options.portableStateFence ?? new PortableStateFence()
+      openChannelTargets({
+        now,
+        instanceSigningKey: (options.capabilities ?? SELF_HOSTED_CAPABILITIES).instanceSigningKey,
+        devChannelFeed: () => options.devChannelFeed?.(),
+      })
+    const fence =
+      options.portableStateFence ??
+      ((options.capabilities ?? SELF_HOSTED_CAPABILITIES).serverTransfer
+        ? new PortableStateFence()
+        : UNFENCED_PORTABLE_STATE)
     // The workspace's blob store (POD-7054): artifacts, pending uploads, the lake's parts.
     const files =
       options.files ??
@@ -1143,8 +1155,12 @@ export class SessionRegistry {
       conditionChanged: (machineId) => machineConditionChanged?.(machineId),
       linkClosed: (machineId) => machineLinkClosed?.(machineId),
       instanceId,
-      ...(options.updatePubkey ? { updatePubkey: options.updatePubkey } : {}),
-      ...(options.updateKeyRotations ? { updateKeyRotations: options.updateKeyRotations } : {}),
+      ...(this.capabilities.instanceSigningKey && options.updatePubkey
+        ? { updatePubkey: options.updatePubkey }
+        : {}),
+      ...(this.capabilities.instanceSigningKey && options.updateKeyRotations
+        ? { updateKeyRotations: options.updateKeyRotations }
+        : {}),
       store: this.store,
       recoveryOnly,
       // BY CHANNEL (POD-3858). `listMachines` resolves each machine's channel in
@@ -1223,7 +1239,7 @@ export class SessionRegistry {
     // exists; the update service needs to know now whether its workspace is the installation's.
     const buildInstallation =
       options.installation === undefined
-        ? this.capabilities.hostMachine
+        ? this.capabilities.hostMachine && this.capabilities.serverTransfer
           ? buildInstallationServices
           : null
         : options.installation
@@ -1283,7 +1299,9 @@ export class SessionRegistry {
       send: (machineId, message) => machines.toMachine(machineId, message),
       now: this.now,
       ...(options.coordinatorExcluded ? { coordinatorExcluded: options.coordinatorExcluded } : {}),
-      ...(options.updatePubkey ? { updatePubkey: options.updatePubkey } : {}),
+      ...(this.capabilities.instanceSigningKey && options.updatePubkey
+        ? { updatePubkey: options.updatePubkey }
+        : {}),
       nextGrantId: () => randomUUID(),
       // The process's targets (POD-8192): resolved once for every workspace it holds. Only the
       // installation's workspace seeds them from its checkpoint.

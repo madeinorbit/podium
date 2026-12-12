@@ -25,7 +25,7 @@ import type { BuildInstallationServices } from './installation-services'
 import type { ConvertingLake } from './migrations/lake-parts-conversion'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import type { PairingCodes } from './modules/machines/service'
-import type { PortableStateFence } from './modules/server-transfer/portable-fence'
+import type { PortableStateFenceHandle } from './modules/server-transfer/portable-fence'
 import type { ChannelTargets } from './modules/updates/channel-targets'
 import type { DevelopmentRuntime } from './modules/updates/development-runtime'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
@@ -55,7 +55,7 @@ export interface InstallationFacts {
   readonly identity: InstallationIdentity
   /** Its public key in wire form (POD-4533). */
   readonly publicKey: string
-  readonly updateSigningKey: UpdateSigningKey
+  readonly updateSigningKey: UpdateSigningKey | undefined
   /** Whether this process runs from a source checkout, and the checkout it may publish from. */
   readonly development: DevelopmentRuntime
   /** The token the dev artifact routes ask of a fleet machine. */
@@ -122,7 +122,7 @@ export interface ServerProcess {
   readonly fileStorage: ServerFileStorage
   /** The same storage with this process's file cleanup jobs bound: each workspace takes its handle. */
   readonly files: BlobStorage
-  readonly fence: PortableStateFence
+  readonly fence: PortableStateFenceHandle
   readonly capabilities: ServerCapabilities
   /** Which optional module groups this process activates (roles.ts). */
   readonly role: ServerRoleConfig

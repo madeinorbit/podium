@@ -123,7 +123,7 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
   return {
     kind: 'postgres',
 
-    listen(receive, onReady) {
+    listen(receive, onReady, onDisconnected) {
       if (listener !== undefined || closed) return
       let delay = initialDelay
       const subscribe = async (): Promise<void> => {
@@ -134,6 +134,7 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
           onReady()
         } catch (err) {
           if (closed) return
+          onDisconnected?.()
           log.warn('workspace wake-up listener could not listen; retrying', { delayMs: delay, err })
           scheduleRelisten()
         }
@@ -169,6 +170,7 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
         // backend). postgres.js reconnects at the next statement; the LISTEN is ours.
         onclose: () => {
           if (closed) return
+          onDisconnected?.()
           log.info('workspace wake-up listener connection closed; listening again')
           scheduleRelisten()
         },

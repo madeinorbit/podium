@@ -282,6 +282,7 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
     why: "the self-hosted user's own unix socket (file permissions are its credential); it acts on the install's one workspace, and a hosted server creates none",
   },
   { transport: 'http', path: '/health', binding: 'unbound', why: 'process liveness' },
+  { transport: 'http', path: '/ready', binding: 'unbound', why: 'process traffic readiness' },
   {
     transport: 'http',
     path: '/operator/',

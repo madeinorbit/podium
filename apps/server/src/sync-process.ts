@@ -14,7 +14,7 @@
  * No relay, no session registry, no job runner, no tRPC router, no daemon link.
  *
  * WHAT IT SERVES. `/feed`, admitted by the same checks as `/client` in the same order with the
- * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/version` (its role, its socket
+ * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/ready`; `/version` (its role, its socket
  * and composition counts). Every other path is 404. On the socket: `hello` (the wire version and
  * window, the caps, the feed cursor; the rest is ignored), `ping`; any other frame ends the
  * socket with a protocol error. Out: `welcome` with `kindTokens` and a client id of the socket's
@@ -102,6 +102,7 @@ import {
 import { type IdentitySeam, openServerIdentity } from './identity/server-identity'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { composeReadLedger } from './read-composition'
+import { createProcessReadiness, processReadinessResponse } from './ready-route'
 import type { ServerMode } from './server-mode'
 import type { SessionStore } from './store'
 import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
@@ -310,6 +311,12 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     wakeUp: options.wakeUp ?? storeWakeUpOptions(),
   })
   await database.localWakeUps?.start()
+  database.wakeUps.start()
+  const processReadiness = createProcessReadiness({
+    storeOpen: () => database.isOpen,
+    ledgerPassed: () => true,
+    wakeUpReady: () => database.wakeUps.ready(),
+  })
   started.add('sync.store')
 
   const sockets = new Set<NativeGatewaySocket>()
@@ -804,6 +811,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       const url = new URL(request.url)
       const path = routedPath(request)
       if (path === '/health') return Response.json({ ok: true, role: 'sync' })
+      if (request.method === 'GET' && path === '/ready')
+        return processReadinessResponse(processReadiness.status())
       if (path === '/version') return Response.json(status())
       if (path === '/feed') {
         const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
@@ -850,6 +859,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     status,
     started: () => started,
     close: () => {
+      processReadiness.stop()
       closing ??= (async () => {
         heartbeat.stop()
         for (const socket of sockets) socket.terminate()

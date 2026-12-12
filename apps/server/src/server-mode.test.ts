@@ -23,6 +23,9 @@ describe('serverCapabilities', () => {
       hostSetup: true,
       devUpdateFeed: true,
       serverUpdates: true,
+      selfUpdate: true,
+      instanceSigningKey: true,
+      serverTransfer: true,
       installationNamesWorkspace: true,
     })
     expect(serverCapabilities({ mode: 'self-hosted' })).toEqual(serverCapabilities())
@@ -41,6 +44,9 @@ describe('serverCapabilities', () => {
       hostSetup: true,
       devUpdateFeed: false,
       serverUpdates: true,
+      selfUpdate: true,
+      instanceSigningKey: true,
+      serverTransfer: true,
       installationNamesWorkspace: true,
     })
   })

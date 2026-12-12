@@ -6,7 +6,27 @@ export interface PortableStateWriteFence {
   runWriterSync<T>(writer: () => T): T
 }
 
-export class PortableStateFence implements PortableStateWriteFence {
+export interface PortableStateFenceHandle extends PortableStateWriteFence {
+  acquire(): Promise<void>
+  release(): void
+}
+
+/** Hosted has no portable transfer state or transfer fence. */
+export const UNFENCED_PORTABLE_STATE: PortableStateFenceHandle = {
+  assertWritable() {},
+  async runWriter(writer) {
+    return await writer()
+  },
+  runWriterSync(writer) {
+    return writer()
+  },
+  async acquire() {
+    throw new Error('server transfer is not available on this server')
+  },
+  release() {},
+}
+
+export class PortableStateFence implements PortableStateFenceHandle {
   private held = false
   private activeWriters = 0
   private readonly waiters = new Set<() => void>()

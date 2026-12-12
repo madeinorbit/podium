@@ -150,7 +150,10 @@ import { machineQueriesWithoutLinks } from './modules/machine-queries/without-li
 import { dropPerfPrincipalCache, perfPrincipalCacheSize } from './modules/perf/principal'
 import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
-import { PortableStateFence } from './modules/server-transfer/portable-fence'
+import {
+  PortableStateFence,
+  UNFENCED_PORTABLE_STATE,
+} from './modules/server-transfer/portable-fence'
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
@@ -168,6 +171,7 @@ import {
   readinessBoundary,
 } from './readiness-boundary'
 import { registerReadinessRoute } from './readiness-route'
+import { createProcessReadiness, processReadinessResponse, registerReadyRoute } from './ready-route'
 import { inferRepoFromRoots } from './repo-registry'
 import { clientAddressForRequest } from './request-scheme'
 import { compressHttpResponse } from './response-compression'
@@ -764,10 +768,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     : { kind: 'external' }
   const isHostLocal = (request: Request): boolean =>
     capabilities.sameMachineTrust && isHostLocalRequest(request)
-  const transferBootMode = serverTransferBootMode(stateDir())
+  const transferBootMode = capabilities.serverTransfer
+    ? serverTransferBootMode(stateDir())
+    : undefined
   const recoveryOnly = transferBootMode === 'recovery-only'
-  if (!recoveryOnly) assertWritableServerBoot(stateDir())
-  const portableStateFence = new PortableStateFence()
+  if (capabilities.serverTransfer && !recoveryOnly) assertWritableServerBoot(stateDir())
+  const portableStateFence = capabilities.serverTransfer
+    ? new PortableStateFence()
+    : UNFENCED_PORTABLE_STATE
   if (recoveryOnly) await portableStateFence.acquire()
   // WHERE USER FILES LIVE (POD-6963 design 2.8): the state directory or one
   // bucket, resolved once from PODIUM_FILE_STORAGE_* → config.fileStorage. A
@@ -801,6 +809,13 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           workspaceReadLeases: { exempt: (id: string) => permanentIds.some((held) => held === id) },
         }
       : {}),
+  })
+  database.wakeUps.start()
+  const processReadiness = createProcessReadiness({
+    storeOpen: () => database.isOpen,
+    // StoreDatabase.open returns only after the ledger check (PG) or migration (SQLite).
+    ledgerPassed: () => true,
+    wakeUpReady: () => database.wakeUps.ready(),
   })
   // The process's half of the per-workspace file wiring: the background file jobs of this
   // database are bound to this storage, and each workspace takes its handle in `composeData`.
@@ -940,6 +955,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     // workspace's update service follows. `dev` is the installation's own feed, once it has one.
     channelTargets: openChannelTargets({
       now: Date.now,
+      instanceSigningKey: capabilities.instanceSigningKey,
       devChannelFeed: () => serverProcess.installation.peek()?.devChannelFeed(),
     }),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
@@ -1286,12 +1302,13 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   })
   let targetsResolvedOnBoot = recoveryOnly
   const app = new Hono()
-  // The dev resolver pulls this server's own feed. The listener must therefore
+  registerReadyRoute(app, processReadiness.status)
+  // The dev resolver pulls this server's own feed. A self-hosted listener must therefore
   // exist before the boot resolve, but it must not report healthy in that narrow
   // window or a supervisor (and the packaged restart gate) could observe the
   // exact empty fleet state boot is about to repair.
   app.get('/health', (c) =>
-    dataPlane.deferred || targetsResolvedOnBoot
+    !capabilities.selfUpdate || dataPlane.deferred || targetsResolvedOnBoot
       ? c.text('ok')
       : c.text('resolving update targets', 503),
   )
@@ -1314,7 +1331,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     })
   }
 
-  // Every route below runs behind the workspace edge (POD-7309); `/health`
+  // Every route below runs behind the workspace edge (POD-7309); `/health` and `/ready`
   // above is unbound, and so is every route the entry-point table says is.
   app.use('*', async (c, next) => await workspaceEdge.middleware(c, next))
   // A request that needs what this process cannot have here: a live composition it does not
@@ -2087,7 +2104,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
 
   const requestedPort = opts.port ?? 0
   /**
-   * THE HTTP PATHS THIS PROCESS ANSWERS (POD-7332): `/health` on every
+   * THE HTTP PATHS THIS PROCESS ANSWERS (POD-7332): `/health`, `/ready` and `/version` on every
    * listener, and the rest of the HTTP app with the `api` role. Socket upgrades are the
    * `machine` role's and are answered before this; a socket path that reaches
    * here (no such role, or `/feed`, the Sync process's: POD-7766) is 404. The path
@@ -2098,7 +2115,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     const path = routedPath(request)
     // `/version` is unbound and reports this process's totals (POD-8102, design point 19): every
     // role serves it, so a test or an operator sees what a machine or worker process holds.
-    if (path === '/health' || path === '/version') return true
+    if (path === '/health' || path === '/ready' || path === '/version') return true
     // The operator's view of THIS process (POD-8104): every role's, when it is registered.
     if (operatorToken !== undefined && path.startsWith('/operator/')) return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
@@ -2232,6 +2249,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
             }
           : {}),
         async fetch(request, nativeServer) {
+          if (request.method === 'GET' && routedPath(request) === '/ready') {
+            return processReadinessResponse(processReadiness.status())
+          }
           if (rehearsal && !['/health', '/version'].includes(new URL(request.url).pathname)) {
             return new Response('Upgrade rehearsal: session and API traffic disabled', {
               status: 503,
@@ -2718,6 +2738,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         // periodic flush timer, and only then does the store close.
         close: async () =>
           await closeServerFast({
+            onStopping: processReadiness.stop,
             // Only intake stops here: this step is raced against a short grace, and the drain
             // below must finish before the database closes.
             closeWebSockets: async () => {

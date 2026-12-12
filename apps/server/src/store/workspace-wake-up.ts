@@ -310,7 +310,11 @@ export interface WorkspaceWakeUps {
  */
 export interface WakeUpTransport {
   readonly kind: 'in-process' | 'postgres' | 'local-socket'
-  listen(receive: (key: WakeUpKey, signal: WakeUpSignal) => void, onReady: () => void): void
+  listen(
+    receive: (key: WakeUpKey, signal: WakeUpSignal) => void,
+    onReady: () => void,
+    onDisconnected?: () => void,
+  ): void
   /**
    * Send one `signal` per key ({@link WakeUpKey}). Keys are distinct. Rejects when the signals
    * could not be sent.
@@ -379,6 +383,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private polling: Promise<void> | undefined
   private pollAgain = false
   private listening = false
+  private connected = false
   private closed = false
 
   /** The machine-nudge listeners per workspace, with their part in the poll: see the file header. */
@@ -418,6 +423,16 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   get transportKind(): WakeUpTransport['kind'] {
     return this.options.transport.kind
+  }
+
+  /** Start the process listener even before its first workspace is loaded. */
+  start(): void {
+    if (!this.closed) this.startListening()
+  }
+
+  /** A dropped listener is covered by the feed poll when polling is enabled. */
+  ready(): boolean {
+    return !this.closed && this.listening && (this.connected || this.pollIntervalMs > 0)
   }
 
   /**
@@ -1062,6 +1077,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       (workspaceId, signal) => this.receive(workspaceId, signal),
       () => {
         if (this.closed) return
+        this.connected = true
         void this.poll()
         // A nudge signalled while nobody listened is gone, and no head records it.
         for (const [workspaceId, listeners] of this.nudgeListeners) {
@@ -1089,6 +1105,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
         for (const signal of NAMED_SIGNALS)
           for (const workspaceId of this.namedListeners.get(signal)?.keys() ?? [])
             this.wakeNamed(signal, workspaceId, undefined)
+      },
+      () => {
+        this.connected = false
       },
     )
   }

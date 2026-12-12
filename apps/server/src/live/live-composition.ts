@@ -129,6 +129,9 @@ async function composeLiveIn(
   // none in a hosted process (POD-8102). The installation id is the database's either way.
   const facts = process.installation.peek()
   const installation = facts?.workspaceId === api.id ? facts : undefined
+  const updateSigningKey = capabilities.instanceSigningKey
+    ? installation?.updateSigningKey
+    : undefined
   const installationId =
     installation?.identity.installationId ??
     (await store.secrets.installationIdentity()).installationId
@@ -210,10 +213,10 @@ async function composeLiveIn(
     // The fleet's hub-only writes on `sync.submit` follow the role too (POD-6417).
     servesHub: process.role.hub,
     installationId,
-    ...(installation
+    ...(updateSigningKey
       ? {
-          updatePubkey: () => installation.updateSigningKey.publicKey,
-          updateKeyRotations: () => installation.updateSigningKey.rotations,
+          updatePubkey: () => updateSigningKey.publicKey,
+          updateKeyRotations: () => updateSigningKey.rotations,
         }
       : {}),
     // Under `updateScope: 'fleet-only'` this server's binary belongs to the

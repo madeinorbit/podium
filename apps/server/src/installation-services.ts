@@ -38,7 +38,7 @@ import {
   retireSourceAfterTransfer,
 } from './modules/server-transfer/lifecycle'
 import { serverMoveOperationKind } from './modules/server-transfer/operation'
-import type { PortableStateFence } from './modules/server-transfer/portable-fence'
+import type { PortableStateFenceHandle } from './modules/server-transfer/portable-fence'
 import {
   ServerTransferService,
   type ServerTransferTargetState,
@@ -70,7 +70,7 @@ export interface InstallationServiceParts {
   /** The all-in-one process's own daemon upload fence, once it is attached. */
   localDaemonPortableState(): LocalPortableStateControl | undefined
   readonly backgroundFileWork: { pause(): Promise<void>; resume(): void } | undefined
-  readonly portableStateFence: PortableStateFence
+  readonly portableStateFence: PortableStateFenceHandle
   readonly afterServerMoveJournalCommitted: (() => void) | undefined
   readonly updates: UpdatesService
   /** The workspace's operations: the installation's kinds are registered on it. */

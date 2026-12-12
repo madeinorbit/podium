@@ -1318,6 +1318,11 @@ export class StoreDatabase {
     await this.closing
   }
 
+  /** An open handle has already passed the schema ledger check or SQLite migrations. */
+  get isOpen(): boolean {
+    return this.closing === undefined
+  }
+
   private async closeOnce(persist?: () => Promise<void>): Promise<void> {
     // A snapshot scrub still running is ended; its result is not written.
     this.legacyJobs.abort()

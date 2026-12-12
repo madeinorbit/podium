@@ -172,6 +172,12 @@ export interface CloseRecord {
 // ---------------------------------------------------------------------------------------------
 
 export class FakeDaemon {
+  /** The server hello accepted on each link, including its update trust advertisement. */
+  readonly hellos: Record<string, unknown>[] = []
+
+  received(): readonly ControlMessage[] {
+    return this.log.frames
+  }
   private socket: WebSocket | undefined
   private readonly log = new FrameLog<ControlMessage>()
   private readonly reports
@@ -284,6 +290,7 @@ export class FakeDaemon {
       }
       const reply = dialer.receive(raw)
       if (reply.action === 'established') {
+        this.hellos.push(JSON.parse(raw))
         socket.removeAllListeners('message')
         // Frames the server sent right after its answer are the link's first.
         return { socket, rest: frames }
@@ -309,10 +316,11 @@ export class FakeDaemon {
   }
 
   /** Link with the machine key and run what a daemon runs on a new link. */
-  async connect(): Promise<void> {
+  async connect(options: Pick<DialerDeps, 'build' | 'caps'> = {}): Promise<void> {
     const { socket, rest } = await this.dial({
+      ...options,
       credential: { kind: 'machineKey', machineHint: this.workspace.machineId },
-      caps: DAEMON_CAPS,
+      caps: [...DAEMON_CAPS, ...(options.caps ?? [])],
     })
     this.socket = socket
     const from = this.log.frames.length

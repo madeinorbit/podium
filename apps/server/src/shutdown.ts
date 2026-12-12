@@ -36,6 +36,8 @@ type StoppableServer = {
 }
 
 export interface CloseServerDeps {
+  /** Withdraw process readiness synchronously, before any shutdown work or await. */
+  onStopping?: () => void
   /**
    * attachWebSockets handle close — synchronously terminates all WS clients,
    * then resolves once both WebSocketServers have closed.
@@ -77,6 +79,7 @@ function structuredLogError(message: string, error?: unknown): void {
 }
 
 export async function closeServerFast(deps: CloseServerDeps): Promise<void> {
+  deps.onStopping?.()
   const logError = deps.logError ?? structuredLogError
   const grace = deps.wsCloseGraceMs ?? 250
   const httpGrace = deps.httpCloseGraceMs ?? 250

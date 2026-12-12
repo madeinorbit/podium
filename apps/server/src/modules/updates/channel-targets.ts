@@ -86,6 +86,8 @@ export interface TargetFollower {
 
 export interface ChannelTargetsDeps {
   now(): number
+  /** Without an installation key every advertised target must use the baked release key. */
+  readonly instanceSigningKey?: boolean
   /**
    * Pull one channel's target from its feed. EVERY channel, `dev` included
    * (spec §1): dev used to be excluded here because its target was pushed by
@@ -154,6 +156,15 @@ export class ChannelTargets {
 
   constructor(private readonly deps: ChannelTargetsDeps) {}
 
+  private assertTrust(target: UpdateTarget): void {
+    if (this.deps.instanceSigningKey === false && target.trust !== 'release') {
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'this server offers release-trust update targets only',
+      })
+    }
+  }
+
   /**
    * Seed this process from the installation's checkpoint, once, at boot.
    *
@@ -169,10 +180,14 @@ export class ChannelTargets {
     const withdrawals = (saved.withdrawnTargets ?? []).filter(([channel]) => !known(channel))
     const targets = saved.targets.filter(([channel]) => !known(channel))
     for (const [channel, withdrawal] of withdrawals) {
+      this.assertTrust(withdrawal.target)
       this.withdrawnTargets.set(channel, withdrawal)
       this.unavailableReasons.set(channel, withdrawal.reason)
     }
-    for (const [channel, target] of targets) this.targets.set(channel, target)
+    for (const [channel, target] of targets) {
+      this.assertTrust(target)
+      this.targets.set(channel, target)
+    }
   }
 
   /** A workspace's update state follows; the returned function stops it (at its disposal). */
@@ -282,6 +297,7 @@ export class ChannelTargets {
     if (!withdrawal) return
     const offered = await this.deps.resolveTarget?.(channel)
     if (offered?.version !== withdrawal.target.version) return
+    this.assertTrust(offered)
     // A publication or another withdrawal may have arrived while resolving.
     if (this.withdrawnTargets.get(channel) !== withdrawal) return
     this.withdrawnTargets.delete(channel)
@@ -351,6 +367,7 @@ export class ChannelTargets {
     target: UpdateTarget,
     operation: { active: boolean; version?: string },
   ): Promise<void> {
+    this.assertTrust(target)
     const withdrawal = this.withdrawnTargets.get(channel)
     if (withdrawal?.target.version === target.version) return
     // Re-publishing the same label replaces its artifact descriptor without
@@ -639,6 +656,7 @@ export class ChannelTargets {
  */
 export function openChannelTargets(deps: {
   now(): number
+  readonly instanceSigningKey?: boolean
   /**
    * The installation's own `dev` feed, read PER RESOLVE: none on a process without an
    * installation, none on an installed server that publishes nothing.
@@ -647,6 +665,9 @@ export function openChannelTargets(deps: {
 }): ChannelTargets {
   return new ChannelTargets({
     now: deps.now,
+    ...(deps.instanceSigningKey === undefined
+      ? {}
+      : { instanceSigningKey: deps.instanceSigningKey }),
     // An operator setting (environment, then config.json): the process's, read per call.
     feedPollingEnabled: () => resolveUpdateFeedPolling(),
     // EVERY channel through one resolver (spec §1). `dev` needs this
