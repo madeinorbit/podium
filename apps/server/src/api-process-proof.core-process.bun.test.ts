@@ -47,6 +47,10 @@ import {
 } from './test-support/api-process-proof/surface-rows'
 
 const ENGINES = ['pg', 'sqlite'] as const
+const selectedEngine = process.env.API_PROCESS_PROOF_ENGINE
+if (selectedEngine !== undefined && !ENGINES.some((engine) => engine === selectedEngine)) {
+  throw new Error('API_PROCESS_PROOF_ENGINE must be pg or sqlite')
+}
 
 /** The classes an api process must hold no instance of (design B). */
 const LIVE_CLASSES = ['Session', 'SessionRegistry', 'DaemonMux', 'ClientMux'] as const
@@ -114,7 +118,7 @@ const only = process.env.API_PROCESS_PROOF_ROWS?.split(',')
 const surface =
   only === undefined ? API_SURFACE : API_SURFACE.filter((row) => only.includes(row.entry))
 
-for (const engine of ENGINES) {
+for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === selectedEngine)) {
   test.skipIf(!enabled)(
     `${engine}: every entry point answers from an api process as from a combined one, and the api processes hold nothing live`,
     async () => {
@@ -154,10 +158,23 @@ for (const engine of ENGINES) {
         const first = wrapped.filter((row) => !LAST_ENTRIES.includes(row.entry))
         const last = wrapped.filter((row) => LAST_ENTRIES.includes(row.entry))
 
-        // A. Every row but the last ones, through the router, compared with C.
-        for (const failure of await harness.drive(first)) {
-          for (const problem of failure.problems) fail(failure.entry, `${failure.case}: ${problem}`)
+        const drive = async (rows: readonly DrivenRow[]) => {
+          for (const row of rows) {
+            const startedRow = performance.now()
+            console.info(`BEGIN ${engine} ${row.entry} (${row.cases.length} cases)`)
+            for (const failure of await harness.drive([row])) {
+              for (const problem of failure.problems) {
+                fail(failure.entry, `${failure.case}: ${problem}`)
+                console.error(`FAIL ${engine} ${failure.entry} (${failure.case}): ${problem}`)
+              }
+            }
+            console.info(
+              `END ${engine} ${row.entry} ${results.get(row.entry)?.result} ${Math.round(performance.now() - startedRow)} ms`,
+            )
+          }
         }
+        // A. Every row but the last ones, through the router, compared with C.
+        await drive(first)
         const drivenMs = performance.now() - started
 
         // Verdict e: A and B themselves refuse every live path the router gave M.
@@ -223,9 +240,7 @@ for (const engine of ENGINES) {
         await harness.startMachine()
 
         // The rows that end something a later request needs, last.
-        for (const failure of await harness.drive(last)) {
-          for (const problem of failure.problems) fail(failure.entry, `${failure.case}: ${problem}`)
-        }
+        await drive(last)
 
         // B. Nothing live in either api process after the whole run: the census and the heap.
         const censuses = await harness.apiCensuses()
