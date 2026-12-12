@@ -19,4 +19,3 @@ export async function addMachine(store: SessionStore, id: MachineId, owner: User
     ownerUserId: owner,
   })
 }
-

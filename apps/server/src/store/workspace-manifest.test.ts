@@ -396,10 +396,7 @@ describe('workspace table manifest', () => {
     for (const key of installMeta) expect(keyIn(INSTALL_META_KEYS, key), key).toBe(true)
     for (const key of [RETIRED_MEMBER_MAPPING, CARRY_OVER_ENDS_AT_KEY, 'settings'])
       expect(keyIn(WORKSPACE_META_KEYS, key), key).toBe(true)
-    for (const key of [
-      INSTALLATION_PRIVATE_KEY,
-      IDENTITY_SIGNING_SECRET_KEY,
-    ])
+    for (const key of [INSTALLATION_PRIVATE_KEY, IDENTITY_SIGNING_SECRET_KEY])
       expect(keyIn(INSTALL_SECRET_KEYS, key), key).toBe(true)
     for (const key of [...SERVER_SECRET_KEYS, FINGERPRINT_SECRET_KEY])
       expect(keyIn(WORKSPACE_SECRET_KEYS, key), key).toBe(true)

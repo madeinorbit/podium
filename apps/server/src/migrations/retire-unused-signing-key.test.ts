@@ -21,20 +21,25 @@ function removal() {
 }
 
 describe('SQLite install signing key retirement', () => {
-  it.each([true, false])('removes only the unused key, present=%s, once across upgrades', (present) => {
+  it.each([
+    true,
+    false,
+  ])('removes only the unused key, present=%s, once across upgrades', (present) => {
     const { index, migration } = removal()
     const chain = DRIZZLE_MIGRATIONS.slice(0, index + 1)
     const db = openDatabase(':memory:')
     try {
       runDrizzleMigrations(db, chain.slice(0, index))
-      const insert = db.prepare('INSERT INTO server_secrets (key, value, updated_at) VALUES (?, ?, ?)')
+      const insert = db.prepare(
+        'INSERT INTO server_secrets (key, value, updated_at) VALUES (?, ?, ?)',
+      )
       for (const row of KEEP) insert.run(row.key, row.value, row.updated_at)
       if (present) insert.run(KEY, 'obsolete-private-key', '2026-12-03T00:00:00.000Z')
 
       expect(runDrizzleMigrations(db, chain)).toEqual([migration.name])
-      expect(db.prepare('SELECT key, value, updated_at FROM server_secrets ORDER BY key').all()).toEqual(
-        KEEP,
-      )
+      expect(
+        db.prepare('SELECT key, value, updated_at FROM server_secrets ORDER BY key').all(),
+      ).toEqual(KEEP)
       expect(runDrizzleMigrations(db, chain)).toEqual([])
       expect(db.prepare('SELECT value FROM server_secrets WHERE key = ?').get(KEY)).toBeUndefined()
     } finally {
@@ -46,7 +51,10 @@ describe('SQLite install signing key retirement', () => {
 describe.skipIf(testStoreEngine() !== 'pg')('Postgres signing key retirement', () => {
   // The shipped Postgres chain is an unfrozen, fresh baseline: no hosted database has
   // an old key. Apply the portable cleanup as a tail to prove its upgrade semantics too.
-  it.each([true, false])('removes only the unused key, present=%s, once across upgrades', async (present) => {
+  it.each([
+    true,
+    false,
+  ])('removes only the unused key, present=%s, once across upgrades', async (present) => {
     const { migration } = removal()
     const { url } = await emptyPgTestDatabase('test')
     const client = postgres(url, { max: 1, onnotice: () => {} })
@@ -64,7 +72,9 @@ describe.skipIf(testStoreEngine() !== 'pg')('Postgres signing key retirement', (
       expect(await migratePg(client, chain)).toEqual([migration.name])
       const rows = await client<{ key: string; value: string; updated_at: Date }[]>`
         SELECT key, value, updated_at FROM server_secrets ORDER BY key`
-      expect(rows.map((row) => ({ ...row, updated_at: row.updated_at.toISOString() }))).toEqual(KEEP)
+      expect(rows.map((row) => ({ ...row, updated_at: row.updated_at.toISOString() }))).toEqual(
+        KEEP,
+      )
       expect(await migratePg(client, chain)).toEqual([])
       expect(await client`SELECT value FROM server_secrets WHERE key = ${KEY}`).toHaveLength(0)
     } finally {

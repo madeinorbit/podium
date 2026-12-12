@@ -249,10 +249,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // The retired minting endpoint is absent on both server roles.
       for (const index of [P, M]) {
         expect(
-          (await send(cluster, index, A, '/live/grant', {
-            cookie: alice.cookie,
-            body: { sessions: [SAME_SESSION] },
-          })).status,
+          (
+            await send(cluster, index, A, '/live/grant', {
+              cookie: alice.cookie,
+              body: { sessions: [SAME_SESSION] },
+            })
+          ).status,
         ).toBe(404)
       }
 
