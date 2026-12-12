@@ -248,15 +248,19 @@ combined reference process C on a copy of the database (copied once, after the f
 seeded). Every row of `API_SURFACE` (`apps/server/src/api-surface.ts`) in the driven set
 `API_DRIVEN` is sent to A and to C with the same input. The row fails when A's live census
 (`/version` `process.liveCensus`) shows a live constructor built or a `live/` timer armed before
-or after it, when A threw any `MachineRoleRequired` during the call or its after-commit work
-(swallowed or not), when A answered `machine_role_required`, or when A's and C's answers, the
-rows each wrote or their change-log entries differ after normalization (times, `seq`, and ids
+or after it, or when A's and C's answers, the rows each wrote or their change-log entries differ after normalization (times, `seq`, and ids
 each world minted, named by creation order so a later case's read of a started session or task
 compares too). Before it compares, the harness waits for the effect records the request wrote to
 run: on M for A's world, in C for C's. Tables the processes write on their own are named in `BACKGROUND_TABLES`; in a
 table a request also writes, a process's own rows (a job's) are named in `BACKGROUND_ROWS` and
 its own stamps (a sign-in's last use) in `BACKGROUND_COLUMNS`. A tRPC write that takes a
 `mutationId` gets one in its cases: the route mints its own per process otherwise.
+
+After the driven set, the harness sweeps every query procedure of the served router (input
+from its schema) and every `GET` route of `API_SURFACE` through A and C (`sweepEveryRead`): a
+5xx or no answer on A that C did not give too fails, as does a route with verdict e that A
+serves, and A's census must still show nothing live. It sends no mutation: without its inputs
+it would run.
 
 ```bash
 bun run test:file -- apps/server/src/api-alone.core-process.bun.test.ts

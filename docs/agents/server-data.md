@@ -159,16 +159,15 @@ socket or job. Two rules follow:
   frame reads the socket's hold; a job handler gets its workspace's store or live composition
   from the runner for that run.
 - A web handler gets the data composition (`DataComposition`: the store, the identity, the
-  files) and never the registry. A handler that still needs live state reaches it only through
-  `liveOf(request)` (`srv/live/live-bridge.ts`), and only as a row of
-  `srv/live/live-bridge-allowlist.ts`; that list only shrinks.
+  files, the api services) and never the registry: nothing a request runs reaches the live part
+  ([Two compositions](#two-compositions)).
 
 Before and after (design POD-8084, section 2.3):
 
 | Handler | Before | After |
 |---|---|---|
 | HTTP route | closes over the `store`, `registry` and `identity` of `startServer` | `workspaceOf(c.req.raw)`: its `store`, `identity`, `files` |
-| tRPC procedure | `ctx.registry`, `ctx.repos`, `ctx.users` | the data parts of `workspaceOf(request)`; live state only through the bridge |
+| tRPC procedure | `ctx.registry`, `ctx.repos`, `ctx.users` | `ctx.workspace`, the data composition the edge bound; machines through `ctx.machineQueries` |
 | Client socket frame | the closure's `registry.clientGateway` | the socket's hold: `socket.data.hold.workspace.registry` |
 | Job of lane `machine-link` | the one registry's `ctx.modules` | the job's workspace's live composition, held for the run |
 | Plugin | `register({ modules, bus })` of the one workspace | `workspaceOf(request)` in its routes; `onWorkspace` and `onMachineWorkspace` per workspace |
@@ -704,20 +703,39 @@ A session row is written by an api process (a request: rename, archive, move to 
 
 **A new column** gets an owner in `session-columns.ts` (the type fails until it has one). A `request` column gets a method in `SessionRows`; if the machine process acts on it, a reaction in `SESSION_COLUMN_REACTIONS`, and the session record source watches it (a test holds that).
 
+## Two compositions
+
+A workspace has two compositions in a server process (designs POD-8084 and POD-8105):
+
+- **The data composition** (`DataComposition`, `composeData` in `apps/server/src/workspace-composition.ts`): the store, the ledger, the identity, the files, the member credentials and the api services (`ApiServices`). Every process that serves the workspace builds it, whatever its roles. A request reaches only this one: the edge binds the request to it (`Context.workspace`), and `familyState(ctx)` hands a family its store and services.
+- **The live composition** (`LiveComposition`, `composeLive` in `apps/server/src/live/live-composition.ts`): the `SessionRegistry`, its resident `Session` objects, terminals, daemon links and client sockets, the effects runner and the session follower. Only a process with the `machine` role builds it, on the data composition it holds.
+
+**No door leads from a request to the live composition** (POD-8190). The request context has no registry and `familyState` no live part, and the boundary check below refuses any file the api roots reach that imports `live/`. So a request in any process, an api process or a combined self-hosted one, does what it does through rows. It writes rows, and the machine process follows them. It creates a machine command when the machine must act. Or it asks a machine query (`ctx.machineQueries`), which is passed to the process that holds the machine's link. In a process with the `machine` role, a query of a machine it holds goes to its own link holder's answer in the process (`MachineQueryRelay.here`), never to its registry.
+
+**One named seam** is left: the self-hosted server's update rollout (`UpdateRollout`, `modules/updates/update-rollout.ts`; POD-8160 option c). Server updates and operations run only in the single self-hosted process. It builds the rollout once at its start (`startLiveInstallation`) and hands it to requests as `Context.updateRollout`. Every process without the `machine` role has none, and those procedures refuse there with `SELF_HOSTED_ONLY_MESSAGE` (`updateRolloutOf`).
+
+**A new request that changes a session** takes these parts, all in one commit:
+
+1. A registration (a `sync.submit` family, or a tRPC route over it) whose handler writes the row through `services.sessionRows.<method>` (`modules/sessions/session-rows.ts`). A new `request` column gets its method there.
+2. Only if the machine must act: `createMachineCommand(store, …)` (`modules/machine-commands/commands.ts`) in the same transaction ([command-status.md](command-status.md)).
+3. One `SESSION_COLUMN_OWNER` line (`modules/sessions/session-columns.ts`) for each new column ([Sessions: who writes which column](#sessions-who-writes-which-column)).
+4. One `API_SURFACE` row (`apps/server/src/api-surface.ts`) with its verdict. Its entry goes in `API_DRIVEN`, and its write cases go in `test-support/api-alone-inputs.ts`, so the api-alone harness drives it on an api process and a combined one (docs/agents/testing.md, "The api-alone harness").
+5. If the machine process must react without a command: a reaction in `SESSION_COLUMN_REACTIONS` (`live/session-column-reactions.ts`), which the session follower runs when it installs the column.
+
 ## What a request may import
 
 A process with only the `api` role never holds a workspace's session objects: no `SessionRegistry`, no resident `Session`, no terminal, no daemon link (design POD-8105). The code that serves its requests is held to that by `scripts/api-boundary.ts`, which `bun run test` runs as `lint:api-boundary` (and `bun run lint:boundaries` with the rest):
 
 - **The roots.** `apps/server/src/api-services.ts` (the services a request reaches), `workspace-composition.ts` (the data composition), `router.ts` (every tRPC procedure), and every file under `gateway/`. The walk follows every import TRANSITIVELY, type imports included, from the TypeScript AST.
-- **`live/` is the live part**: the live composition, the live bridge, the session follower, and since POD-8185 the client and daemon frame routers (`live/gateway/`). A reached file that imports a file under `live/` fails (`api-live-reach`), and so does a computed `import(x)` or `require(x)` in a reached file (`api-computed-import`): the walk cannot follow it.
+- **`live/` is the live part**: the live composition, the session follower, and since POD-8185 the client and daemon frame routers (`live/gateway/`). A reached file that imports a file under `live/` fails (`api-live-reach`), and so does a computed `import(x)` or `require(x)` in a reached file (`api-computed-import`): the walk cannot follow it.
 - **Module state.** A top-level `let`, `new Map(` or `new Set(` in a reached file is shared by every request of the process, whatever its workspace (`api-module-state`). A constant lookup table (declared `ReadonlyMap`/`ReadonlySet`, or built from a non-empty argument, not exported, never changed in its file) is not listed.
 - **No `EventBus` in an api service.** No constructor of a member of `ApiServices` takes the bus, as a parameter or as a property of its parameter's declared type (`api-event-bus`). A listener that must hear an api process's change hears it from the change log in the machine process.
 
 **The api services** (`ApiServices`, `apps/server/src/api-services.ts`) are built once per workspace and process by `composeData`, on the data composition's ledger, and are the data composition's `services`. A live composition passes the same set to its registry, which registers the sync families it still serves on `services.syncWrite` and dedupes through `services.mutations`: an api process and the machine process's relay arm reach one entry with one set of services. A registration written against `ApiServices` (since POD-8186: `sessions.rename`, `sessions.title`; since POD-8157 a person's read mark and snooze, by row in `SessionUserState`: `sessions.markRead`, `sessions.markUnread`, `snoozes.set`, `snoozes.clear`, `records.sessionUserState.*`, and the query `snoozes.list`) is served by every process; a tRPC procedure reads them as `familyState(ctx).services`. A member typed by a workspace package (`@podium/…`) passes the EventBus rule: no package imports the server.
 
-**The allowlists** are in `scripts/api-boundary-allowlist.ts`, one per rule, each a ratchet (an entry that matches nothing fails too). An entry of `api-live-reach` names the task of the design that removes it; the list is empty when POD-8190 lands. An entry of `api-module-state` says why the state is per process by nature, or names the task that takes it out of memory. Do not add an entry to make a new import pass: read the row, create a machine command or ask a machine query instead, and say in the handoff why if you cannot.
+**No exception to the import rule or the bus rule** (POD-8190): `api-live-reach`, `api-computed-import` and `api-event-bus` have no allowlist, so nothing can be added to make a new import pass. Read the row, create a machine command or ask a machine query instead. Only `api-module-state` has a list (`scripts/api-boundary-allowlist.ts`, a ratchet: an entry that matches nothing fails too), and each entry says why its state is per process by nature.
 
-**What makes it true at run time** is the live census (`live/live-census.ts`): every named live constructor counts itself, a file under `live/` arms a timer only through `liveTimeout`/`liveInterval`, and every `MachineRoleRequired` thrown is counted. `/version` reports it as `process.liveCensus`, beside `registriesConstructed`. The api-alone harness (docs/agents/testing.md, "The api-alone harness") reads it before and after every request it drives.
+**What makes it true at run time** is the live census (`live/live-census.ts`): every named live constructor counts itself, and a file under `live/` arms a timer only through `liveTimeout`/`liveInterval`. `/version` reports it as `process.liveCensus`, beside `registriesConstructed`. The api-alone harness (docs/agents/testing.md, "The api-alone harness") reads it before and after every request it drives, and after a sweep of every read.
 
 ## How the server talks to a machine
 
