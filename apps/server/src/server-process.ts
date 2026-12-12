@@ -31,6 +31,9 @@ export async function startServerProcess(
     const { startServer } = await import('./server')
     return await startServer(opts)
   }
+  // Plugins declare the same kinds in every role. Sync builds no job runner or live parts.
+  const { loadPluginJobKinds } = await import('./plugin-job-kinds')
+  loadPluginJobKinds(opts.plugins)
   const [{ startSyncProcess }, { storeLocation }] = await Promise.all([
     import('./sync-process'),
     import('./store'),

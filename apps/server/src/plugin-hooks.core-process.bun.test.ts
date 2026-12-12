@@ -117,7 +117,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // `register` gets no registry in hosted mode, in either process.
       for (const index of [P, M]) {
         expect(kinds(await traceOf(cluster, index), 'register')).toEqual([
-          { kind: 'register', keys: ['config', 'hono', 'role'] },
+          { kind: 'register', keys: ['config', 'hono', 'jobs', 'role'] },
         ])
       }
       const alice = await member(cluster, A, 'alice')

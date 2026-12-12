@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { type JobKindRef, NO_PAYLOAD } from './modules/jobs/kinds'
 import { PlanLimitReached } from './plan-limits'
 import type {
   PluginMachineWorkspace,
@@ -27,6 +28,8 @@ describe('startServer plugin seam', () => {
   let handle: Awaited<ReturnType<typeof startServer>>
   let seen: PodiumPluginHooks | undefined
   const registered: string[] = []
+  const hookOrder: string[] = []
+  let ping: JobKindRef<undefined>
   // The per-workspace hooks (POD-8184), on the same path as in a server of many workspaces.
   const workspaces: PluginWorkspace[] = []
   const machineWorkspaces: PluginMachineWorkspace[] = []
@@ -48,12 +51,27 @@ describe('startServer plugin seam', () => {
       plugins: [
         {
           name: 'test-cloud',
+          jobKinds: (kinds) => {
+            hookOrder.push('jobKinds')
+            ping = kinds.define({
+              kind: 'test-cloud.ping',
+              payload: NO_PAYLOAD,
+              maxItems: 1,
+              run: async () => 'done',
+            })
+          },
           // Bound like any data route: its handler reads the request's workspace.
           entryPoints: [
             { transport: 'http', path: '/cloud/', binding: 'member', why: 'the test plugin route' },
           ],
           // Async on purpose: startServer must AWAIT registration before it listens.
           register: async (hooks) => {
+            hookOrder.push('register')
+            await hooks.jobs.schedule(ping, {
+              key: 'boot',
+              payload: undefined,
+              dueAt: 4_000_000_000_000,
+            })
             seen = hooks
             // @ts-expect-error `register` offers no registry: a plugin acts per workspace.
             void hooks.bus
@@ -96,8 +114,9 @@ describe('startServer plugin seam', () => {
     expect(await res.json()).toEqual({ pong: true, workspace: handle.permanent?.data.id })
   })
 
-  it('register is offered the app, config and role, and no registry', () => {
-    expect(Object.keys(seen ?? {}).sort()).toEqual(['config', 'hono', 'role'])
+  it('register is offered the app, config, role and jobs, and no registry', () => {
+    expect(Object.keys(seen ?? {}).sort()).toEqual(['config', 'hono', 'jobs', 'role'])
+    expect(Object.keys(seen?.jobs ?? {})).toEqual(['schedule'])
     expect(seen?.role).toEqual({ hub: true })
     expect(seen?.config).toBeTypeOf('object')
   })
@@ -115,6 +134,42 @@ describe('startServer plugin seam', () => {
 
   it('plugins register in list order, awaited', () => {
     expect(registered).toEqual(['test-cloud', 'second'])
+  })
+
+  it('declares kinds before register can schedule an install-level job', async () => {
+    expect(hookOrder).toEqual(['jobKinds', 'register'])
+    expect(await handle.database.jobs.get('', ping.kind, 'boot')).toMatchObject({
+      lane: 'worker',
+      dueAt: 4_000_000_000_000,
+    })
+  })
+
+  it('fails boot for a kind outside the plugin prefix', async () => {
+    await expect(
+      startServer({
+        port: 0,
+        plugins: [{
+          name: 'test',
+          register: () => undefined,
+          jobKinds: (kinds) => void kinds.define({
+            kind: 'other.ping', payload: NO_PAYLOAD, maxItems: 1, run: async () => 'done',
+          }),
+        }],
+      }),
+    ).rejects.toThrow("plugin 'test': job kind 'other.ping' must start with 'test.'")
+  })
+
+  it('fails boot when two plugins define the same kind', async () => {
+    const plugin = {
+      name: 'test',
+      register: () => undefined,
+      jobKinds: (kinds: import('./plugins').PluginJobKinds) => void kinds.define({
+        kind: 'test.ping', payload: NO_PAYLOAD, maxItems: 1, run: async () => 'done',
+      }),
+    }
+    await expect(startServer({ port: 0, plugins: [plugin, plugin] })).rejects.toThrow(
+      "job kind 'test.ping' is defined twice",
+    )
   })
 
   it('core surfaces are untouched by plugin registration', async () => {

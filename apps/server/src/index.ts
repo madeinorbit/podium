@@ -6,6 +6,9 @@
 export type { ApiServices } from './api-services'
 export type { DataEventMap, DataEvents } from './data-events'
 export type {
+  PluginJobKindDefinition,
+  PluginJobKinds,
+  PluginJobs,
   MemberOfRequest,
   MemberRefusal,
   MemberResolution,
@@ -21,6 +24,7 @@ export type {
   PodiumPluginHooks,
   WorkspaceLimits,
 } from './plugins'
+export type { JobKindRef, JobOutcome, JobRunContext } from './modules/jobs/kinds'
 export * from './relay'
 export type { ServerRoleConfig } from './roles'
 export type { AppRouter } from './router'
