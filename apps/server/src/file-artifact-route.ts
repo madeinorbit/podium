@@ -49,8 +49,7 @@ export interface RequestWorkspaceBinding {
  * On hosted the path segment is a selector the edge already read, so it names
  * the bound workspace by id, or the request was refused; checking it
  * again here keeps the route closed on its own. A self-hosted server reads no
- * selector: the segment is a router's in front of it (today's per-tenant
- * hosted machines put their page's slug there), so any segment is accepted.
+ * selector and binds its one workspace, so any segment is accepted.
  */
 export function edgeWorkspaceBinding(mode: ServerMode): RequestWorkspaceBinding {
   return {

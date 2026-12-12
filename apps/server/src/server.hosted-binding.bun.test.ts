@@ -112,22 +112,44 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
     it("answers the member's status in the bound workspace", async () => {
       for (const naming of [
-        { 'Podium-Workspace': WORKSPACE },
         { 'Podium-Workspace-Id': WORKSPACE },
+        { 'Podium-Workspace-Id': WORKSPACE, query: `?workspace=${WORKSPACE}` },
       ]) {
-        const status = await get('/auth/status', naming)
+        const { query = '', ...headers } = naming
+        const status = await get(`/auth/status${query}`, headers)
         expect(await status.json()).toMatchObject({ authed: true, syncBoundaryId: WORKSPACE })
       }
     })
 
+    it('takes the workspace by id only: a slug header is refused, two workspaces conflict (POD-8095)', async () => {
+      // The front router resolves a slug and forwards the id in Podium-Workspace-Id.
+      for (const headers of [
+        { 'Podium-Workspace': 'some-slug' },
+        { 'Podium-Workspace': WORKSPACE },
+        { 'Podium-Workspace-Id': WORKSPACE, 'Podium-Workspace': WORKSPACE },
+      ]) {
+        const refused = await get('/auth/status', headers)
+        expect(refused.status).toBe(400)
+        expect(await refused.json()).toMatchObject({
+          error: 'workspace_selector_invalid',
+          message: expect.stringContaining('Podium-Workspace-Id'),
+        })
+      }
+      const conflict = await get('/auth/status?workspace=ws_somebody_else', {
+        'Podium-Workspace-Id': WORKSPACE,
+      })
+      expect(conflict.status).toBe(400)
+      expect(await conflict.json()).toMatchObject({ error: 'workspace_selector_conflict' })
+    })
+
     it('serves a tRPC query to the member, with the bound workspace in its context', async () => {
-      const response = await get('/trpc/machines.list', { 'Podium-Workspace': WORKSPACE })
+      const response = await get('/trpc/machines.list', { 'Podium-Workspace-Id': WORKSPACE })
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ result: { data: expect.anything() } })
     })
 
     it("serves the bound workspace's bootstrap from the sync worker", async () => {
-      const response = await get('/sync/bootstrap', { 'Podium-Workspace': WORKSPACE })
+      const response = await get('/sync/bootstrap', { 'Podium-Workspace-Id': WORKSPACE })
       expect(response.status).toBe(200)
       const records = (await response.text())
         .trim()
@@ -141,7 +163,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         const response = await get(
           `/files/artifact/workspace/${segment}/iss_none/art_none/a.html`,
           {
-            'Podium-Workspace': WORKSPACE,
+            'Podium-Workspace-Id': WORKSPACE,
           },
         )
         // The route's own answer for an artifact that does not exist.
@@ -155,7 +177,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         const none = await get(path)
         expect(none.status, path).toBe(400)
         expect(await none.json(), path).toMatchObject({ error: 'workspace_required' })
-        const other = await get(path, { 'Podium-Workspace': 'ws_somebody_else' })
+        const other = await get(path, { 'Podium-Workspace-Id': 'ws_somebody_else' })
         expect(other.status, path).toBe(404)
         expect(await other.json(), path).toMatchObject({ error: 'workspace_not_served' })
       }

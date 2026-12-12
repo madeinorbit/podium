@@ -8,14 +8,15 @@
  * 1. The entry point is looked up in {@link WORKSPACE_ENTRY_POINTS}. A route
  *    that belongs to no workspace (`/health`, `/version`, `/.well-known/*`,
  *    the web shell, ...) is passed through unbound, and says why.
- * 2. The selector is read in the order the hosted router reads it
- *    (podium-cloud apps/hosted-server/src/workspace-router.ts):
- *    `Podium-Workspace-Id`, `Podium-Workspace`, `?workspace=`, then the
- *    `/files/artifact/workspace/<segment>/` path. Every selector present must
- *    name the same workspace.
- * 3. The selector names a workspace by id (POD-8102: the hosted router resolved any slug).
- *    The process's data host holds its data composition for the request, loading it on the
- *    first request; a workspace the database does not hold is refused with
+ * 2. A hosted process takes the workspace BY ID only: `Podium-Workspace-Id`, `?workspace=<id>`,
+ *    the `/files/artifact/workspace/<id>/` and `/desktop-stream/workspace/<id>/` paths. The
+ *    client apps send a slug in `Podium-Workspace` when they have no id; the front router in
+ *    front of the process resolves it and forwards the id in `Podium-Workspace-Id`
+ *    (podium-cloud apps/front-router, cloud-requirements R4), so a request that still carries
+ *    `Podium-Workspace` is refused `400 workspace_selector_invalid`. Every selector present must
+ *    name the same workspace, else `workspace_selector_conflict`.
+ * 3. The process's data host holds the workspace's data composition for the request, loading it
+ *    on the first request; a workspace the database does not hold is refused with
  *    `workspace_not_served`, one that cannot load now with `workspace_unavailable`.
  * 4. Membership is verified in the bound workspace, through that workspace's
  *    own `memberOfRequest` (identity/member-of-request.ts): the device
@@ -27,9 +28,8 @@
  *    on the people routes), after CORS and the readiness gate, so a refusal
  *    reaches a cross-origin client in a form it can read.
  *
- * A self-hosted server holds exactly one workspace and needs no selector. It
- * reads none: a self-hosted server behind an outer router (today's per-tenant
- * hosted machines) gets requests whose selector that router already consumed.
+ * A self-hosted server holds exactly one workspace and needs no selector: it reads none, and
+ * binds every request to that workspace.
  *
  * The binding is kept per `Request` object, so it ends with the request.
  */
@@ -689,17 +689,26 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         ),
       }
     }
+    // By id only: a slug in `Podium-Workspace` is the front router's to resolve.
+    if (read.selectors.some((selector) => selector.source === 'header')) {
+      return {
+        refusal: refusal(
+          400,
+          'workspace_selector_invalid',
+          `This server takes the workspace by id: the router in front of it must send the id in ${WORKSPACE_ID_HEADER}, not a slug in ${WORKSPACE_HEADER}.`,
+        ),
+      }
+    }
     const [first, ...rest] = read.selectors
     if (!first) {
       return {
         refusal: refusal(
           400,
           'workspace_required',
-          'This server serves many workspaces: name one with the Podium-Workspace header or ?workspace=.',
+          `This server serves many workspaces: name one by id with the ${WORKSPACE_ID_HEADER} header or ?workspace=.`,
         ),
       }
     }
-    // A hosted selector names a workspace by id (POD-8102): the router resolved any slug.
     if (rest.some((other) => other.value !== first.value)) {
       return {
         refusal: refusal(

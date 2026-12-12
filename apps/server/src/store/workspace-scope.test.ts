@@ -216,7 +216,7 @@ describe('process-level state with the same ids in two workspaces', () => {
     const requestFor = (id: WorkspaceId) =>
       new Request('https://podium.test/trpc/x', {
         method: 'POST',
-        headers: { cookie: 'podium_session=same', 'Podium-Workspace': id },
+        headers: { cookie: 'podium_session=same', 'Podium-Workspace-Id': id },
       })
     const toB = requestFor(WS.b)
     const toA = requestFor(WS.a)

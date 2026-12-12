@@ -128,7 +128,7 @@ const bootstrapRead = async (origin: string, headers: Record<string, string> = {
   await fetch(`${origin}/trpc/setup.info?input=%7B%7D`, { headers: { origin, ...headers } })
 
 /** Names the hosted fixture's workspace by its id (POD-8102: the router resolved any slug). */
-const NAMES_LOADED = { 'Podium-Workspace': HOSTED_WORKSPACE }
+const NAMES_LOADED = { 'Podium-Workspace-Id': HOSTED_WORKSPACE }
 
 /**
  * A concrete path an entry point answers, with `query`. The client socket's
@@ -265,10 +265,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
       it('refuses every bound entry point a request that names a workspace that does not exist', async () => {
         for (const entry of BOUND) {
-          for (const naming of [
-            { 'Podium-Workspace': MISSING_WORKSPACE },
-            { 'Podium-Workspace-Id': MISSING_WORKSPACE },
-          ]) {
+          for (const naming of [{ 'Podium-Workspace-Id': MISSING_WORKSPACE }]) {
             const response = await send(entry, naming)
             expect(response.status, entry.path).toBe(404)
             await expectRefusal(response, entry, 'workspace_not_served')
