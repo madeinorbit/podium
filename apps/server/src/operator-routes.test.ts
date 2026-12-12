@@ -17,6 +17,7 @@ import {
   registerOperatorRoutes,
 } from './operator-routes'
 import type { SessionStore } from './store'
+import type { SuspensionChange } from './workspace-lifecycle'
 import { openTestStore } from './test-support/open-test-store'
 import {
   countWorkspaceStatement,
@@ -272,5 +273,35 @@ describe('the operator suspension routes (POD-8490)', () => {
       })
       expect(answer.status).toBe(401)
     }
+  })
+
+  it('queues an abuse notice with its lifecycle event once, preserving the reason', async () => {
+    store = await openTestStore(':memory:', undefined, undefined, { workspace: asWorkspaceId('ws_notice') })
+    const id = store.workspaceId
+    const lifecycle = store.database.workspaceLifecycle
+    await lifecycle.provision(id)
+    lifecycle.queueSuspensionChanges('abuse', {
+      kind: 'test.abuse-notice', lane: 'worker',
+      payload: { safeParse: value => ({ success: true, data: value as SuspensionChange }) },
+    })
+    const routes = app([], lifecycle)
+    const reason = '  Spam report\nfrom an owner  '
+    const set = () => routes.request(`/operator/workspaces/${id}/suspensions/abuse`, {
+      method: 'PUT', headers: auth, body: JSON.stringify({ level: 'suspended', reason }),
+    })
+    expect(await (await set()).json()).toMatchObject({
+      changed: true, notification: { status: 'queued' }, suspensions: [{ reason }],
+    })
+    expect(await (await set()).json()).toMatchObject({ changed: false, notification: { status: 'unchanged' } })
+    const due = await store.database.jobs.due('worker', 100)
+    const jobs = due.filter(job => job.kind === 'test.abuse-notice')
+    expect(jobs).toHaveLength(1)
+    const row = await store.database.jobs.get('', 'test.abuse-notice', jobs[0]!.key)
+    expect(JSON.parse(row!.payloadJson!)).toMatchObject({
+      id: jobs[0]!.key, workspaceId: id, event: 'suspended', kind: 'abuse', reason,
+    })
+    expect(await (await routes.request(`/operator/workspaces/${id}/suspensions/abuse`, { method: 'DELETE', headers: auth })).json())
+      .toMatchObject({ changed: true, notification: { status: 'queued' } })
+    expect((await store.database.jobs.due('worker', 100)).filter(job => job.kind === 'test.abuse-notice')).toHaveLength(2)
   })
 })

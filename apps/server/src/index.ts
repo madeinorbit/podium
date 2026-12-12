@@ -35,6 +35,7 @@ export { startServerProcess } from './server-process'
 // composition the edge bound the request to, never one kept beyond it.
 export type { DataComposition } from './workspace-composition'
 export { workspaceOf } from './workspace-edge'
+export type { SuspensionChange } from './workspace-lifecycle'
 
 /**
  * A background worker process (POD-7291), for a hosted root's own worker command: given the

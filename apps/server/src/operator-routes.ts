@@ -79,6 +79,7 @@ export interface OperatorRouteDeps {
   readonly holderId: string
   /** The workspace lifecycle over this process's database (POD-8490). */
   readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift'>
+    & Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob'>>
 }
 
 /** The suspension kinds the operator sets and lifts here (POD-8490). */
@@ -211,8 +212,8 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
       | { level?: unknown; reason?: unknown }
       | undefined
     const level = OPERATOR_LEVELS.find((candidate) => candidate === body?.level)
-    const reason = typeof body?.reason === 'string' ? body.reason.trim() : ''
-    if (level === undefined || reason === '') {
+    const reason = typeof body?.reason === 'string' ? body.reason : ''
+    if (level === undefined || reason.trim() === '') {
       return Response.json(
         {
           error: 'suspension_invalid',
@@ -221,7 +222,7 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
         { status: 400 },
       )
     }
-    return await answered(id, async () => {
+    return await answered(id, kind, async () => {
       log.info('the operator suspends a workspace', { workspaceId: id, kind, level })
       return await deps.lifecycle.suspend(id, { kind, level, reason, by: 'operator' })
     })
@@ -230,17 +231,22 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     const id = asWorkspaceId(c.req.param('id'))
     const kind = operatorKind(c.req.param('kind'))
     if (kind === undefined) return kindRefused(c.req.param('kind'))
-    return await answered(id, async () => {
+    return await answered(id, kind, async () => {
       log.info('the operator lifts a suspension of a workspace', { workspaceId: id, kind })
       return await deps.lifecycle.lift(id, kind, 'operator')
     })
   })
 
   /** The answer of a suspension change: the workspace's state after it, or the refusal. */
-  async function answered(id: WorkspaceId, change: () => Promise<boolean>): Promise<Response> {
+  async function answered(id: WorkspaceId, kind: OperatorSuspensionKind, change: () => Promise<boolean>): Promise<Response> {
     try {
       const changed = await change()
-      return Response.json({ workspaceId: id, changed, ...(await deps.lifecycle.stateOf(id)) })
+      return Response.json({
+        workspaceId: id, changed, ...(await deps.lifecycle.stateOf(id)),
+        ...(deps.lifecycle.hasSuspensionJob?.(kind)
+          ? { notification: { status: changed ? 'queued' : 'unchanged' } }
+          : {}),
+      })
     } catch (error) {
       if (!(error instanceof LifecycleRefusal)) throw error
       return Response.json(

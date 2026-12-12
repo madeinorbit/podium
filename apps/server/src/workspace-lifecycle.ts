@@ -28,6 +28,8 @@
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@podium/model'
 import { seedHousekeepingJobs } from './modules/housekeeping/schedule'
+import type { JobKindRef } from './modules/jobs/kinds'
+import { scheduleJob } from './modules/jobs/schedule'
 import type { StoreDatabase } from './store'
 import { provisionWorkspaceFeed } from './store/database'
 import { afterCommit } from './store/executor/executor'
@@ -92,6 +94,16 @@ export interface SuspendRequest {
   readonly by: string
 }
 
+/** A committed lifecycle event, delivered by a durable hosted plugin job. */
+export interface SuspensionChange {
+  readonly id: string
+  readonly workspaceId: WorkspaceId
+  readonly event: 'suspended' | 'suspension lifted'
+  readonly kind: SuspensionKind
+  readonly reason: string
+  readonly at: number
+}
+
 /** Why the lifecycle refused a change. Nothing was written. */
 export type LifecycleRefusalCode =
   | 'workspace_not_provisioned'
@@ -129,12 +141,29 @@ const notProvisioned = (id: WorkspaceId) =>
 /** See the module comment. One per database ({@link StoreDatabase.workspaceLifecycle}). */
 export class WorkspaceLifecycle {
   private readonly statements: WorkspaceLifecycleStatements
+  private readonly suspensionJobs = new Map<SuspensionKind, JobKindRef<SuspensionChange>>()
 
   constructor(
     private readonly database: StoreDatabase,
     private readonly clock: () => number = Date.now,
   ) {
     this.statements = new WorkspaceLifecycleStatements(database.queries.db)
+  }
+
+  /**
+   * Register a hosted plugin's worker job at boot. Its row is written in the SAME pools
+   * transaction as the lifecycle event. Install-level work can run while the workspace is
+   * suspended; the payload names its event, and the plugin deduplicates delivery by that id.
+   * No platform database call or mail effect is made in this transaction.
+   */
+  queueSuspensionChanges(kind: SuspensionKind, job: JobKindRef<SuspensionChange>): void {
+    if (job.lane !== 'worker') throw new Error('suspension notices require a worker job')
+    if (this.suspensionJobs.has(kind)) throw new Error(`suspension job for ${kind} registered twice`)
+    this.suspensionJobs.set(kind, job)
+  }
+
+  hasSuspensionJob(kind: SuspensionKind): boolean {
+    return this.suspensionJobs.has(kind)
   }
 
   /**
@@ -226,6 +255,7 @@ export class WorkspaceLifecycle {
         by,
         kind,
         level: existing.level,
+        detail: existing.reason,
       })
       return true
     })
@@ -304,6 +334,17 @@ export class WorkspaceLifecycle {
       readonly detail?: string
     },
   ): Promise<void> {
-    await this.statements.insertEvent(id, { id: randomUUID(), ...event })
+    const eventId = randomUUID()
+    await this.statements.insertEvent(id, { id: eventId, ...event })
+    const job = event.kind === undefined ? undefined : this.suspensionJobs.get(event.kind)
+    if (job && event.kind && (event.event === 'suspended' || event.event === 'suspension lifted')) {
+      await scheduleJob(this.database, job, {
+        key: eventId,
+        payload: {
+          id: eventId, workspaceId: id, event: event.event,
+          kind: event.kind, reason: event.detail ?? '', at: event.at,
+        },
+      })
+    }
   }
 }
