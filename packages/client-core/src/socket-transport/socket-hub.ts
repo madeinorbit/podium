@@ -63,9 +63,9 @@ import {
   HEARTBEAT_TIMEOUT_MS,
   helloViewport,
   interactionNow,
-  jitteredReconnectMs,
   nextReconnectBase,
   RECONNECT_MIN_MS,
+  reconnectDelayMs,
   type SocketCloseCause,
   type WebSocketLike,
 } from './socket-common'
@@ -148,6 +148,8 @@ export interface SessionCallbacks {
 export interface SocketHubOptions {
   url: string
   makeSocket?: (url: string) => WebSocketLike
+  /** The random source for the redial delay after a 1012 close. */
+  random?: () => number
   onError?: (message: string, event?: unknown) => void
   /**
    * Hold the durable feed key in the subscription registry (its mode flag). Saved
@@ -818,7 +820,7 @@ export class SocketHub {
       this.emit('link', 'lost', cause)
     }
     if (!this.intentionalClose) {
-      const retryInMs = this.scheduleReconnect()
+      const retryInMs = this.scheduleReconnect(cause)
       // `warn`, so it forwards at the client's default threshold: a client that
       // keeps losing its socket is the thing an operator most wants to see from
       // the outside, and it is invisible in the server's own logs. Logged AFTER
@@ -835,10 +837,10 @@ export class SocketHub {
   /** Arms the next attempt and returns the delay it will fire after (the
    *  already-pending one when a timer is armed — this is called from every close
    *  path, including a force-close that lands on top of a scheduled retry). */
-  private scheduleReconnect(): number {
+  private scheduleReconnect(cause?: SocketCloseCause): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
     const base = this.reconnectDelay
-    const jittered = Math.max(0, this.retryNotBefore - Date.now()) || jitteredReconnectMs(base)
+    const jittered = reconnectDelayMs(base, this.retryNotBefore, cause, this.opts.random)
     this.pendingRetryMs = jittered
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined

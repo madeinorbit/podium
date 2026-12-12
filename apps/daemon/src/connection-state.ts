@@ -30,6 +30,8 @@ import {
   type PeerCredential,
   type PeerHello,
   type PeerHelloRejected,
+  SERVICE_RESTART_CLOSE,
+  SERVICE_RESTART_REDIAL_MAX_MS,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
@@ -218,7 +220,7 @@ export interface DaemonConnectionDeps {
    * uses the global fetch.
    */
   readonly locatorFetch?: typeof fetch
-  /** Jitter source for the locator schedule. Injected so tests are exact. */
+  /** Jitter source for service restarts and the locator schedule. */
   readonly random?: () => number
   readonly restartAfterUpdate?: () => void
   /** This daemon holds settings (POD-7689): it offers `machine.settings.v1`. */
@@ -790,10 +792,13 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     state = 'backoff'
     const moved =
       code === WORKSPACE_MOVED_CLOSE.code || code === WORKSPACE_HELD_ELSEWHERE_CLOSE.code
+    const restarting = code === SERVICE_RESTART_CLOSE.code
+    const planned = moved || restarting
     const machineLimit = code === WORKSPACE_MACHINE_LIMIT_CLOSE.code
     const maxBackoffMs = machineLimit ? MACHINE_LIMIT_RECONNECT_MAX_MS : RECONNECT_MAX_MS
-    const delay = moved
-      ? Math.floor(Math.random() * RECONNECT_MIN_MS)
+    const jitterWindow = restarting ? SERVICE_RESTART_REDIAL_MAX_MS : RECONNECT_MIN_MS
+    const delay = planned
+      ? Math.floor((deps.random ?? Math.random)() * jitterWindow)
       : Math.min(reconnectBackoffMs, maxBackoffMs)
     /**
      * THE LINK GOING AWAY, AND COMING BACK (POD-3224, question 13).
@@ -808,12 +813,13 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
      * `info` and bounded: one line per drop, one per return. A daemon that stays
      * connected writes none.
      */
-    if (!moved && !machineLimit) consecutiveDrops += 1
+    if (!planned && !machineLimit) consecutiveDrops += 1
     // Escalate on repetition, not on the first drop: keeps a healthy daemon
     // silent and an unhealthy one visible above an info filter.
     const flapping = consecutiveDrops >= FLAPPING_DROP_THRESHOLD
     const line = flapping ? log.warn : log.info
-    if (moved) log.info('workspace moved; reconnecting', { code, retryBackoffMs: delay })
+    if (restarting) log.info('service restarting, reconnecting', { code, retryBackoffMs: delay })
+    else if (moved) log.info('workspace moved; reconnecting', { code, retryBackoffMs: delay })
     else if (machineLimit)
       log.warn('the server refused this machine: the workspace has too many machines connected', {
         code,
@@ -841,10 +847,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (options.localLink) void connectLocal().catch(retryLocalHandshake)
       else connectSocket()
     }, delay)
-    reconnectBackoffMs = moved ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
+    reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
     // nothing: the timer above still dials the configured URL on schedule.
-    if (!moved && !machineLimit) maybeResolveLocator(delay)
+    if (!planned && !machineLimit) maybeResolveLocator(delay)
   }
 
   const terminal = (

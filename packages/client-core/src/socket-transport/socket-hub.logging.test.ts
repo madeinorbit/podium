@@ -126,6 +126,26 @@ describe('SocketHub logging', () => {
     hub.dispose()
   })
 
+  it('reports and waits the drawn restart delay once for a request socket', () => {
+    const sock = new FakeSocket()
+    const makeSocket = vi.fn(() => sock)
+    const random = vi.fn(() => 0.75)
+    const hub = new SocketHub({ url: 'ws://x', makeSocket, random })
+    hub.connect()
+    sock.open()
+    sock.onclose?.({ code: 1012, reason: 'service_restart', wasClean: true })
+    expect(of('client-core:socket-hub').find((r) => r.code === 1012)?.retryInMs).toBe(1500)
+    vi.advanceTimersByTime(1499)
+    expect(makeSocket).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    expect(makeSocket).toHaveBeenCalledTimes(2)
+    sock.close()
+    vi.advanceTimersByTime(1000)
+    expect(makeSocket).toHaveBeenCalledTimes(3)
+    expect(random).toHaveBeenCalledTimes(1)
+    hub.dispose()
+  })
+
   it('records forced-close causes without inventing a wire close code', () => {
     const { sock, hub } = setup()
     hub.connect()

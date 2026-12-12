@@ -15,6 +15,7 @@ import {
   encodeBinaryEnvelope,
   type PeerHello,
   type PeerHelloReply,
+  SERVICE_RESTART_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
@@ -616,7 +617,12 @@ function timerHarness() {
   return { timers, next, runNext, pending }
 }
 
-function remoteConnection(sockets: FakeSocket[], timers: ReconnectTimers, identityDir = temp()) {
+function remoteConnection(
+  sockets: FakeSocket[],
+  timers: ReconnectTimers,
+  identityDir = temp(),
+  random = Math.random,
+) {
   let socketIndex = 0
   const onConnected = vi.fn()
   const onTerminal = vi.fn()
@@ -635,6 +641,7 @@ function remoteConnection(sockets: FakeSocket[], timers: ReconnectTimers, identi
     onTerminal,
     onLinkLost,
     onTranscriptGaps,
+    random,
     openSocket: () => {
       const active = sockets[socketIndex++]
       if (!active) throw new Error('test exhausted its fake sockets')
@@ -669,6 +676,31 @@ it.each([
   } finally {
     await state.close()
     removeSink()
+  }
+})
+
+it('jitters each 1012 redial over two seconds without changing ordinary backoff', async () => {
+  const harness = timerHarness()
+  const sockets = Array.from({ length: 4 }, () => new FakeSocket())
+  const random = vi
+    .fn(() => 0.9999)
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(0.75)
+  const { state } = remoteConnection(sockets, harness.timers, temp(), random)
+  try {
+    void state.start()
+    for (const [index, delay] of [0, 1500, 1999].entries()) {
+      sockets[index]?.emit('close', SERVICE_RESTART_CLOSE.code)
+      expect(harness.pending().map((timer) => timer.ms)).toEqual([delay])
+      expect(state.state).toBe('backoff')
+      harness.runNext(delay)
+      expect(state.state).toBe('connecting')
+    }
+    expect(random).toHaveBeenCalledTimes(3)
+    sockets[3]?.emit('close', 1006)
+    expect(harness.pending().map((timer) => timer.ms)).toEqual([500])
+  } finally {
+    await state.close()
   }
 })
 
