@@ -62,7 +62,12 @@ async function run(ctx: JobRunContext<BlobDeleteCursor>, now: () => number) {
       }
       if (row.isPrefix || entry.key === row.key) {
         // A later PUT owns these bytes, even though its content-addressed key was queued.
-        if (entry.modifiedAt <= row.requestedAt) await files.delete(entry.key)
+        // S3 rounds LastModified to a second. Keep an ambiguous timestamp in the
+        // request's second too: it may be a rewrite that happened after the request.
+        const ambiguous =
+          entry.modifiedAt % 1_000 === 0 &&
+          entry.modifiedAt >= Math.floor(row.requestedAt / 1_000) * 1_000
+        if (entry.modifiedAt <= row.requestedAt && !ambiguous) await files.delete(entry.key)
         if (!row.isPrefix) {
           finished = true
           break

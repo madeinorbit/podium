@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const store of opened.splice(0)) await store.close()
 })
 
-async function fixture() {
+async function fixture(roundModifiedTime = false) {
   let clock = 1_000
   const store = await openTestStore(':memory:')
   opened.push(store)
@@ -58,7 +58,10 @@ async function fixture() {
     },
     list: async function* (prefix, options) {
       outside('list')
-      for await (const entry of raw.list(prefix, options)) yield entry
+      for await (const entry of raw.list(prefix, options))
+        yield roundModifiedTime
+          ? { ...entry, modifiedAt: Math.floor(entry.modifiedAt / 1_000) * 1_000 }
+          : entry
     },
   }
   const storage = { forWorkspace: () => files }
@@ -192,6 +195,20 @@ describe('ordinary file retention', () => {
     f.at(3_000)
     await f.put(key)
     f.at(2_000 + 14 * DAY)
+    await f.run()
+    expect(await f.raw.head(key)).toBeDefined()
+    expect(await f.store.blobDeletions.nextDue()).toBeUndefined()
+  })
+
+  it('keeps a rewrite in the request second when storage rounds modification times', async () => {
+    const f = await fixture(true),
+      key = blobKey('artifacts/i/a/file')
+    await f.put(key)
+    f.at(1_500)
+    await f.queue([key])
+    f.at(1_800)
+    await f.put(key)
+    f.at(1_500 + 14 * DAY)
     await f.run()
     expect(await f.raw.head(key)).toBeDefined()
     expect(await f.store.blobDeletions.nextDue()).toBeUndefined()
