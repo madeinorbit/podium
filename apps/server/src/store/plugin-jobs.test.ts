@@ -249,9 +249,9 @@ describe('plugin jobs on the background worker', () => {
     const ping = kinds.get('test.ping')
     const recurring = kinds.get('test.recurring')
     if (!ping || !recurring) throw new Error('plugin kinds were not declared')
-    await expect(
-      jobs.schedule(ping, { key: 'invalid', payload: { n: 'bad' } }),
-    ).rejects.toThrow(/schema/)
+    await expect(jobs.schedule(ping, { key: 'invalid', payload: { n: 'bad' } })).rejects.toThrow(
+      /schema/,
+    )
     await jobs.schedule(ping, { key: 'park', payload: { n: 1 } })
     await jobs.schedule(recurring, { key: 'recurring', payload: undefined })
     const runner = new JobRunner({ database: store.database, kinds, lane: 'worker' })
