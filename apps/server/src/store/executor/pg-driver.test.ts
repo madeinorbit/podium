@@ -71,7 +71,7 @@ const WS_B = workspaceContext(asWorkspaceId('ws_b'))
 const WS_MISSING = workspaceContext(asWorkspaceId('ws_missing'))
 
 const SCHEMA = [
-  'CREATE TABLE sync_feed (workspace_id text COLLATE "C" PRIMARY KEY, head_seq bigint NOT NULL DEFAULT 0)',
+  'CREATE TABLE sync_feed (workspace_id text COLLATE "C" PRIMARY KEY, head_seq bigint NOT NULL DEFAULT 0, suspended_level text)',
   "INSERT INTO sync_feed (workspace_id) VALUES ('ws_a'), ('ws_b')",
   'CREATE TABLE notes (id text COLLATE "C" PRIMARY KEY, body text)',
 ]

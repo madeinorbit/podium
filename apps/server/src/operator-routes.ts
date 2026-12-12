@@ -9,6 +9,13 @@
  * - `POST /operator/workspaces/<id>/drain`: drain the workspace from this process, reason
  *   `moved`, in the order of POD-8102 (the live host first, whose close releases its hold on the
  *   data composition, then the data host). Its next connection loads it again, here or elsewhere.
+ * - `GET /operator/workspaces/<id>/state`: what the service knows of the workspace (POD-8490,
+ *   `workspace-lifecycle.ts`): whether it exists, its suspensions and their level.
+ * - `PUT /operator/workspaces/<id>/suspensions/<kind>` (body `{ level, reason }`) and
+ *   `DELETE /operator/workspaces/<id>/suspensions/<kind>`: set and lift the operator's own
+ *   suspensions, kinds `abuse` and `billing` only; `deletion` has its own routes in the deletion
+ *   task. The change is recorded as made `by` `operator`. These are the database's, so any
+ *   process answers them for any workspace.
  *
  * THE CREDENTIAL IS THE OPERATOR'S OWN: `PODIUM_OPERATOR_TOKEN` from the process's environment,
  * sent as `Authorization: Bearer <token>` and compared in constant time. Not a live grant key
@@ -33,6 +40,11 @@ import {
   workspacesWithActivity,
 } from './workspace-activity'
 import type { HoldReason, HostedWorkspaceFigures } from './workspace-host'
+import {
+  LifecycleRefusal,
+  type SettableLevel,
+  type WorkspaceLifecycle,
+} from './workspace-lifecycle'
 
 const log = createLogger('server:operator')
 
@@ -65,7 +77,27 @@ export interface OperatorRouteDeps {
   readonly hosts: OperatorHosts
   /** The process's holder id, as `/version` reports it. */
   readonly holderId: string
+  /** The workspace lifecycle over this process's database (POD-8490). */
+  readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift'>
 }
+
+/** The suspension kinds the operator sets and lifts here (POD-8490). */
+export const OPERATOR_SUSPENSION_KINDS = ['abuse', 'billing'] as const
+type OperatorSuspensionKind = (typeof OPERATOR_SUSPENSION_KINDS)[number]
+const OPERATOR_LEVELS: readonly SettableLevel[] = ['read_only', 'suspended']
+
+const operatorKind = (kind: string): OperatorSuspensionKind | undefined =>
+  (OPERATOR_SUSPENSION_KINDS as readonly string[]).includes(kind)
+    ? (kind as OperatorSuspensionKind)
+    : undefined
+
+/** The status a lifecycle refusal answers with. */
+const refusalStatus = (refusal: LifecycleRefusal): 400 | 404 | 409 =>
+  refusal.code === 'workspace_not_provisioned'
+    ? 404
+    : refusal.code === 'suspension_deleting'
+      ? 409
+      : 400
 
 interface HostFigures {
   readonly state: HostedWorkspaceFigures['state']
@@ -167,4 +199,67 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     await deps.hosts.data.drain(id, 'moved')
     return c.json({ workspaceId: id, drained: before })
   })
+  app.get('/operator/workspaces/:id/state', async (c) => {
+    const id = asWorkspaceId(c.req.param('id'))
+    return c.json({ workspaceId: id, ...(await deps.lifecycle.stateOf(id)) })
+  })
+  app.put('/operator/workspaces/:id/suspensions/:kind', async (c) => {
+    const id = asWorkspaceId(c.req.param('id'))
+    const kind = operatorKind(c.req.param('kind'))
+    if (kind === undefined) return kindRefused(c.req.param('kind'))
+    const body = (await c.req.json().catch(() => undefined)) as
+      | { level?: unknown; reason?: unknown }
+      | undefined
+    const level = OPERATOR_LEVELS.find((candidate) => candidate === body?.level)
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : ''
+    if (level === undefined || reason === '') {
+      return Response.json(
+        {
+          error: 'suspension_invalid',
+          message: `the body is { level: ${OPERATOR_LEVELS.join(' | ')}, reason: a non-empty text }`,
+        },
+        { status: 400 },
+      )
+    }
+    return await answered(id, async () => {
+      log.info('the operator suspends a workspace', { workspaceId: id, kind, level })
+      return await deps.lifecycle.suspend(id, { kind, level, reason, by: 'operator' })
+    })
+  })
+  app.delete('/operator/workspaces/:id/suspensions/:kind', async (c) => {
+    const id = asWorkspaceId(c.req.param('id'))
+    const kind = operatorKind(c.req.param('kind'))
+    if (kind === undefined) return kindRefused(c.req.param('kind'))
+    return await answered(id, async () => {
+      log.info('the operator lifts a suspension of a workspace', { workspaceId: id, kind })
+      return await deps.lifecycle.lift(id, kind, 'operator')
+    })
+  })
+
+  /** The answer of a suspension change: the workspace's state after it, or the refusal. */
+  async function answered(id: WorkspaceId, change: () => Promise<boolean>): Promise<Response> {
+    try {
+      const changed = await change()
+      return Response.json({ workspaceId: id, changed, ...(await deps.lifecycle.stateOf(id)) })
+    } catch (error) {
+      if (!(error instanceof LifecycleRefusal)) throw error
+      return Response.json(
+        { error: error.code, message: error.message },
+        { status: refusalStatus(error) },
+      )
+    }
+  }
+}
+
+/** A kind the operator does not set here: `deletion` has its own routes. */
+function kindRefused(kind: string): Response {
+  return Response.json(
+    {
+      error: 'suspension_kind_refused',
+      message:
+        `the operator sets suspensions of kind ${OPERATOR_SUSPENSION_KINDS.join(' or ')} here, ` +
+        `not '${kind}'`,
+    },
+    { status: 400 },
+  )
 }

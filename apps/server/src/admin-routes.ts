@@ -37,6 +37,7 @@ import {
   type SettingsAuditRepository,
 } from './store/settings-audit'
 import type { UsersRepository } from './store/users'
+import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 /** The admin area's sections, in the order the client shows them. */
 export const ADMIN_SECTIONS = ['people', 'access', 'machines', 'instance', 'audit'] as const
@@ -194,12 +195,14 @@ export function registerAdminRoutes(
   },
 ) {
   const routes = new Hono()
-  routes.onError((error, c) =>
-    c.json(
+  routes.onError((error, c) => {
+    const suspended = workspaceSuspendedAnswer(error)
+    if (suspended !== undefined) return c.json(suspended.body, suspended.status)
+    return c.json(
       { error: error instanceof z.ZodError ? 'Invalid request' : 'Unable to read this section' },
       400,
-    ),
-  )
+    )
+  })
   routes.use('*', async (c, next) => {
     const options = deps(c.req.raw)
     c.header('Cache-Control', 'no-store')

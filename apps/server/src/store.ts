@@ -41,7 +41,7 @@ import {
   PENDING_UPLOAD_EXPIRY,
   scheduleUploadExpiry,
 } from './modules/files/cleanup-refs'
-import { scheduleHousekeeping, seedHousekeepingJobs } from './modules/housekeeping/schedule'
+import { scheduleHousekeeping } from './modules/housekeeping/schedule'
 import { scheduleJob } from './modules/jobs/schedule'
 import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
 import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
@@ -57,11 +57,7 @@ import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
 import { CredentialSignInAttemptsRepository } from './store/credential-sign-in-attempts'
 import { CredentialsRepository, type VaultKeyCheck } from './store/credentials'
-import {
-  provisionWorkspaceFeed,
-  workspaceFeedIdentity,
-  workspaceMemberExists,
-} from './store/database'
+import { workspaceFeedIdentity, workspaceMemberExists } from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
@@ -149,7 +145,6 @@ import { SignInCarryOverRepository } from './store/sign-in-carry-over'
 import { TableWrites } from './store/table-writes'
 import { TranscriptCostsRepository } from './store/transcript-costs'
 import { UserDockShellRepository, UserLayoutRepository } from './store/user-layout'
-
 import { UsersRepository } from './store/users'
 import { wakeUpPollOf } from './store/wake-up-reads'
 import { WorkflowsRepository } from './store/workflows'
@@ -166,6 +161,7 @@ import {
 } from './store/workspace-wake-up-local'
 import { pgWakeUpTransport } from './store/workspace-wake-up-pg'
 import { storeEngineFor } from './store-database'
+import { WorkspaceLifecycle } from './workspace-lifecycle'
 
 const log = createLogger('server:store')
 
@@ -357,6 +353,9 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    */
   workspaceReadLeases?: { exempt(workspaceId: string): boolean }
 }
+
+/** A write to a suspended workspace (POD-8490), refused by its write lock; see the class. */
+export { WorkspaceSuspendedError } from './store/executor/errors'
 
 /**
  * A workspace's store was opened before the workspace was provisioned: it has no
@@ -835,20 +834,23 @@ export class StoreDatabase {
   }
 
   /**
-   * Create `workspaceId`'s provisioning row (`store/database.ts`), in the global
-   * context. Idempotent: a provisioned workspace keeps its row.
+   * Provision `workspaceId` (`WorkspaceLifecycle.provision`, POD-8490): its provisioning row
+   * (`store/database.ts`), its state row, its housekeeping jobs and its `provisioned` event, in
+   * the global context. Idempotent: a provisioned workspace keeps its rows.
    */
   async provisionWorkspace(workspaceId: WorkspaceId): Promise<void> {
-    await this.queries.createOrJoinTransaction(async () => {
-      await provisionWorkspaceFeed(this.queries.db).run({
-        workspaceId,
-        feedId: randomUUID(),
-        epoch: randomUUID(),
-        mintedAt: Date.now(),
-      })
-      await seedHousekeepingJobs(this, workspaceId)
-    })
+    await this.workspaceLifecycle.provision(workspaceId)
   }
+
+  /**
+   * WHETHER EACH WORKSPACE MAY BE USED (POD-8490, `workspace-lifecycle.ts`): provisioning,
+   * suspensions and their state, over this database. Made on first use.
+   */
+  get workspaceLifecycle(): WorkspaceLifecycle {
+    this.lifecycleService ??= new WorkspaceLifecycle(this)
+    return this.lifecycleService
+  }
+  private lifecycleService: WorkspaceLifecycle | undefined
 
   /**
    * `workspaceId`'s store: its repositories over this database, made on the

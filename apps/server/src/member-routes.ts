@@ -16,6 +16,7 @@ import {
   type WorkspaceLimitsOf,
 } from './plan-limits'
 import type { UsersRepository } from './store/users'
+import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 export const REAUTH_REQUIRED = 'reauth_required'
 const MemberTarget = z.object({ id: z.string().min(1), current: z.string().max(1024).optional() })
@@ -101,6 +102,8 @@ export function registerMemberRoutes(
 ) {
   const routes = new Hono()
   routes.onError(async (error, c) => {
+    const suspended = workspaceSuspendedAnswer(error)
+    if (suspended !== undefined) return c.json(suspended.body, suspended.status)
     // A plan's limit (POD-8439): the one refusal every transport answers.
     const limited = await planLimitOf(error, deps(c.req.raw).workspaceLimits)
     const answer = planLimitAnswer(limited)

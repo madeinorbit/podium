@@ -401,7 +401,7 @@ describe.runIf(testStoreEngine() === 'pg')('per-workspace write slots on Postgre
     url = (await emptyPgTestDatabase('file')).url
     admin = connectPgTest(url, 1)
     for (const statement of [
-      'CREATE TABLE sync_feed (workspace_id text COLLATE "C" PRIMARY KEY, head_seq bigint NOT NULL DEFAULT 0)',
+      'CREATE TABLE sync_feed (workspace_id text COLLATE "C" PRIMARY KEY, head_seq bigint NOT NULL DEFAULT 0, suspended_level text)',
       "INSERT INTO sync_feed (workspace_id) VALUES ('ws_a'), ('ws_b')",
       'CREATE TABLE notes (id text COLLATE "C" PRIMARY KEY, body text)',
     ]) {

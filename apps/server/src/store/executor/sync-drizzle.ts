@@ -29,7 +29,13 @@ import type { InstallTableExport } from '../workspace-manifest'
 import { bindingFor, type StoreDialect, type StoreTables } from './binding'
 import { assertJoinable, currentScope, currentStoreContext, runRootStatementIn } from './context'
 import type { QueryClient, SqlRunResult, StatementIntent } from './driver'
-import { GLOBAL_CONTEXT, type StoreContext, workspaceContext } from './transaction-context'
+import {
+  GLOBAL_CONTEXT,
+  type StoreContext,
+  type SystemWrite,
+  systemWriteContext,
+  workspaceContext,
+} from './transaction-context'
 
 export {
   type Bound,
@@ -396,6 +402,29 @@ export function workspaceQueries(base: GlobalQueries, workspaceId: WorkspaceId):
   // A root statement of this workspace tells the executor and the driver its workspace,
   // on both engines: the executor refuses it while the workspace is unhealthy (POD-8089),
   // and on Postgres a root write takes the workspace's lock (POD-6958 design 2.4).
+  return Object.freeze({
+    db: queryHandle(base.rootDb, context, currentStoreContext, runRootStatementIn),
+    createOrJoinTransaction: async <T>(fn: () => Promise<T>) => await source.transact(fn, context),
+  })
+}
+
+/**
+ * A WORKSPACE'S QUERIES FOR A SYSTEM WRITE (POD-8490): as {@link workspaceQueries}, with the
+ * context carrying `pass` (`transaction-context.ts`, `SystemWrite`), so a transaction it opens,
+ * or a root statement on its handle, takes the workspace's lock without the suspension check.
+ * Work of the workspace that joins the transaction (a repository's own) runs under it. Made
+ * per system operation: they are rare.
+ */
+export function systemWriteQueries(
+  base: GlobalQueries,
+  workspaceId: WorkspaceId,
+  pass: SystemWrite,
+): WorkspaceQueries {
+  const source = querySources.get(base)
+  if (source === undefined) {
+    throw new Error('system write queries are made from the queries a store executor built')
+  }
+  const context = systemWriteContext(workspaceId, pass)
   return Object.freeze({
     db: queryHandle(base.rootDb, context, currentStoreContext, runRootStatementIn),
     createOrJoinTransaction: async <T>(fn: () => Promise<T>) => await source.transact(fn, context),

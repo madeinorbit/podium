@@ -44,6 +44,7 @@ import { LimitsUnavailable, PlanLimitReached } from './plan-limits'
 import type { RegistryModules, SessionRegistry } from './relay'
 import type { RepoRegistry } from './repo-registry'
 import type { ServerRoleConfig } from './roles'
+import { workspaceSuspendedIn } from './store/executor/errors'
 import { withOperation } from './store/executor/operation-scope'
 import type { UsersRepository } from './store/users'
 import type { DataComposition } from './workspace-composition'
@@ -299,7 +300,13 @@ export function errorShapeWithCause<
         ? { code: error.cause.code }
         : undefined
   const refused = credentialRefusalIn(error.cause)
-  const refusalCode = refused ? credentialRefusalCode(refused.refusal) : undefined
+  // A write to a suspended workspace (POD-8490) answers in words, with its code.
+  const suspended = refused ? undefined : workspaceSuspendedIn(error.cause)
+  const refusalCode = refused
+    ? credentialRefusalCode(refused.refusal)
+    : suspended
+      ? suspended.code
+      : undefined
   const causeChain =
     !diagnostics || refused || error.cause === undefined || error.cause === null
       ? undefined
@@ -458,10 +465,23 @@ const refusals = core.middleware(async ({ next }) => {
   if (result.ok) return result
   const refused =
     refusalInPlaceOfFault(result.error) ??
+    suspendedInPlaceOfFault(result.error) ??
     brandedRefusalInPlaceOfFault(result.error) ??
     unservedHereInPlaceOfFault(result.error)
   return refused ? { ...result, error: refused } : result
 })
+
+/**
+ * A write to a suspended workspace (POD-8490, `WorkspaceSuspendedError`), however deep the
+ * store wrapped it, answers `FORBIDDEN` (403) with its sentence; the shape carries
+ * `refusalCode: 'workspace_suspended'` ({@link errorShapeWithCause}).
+ */
+export function suspendedInPlaceOfFault(error: TRPCError): TRPCError | undefined {
+  if (!isUnexpectedFailure(error)) return undefined
+  const suspended = workspaceSuspendedIn(error.cause)
+  if (suspended === undefined) return undefined
+  return new TRPCError({ code: 'FORBIDDEN', message: suspended.message, cause: suspended })
+}
 
 /**
  * A procedure that reached live state in a process without the `machine` role (POD-8102,

@@ -7,6 +7,7 @@ import type { EventBus } from './modules/bus'
 import type { RegistryModules } from './relay'
 import type { ServerRoleConfig } from './roles'
 import type { EntryPoint } from './workspace-edge'
+import type { WorkspaceLifecycle } from './workspace-lifecycle'
 
 /**
  * The build-time extension seam for the private `cloud` module
@@ -24,6 +25,10 @@ import type { EntryPoint } from './workspace-edge'
  *    with `workspaceOf(request)` (exported by this package, POD-8091): the data
  *    composition the edge bound the request to, for that request only.
  *  - `config` / `role` — the deployment identity the process booted with.
+ *  - `lifecycle` — HOSTED ONLY (POD-8490): the workspace lifecycle over the pools' database
+ *    (`workspace-lifecycle.ts`): provision a workspace, suspend and lift, read its state. The
+ *    platform's own database is a separate one, so the authority over whether a workspace may
+ *    be used is here. Absent on a self-hosted process, which never suspends its workspace.
  *
  * A process serves many workspaces and has no one registry: a plugin acts per workspace through
  * `onWorkspace` and `onMachineWorkspace` (POD-8184), and per request through `workspaceOf`.
@@ -43,6 +48,25 @@ export interface PodiumPluginHooks {
   config: PodiumConfig
   /** The resolved runtime role (roles.ts). */
   role: ServerRoleConfig
+  /** Hosted only: the workspace lifecycle (see above). Absent when self-hosted. */
+  lifecycle?: WorkspaceLifecycle
+}
+
+/**
+ * The hooks a plugin's `register` gets: the lifecycle only on a hosted process. `lifecycle` is
+ * asked for only there.
+ */
+export function pluginHooksFor(input: {
+  readonly hono: Hono
+  readonly config: PodiumConfig
+  readonly role: ServerRoleConfig
+  readonly mode: 'hosted' | 'self-hosted'
+  readonly lifecycle: () => WorkspaceLifecycle
+}): PodiumPluginHooks {
+  const { hono, config, role } = input
+  return input.mode === 'hosted'
+    ? { hono, config, role, lifecycle: input.lifecycle() }
+    : { hono, config, role }
 }
 
 /** One composable server extension. `register` runs once during startServer,

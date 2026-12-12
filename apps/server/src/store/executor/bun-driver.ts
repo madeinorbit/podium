@@ -16,6 +16,7 @@
  */
 
 import type { SqlDatabase, SqlStatement } from '@podium/runtime/sqlite'
+import { currentStoreContext, rootStatementContext } from './context'
 import type {
   BatchRouter,
   BusyRetryPolicy,
@@ -31,6 +32,7 @@ import type {
   StoreDriver,
 } from './driver'
 import { NO_BUSY_RETRY, queryClientOver, UNBOUNDED_WRITE_BUDGET_MS } from './driver'
+import { WorkspaceSuspendedError } from './errors'
 import { createStoreExecutor, type RootStoreExecutor, type StoreExecutorOptions } from './executor'
 import { attachLaneIntentAudit } from './lane-intent-audit'
 import {
@@ -38,6 +40,25 @@ import {
   instrumentDriver,
   statementProbeHubFor,
 } from './statement-probe'
+import { passesSuspension, type StoreContext } from './transaction-context'
+
+/**
+ * THE SUSPENSION CHECK ON SQLITE (POD-8490). Postgres refuses a suspended workspace in its
+ * write lock (`pg-driver.ts`); SQLite has no row lock, and its write lock (`BEGIN IMMEDIATE`)
+ * is the file's, so the write path reads the workspace's `sync_feed.suspended_level` inside
+ * the write transaction, after the lock, and refuses before the body runs. A system write
+ * (`SystemWrite`) passes. Driver-internal: the statement probe does not count it.
+ */
+const SUSPENDED_LEVEL_SQL = 'SELECT suspended_level AS level FROM sync_feed WHERE workspace_id = ?'
+
+/**
+ * A database without the column (a test's own `sync_feed`, a file before its migration) has
+ * no suspension to read. Nothing else is forgiven.
+ */
+function missingSuspensionColumn(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : ''
+  return /no such (table: sync_feed|column: suspended_level)/.test(message)
+}
 
 export interface BunDriverOptions {
   /** The shared connection. The scheduler's queue owns it. */
@@ -384,6 +405,21 @@ function session(
     if (request.intent !== 'write' || role === 'owner') return
     throw new Error(`cannot write on a ${role} session: ${request.sql}`)
   }
+  /** Refuse a write of `context`'s workspace while it is suspended; see {@link SUSPENDED_LEVEL_SQL}. */
+  const refuseIfSuspended = (context: StoreContext | undefined): void => {
+    if (context?.kind !== 'workspace' || passesSuspension(context)) return
+    let row: { level?: unknown } | undefined | null
+    try {
+      row = statement(SUSPENDED_LEVEL_SQL).get(context.workspaceId) as typeof row
+    } catch (error) {
+      if (missingSuspensionColumn(error)) return
+      throw error
+    }
+    const level = row?.level
+    if (level === 'suspended' || level === 'deleting') {
+      throw new WorkspaceSuspendedError(context.workspaceId, level)
+    }
+  }
   const runOne = (request: Statement): StatementResult => {
     assertMayWrite(request)
     const st = statement(request.sql)
@@ -398,14 +434,19 @@ function session(
   return {
     async execute(request: Statement): Promise<StatementResult> {
       live()
+      const rootWrite = !open && request.intent === 'write' && role === 'owner'
       // A write outside a transaction is its own implicit one: it takes the lock too.
-      if (writer === undefined || open || request.intent !== 'write' || role !== 'owner') {
+      if (writer === undefined || !rootWrite) {
+        // One connection, statements run synchronously: nothing of this process runs between
+        // the check and the write.
+        if (rootWrite) refuseIfSuspended(rootStatementContext())
         return runOne(request)
       }
       if (writer.insideLock !== undefined) {
         // Checked inside the lock: the write runs in a transaction of its own.
         beginImmediate()
         try {
+          refuseIfSuspended(rootStatementContext())
           const result = runOne(request)
           db.exec('COMMIT')
           return result
@@ -417,6 +458,7 @@ function session(
         }
       }
       try {
+        refuseIfSuspended(rootStatementContext())
         return runOne(request)
       } finally {
         writer.ended()
@@ -443,6 +485,9 @@ function session(
       if (implicit) beginImmediate()
       else if (boundary) db.exec(`SAVEPOINT ${boundary}`)
       try {
+        if (implicit && requests.some((request) => request.intent === 'write')) {
+          refuseIfSuspended(rootStatementContext())
+        }
         const results: StatementResult[] = []
         for (const request of requests) results.push(runOne(request))
         if (implicit) {
@@ -471,6 +516,13 @@ function session(
       const waiting = writer?.pause()
       if (waiting !== undefined) await waiting
       beginImmediate()
+      try {
+        refuseIfSuspended(currentStoreContext())
+      } catch (error) {
+        db.exec('ROLLBACK')
+        writer?.ended()
+        throw error
+      }
       open = true
     },
     async commit() {

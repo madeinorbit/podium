@@ -101,6 +101,13 @@ export type MemberAccessWakeUpListener = (memberId: UserId | undefined) => void
  */
 export type JobWakeUpListener = (workspace: string | undefined) => void
 
+/**
+ * A workspace's state changed (POD-8490): a suspension was set or lifted. Called with the
+ * workspace's id, or with none when the transport (re)connects: then re-read every workspace
+ * the listener cares about.
+ */
+export type WorkspaceStateWakeUpListener = (workspaceId: WorkspaceId | undefined) => void
+
 /** Off-feed effect ids changed; undefined after a reconnect means re-read all. */
 export type EffectWakeUpListener = (ids: readonly string[] | undefined) => void
 
@@ -152,7 +159,8 @@ export function parseSavedReadingName(
  * (POD-8106: credentials are no client records, so no log row says so); `saved-reading`, a
  * saved reading's value changed (POD-8050); `machine-link`, a machine's link row was written
  * or deleted (POD-8050); `client-log-level`, a client app's log level or its socket holder's
- * answer was saved (POD-8164). Each reaches only its own listeners.
+ * answer was saved (POD-8164); `workspace-state`, a workspace's suspensions changed (POD-8490). Each
+ * reaches only its own listeners.
  */
 export type WakeUpSignal =
   | 'log'
@@ -165,6 +173,7 @@ export type WakeUpSignal =
   | 'saved-reading'
   | 'machine-link'
   | 'client-log-level'
+  | 'workspace-state'
 
 /**
  * What a signal carries. `log` and `machine-nudge` carry the workspace id itself;
@@ -251,6 +260,13 @@ export interface WorkspaceWakeUps {
   subscribeJobs(listener: JobWakeUpListener): () => void
   /** Tell every process a job of `workspace` was scheduled. Only after its commit. */
   publishJob(workspace: string): void
+  /**
+   * POD-8490 — call `listener` whenever a workspace's suspensions changed, in any process, and
+   * with none when the transport (re)connects. Every workspace at once. Returns the unsubscribe.
+   */
+  subscribeWorkspaceState(listener: WorkspaceStateWakeUpListener): () => void
+  /** Tell every process `workspaceId`'s state changed. Only after its commit. */
+  publishWorkspaceState(workspaceId: WorkspaceId): void
   /** Off-feed effects use the same transport without adding client change-log rows. */
   subscribeEffects(workspaceId: WorkspaceId, listener: EffectWakeUpListener): () => void
   /** Only after the effect write's outermost commit. */
@@ -374,6 +390,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   /** The job listeners, for every workspace at once. */
   private readonly jobListeners = new Set<JobWakeUpListener>()
+  /** The workspace-state listeners (POD-8490), for every workspace at once. */
+  private readonly workspaceStateListeners = new Set<WorkspaceStateWakeUpListener>()
   private readonly effectListeners = new Map<WorkspaceId, Set<EffectWakeUpListener>>()
   private readonly credentialListeners = new Map<WorkspaceId, Set<CredentialWakeUpListener>>()
   /** The listeners of each named signal ({@link NamedSignal}), per workspace. */
@@ -387,6 +405,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private pendingMemberAccess = new Set<WakeUpKey>()
   private pendingVisibility = new Set<WakeUpKey>()
   private pendingJobs = new Set<WakeUpKey>()
+  private pendingWorkspaceStates = new Set<WakeUpKey>()
   private pendingEffects = new Set<WakeUpKey>()
   private pendingCredentials = new Set<WakeUpKey>()
   private pendingNamed = new Map<NamedSignal, Set<WakeUpKey>>()
@@ -418,6 +437,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       pendingMemberAccess: this.pendingMemberAccess.size,
       pendingVisibility: this.pendingVisibility.size,
       pendingJobs: this.pendingJobs.size,
+      pendingWorkspaceStates: this.pendingWorkspaceStates.size,
       pendingEffects: this.pendingEffects.size,
       pendingCredentials: this.pendingCredentials.size,
     }
@@ -594,6 +614,26 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
+  subscribeWorkspaceState(given: WorkspaceStateWakeUpListener): () => void {
+    if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
+    this.workspaceStateListeners.add(listener)
+    this.startListening()
+    return () => {
+      this.workspaceStateListeners.delete(listener)
+    }
+  }
+
+  publishWorkspaceState(workspaceId: WorkspaceId): void {
+    if (this.closed) return
+    if (this.options.batching === 'each') {
+      this.track(this.options.transport.send([workspaceId], 'workspace-state'))
+      return
+    }
+    this.pendingWorkspaceStates.add(workspaceId)
+    this.scheduleFlush()
+  }
+
   subscribeEffects(workspaceId: WorkspaceId, given: EffectWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
     const listener = bindLogContext(given)
@@ -754,6 +794,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.wakeJobs(key === INSTALL_JOB_KEY ? '' : key)
       return
     }
+    if (signal === 'workspace-state') {
+      this.wakeWorkspaceStates(key as WorkspaceId)
+      return
+    }
     const workspaceId = key as WorkspaceId
     if (signal === 'machine-nudge') {
       this.wakeNudges(this.nudgeListeners.get(workspaceId), workspaceId)
@@ -800,6 +844,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingMemberAccess.size > 0 ||
       this.pendingVisibility.size > 0 ||
       this.pendingJobs.size > 0 ||
+      this.pendingWorkspaceStates.size > 0 ||
       this.pendingEffects.size > 0 ||
       this.pendingCredentials.size > 0 ||
       this.namedPending()
@@ -822,6 +867,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.pendingMemberAccess.clear()
     this.pendingVisibility.clear()
     this.pendingJobs.clear()
+    this.pendingWorkspaceStates.clear()
     this.pendingEffects.clear()
     this.pendingCredentials.clear()
     this.pendingNamed.clear()
@@ -830,6 +876,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.memberAccessListeners.clear()
     this.visibilityListeners.clear()
     this.jobListeners.clear()
+    this.workspaceStateListeners.clear()
     this.effectListeners.clear()
     this.credentialListeners.clear()
     for (const bySignal of this.namedListeners.values()) bySignal.clear()
@@ -916,6 +963,16 @@ export class WakeUpHub implements WorkspaceWakeUps {
         listener(names)
       } catch (err) {
         log.warn('named wake-up listener threw', { signal, workspaceId, err })
+      }
+    }
+  }
+
+  private wakeWorkspaceStates(workspaceId: WorkspaceId | undefined): void {
+    for (const listener of [...this.workspaceStateListeners]) {
+      try {
+        listener(workspaceId)
+      } catch (err) {
+        log.warn('workspace state wake-up listener threw', { workspaceId, err })
       }
     }
   }
@@ -1020,6 +1077,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
         }
         // And a job signal: its runners read the queue.
         this.wakeJobs(undefined)
+        // And a workspace-state signal (POD-8490): its listeners re-read the states they hold.
+        this.wakeWorkspaceStates(undefined)
         // Off-feed effects have no log head: the runner's sweep covers a reconnect.
         for (const workspaceId of this.effectListeners.keys())
           this.wakeEffects(workspaceId, undefined)
@@ -1067,6 +1126,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingMemberAccess.size === 0 &&
       this.pendingVisibility.size === 0 &&
       this.pendingJobs.size === 0 &&
+      this.pendingWorkspaceStates.size === 0 &&
       this.pendingEffects.size === 0 &&
       this.pendingCredentials.size === 0 &&
       !this.namedPending()
@@ -1078,6 +1138,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       ['member-access', [...this.pendingMemberAccess]],
       ['visibility', [...this.pendingVisibility]],
       ['job', [...this.pendingJobs]],
+      ['workspace-state', [...this.pendingWorkspaceStates]],
       ['effect', [...this.pendingEffects]],
       ['credential', [...this.pendingCredentials]],
       ...NAMED_SIGNALS.map((signal): [WakeUpSignal, WakeUpKey[]] => [
@@ -1090,6 +1151,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.pendingMemberAccess = new Set()
     this.pendingVisibility = new Set()
     this.pendingJobs = new Set()
+    this.pendingWorkspaceStates = new Set()
     this.pendingEffects = new Set()
     this.pendingCredentials = new Set()
     this.pendingNamed = new Map()
@@ -1117,6 +1179,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
         this.pendingMemberAccess.size > 0 ||
         this.pendingVisibility.size > 0 ||
         this.pendingJobs.size > 0 ||
+        this.pendingWorkspaceStates.size > 0 ||
         this.pendingEffects.size > 0 ||
         this.pendingCredentials.size > 0 ||
         this.namedPending()

@@ -113,6 +113,7 @@ import type {
   StoreDriver,
 } from './driver'
 import { queryClientOver } from './driver'
+import { WorkspaceSuspendedError, type WriteRefusingLevel } from './errors'
 import {
   createStoreExecutor,
   type RootStoreExecutor,
@@ -127,6 +128,7 @@ import {
   translatePgError,
 } from './pg-types'
 import type { WorkspaceReadLeases } from './scheduler'
+import { passesSuspension } from './transaction-context'
 import { PlainRoundTripBaseline, WorkspaceWriteTiming } from './workspace-write-metrics'
 
 export interface PgDriverOptions {
@@ -216,12 +218,40 @@ const BEGIN_WRITE = 'BEGIN'
  * form that FAILS when the row is missing (division by zero, `22012`). A lock that
  * merely returned no row would let the statements pipelined behind it run and commit
  * unlocked; a failing one aborts the transaction, so they do not.
+ *
+ * It also FAILS WHEN THE WORKSPACE IS SUSPENDED (POD-8490): the locked row's
+ * `suspended_level` is set, and casting the marked level to an integer raises `22P02`
+ * ({@link SUSPENDED}), so nothing pipelined behind it applies. Still one statement. The
+ * level is read from the row the lock returns: under READ COMMITTED a lock that waited for
+ * the suspension's transaction returns the row as that transaction committed it, so a writer
+ * queued behind a suspension is refused (a read of another table would see the old snapshot).
  */
 const WORKSPACE_LOCK =
+  'WITH locked AS (SELECT suspended_level FROM sync_feed WHERE workspace_id = $1 FOR UPDATE) ' +
+  'SELECT 1 / (SELECT count(*)::int FROM locked) AS locked, ' +
+  "(SELECT ('podium_workspace_suspended:' || suspended_level)::int FROM locked " +
+  'WHERE suspended_level IS NOT NULL) AS suspended'
+/**
+ * A SYSTEM WRITE's lock (POD-8490, `SystemWrite` in `transaction-context.ts`): the same
+ * `FOR UPDATE` on the same row, so it serialises with every other writer of the workspace,
+ * without the suspension check.
+ */
+const WORKSPACE_LOCK_SYSTEM =
   'WITH locked AS (SELECT 1 FROM sync_feed WHERE workspace_id = $1 FOR UPDATE) ' +
   'SELECT 1 / (SELECT count(*)::int FROM locked) AS locked'
 /** What {@link WORKSPACE_LOCK} raises when the workspace has no feed row. */
 const NO_FEED_ROW = '22012'
+/**
+ * What {@link WORKSPACE_LOCK} raises when the workspace is suspended: `invalid_text_representation`,
+ * whose message quotes the marked level. Only the suspension cast can raise it in that statement.
+ */
+const SUSPENDED = '22P02'
+
+/** The write-refusing level a suspension refusal names: `deleting` when its message says so. */
+function suspendedLevelOf(error: unknown): WriteRefusingLevel {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.includes('podium_workspace_suspended:deleting') ? 'deleting' : 'suspended'
+}
 /** `idle_in_transaction_session_timeout` takes an int of milliseconds. */
 const MAX_TIMEOUT_MS = 2_147_483_647
 
@@ -528,7 +558,13 @@ function createSession(
   /** The workspace lock's steps, for a write in `context`; none for a global write. */
   const lockSteps = (context: StoreContext | undefined): Step[] =>
     context?.kind === 'workspace'
-      ? [{ sql: setLockTimeout }, { sql: WORKSPACE_LOCK, params: [context.workspaceId] }]
+      ? [
+          { sql: setLockTimeout },
+          {
+            sql: passesSuspension(context) ? WORKSPACE_LOCK_SYSTEM : WORKSPACE_LOCK,
+            params: [context.workspaceId],
+          },
+        ]
       : []
   /**
    * The failure of the lock steps, which end at index `lockAt` of `results`, or
@@ -545,6 +581,8 @@ function createSession(
       if (result?.status !== 'rejected') continue
       const code = errorCode(result.reason)
       if (code === NO_FEED_ROW) return new WorkspaceFeedRowMissingError(context.workspaceId)
+      if (code === SUSPENDED)
+        return new WorkspaceSuspendedError(context.workspaceId, suspendedLevelOf(result.reason))
       if (code === LOCK_NOT_AVAILABLE) markBusy(result.reason)
       return result.reason
     }

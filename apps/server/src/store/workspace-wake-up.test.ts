@@ -336,6 +336,29 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
     expect(foreign).toEqual([])
   })
 
+  it("carries a workspace's state change to another process after its commit (POD-8490)", async () => {
+    const store = await storeWith(0)
+    const other = furtherWriter(store)
+    const received: Array<string | undefined> = []
+    other.subscribeWorkspaceState((id) => received.push(id))
+    const ready = counter()
+    other.subscribe(store.workspaceId, ready.listener)
+    await ready.reach(1)
+    received.length = 0
+    const lifecycle = store.database.workspaceLifecycle
+    await lifecycle.provision(store.workspaceId)
+    await lifecycle.suspend(store.workspaceId, {
+      kind: 'abuse',
+      level: 'suspended',
+      reason: 'wake-up test',
+      by: 'test',
+    })
+    await vi.waitFor(() => expect(received).toContain(store.workspaceId))
+    received.length = 0
+    await lifecycle.lift(store.workspaceId, 'abuse', 'test')
+    await vi.waitFor(() => expect(received).toContain(store.workspaceId))
+  })
+
   it('does not publish an append whose transaction rolled back', async () => {
     const store = await storeWith(0)
     const publish = vi.spyOn(store.database.wakeUps, 'publish')

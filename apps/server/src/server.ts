@@ -155,6 +155,7 @@ import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
+import { pluginHooksFor } from './plugins'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters } from './process-log-writers'
 import {
@@ -238,6 +239,7 @@ import {
 } from './workspace-host'
 import { resolveWorkspaceLimits, type WorkspaceLimits } from './workspace-limits'
 import { loggedWorkspace } from './workspace-log-context'
+import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
 
@@ -1307,6 +1309,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // A request that needs what this process cannot have here: a live composition it does not
   // hold (`machine_role_required`).
   app.onError((error, c) => {
+    // A write to a suspended workspace (POD-8490) answers in words, not 500.
+    const suspended = workspaceSuspendedAnswer(error)
+    if (suspended !== undefined) {
+      c.header('cache-control', 'no-store')
+      return c.json(suspended.body, suspended.status)
+    }
     if (error instanceof MachineRoleRequired) {
       c.header('cache-control', 'no-store')
       return c.json({ error: error.code, message: error.message }, 503)
@@ -1322,6 +1330,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     registerOperatorRoutes(app, {
       token: operatorToken,
       holderId,
+      lifecycle: database.workspaceLifecycle,
       hosts: {
         data: dataHost,
         ...(liveHost
@@ -1989,7 +1998,15 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // a failing plugin aborts startup loudly rather than half-composing.
   // A plugin reaches a workspace through its compositions (`onWorkspace`, `onMachineWorkspace`;
   // POD-8184) and a request's through `workspaceOf(request)`; `register` gets no registry.
-  for (const plugin of opts.plugins ?? []) await plugin.register({ hono: app, config, role })
+  // A hosted process also hands them the workspace lifecycle (POD-8490): `hooks.lifecycle`.
+  const pluginHooks = pluginHooksFor({
+    hono: app,
+    config,
+    role,
+    mode: capabilities.mode,
+    lifecycle: () => database.workspaceLifecycle,
+  })
+  for (const plugin of opts.plugins ?? []) await plugin.register(pluginHooks)
 
   // Serve the built web UIs for external clients (browser/phone/other desktop) —
   // see desktopWebDir/phoneWebDir for where each dist comes from.

@@ -159,3 +159,48 @@ export class NoPostCommitScopeError extends StoreExecutorError {}
 export function sanitizeDatabaseError(error: unknown, message: string): unknown {
   return error instanceof DrizzleQueryError ? new Error(message, { cause: error.cause }) : error
 }
+
+/** `client-refusal.ts`'s `CLIENT_REFUSAL`: the same registered symbol. */
+const CLIENT_REFUSAL_BRAND: unique symbol = Symbol.for('podium.client-refusal')
+
+/** The suspension levels that refuse a workspace's writes (`sync_feed.suspended_level`). */
+export type WriteRefusingLevel = 'suspended' | 'deleting'
+
+/**
+ * A WRITE TO A SUSPENDED WORKSPACE (POD-8490): the workspace's `sync_feed` row carries a
+ * suspension level that refuses writes, so its write lock refused the transaction before any
+ * statement of it ran. Nothing was written. Its data is kept; a system write
+ * (`transaction-context.ts`, `SystemWrite`) still passes.
+ *
+ * A refusal written for the caller: it carries the client-refusal brand (`client-refusal.ts`,
+ * `Symbol.for('podium.client-refusal')`, spelled here so the executor imports nothing of the
+ * transports) with `FORBIDDEN`, and the tRPC and HTTP layers answer it as `workspace_suspended`
+ * (403).
+ */
+export class WorkspaceSuspendedError extends Error {
+  /** The refusal code every transport answers with. */
+  readonly code = 'workspace_suspended'
+  constructor(
+    readonly workspaceId: string,
+    readonly level: WriteRefusingLevel,
+  ) {
+    super(
+      level === 'deleting'
+        ? `This workspace is being deleted; nothing in it can be changed.`
+        : `This workspace is suspended; its data is kept, but nothing in it can be changed.`,
+    )
+    this.name = 'WorkspaceSuspendedError'
+  }
+  get [CLIENT_REFUSAL_BRAND](): 'FORBIDDEN' {
+    return 'FORBIDDEN'
+  }
+}
+
+/** The {@link WorkspaceSuspendedError} `error` is or wraps (through `cause`), if any. */
+export function workspaceSuspendedIn(error: unknown): WorkspaceSuspendedError | undefined {
+  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 8; depth++) {
+    if (at instanceof WorkspaceSuspendedError) return at
+    at = at.cause
+  }
+  return undefined
+}

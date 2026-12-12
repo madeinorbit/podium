@@ -1,0 +1,309 @@
+/**
+ * THE WORKSPACE LIFECYCLE (POD-8490; POD-7368 decided the shape): whether a workspace may be
+ * used, recorded in the database this server owns (the pools' database; the hosted platform's
+ * own database is a separate one, so the authority is here).
+ *
+ * - `provision(id)` records the workspace: its `sync_feed` row (the row every write of it
+ *   locks), its `workspace_state` row, its housekeeping jobs and a `provisioned` event, in one
+ *   global transaction. Idempotent. `StoreDatabase.provisionWorkspace` delegates here, so every
+ *   way a workspace is created records it.
+ * - `suspend(id, …)` and `lift(id, kind, by)` set and clear one actor's kind of suspension
+ *   (`billing`, `abuse`; `deletion` belongs to the deletion and purge tasks). The workspace's
+ *   effective level is its strongest row's; while it is `suspended` (or `deleting`) the
+ *   workspace's write lock refuses every write that is not a system write
+ *   (`WorkspaceSuspendedError`). The change, the derived `sync_feed.suspended_level` and the
+ *   event commit together, in the workspace's SYSTEM WRITE: it takes the workspace's lock
+ *   without the suspension check, so it waits for a write in flight and runs on a suspended
+ *   workspace. After the commit every process hears it (the `workspace-state` wake-up).
+ * - `stateOf(id)` and `statesOf(ids)` read the state in one statement.
+ *
+ * No timer and no copy in memory: every reader reads the rows (docs/agents/server-data.md).
+ * Refusing requests, sockets and jobs of a suspended workspace is POD-8491's; the read-only
+ * level's behaviour POD-8493's; the purge and `deleting` POD-8495's.
+ *
+ * THE SYSTEM WRITE PASS (`systemWrite`, POD-7368 Q4) is minted here, once per process, and
+ * goes only to this module's functions and to the files `workspace-lifecycle.test.ts` lists.
+ */
+
+import { randomUUID } from 'node:crypto'
+import type { WorkspaceId } from '@podium/model'
+import { seedHousekeepingJobs } from './modules/housekeeping/schedule'
+import type { StoreDatabase } from './store'
+import { provisionWorkspaceFeed } from './store/database'
+import { afterCommit } from './store/executor/executor'
+import { systemWriteQueries, type WorkspaceQueries } from './store/executor/sync-drizzle'
+import { mintSystemWrite, type SystemWrite } from './store/executor/transaction-context'
+import {
+  type LifecycleEvent,
+  SUSPENSION_KINDS,
+  type SuspensionKind,
+  type SuspensionLevel,
+  strongestLevel,
+  WorkspaceLifecycleStatements,
+  writeRefusingLevel,
+} from './store/workspace-lifecycle'
+
+export {
+  SUSPENSION_KINDS,
+  SUSPENSION_LEVELS,
+  type SuspensionKind,
+  type SuspensionLevel,
+} from './store/workspace-lifecycle'
+
+/**
+ * THE SYSTEM WRITE PASS OF THIS PROCESS. A transaction that carries it takes a suspended
+ * workspace's lock (`transaction-context.ts`). Import it only from a file the allowlist in
+ * `workspace-lifecycle.test.ts` names; it is never part of a request's context.
+ */
+export const systemWrite: SystemWrite = mintSystemWrite()
+
+/** A workspace's effective level: `none` while nothing suspends it. */
+export type WorkspaceLevel = 'none' | SuspensionLevel
+
+/** One suspension of a workspace, as {@link WorkspaceLifecycle.stateOf} reports it. */
+export interface WorkspaceSuspension {
+  readonly kind: SuspensionKind
+  readonly level: SuspensionLevel
+  readonly reason: string
+  readonly setBy: string
+  readonly setAt: number
+}
+
+/** What the service knows of one workspace. */
+export interface WorkspaceState {
+  /** Whether it was ever provisioned. */
+  readonly exists: boolean
+  /** When its purge finished (POD-8495); null while it has data. */
+  readonly deletedAt: number | null
+  readonly suspensions: readonly WorkspaceSuspension[]
+  /** The strongest suspension's level, `none` without one. */
+  readonly level: WorkspaceLevel
+}
+
+/** The levels {@link WorkspaceLifecycle.suspend} sets: `deleting` is the purge's own. */
+export type SettableLevel = Exclude<SuspensionLevel, 'deleting'>
+
+export interface SuspendRequest {
+  readonly kind: SuspensionKind
+  readonly level: SettableLevel
+  /** Why, in the actor's words: shown to the operator and on the account page. */
+  readonly reason: string
+  /** Who: `operator`, `platform`, … */
+  readonly by: string
+}
+
+/** Why the lifecycle refused a change. Nothing was written. */
+export type LifecycleRefusalCode =
+  | 'workspace_not_provisioned'
+  | 'suspension_invalid'
+  | 'suspension_deleting'
+
+/** A change the lifecycle refuses, in words for the caller. Nothing was written. */
+export class LifecycleRefusal extends Error {
+  constructor(
+    readonly code: LifecycleRefusalCode,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'LifecycleRefusal'
+  }
+}
+
+const SETTABLE_LEVELS: readonly SettableLevel[] = ['read_only', 'suspended']
+
+/** Whether `error` is, or wraps, the Postgres driver's refusal of a workspace with no feed row. */
+function missingFeedRow(error: unknown): boolean {
+  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 8; depth++) {
+    if (at.name === 'WorkspaceFeedRowMissingError') return true
+    at = at.cause
+  }
+  return false
+}
+
+const notProvisioned = (id: WorkspaceId) =>
+  new LifecycleRefusal(
+    'workspace_not_provisioned',
+    `workspace ${id} is not provisioned: there is no such workspace to suspend.`,
+  )
+
+/** See the module comment. One per database ({@link StoreDatabase.workspaceLifecycle}). */
+export class WorkspaceLifecycle {
+  private readonly statements: WorkspaceLifecycleStatements
+
+  constructor(
+    private readonly database: StoreDatabase,
+    private readonly clock: () => number = Date.now,
+  ) {
+    this.statements = new WorkspaceLifecycleStatements(database.queries.db)
+  }
+
+  /**
+   * Record `id` as a workspace: its feed row, its state row, its housekeeping jobs and, the
+   * first time only, a `provisioned` event. One global transaction (joined when one is open).
+   * Idempotent: a provisioned workspace keeps its feed identity, its state row and its jobs'
+   * due dates.
+   */
+  async provision(id: WorkspaceId, by = 'service'): Promise<void> {
+    const queries = this.database.queries
+    await queries.createOrJoinTransaction(async () => {
+      const at = this.clock()
+      await provisionWorkspaceFeed(queries.db).run({
+        workspaceId: id,
+        feedId: randomUUID(),
+        epoch: randomUUID(),
+        mintedAt: at,
+      })
+      if (await this.statements.insertState(id, at)) {
+        await this.event(id, { event: 'provisioned', at, by })
+      }
+      await seedHousekeepingJobs(this.database, id)
+    })
+  }
+
+  /**
+   * Set `id`'s suspension of `request.kind` to `request.level`, replacing that kind's earlier
+   * one; the other kinds' rows are untouched. Idempotent: the same level and reason again
+   * changes nothing. Returns whether anything changed. A write in flight finishes first; one
+   * that waits for the workspace's lock behind this is refused once it commits.
+   */
+  async suspend(id: WorkspaceId, request: SuspendRequest): Promise<boolean> {
+    if (!SUSPENSION_KINDS.includes(request.kind)) {
+      throw new LifecycleRefusal('suspension_invalid', `unknown suspension kind '${request.kind}'`)
+    }
+    if (!SETTABLE_LEVELS.includes(request.level)) {
+      throw new LifecycleRefusal(
+        'suspension_invalid',
+        `a suspension is set at level read_only or suspended, not '${request.level}'`,
+      )
+    }
+    return await this.inSystemWrite(id, async (queries) => {
+      const existing = await this.statements.suspension(id, request.kind)
+      if (existing?.level === 'deleting') {
+        throw new LifecycleRefusal(
+          'suspension_deleting',
+          `workspace ${id} is being deleted; its ${request.kind} suspension cannot change.`,
+        )
+      }
+      if (existing?.level === request.level && existing.reason === request.reason) return false
+      const at = this.clock()
+      await this.statements.upsertSuspension(id, { ...request, at })
+      await this.writeDerivedLevel(id, queries)
+      await this.event(id, {
+        event: 'suspended',
+        at,
+        by: request.by,
+        kind: request.kind,
+        level: request.level,
+        detail: request.reason,
+      })
+      return true
+    })
+  }
+
+  /**
+   * Clear `id`'s suspension of `kind`; the other kinds' rows keep the workspace at their level.
+   * Idempotent: lifting a kind it does not have changes nothing. A `deleting` suspension is
+   * never lifted. Returns whether anything changed.
+   */
+  async lift(id: WorkspaceId, kind: SuspensionKind, by: string): Promise<boolean> {
+    if (!SUSPENSION_KINDS.includes(kind)) {
+      throw new LifecycleRefusal('suspension_invalid', `unknown suspension kind '${kind}'`)
+    }
+    return await this.inSystemWrite(id, async (queries) => {
+      const existing = await this.statements.suspension(id, kind)
+      if (existing === undefined) return false
+      if (existing.level === 'deleting') {
+        throw new LifecycleRefusal(
+          'suspension_deleting',
+          `workspace ${id} is being deleted; that cannot be lifted.`,
+        )
+      }
+      await this.statements.deleteSuspension(id, kind)
+      await this.writeDerivedLevel(id, queries)
+      await this.event(id, {
+        event: 'suspension lifted',
+        at: this.clock(),
+        by,
+        kind,
+        level: existing.level,
+      })
+      return true
+    })
+  }
+
+  /** What the service knows of `id`, in one read. */
+  async stateOf(id: WorkspaceId): Promise<WorkspaceState> {
+    return (await this.statesOf([id])).get(id) as WorkspaceState
+  }
+
+  /** {@link stateOf} for each of `ids`, in one statement; every id has an entry. */
+  async statesOf(ids: readonly WorkspaceId[]): Promise<Map<WorkspaceId, WorkspaceState>> {
+    const stored = await this.statements.states(ids)
+    const states = new Map<WorkspaceId, WorkspaceState>()
+    for (const id of ids) {
+      const found = stored.get(id)
+      if (found === undefined) {
+        states.set(id, { exists: false, deletedAt: null, suspensions: [], level: 'none' })
+        continue
+      }
+      const level = strongestLevel(found.suspensions.map((row) => row.level)) ?? 'none'
+      states.set(id, {
+        exists: true,
+        deletedAt: found.deletedAt,
+        suspensions: found.suspensions,
+        level,
+      })
+    }
+    return states
+  }
+
+  /**
+   * Run `change` in `id`'s system write (see the module comment), and after its commit tell
+   * every process that `id`'s state changed, when `change` says it did.
+   */
+  private async inSystemWrite(
+    id: WorkspaceId,
+    change: (queries: WorkspaceQueries) => Promise<boolean>,
+  ): Promise<boolean> {
+    const queries = systemWriteQueries(this.database.queries, id, systemWrite)
+    try {
+      return await queries.createOrJoinTransaction(async () => {
+        const [state] = (await this.statements.states([id])).values()
+        if (state === undefined) throw notProvisioned(id)
+        const changed = await change(queries)
+        if (changed) {
+          afterCommit(
+            () => this.database.wakeUps.publishWorkspaceState(id),
+            'workspace state wake-up',
+          )
+        }
+        return changed
+      })
+    } catch (error) {
+      if (missingFeedRow(error)) throw notProvisioned(id)
+      throw error
+    }
+  }
+
+  /** Recompute the level that refuses writes and write it on the workspace's feed row. */
+  private async writeDerivedLevel(id: WorkspaceId, queries: WorkspaceQueries): Promise<void> {
+    const level = writeRefusingLevel(await this.statements.levels(id))
+    const changed = await this.statements.writeSuspendedLevel(queries.db, level)
+    // The state row exists but the feed row does not: never provisioned through `provision`.
+    if (changed === 0) throw notProvisioned(id)
+  }
+
+  private async event(
+    id: WorkspaceId,
+    event: {
+      readonly event: LifecycleEvent
+      readonly at: number
+      readonly by: string
+      readonly kind?: SuspensionKind
+      readonly level?: SuspensionLevel
+      readonly detail?: string
+    },
+  ): Promise<void> {
+    await this.statements.insertEvent(id, { id: randomUUID(), ...event })
+  }
+}

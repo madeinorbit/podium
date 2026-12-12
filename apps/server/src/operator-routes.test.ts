@@ -12,9 +12,12 @@ import {
   hasOperatorToken,
   OPERATOR_TOKEN_ENV,
   type OperatorHosts,
+  type OperatorRouteDeps,
   operatorTokenFor,
   registerOperatorRoutes,
 } from './operator-routes'
+import type { SessionStore } from './store'
+import { openTestStore } from './test-support/open-test-store'
 import {
   countWorkspaceStatement,
   recordWorkspaceEntry,
@@ -57,9 +60,21 @@ function hosts(events: string[]): OperatorHosts {
   }
 }
 
-function app(events: string[] = []): Hono {
+/** The lifecycle of a test that does not reach the state routes. */
+const NO_LIFECYCLE: OperatorRouteDeps['lifecycle'] = {
+  stateOf: () => Promise.reject(new Error('no lifecycle in this test')),
+  suspend: () => Promise.reject(new Error('no lifecycle in this test')),
+  lift: () => Promise.reject(new Error('no lifecycle in this test')),
+}
+
+function app(events: string[] = [], lifecycle = NO_LIFECYCLE): Hono {
   const hono = new Hono()
-  registerOperatorRoutes(hono, { token: TOKEN, holderId: 'holder-1', hosts: hosts(events) })
+  registerOperatorRoutes(hono, {
+    token: TOKEN,
+    holderId: 'holder-1',
+    hosts: hosts(events),
+    lifecycle,
+  })
   return hono
 }
 
@@ -179,5 +194,83 @@ describe("a member's perf snapshot", () => {
     expect(text).not.toContain(B)
     for (const key of ['statementsLastMinute', 'wallMs', 'requestWallMs', 'sessionsInMemory'])
       expect(text).not.toContain(key)
+  })
+})
+
+describe('the operator suspension routes (POD-8490)', () => {
+  let store: SessionStore | undefined
+  afterEach(async () => {
+    await store?.close()
+    store = undefined
+  })
+
+  const auth = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
+
+  it('set and lift an abuse suspension, and refuse kind deletion', async () => {
+    store = await openTestStore(':memory:', undefined, undefined, {
+      workspace: asWorkspaceId('ws_operator_suspend'),
+    })
+    const id = store.workspaceId
+    await store.database.workspaceLifecycle.provision(id)
+    const routes = app([], store.database.workspaceLifecycle)
+
+    const before = await routes.request(`/operator/workspaces/${id}/state`, { headers: auth })
+    expect(before.status).toBe(200)
+    expect(await before.json()).toMatchObject({ workspaceId: id, exists: true, level: 'none' })
+
+    const set = await routes.request(`/operator/workspaces/${id}/suspensions/abuse`, {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({ level: 'suspended', reason: 'spam' }),
+    })
+    expect(set.status).toBe(200)
+    expect(await set.json()).toMatchObject({
+      changed: true,
+      level: 'suspended',
+      suspensions: [{ kind: 'abuse', level: 'suspended', reason: 'spam', setBy: 'operator' }],
+    })
+
+    for (const method of ['PUT', 'DELETE']) {
+      const deletion = await routes.request(`/operator/workspaces/${id}/suspensions/deletion`, {
+        method,
+        headers: auth,
+        body: method === 'PUT' ? JSON.stringify({ level: 'suspended', reason: 'x' }) : undefined,
+      })
+      expect(deletion.status).toBe(400)
+      expect(await deletion.json()).toMatchObject({ error: 'suspension_kind_refused' })
+    }
+    const badLevel = await routes.request(`/operator/workspaces/${id}/suspensions/billing`, {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({ level: 'deleting', reason: 'x' }),
+    })
+    expect(badLevel.status).toBe(400)
+
+    const lifted = await routes.request(`/operator/workspaces/${id}/suspensions/abuse`, {
+      method: 'DELETE',
+      headers: auth,
+    })
+    expect(lifted.status).toBe(200)
+    expect(await lifted.json()).toMatchObject({ changed: true, level: 'none', suspensions: [] })
+
+    const unknown = await routes.request('/operator/workspaces/ws_never_made/suspensions/abuse', {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({ level: 'suspended', reason: 'x' }),
+    })
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toMatchObject({ error: 'workspace_not_provisioned' })
+  })
+
+  it('answer 401 without the token', async () => {
+    const routes = app()
+    const id = 'ws_operator_suspend'
+    expect((await routes.request(`/operator/workspaces/${id}/state`)).status).toBe(401)
+    for (const method of ['PUT', 'DELETE']) {
+      const answer = await routes.request(`/operator/workspaces/${id}/suspensions/abuse`, {
+        method,
+      })
+      expect(answer.status).toBe(401)
+    }
   })
 })

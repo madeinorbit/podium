@@ -1221,6 +1221,12 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
   ),
   nothing(
     `${S}store/workspace-wake-up.ts`,
+    'WakeUpHub.workspaceStateListeners',
+    'none: listeners',
+    'the workspace-state listeners (POD-8490); a wake-up carries its workspace id',
+  ),
+  nothing(
+    `${S}store/workspace-wake-up.ts`,
     'WakeUpHub.pending',
     'workspace id',
     'workspaces with a change to publish; emptied by every publish',
@@ -1252,6 +1258,13 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
     'WakeUpHub.pendingJobs',
     '(workspace id, job key)',
     'job wake-ups to publish; emptied by every publish',
+    { perWorkspace: true },
+  ),
+  nothing(
+    `${S}store/workspace-wake-up.ts`,
+    'WakeUpHub.pendingWorkspaceStates',
+    'workspace id',
+    'workspace-state wake-ups to publish; emptied by every publish',
     { perWorkspace: true },
   ),
   nothing(
