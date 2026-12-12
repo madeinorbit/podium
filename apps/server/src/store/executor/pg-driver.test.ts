@@ -43,6 +43,7 @@ import {
   WorkspaceFeedRowMissingError,
 } from './pg-driver'
 import { buildPgStoreDrizzle, type StorePgPreparedQuery } from './pg-drizzle'
+import { QUERY_TAGS_ENV, runWithQueryRoute } from './query-tags'
 import { executeRaw, prepared, preparedGlobal, workspaceQueries } from './sync-drizzle'
 import { type WorkspaceWriteObservation, workspaceWriteMetrics } from './workspace-write-metrics'
 
@@ -217,6 +218,35 @@ describe('Postgres store driver, without a database', () => {
     const driver = await openPgStoreDriver(nowhere)
     expect(driver.dialect).toBe('pg')
     await driver.close()
+  })
+})
+
+describe('statement tags on SQLite (POD-8545)', () => {
+  it('never tags: the bun driver prepares the text as written, whatever the setting', async () => {
+    const previous = process.env[QUERY_TAGS_ENV]
+    process.env[QUERY_TAGS_ENV] = '1'
+    try {
+      const database = openDatabase(':memory:')
+      const prepared: string[] = []
+      const prepare = database.prepare.bind(database)
+      database.prepare = ((text: string) => {
+        prepared.push(text)
+        return prepare(text)
+      }) as typeof database.prepare
+      const lite = createBunStoreExecutor({ database, startOpen: true })
+      try {
+        await runWithQueryRoute('api', 'trpc.probe', async () => {
+          expect(await lite.drizzle.get('SELECT 1 AS one')).toEqual({ one: 1 })
+        })
+      } finally {
+        await lite.close()
+      }
+      expect(prepared).toContain('SELECT 1 AS one')
+      expect(prepared.filter((text) => text.includes('/*'))).toEqual([])
+    } finally {
+      if (previous === undefined) delete process.env[QUERY_TAGS_ENV]
+      else process.env[QUERY_TAGS_ENV] = previous
+    }
   })
 })
 
@@ -1001,6 +1031,64 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres store driver', () => {
         }),
       ).rejects.toThrow(/cannot write on a reader session/)
       await session.close()
+    })
+  })
+
+  describe('statement tags (POD-8545)', () => {
+    /** The text Postgres received for this statement: `current_query()` is the client's text. */
+    const SENT = 'SELECT current_query() AS sent'
+    const sent = async (client: QueryClient, text = SENT): Promise<string> =>
+      ((await client.get(text)) as { sent: string }).sent
+
+    it('ends a statement with its role and route, before any semicolon', async () => {
+      const store = openStore({ queryTags: 'role-route' })
+      await runWithQueryRoute('api', 'trpc.issues.list', async () => {
+        expect(await sent(store.drizzle)).toBe(`${SENT} /*role='api',route='trpc.issues.list'*/`)
+        expect(await sent(store.drizzle, `${SENT};`)).toBe(
+          `${SENT} /*role='api',route='trpc.issues.list'*/;`,
+        )
+      })
+    })
+
+    it('escapes the values, so a route cannot end the comment', async () => {
+      const store = openStore({ queryTags: 'role-route' })
+      await runWithQueryRoute('worker', "job.it's */ x", async () => {
+        expect(await sent(store.drizzle)).toBe(
+          `${SENT} /*role='worker',route='job.it\\'s%20*%2F%20x'*/`,
+        )
+      })
+    })
+
+    it('names the workspace in application_name for the transaction only, not in the text', async () => {
+      const store = openStore({ queryTags: 'role-route' })
+      const name = "SELECT current_setting('application_name') AS name"
+      const before = (await store.drizzle.get(name)) as { name: string }
+      const inside = await store.transact(
+        async (tx) => ({
+          name: ((await tx.drizzle.get(name)) as { name: string }).name,
+          text: await sent(tx.drizzle),
+        }),
+        WS_A,
+      )
+      expect(inside.name).toBe('podium:ws_a')
+      expect(inside.text).not.toContain('workspace=')
+      const after = (await store.drizzle.get(name)) as { name: string }
+      expect(after.name).toBe(before.name)
+    })
+
+    it('puts the workspace in the text in mode text-workspace', async () => {
+      const store = openStore({ queryTags: 'text-workspace' })
+      const text = await runWithQueryRoute('api', 'trpc.probe', () =>
+        store.transact(async (tx) => await sent(tx.drizzle), WS_A),
+      )
+      expect(text).toBe(`${SENT} /*role='api',route='trpc.probe',workspace='ws_a'*/`)
+    })
+
+    it('tags nothing with the setting off', async () => {
+      const store = openStore({ queryTags: 'off' })
+      await runWithQueryRoute('api', 'trpc.issues.list', async () => {
+        expect(await sent(store.drizzle)).toBe(SENT)
+      })
     })
   })
 

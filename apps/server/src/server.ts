@@ -155,9 +155,9 @@ import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
-import { pluginHooksFor } from './plugins'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import { pluginJobs } from './plugin-jobs'
+import { pluginHooksFor } from './plugins'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters } from './process-log-writers'
 import {
@@ -198,6 +198,7 @@ import {
   storeMigratesAtBoot,
   storeWakeUpOptions,
 } from './store'
+import { setProcessQueryRole } from './store/executor/query-tags'
 import { probeStatements } from './store/executor/statement-probe'
 import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
 import type { LiveHolderMark } from './store/live-holder-mark'
@@ -665,6 +666,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // an unknown role fails the boot here. Each listener, timer and loop below
   // asks `runs`, and names itself in `started` when it starts.
   const roles = resolveServerProcessRoles(opts.roles, process.env)
+  // Statements outside every entry name the process's roles (POD-8545, query-tags.ts).
+  setProcessQueryRole(roles)
   // THE SYNC PROCESS IS NOT THIS ONE (POD-7766): `startServerProcess` hands a `sync` process
   // to `sync-process.ts` before anything here is built or loaded.
   if (isSyncProcess(roles)) {

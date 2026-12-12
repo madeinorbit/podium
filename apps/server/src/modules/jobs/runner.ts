@@ -57,6 +57,7 @@ import type { WorkspaceId } from '@podium/model'
 import { countLiveConstruction } from '../../live/live-census'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore, StoreDatabase } from '../../store'
+import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
 import {
   type ClaimedJob,
@@ -70,7 +71,11 @@ import {
   type ParkedJobs,
 } from '../../store/jobs'
 import { recordWorkspaceEntry } from '../../workspace-activity'
-import { runInWorkspaceLog, runOutsideLogContext } from '../../workspace-log-context'
+import {
+  runInWorkspaceLog,
+  runOutsideLogContext,
+  runWithWorkLog,
+} from '../../workspace-log-context'
 import type { MachineQueryService } from '../machine-queries/service'
 import {
   isReactionKind,
@@ -656,11 +661,15 @@ export class JobRunner {
     claimRequestedAt: number,
   ): Promise<JobRunResult> {
     const workspace = hold.workspaceId
+    // A JOB RUN IS THE SYSTEM'S WORK (POD-8545): its records name the `system` principal, and its
+    // statements the `worker` role and the job's kind (store/executor/query-tags.ts).
+    const run = () =>
+      runWithQueryRoute('worker', `job.${kind.kind}`, () =>
+        this.run(kind, claimed, hold, abort, claimRequestedAt),
+      )
     if (workspace === INSTALL_JOB_SCOPE)
-      return runOutsideLogContext(() => this.run(kind, claimed, hold, abort, claimRequestedAt))
-    return runInWorkspaceLog(workspace, () =>
-      this.run(kind, claimed, hold, abort, claimRequestedAt),
-    ).then((result) => {
+      return runOutsideLogContext(() => runWithWorkLog({ principal: 'system' }, run))
+    return runInWorkspaceLog(workspace, run, { principal: 'system' }).then((result) => {
       recordWorkspaceEntry(workspace, 'job', result.elapsedMs)
       return result
     })

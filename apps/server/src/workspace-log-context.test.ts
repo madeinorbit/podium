@@ -25,9 +25,11 @@ import { JobRunner } from './modules/jobs/runner'
 import { scheduleJob } from './modules/jobs/schedule'
 import { QueuedRecordWriter } from './modules/logs/queued-writer'
 import type { SessionStore } from './store'
+import { currentQueryRoute, type QueryRoute, runWithQueryRoute } from './store/executor/query-tags'
 import { inProcessWakeUpTransport, WakeUpHub } from './store/workspace-wake-up'
 import { type CapturedLogs, captureLogs } from './test-support/capture-logs'
 import { openWorkspaceStores } from './test-support/workspace-stores'
+import type { Context } from './trpc'
 import {
   configureWorkspaceActivity,
   resetWorkspaceActivity,
@@ -35,7 +37,7 @@ import {
 } from './workspace-activity'
 import { createWorkspaceEdge, WORKSPACE_ID_HEADER } from './workspace-edge'
 import { type HostClock, WorkspaceHost } from './workspace-host'
-import { loggedWorkspace, runInWorkspaceLog } from './workspace-log-context'
+import { loggedWorkspace, REQUEST_ID_HEADER, runInWorkspaceLog } from './workspace-log-context'
 
 const A = asWorkspaceId('ws_log_a')
 const B = asWorkspaceId('ws_log_b')
@@ -121,6 +123,7 @@ describe('the job runner (every lane, the background worker too)', () => {
 
   it("names the job's workspace on its run's records, and none on its scan's", async () => {
     const database = stores[0].database
+    const routes: QueryRoute[] = []
     const kinds = createJobKinds()
     const kind = kinds.define({
       kind: 'test.logs',
@@ -129,6 +132,7 @@ describe('the job runner (every lane, the background worker too)', () => {
       run: async (ctx) => {
         await sleep(1)
         log.warn('job ran', { ran: ctx.workspaceId })
+        routes.push(currentQueryRoute())
         return 'done'
       },
     })
@@ -160,6 +164,9 @@ describe('the job runner (every lane, the background worker too)', () => {
       await runner.close()
     }
     for (const record of withMsg('job ran')) expect(record.workspaceId).toBe(record.ran)
+    // POD-8545: a job run is the system's, and its statements name the worker role and its kind.
+    for (const record of withMsg('job ran')) expect(record.principal).toBe('system')
+    expect(routes).toEqual(Array(4).fill({ role: 'worker', route: 'job.test.logs' }))
     for (const record of withMsg('a due job of a kind this process does not know'))
       expect(record.workspaceId).toBeUndefined()
     // Each run counts toward its own workspace's job runs.
@@ -358,5 +365,83 @@ describe('a bound HTTP request', () => {
     const handled = withMsg('request handled')
     expect(handled).toHaveLength(3)
     for (const record of handled) expect(record.workspaceId).toBe(record.serving)
+  })
+
+  it("names its request id, the router's when it sent one, and the caller its entry is for (POD-8545)", async () => {
+    const edge = createWorkspaceEdge({
+      mode: 'hosted',
+      host: {
+        acquire: async (id) => ({
+          workspace: { id, memberOfRequest: member },
+          release: () => undefined,
+        }),
+      },
+    })
+    const app = new Hono()
+    app.use('*', edge.middleware)
+    const routes: QueryRoute[] = []
+    app.get('/sync/probe', async (c) => {
+      await sleep(1)
+      routes.push(currentQueryRoute())
+      log.warn('request named', { sentId: c.req.header(REQUEST_ID_HEADER) ?? null })
+      return c.text('ok')
+    })
+    app.get('/version', (c) => {
+      log.warn('unbound request named')
+      return c.text('ok')
+    })
+    const ask = async (path: string, requestId?: string) => {
+      const response = await app.request(path, {
+        headers: {
+          [WORKSPACE_ID_HEADER]: A,
+          ...(requestId === undefined ? {} : { [REQUEST_ID_HEADER]: requestId }),
+        },
+      })
+      expect(response.status).toBe(200)
+      await response.text()
+    }
+    await ask('/sync/probe', 'router-7f3a')
+    await ask('/sync/probe')
+    // Not an id a router sends: replaced, never written to the log as sent.
+    await ask('/sync/probe', `${'x'.repeat(200)}`)
+    await ask('/version')
+    const named = withMsg('request named')
+    expect(named).toHaveLength(3)
+    for (const record of named) {
+      expect(record.workspaceId).toBe(A)
+      expect(record.principal).toBe('member')
+    }
+    expect(named[0]?.requestId).toBe('router-7f3a')
+    expect(named[1]?.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(named[2]?.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(named[1]?.requestId).not.toBe(named[2]?.requestId)
+    // Its statements name the api role and the entry point.
+    expect(routes).toEqual(Array(3).fill({ role: 'api', route: 'http /sync/' }))
+    // An unbound request has an id too, and no workspace; nobody proved who called /version.
+    const unbound = withMsg('unbound request named')[0]
+    expect(unbound?.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(unbound?.workspaceId).toBeUndefined()
+    expect(unbound?.principal).toBeUndefined()
+  })
+})
+
+describe('a tRPC procedure (POD-8545)', () => {
+  it('narrows the principal to the one it resolved and names itself as the route', async () => {
+    const { t } = await import('./trpc')
+    const router = t.router({
+      probe: t.procedure.query(() => {
+        log.warn('procedure ran')
+        return currentQueryRoute()
+      }),
+    })
+    const caller = t.createCallerFactory(router)({
+      principal: { kind: 'agent', workspaceId: A },
+    } as unknown as Context)
+    const route = await runWithQueryRoute('api', 'http /trpc/', () =>
+      runInWorkspaceLog(A, () => caller.probe(), { requestId: 'r-1', principal: 'member' }),
+    )
+    expect(route).toEqual({ role: 'api', route: 'trpc.probe' })
+    const [record] = withMsg('procedure ran')
+    expect(record).toMatchObject({ workspaceId: A, requestId: 'r-1', principal: 'agent' })
   })
 })

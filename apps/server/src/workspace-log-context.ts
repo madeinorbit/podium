@@ -41,6 +41,17 @@
  *
  * The per-workspace activity line (workspace-activity.ts) needs no timer: it is written by a
  * workspace's own entries, so it is in that workspace's context or names it itself.
+ *
+ * WHO ASKED, AND WHICH REQUEST (POD-8545). Beside the workspace a record carries:
+ * - `requestId`: an HTTP request's id, the router's `x-request-id` when it sent a well-formed
+ *   one, else minted at the workspace edge ({@link requestIdOf}); every record of the request
+ *   and of what it starts names it.
+ * - `principal`: the kind of caller ({@link LogPrincipal}), never a name, slug or e-mail. The
+ *   edge names the caller its entry point is for (`member` for a member route, `daemon` for a
+ *   machine link, `operator`, `agent` for `/mcp`); a tRPC procedure narrows it to the principal
+ *   it resolved (`member`, `agent` or `system`); a job run is `system`; a socket's frames are
+ *   `member` (a client) or `daemon`. A route whose caller proves itself later (a sign-in, an
+ *   invitation) carries none until then.
  */
 import {
   bindLogContext,
@@ -52,9 +63,46 @@ import type { WorkspaceId } from '@podium/model'
 
 export { bindLogContext, runOutsideLogContext }
 
+/** The kind of caller a record's work is for (POD-8545). */
+export type LogPrincipal = 'member' | 'agent' | 'daemon' | 'system' | 'operator'
+
+/** What a call context adds beside the workspace. */
+export interface WorkLogFields {
+  readonly requestId?: string
+  readonly principal?: LogPrincipal
+}
+
 /** Run `fn` as work for `workspaceId`: its records, and those of what it starts, name it. */
-export function runInWorkspaceLog<T>(workspaceId: WorkspaceId | string, fn: () => T): T {
-  return runWithLogContext({ workspaceId }, fn)
+export function runInWorkspaceLog<T>(
+  workspaceId: WorkspaceId | string,
+  fn: () => T,
+  fields: WorkLogFields = {},
+): T {
+  return runWithLogContext({ ...fields, workspaceId }, fn)
+}
+
+/** Run `fn` with `fields` added to the current context (no workspace of its own). */
+export function runWithWorkLog<T>(fields: WorkLogFields, fn: () => T): T {
+  return runWithLogContext({ ...fields }, fn)
+}
+
+/** The header a router names a request with. */
+export const REQUEST_ID_HEADER = 'x-request-id'
+
+/** A request id the router may send: short, and nothing a log line could be forged with. */
+const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+/** The request's id: the router's `x-request-id` when well formed, else a new one. */
+export function requestIdOf(request: Request): string {
+  const sent = request.headers.get(REQUEST_ID_HEADER)
+  return sent !== null && REQUEST_ID.test(sent) ? sent : crypto.randomUUID()
+}
+
+/** The kind of a command principal (command-principal.ts): a `user` is a member. */
+export function principalKind(principal: {
+  readonly kind: 'user' | 'agent' | 'system'
+}): LogPrincipal {
+  return principal.kind === 'user' ? 'member' : principal.kind
 }
 
 /** The workspace the current call works for, or undefined for the process's own work. */

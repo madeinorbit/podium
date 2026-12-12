@@ -21,6 +21,11 @@
 import { addSink } from '@podium/logger'
 import { createStdoutSink } from '@podium/logger/node'
 import { startServerProcess } from '../../server-process'
+import {
+  collectPgStatementFigures,
+  type PgStatementFigures,
+  pgStatementFigures,
+} from '../../store/executor/pg-statement-figures'
 import { type PostCommitRegistry, PostCommitRunner } from '../../store/executor/post-commit'
 
 /** Set to `1`: an ordinary self-hosted server, not a hosted process. */
@@ -74,6 +79,32 @@ function acceptFaults(): void {
   })
 }
 
+/**
+ * Set to `1`: the process counts the statements its Postgres connections prepared and times
+ * their pipelines (POD-8545, pg-statement-figures.ts), and answers the harness's
+ * `{ type: 'statement-figures' }` with them and its resident memory.
+ */
+export const STATEMENT_FIGURES_ENV = 'MANY_WORKSPACES_STATEMENT_FIGURES'
+
+/** The answer to `{ type: 'statement-figures' }`. */
+export interface StatementFiguresAnswer {
+  readonly type: 'statement-figures'
+  readonly figures: PgStatementFigures
+  readonly rssBytes: number
+}
+
+function answerStatementFigures(): void {
+  collectPgStatementFigures()
+  process.on('message', (message: { type?: string }) => {
+    if (message?.type !== 'statement-figures') return
+    process.send?.({
+      type: 'statement-figures',
+      figures: pgStatementFigures(),
+      rssBytes: process.memoryUsage().rss,
+    } satisfies StatementFiguresAnswer)
+  })
+}
+
 /** What the process tells its parent once it serves. */
 export interface ServerRootReady {
   readonly type: 'ready'
@@ -85,6 +116,7 @@ export interface ServerRootReady {
 if (import.meta.main) {
   addSink(createStdoutSink({ minLevel: 'info' }))
   if (process.env[FAULTS_ENV] === '1') acceptFaults()
+  if (process.env[STATEMENT_FIGURES_ENV] === '1') answerStatementFigures()
   const selfHosted = process.env[SELF_HOSTED_ENV] === '1'
   const probe = selfHosted && process.env[START_PROBE_ENV] === '1'
   const idleDropMs = Number(process.env[IDLE_DROP_MS_ENV])

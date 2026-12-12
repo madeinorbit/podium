@@ -46,8 +46,10 @@ import type { RepoRegistry } from './repo-registry'
 import type { ServerRoleConfig } from './roles'
 import { workspaceSuspendedIn } from './store/executor/errors'
 import { withOperation } from './store/executor/operation-scope'
+import { runWithQueryRouteNamed } from './store/executor/query-tags'
 import type { UsersRepository } from './store/users'
 import type { DataComposition } from './workspace-composition'
+import { principalKind, runWithWorkLog } from './workspace-log-context'
 
 const log = createLogger('server:trpc')
 
@@ -498,9 +500,22 @@ function unservedHereInPlaceOfFault(error: TRPCError): TRPCError | undefined {
   })
 }
 
+/**
+ * WHO CALLS AND WHICH PROCEDURE (POD-8545): the call's log records name the kind of principal
+ * it resolved (`member`, `agent`, `system`; never a name), narrowing the edge's guess, and its
+ * database statements name the procedure as their route (`trpc.<path>`,
+ * store/executor/query-tags.ts).
+ */
+const callNamed = core.middleware(async ({ ctx, path, next }) =>
+  // A test's hand-built context may carry none; a request's always does.
+  runWithWorkLog(ctx.principal ? { principal: principalKind(ctx.principal) } : {}, () =>
+    runWithQueryRouteNamed(`trpc.${path}`, () => next()),
+  ),
+)
+
 /** The base procedure: the always-on timing middleware, the operation scope,
  *  and refusals answered as refusals. */
-const baseProcedure = core.procedure.use(rpcTiming).use(oneOperation).use(refusals)
+const baseProcedure = core.procedure.use(rpcTiming).use(callNamed).use(oneOperation).use(refusals)
 
 // ---------------------------------------------------------------------------
 // The query-only builder (ADR 12 D9, POD-6593)

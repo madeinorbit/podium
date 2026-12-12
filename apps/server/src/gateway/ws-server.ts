@@ -36,6 +36,7 @@ export {
 } from './native-socket'
 
 import type { LiveComposition } from '../live/live-composition'
+import { runWithQueryRoute } from '../store/executor/query-tags'
 import { recordWorkspaceEntry } from '../workspace-activity'
 import type { DataComposition } from '../workspace-composition'
 import { routedPath } from '../workspace-edge'
@@ -465,10 +466,10 @@ export function attachWebSockets(
     // THE SOCKET'S WORK IS ITS WORKSPACE'S (POD-8104): `open`, `message` and `close` run in its
     // log context, and so does everything they start.
     open(native) {
-      runInWorkspaceLog(native.data.workspaceId, () => openSocket(native))
+      socketWork(native.data, () => openSocket(native))
     },
     message(native, message) {
-      runInWorkspaceLog(native.data.workspaceId, () => receiveFrame(native, message))
+      socketWork(native.data, () => receiveFrame(native, message))
     },
     drain(native) {
       native.data.socket?.emit('drain')
@@ -484,8 +485,21 @@ export function attachWebSockets(
       socket.emit('pong')
     },
     close(native) {
-      runInWorkspaceLog(native.data.workspaceId, () => closeSocket(native))
+      socketWork(native.data, () => closeSocket(native))
     },
+  }
+
+  /**
+   * A socket's work: its workspace's (POD-8104), its caller's kind, and its statements name the
+   * `machine` role and the socket's kind (POD-8545, store/executor/query-tags.ts).
+   */
+  function socketWork(data: SocketData, fn: () => void): void {
+    const principal = data.kind === 'daemon' || data.kind === 'machine' ? 'daemon' : 'member'
+    runInWorkspaceLog(
+      data.workspaceId,
+      () => runWithQueryRoute('machine', `socket ${data.kind}`, fn),
+      { principal },
+    )
   }
 
   function openSocket(native: NativeServerWebSocket<SocketData>): void {

@@ -31,6 +31,9 @@ export async function startServerProcess(
     const { startServer } = await import('./server')
     return await startServer(opts)
   }
+  // The Sync process's statements name it (POD-8545, store/executor/query-tags.ts).
+  const { setProcessQueryRole } = await import('./store/executor/query-tags')
+  setProcessQueryRole(roles)
   // Plugins declare the same kinds in every role. Sync builds no job runner or live parts.
   const { loadPluginJobKinds } = await import('./plugin-job-kinds')
   loadPluginJobKinds(opts.plugins)

@@ -44,9 +44,16 @@ import {
 } from './identity/member-of-request'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
+import { runWithQueryRoute } from './store/executor/query-tags'
 import { recordWorkspaceEntry } from './workspace-activity'
 import type { WorkspaceHold } from './workspace-host'
-import { runInWorkspaceLog } from './workspace-log-context'
+import {
+  type LogPrincipal,
+  requestIdOf,
+  runInWorkspaceLog,
+  runWithWorkLog,
+  type WorkLogFields,
+} from './workspace-log-context'
 
 // ---------------------------------------------------------------------------
 // The entry points
@@ -507,6 +514,33 @@ export interface EdgeRefusal {
   readonly retryAfter?: number
 }
 
+/**
+ * THE CALLER AN ENTRY POINT IS FOR, as its log records name it (POD-8545): a member route's
+ * member, a machine link's daemon, the operator, `/mcp`'s agent. None for a route whose caller
+ * proves itself later (a sign-in, an invitation) or that belongs to nobody. A tRPC procedure
+ * narrows it to the principal it resolved (trpc.ts).
+ */
+export function entryPrincipal(entry: EntryPoint): LogPrincipal | undefined {
+  if (entry.path === '/daemon' || entry.path === '/machine') return 'daemon'
+  if (entry.path === '/operator/') return 'operator'
+  if (entry.path === '/mcp') return 'agent'
+  return entry.binding === 'member' || entry.binding === 'signed-in' ? 'member' : undefined
+}
+
+/** The request's own log fields: its id, and the caller its entry point is for. */
+function requestLogFields(request: Request, entry: EntryPoint): WorkLogFields {
+  const principal = entryPrincipal(entry)
+  return { requestId: requestIdOf(request), ...(principal === undefined ? {} : { principal }) }
+}
+
+/**
+ * A request's statements name the `api` role and its entry point (POD-8545,
+ * store/executor/query-tags.ts); a tRPC procedure names itself in place of `/trpc/`.
+ */
+function serveAsApi<T>(entry: EntryPoint, fn: () => T): T {
+  return runWithQueryRoute('api', `http ${entry.path}`, fn)
+}
+
 export type EdgeAnswer =
   | { kind: 'unbound'; entry: EntryPoint }
   | { kind: 'bound'; entry: EntryPoint; workspace: ServedWorkspace }
@@ -794,7 +828,11 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       release(request, { linger: false })
       return await respond(c, answer.refusal)
     }
-    if (answer.kind === 'unbound') return await next()
+    // EVERY ADMITTED REQUEST NAMES ITSELF (POD-8545): its records carry its id and caller.
+    const fields = requestLogFields(request, answer.entry)
+    if (answer.kind === 'unbound') {
+      return await runWithWorkLog(fields, () => serveAsApi(answer.entry, next))
+    }
     // A BOUND REQUEST IS ITS WORKSPACE'S WORK (POD-8104): its records, and those of what it
     // starts, name the workspace, and its wall time from here to its settle (the handler
     // returned, or its streamed body ended) counts toward the workspace's requests.
@@ -808,9 +846,15 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       recordWorkspaceEntry(workspaceId, 'request', performance.now() - startedAt)
     }
     const held = requestHolds.has(request)
+    const entry = answer.entry
     await runInWorkspaceLog(
       workspaceId,
-      async () => await serveBound(c, next, { workspaceId, settle, held }),
+      () =>
+        serveAsApi(
+          entry,
+          async () => await serveBound(c, next, { workspaceId, settle, held, fields, entry }),
+        ),
+      fields,
     )
   }
 
@@ -822,6 +866,8 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       workspaceId: WorkspaceId
       settle: (linger?: { linger: boolean }) => void
       held: boolean
+      fields: WorkLogFields
+      entry: EntryPoint
     },
   ): Promise<void> => {
     const { workspaceId, settle } = bound
@@ -856,7 +902,12 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         const stream = new ReadableStream<Uint8Array>({
           // The body is read on the server's turn, after the handler: in the workspace's log
           // context still, so a body produced while it is read names it (POD-8104).
-          pull: (controller) => runInWorkspaceLog(workspaceId, () => pull(controller)),
+          pull: (controller) =>
+            runInWorkspaceLog(
+              workspaceId,
+              () => serveAsApi(bound.entry, () => pull(controller)),
+              bound.fields,
+            ),
           async cancel(reason) {
             done()
             await reader.cancel(reason)

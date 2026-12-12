@@ -93,7 +93,7 @@
  * reported as a success, which is what Postgres's own `ROLLBACK` reply to it would be.
  */
 
-import { runOutsideLogContext } from '@podium/logger/node'
+import { currentLogContext, runOutsideLogContext } from '@podium/logger/node'
 import postgres from 'postgres'
 import type { PgTableSet } from './binding'
 import { currentStoreContext, rootStatementContext } from './context'
@@ -122,11 +122,24 @@ import {
 } from './executor'
 import { pgQueryLayer } from './pg-drizzle'
 import {
+  notePgStatementPipeline,
+  notePgStatementText,
+  pgStatementFiguresCollecting,
+} from './pg-statement-figures'
+import {
   PG_CONNECTION_PARAMETERS,
   pgTypeHandlers,
   strictTimestampsFromEnvironment,
   translatePgError,
 } from './pg-types'
+import {
+  currentQueryComment,
+  type QueryTagMode,
+  queryTagModeFrom,
+  SET_APPLICATION_NAME,
+  withSqlComment,
+  workspaceApplicationName,
+} from './query-tags'
 import type { WorkspaceReadLeases } from './scheduler'
 import { passesSuspension } from './transaction-context'
 import { PlainRoundTripBaseline, WorkspaceWriteTiming } from './workspace-write-metrics'
@@ -183,6 +196,11 @@ export interface PgDriverOptions {
    * engine.
    */
   readonly readOnly?: boolean
+  /**
+   * POD-8545 — how statements name their role, route and workspace (query-tags.ts). Defaults to
+   * `PODIUM_DATABASE_QUERY_TAGS` ({@link queryTagModeFrom}): off unless it is set.
+   */
+  readonly queryTags?: QueryTagMode
 }
 
 export interface PgStoreDriver extends StoreDriver<QueryClient> {
@@ -398,14 +416,16 @@ async function sendPipeline(
   lockAt: number,
 ): Promise<PromiseSettledResult<Rows>[]> {
   const startedAt = performance.now()
+  const collecting = pgStatementFiguresCollecting()
   const queries = steps.map((step, index) => {
+    const onexecute = collecting ? noting(step) : step.onexecute
     const query = connection
       .unsafe(
         step.sql,
         [...(step.params ?? [])] as postgres.ParameterOrJSON<never>[],
-        (step.onexecute === undefined
+        (onexecute === undefined
           ? { prepare: true }
-          : { prepare: true, onexecute: step.onexecute }) as postgres.UnsafeQueryOptions,
+          : { prepare: true, onexecute }) as postgres.UnsafeQueryOptions,
       )
       .execute()
     const failed = (error: unknown): never => {
@@ -419,6 +439,7 @@ async function sendPipeline(
       : query.catch(failed)
   })
   const results = await Promise.allSettled(queries)
+  if (collecting && statements > 0) notePgStatementPipeline(performance.now() - startedAt)
   timing.pipeline(
     performance.now() - startedAt,
     steps.length,
@@ -427,6 +448,14 @@ async function sendPipeline(
     lockAt >= 0,
   )
   return results
+}
+
+/** `step`'s `onexecute`, noting the text its connection prepares (pg-statement-figures.ts). */
+function noting(step: Step): (connection: WatchedConnection) => boolean {
+  return (connection) => {
+    notePgStatementText(connection, step.sql)
+    return step.onexecute === undefined ? true : step.onexecute(connection)
+  }
 }
 
 function firstFailure(results: readonly PromiseSettledResult<Rows>[]): unknown {
@@ -452,8 +481,16 @@ function statementResult(statement: Statement, rows: Rows): StatementResult {
   return { rows: Array.from(rows) }
 }
 
-function stepOf(statement: Statement): Step {
-  return { sql: statement.sql, params: statement.params }
+/**
+ * The workspace a statement is sent for (POD-8545): its transaction's or root statement's
+ * workspace, else the workspace whose work the call is (the log context: a global statement
+ * run while serving a workspace is that workspace's load).
+ */
+function callWorkspace(): string | undefined {
+  const context = currentStoreContext() ?? rootStatementContext()
+  if (context?.kind === 'workspace') return context.workspaceId
+  const logged = currentLogContext()?.workspaceId
+  return typeof logged === 'string' ? logged : undefined
 }
 
 type SessionRole = 'writer' | 'reader' | 'detached-reader' | 'exclusive'
@@ -476,6 +513,7 @@ interface SessionConfig {
   readonly idleInTransactionMs: number
   readonly baseline: PlainRoundTripBaseline
   readonly replanRowsWritten: number | null
+  readonly queryTags: QueryTagMode
 }
 
 /** The rows a write statement returned or changed, as postgres.js counts them. */
@@ -494,6 +532,29 @@ function createSession(
   let nextBatchBoundary = 1
   const setLockTimeout = `SET LOCAL lock_timeout = '${config.lockTimeoutMs}ms'`
   const setIdleTimeout = `SET LOCAL idle_in_transaction_session_timeout = '${config.idleInTransactionMs}ms'`
+  /**
+   * THE STATEMENT TAGS (POD-8545, query-tags.ts): the comment of the call, read when its
+   * pipeline is built, so a pipeline's statements carry one comment.
+   */
+  const tagged = (): ((sql: string) => string) => {
+    if (config.queryTags === 'off') return (sql) => sql
+    const comment = currentQueryComment(
+      config.queryTags === 'text-workspace' ? callWorkspace() : undefined,
+    )
+    return (sql) => withSqlComment(sql, comment)
+  }
+  const stepsOf = (statements: readonly Statement[]): Step[] => {
+    const tag = tagged()
+    return statements.map((statement) => ({ sql: tag(statement.sql), params: statement.params }))
+  }
+  /** The transaction names its workspace in `application_name` (mode `role-route`). */
+  const applicationNameSteps = (): Step[] => {
+    if (config.queryTags !== 'role-route') return []
+    const workspace = callWorkspace()
+    return workspace === undefined
+      ? []
+      : [{ sql: SET_APPLICATION_NAME, params: [workspaceApplicationName(workspace)] }]
+  }
   /** Set once the connection closed while this session held it (see the module comment). */
   let lost: PgConnectionLostError | undefined
   let watched: WatchedConnection | undefined
@@ -511,6 +572,7 @@ function createSession(
   const beginSteps = (begin: string): Step[] => [
     { sql: begin, onexecute: watch },
     { sql: setIdleTimeout },
+    ...applicationNameSteps(),
   ]
   const timing = new WorkspaceWriteTiming(config.baseline)
   // The open transaction's rows written, and the count at which it next re-plans.
@@ -561,7 +623,7 @@ function createSession(
       ? [
           { sql: setLockTimeout },
           {
-            sql: passesSuspension(context) ? WORKSPACE_LOCK_SYSTEM : WORKSPACE_LOCK,
+            sql: tagged()(passesSuspension(context) ? WORKSPACE_LOCK_SYSTEM : WORKSPACE_LOCK),
             params: [context.workspaceId],
           },
         ]
@@ -609,7 +671,7 @@ function createSession(
     const locked = context?.kind === 'workspace'
     if (statements.length === 1 && !locked) {
       const [statement] = statements as [Statement]
-      const [result] = await pipeline(connection, [stepOf(statement)], 1)
+      const [result] = await pipeline(connection, stepsOf([statement]), 1)
       if (result?.status === 'rejected') throw result.reason
       return [statementResult(statement, settledRows(result))]
     }
@@ -617,7 +679,7 @@ function createSession(
     if (locked) timing.begin(context.workspaceId)
     const results = await pipeline(
       connection,
-      [...head, ...statements.map(stepOf), { sql: 'COMMIT' }],
+      [...head, ...stepsOf(statements), { sql: 'COMMIT' }],
       statements.length,
       locked ? head.length - 1 : -1,
     )
@@ -651,7 +713,7 @@ function createSession(
       live()
       assertMayWrite([statement])
       if (state.kind === 'none') return (await runAtRoot([statement]))[0] as StatementResult
-      const steps = [...takePendingBegin(), ...replanSteps(), stepOf(statement)]
+      const steps = [...takePendingBegin(), ...replanSteps(), ...stepsOf([statement])]
       const results = await pipeline(connection, steps, 1)
       const failure = firstFailure(results)
       if (failure !== undefined) throw failure
@@ -670,7 +732,7 @@ function createSession(
       const head = [...takePendingBegin(), ...replanSteps(), { sql: `SAVEPOINT ${boundary}` }]
       const results = await pipeline(
         connection,
-        [...head, ...statements.map(stepOf), { sql: `RELEASE SAVEPOINT ${boundary}` }],
+        [...head, ...stepsOf(statements), { sql: `RELEASE SAVEPOINT ${boundary}` }],
         statements.length,
       )
       const failure = firstFailure(results)
@@ -850,6 +912,7 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
     lockTimeoutMs: Math.max(1, Math.floor(options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS)),
     baseline: new PlainRoundTripBaseline(),
     replanRowsWritten: replanThreshold(options.replanRowsWritten),
+    queryTags: options.queryTags ?? queryTagModeFrom(),
   }
   const sql = postgres(options.url, {
     max: poolSize,
@@ -960,6 +1023,7 @@ export function createPgStoreExecutor(
     strictTimestamps,
     onClose,
     replanRowsWritten,
+    queryTags,
     pgTables,
     ...executor
   } = options
@@ -976,6 +1040,7 @@ export function createPgStoreExecutor(
     ...(strictTimestamps !== undefined ? { strictTimestamps } : {}),
     ...(onClose !== undefined ? { onClose } : {}),
     ...(replanRowsWritten !== undefined ? { replanRowsWritten } : {}),
+    ...(queryTags !== undefined ? { queryTags } : {}),
   }
   return createStoreExecutor<QueryClient>({
     driver: createPgStoreDriver(driverOptions),

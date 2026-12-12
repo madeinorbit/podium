@@ -67,6 +67,7 @@ import {
   storeIsSecondWriter,
   storeWakeUpOptions,
 } from './store'
+import { setProcessQueryRole } from './store/executor/query-tags'
 import { storeEngineFor } from './store-database'
 
 const log = createLogger('server:background-worker')
@@ -314,6 +315,8 @@ export async function runBackgroundWorkerChildIfRequested(
   } = {},
 ): Promise<boolean> {
   if (env[BACKGROUND_WORKER_ENV] !== '1') return false
+  // Its statements name the worker role (POD-8545, store/executor/query-tags.ts).
+  setProcessQueryRole(['worker'])
   const mode = serverCapabilities({
     mode: options.mode ?? (env[BACKGROUND_WORKER_MODE_ENV] as ServerMode | undefined),
   }).mode

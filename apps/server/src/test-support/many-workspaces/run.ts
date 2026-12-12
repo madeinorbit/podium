@@ -58,7 +58,7 @@ import {
 } from './figures'
 import { type ProvisionedWorkspace, provisionWorkspaces } from './provision'
 import { TestRouter } from './router'
-import { START_PROBE_ENV } from './server-root'
+import { START_PROBE_ENV, STATEMENT_FIGURES_ENV } from './server-root'
 
 // ---- the hosted run ------------------------------------------------------------------------
 
@@ -490,6 +490,24 @@ async function hostedRun(options: HostedOptions): Promise<void> {
     })()
     const retriedBefore = drivers.reduce((sum, driver) => sum + driver.client.retriedOpens, 0)
     const failedBefore = drivers.reduce((sum, driver) => sum + driver.client.failedOpens.length, 0)
+    // THE STATEMENT FIGURES (POD-8545), before the restart replaces the machine processes: what
+    // each process's connections prepared, its pipelines' p50/p95 and its resident memory.
+    if (process.env[STATEMENT_FIGURES_ENV] === '1') {
+      const answers = await Promise.all(
+        (['machine', 'api', 'sync', 'worker'] as const)
+          .flatMap((kind) => cluster.of(kind))
+          .map(async (entry) => [entry.name, await entry.statementFigures()] as const),
+      )
+      number(
+        'statement_figures',
+        Object.fromEntries(
+          answers.map(([name, answer]) => [
+            name,
+            { ...answer.figures, rssMb: round(answer.rssBytes / 1024 / 1024) },
+          ]),
+        ),
+      )
+    }
     const stopAt = Date.now()
     const oldMachines = cluster.of('machine')
     const ends = await Promise.all(oldMachines.map((machine) => machine.stop()))

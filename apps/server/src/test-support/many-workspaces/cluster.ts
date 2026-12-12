@@ -29,6 +29,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { OPERATOR_TOKEN_ENV } from '../../operator-routes'
+import { QUERY_TAGS_ENV } from '../../store/executor/query-tags'
 import {
   connectPgTest,
   pgRunPrefix,
@@ -36,7 +37,12 @@ import {
   quotePgIdentifier,
 } from '../pg-test-database'
 import { preparePgTestServer } from '../pg-test-host'
-import { IDLE_DROP_MS_ENV, SELF_HOSTED_ENV, type ServerRootReady } from './server-root'
+import {
+  IDLE_DROP_MS_ENV,
+  SELF_HOSTED_ENV,
+  type ServerRootReady,
+  type StatementFiguresAnswer,
+} from './server-root'
 
 export type ProcessKind = 'machine' | 'api' | 'sync' | 'worker' | 'self-hosted'
 
@@ -70,6 +76,8 @@ export interface HarnessProcess {
   readonly exited: Promise<{ code: number | null; signal: string | null }>
   /** Arm the scenario-k fault (server-root.ts, `MANY_WORKSPACES_FAULTS=1`); resolves once armed. */
   faultCommit(workspaceId: string): Promise<void>
+  /** Its statement figures (server-root.ts, `MANY_WORKSPACES_STATEMENT_FIGURES=1`, POD-8545). */
+  statementFigures(): Promise<StatementFiguresAnswer>
 }
 
 export interface ClusterOptions {
@@ -222,6 +230,10 @@ export class Cluster {
       PODIUM_CONNECT: 'off',
       PODIUM_TELEMETRY: 'off',
       PODIUM_UPDATE_FEED_POLLING: 'off',
+      // The statement tags under measurement (POD-8545): the run's own setting, passed on.
+      ...(process.env[QUERY_TAGS_ENV] === undefined
+        ? {}
+        : { [QUERY_TAGS_ENV]: process.env[QUERY_TAGS_ENV] }),
       ...(this.options.idleDropMs === undefined
         ? {}
         : { [IDLE_DROP_MS_ENV]: String(this.options.idleDropMs) }),
@@ -302,6 +314,18 @@ export class Cluster {
           }
           child.on('message', onMessage)
           child.send({ type: 'fault-commit', workspaceId })
+        }),
+      statementFigures: () =>
+        new Promise<StatementFiguresAnswer>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`${name}: no statement figures`)), 10_000)
+          const onMessage = (message: StatementFiguresAnswer) => {
+            if (message?.type !== 'statement-figures') return
+            clearTimeout(timer)
+            child.off('message', onMessage)
+            resolve(message)
+          }
+          child.on('message', onMessage)
+          child.send({ type: 'statement-figures' })
         }),
       name,
       kind,
