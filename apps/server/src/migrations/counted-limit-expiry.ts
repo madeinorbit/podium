@@ -2,6 +2,7 @@
  * Counter deadline -> ordinary background job (POD-7831). The trigger is part of the count's
  * statement and transaction on both engines. It uses the queue's normal pending-due rule,
  * so a count committed during cleanup is never lost. Cleanup is install-wide and bounded.
+ * One job per scope keeps its locks in the same order as the counter rows of a sign-in.
  * A due scan wakes the worker; no request needs a timer or a second scheduling statement.
  */
 export const COUNTED_LIMIT_EXPIRY_KIND = 'limits.expire'
@@ -13,7 +14,7 @@ export function countedLimitExpirySql(dialect: 'sqlite' | 'pg'): string[] {
       : "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
   const least = dialect === 'pg' ? 'LEAST' : 'MIN'
   const schedule = `INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, revision, attempt, created_at, updated_at)
-    VALUES ('', '${COUNTED_LIMIT_EXPIRY_KIND}', '', 'worker', NEW.due, 1, 0, ${now}, ${now})
+    VALUES ('', '${COUNTED_LIMIT_EXPIRY_KIND}', NEW.scope, 'worker', NEW.due, 1, 0, ${now}, ${now})
     ON CONFLICT (workspace_id, kind, job_key) DO UPDATE SET
       due_at = CASE WHEN jobs.holder IS NOT NULL THEN jobs.due_at
         WHEN jobs.due_at IS NULL THEN excluded.due_at

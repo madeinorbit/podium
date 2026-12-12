@@ -110,7 +110,7 @@ export interface ServerProcess {
    * Absent: inbound pairing is disabled, and minting a code refuses.
    */
   readonly pairingCodes?: (
-    store: Pick<SessionStore, 'machinePairingCodes'>,
+    store: Pick<SessionStore, 'machinePairingCodes' | 'workspaceId' | 'database'>,
     installationId: () => Promise<string | undefined>,
   ) => PairingCodes
   readonly options: StartServerOptions

@@ -70,8 +70,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
         name: 'other',
         role: 'admin',
       })
-      // The public API pairing route is still machine-only (POD-8588). Exercise the actual
-      // manager through the API's data scope, without constructing a live registry.
+      await cluster.workspace(0, { op: 'member', workspaceId: A, name: 'library', role: 'member' })
+      // POD-8377 replaces this narrow test call with the public API when its conversion lands.
+      // Exercise the actual manager through the API's data scope without a live registry.
       const mint = async (index: number, workspaceId = A) =>
         (await cluster.workspace(index, {
           op: 'mintPairingBudget',

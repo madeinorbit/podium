@@ -28,6 +28,7 @@ export const countedLimits = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.scope, table.key] }),
     index('counted_limits_due_idx').on(table.due),
+    index('counted_limits_scope_due_idx').on(table.scope, table.due),
   ],
 )
 

@@ -42,7 +42,7 @@ export interface CountedLimits {
   lockedFor(keys: readonly LimitKey[], now: number): Promise<number>
   clear(key: LimitKey): Promise<void>
   /** Bounded deletion, then the earliest remaining deadline. Called by the expiry worker. */
-  sweep(now: number, limit: number): Promise<{ removed: number; next?: number }>
+  sweep(scope: string, now: number, limit: number): Promise<{ removed: number; next?: number }>
 }
 
 type Values = Record<string, string | number | null>
@@ -122,7 +122,7 @@ const clear = prepared<LimitKey>((db, t) =>
     .delete(t.countedLimits)
     .where(and(eq(t.countedLimits.scope, P('scope')), eq(t.countedLimits.key, P('key')))),
 )
-const expired = prepared<{ now: number; limit: number }, LimitKey>((db, t) => {
+const expired = prepared<{ scope: string; now: number; limit: number }, LimitKey>((db, t) => {
   const table = t.countedLimits
   return db
     .delete(table)
@@ -130,17 +130,17 @@ const expired = prepared<{ now: number; limit: number }, LimitKey>((db, t) => {
       sql`(${table.scope}, ${table.key}) IN (${db
         .select({ scope: table.scope, key: table.key })
         .from(table)
-        .where(lte(table.due, p(table.due, 'now')))
+        .where(and(eq(table.scope, P('scope')), lte(table.due, p(table.due, 'now'))))
         .orderBy(asc(table.due))
         .limit(P('limit'))}) AND ${table.due} <= ${number('now')}`,
     )
     .returning({ scope: table.scope, key: table.key })
 })
-const next = prepared<Record<string, never>, { due: number }>((db, t) =>
+const next = prepared<{ scope: string }, { due: number }>((db, t) =>
   db
     .select({ due: t.countedLimits.due })
     .from(t.countedLimits)
-    .where(isNotNull(t.countedLimits.due))
+    .where(and(eq(t.countedLimits.scope, P('scope')), isNotNull(t.countedLimits.due)))
     .orderBy(asc(t.countedLimits.due))
     .limit(1),
 )
@@ -157,6 +157,11 @@ export function createCountedLimits(database: IdentityDatabase): CountedLimits {
     async count(attempts, now) {
       if (attempts.length < 1 || attempts.length > 2)
         throw new RangeError('one or two limit layers')
+      // One expiry job per scope, and one row per scope in an attempt. Every writer takes
+      // counter and expiry-job locks in the same scope order, including two sign-in layers.
+      if (attempts.length === 2 && attempts[0]?.scope === attempts[1]?.scope)
+        throw new RangeError('limit layers must have different scopes')
+      attempts = [...attempts].sort((a, b) => (a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0))
       const values: Values = { now }
       for (const [i, attempt] of attempts.entries()) {
         if (
@@ -190,11 +195,11 @@ export function createCountedLimits(database: IdentityDatabase): CountedLimits {
     async clear(key) {
       await clear(db).run(key)
     },
-    async sweep(now, limit) {
+    async sweep(scope, now, limit) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100)
         throw new RangeError('limit must be 1 to 100')
-      const removed = await expired(db).run({ now, limit })
-      const [row] = await next(db).run({})
+      const removed = await expired(db).run({ scope, now, limit })
+      const [row] = await next(db).run({ scope })
       return { removed: removed.length, ...(row ? { next: row.due } : {}) }
     },
   }

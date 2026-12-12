@@ -497,7 +497,7 @@ export interface ApiServiceParts {
   readonly installationId: () => Promise<string | undefined>
   /** The hub's pairing codes for this workspace (`ServerProcess.pairingCodes`); absent: none. */
   readonly pairingCodes?: (
-    store: Pick<SessionStore, 'machinePairingCodes'>,
+    store: Pick<SessionStore, 'machinePairingCodes' | 'workspaceId' | 'database'>,
     installationId: () => Promise<string | undefined>,
   ) => PairingCodes
   readonly memberCredentials?: MemberCredentials

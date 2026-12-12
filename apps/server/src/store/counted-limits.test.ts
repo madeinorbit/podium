@@ -1,7 +1,14 @@
 /** Durable budgets and single-statement pins, run unchanged on SQLite and Postgres. */
-import { type CountedAttempt, type CountedLimits, createCountedLimits } from '@podium/identity'
+import {
+  type CountedAttempt,
+  type CountedLimits,
+  createCountedLimits,
+  type PgDb,
+} from '@podium/identity'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInBudget } from '../../../../packages/identity/src/sign-in'
 import { COUNTED_LIMIT_EXPIRY_KIND } from '../migrations/counted-limit-expiry'
 import { createJobKinds } from '../modules/jobs/kinds'
@@ -9,6 +16,7 @@ import { defineCountedLimitExpiry } from '../modules/limits/expiry-job'
 import type { SessionStore } from '../store'
 import { runJobNow, runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
+import { testStoreEngine } from '../test-support/pg-test-database'
 import { countStatements } from '../test-support/statement-count'
 import { storeSql } from '../test-support/store-sql'
 import { GLOBAL_CONTEXT } from './executor/transaction-context'
@@ -34,6 +42,86 @@ const rows = async () =>
   )
 
 describe('shared counted limits', () => {
+  it.runIf(testStoreEngine() === 'pg')(
+    'two concurrent failures keep counter and expiry-job locks in scope order',
+    async () => {
+      const identifier: CountedAttempt = {
+        scope: 'sign-in.identifier',
+        key: 'a',
+        max: 8,
+        windowMs: null,
+        lockMs: 300_000,
+      }
+      const source: CountedAttempt = {
+        scope: 'sign-in.source',
+        key: 'peer',
+        max: 30,
+        windowMs: 300_000,
+        lockMs: 300_000,
+      }
+      for (let n = 0; n < 7; n++) await limits.count([identifier], NOW)
+      for (let n = 0; n < 29; n++) await limits.count([source], NOW)
+      const clients = Array.from({ length: 3 }, () =>
+        postgres(store.database.location, { max: 1, idle_timeout: 0, onnotice: () => {} }),
+      )
+      const [first, second, observer] = clients
+      if (!first || !second || !observer) throw new Error('three test connections are required')
+      const port = (client: ReturnType<typeof postgres> | postgres.TransactionSql) => {
+        const db = drizzle({ client: client as ReturnType<typeof postgres> }) as unknown as PgDb
+        return createCountedLimits({ dialect: 'pg', db, transaction: async (fn) => await fn(db) })
+      }
+      const [firstBackend] = await first<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
+      if (!firstBackend) throw new Error('the first connection needs a backend')
+      const firstPid = firstBackend.pid
+      let secondPid = 0
+      let sourceLocked: () => void = () => undefined
+      const locked = new Promise<void>((resolve) => {
+        sourceLocked = resolve
+      })
+      let continueSecond: () => void = () => undefined
+      const proceed = new Promise<void>((resolve) => {
+        continueSecond = resolve
+      })
+      const b = second.begin(async (tx) => {
+        const [row] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
+        secondPid = row?.pid ?? 0
+        await tx`SELECT key FROM counted_limits WHERE scope = ${source.scope} AND key = ${source.key} FOR UPDATE`
+        sourceLocked()
+        await proceed
+        return await port(tx).count([{ ...identifier, key: 'b' }, source], NOW)
+      })
+      let a: Promise<unknown> | undefined
+      try {
+        await locked
+        a = port(first).count([identifier, source], NOW)
+        // The first failure has locked its identifier's expiry job, and now waits for B's
+        // source row. With one shared expiry job, B's source-trigger write then waits for A:
+        // the old lock cycle. Separate scope jobs let B commit and release the source.
+        await vi.waitFor(
+          async () => {
+            const [row] = await observer`SELECT pg_blocking_pids(${firstPid}) AS blockers`
+            expect(row?.blockers).toContain(secondPid)
+          },
+          { timeout: 5_000, interval: 10 },
+        )
+        continueSecond()
+        await Promise.all([a, b])
+        expect(await limits.lockedFor([identifier], NOW)).toBe(300)
+        expect(await limits.lockedFor([source], NOW)).toBe(300)
+        expect(
+          await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'sign-in.identifier'),
+        ).toBeDefined()
+        expect(
+          await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'sign-in.source'),
+        ).toBeDefined()
+      } finally {
+        continueSecond()
+        await Promise.allSettled([a, b])
+        await Promise.all(clients.map((client) => client.end({ timeout: 1 })))
+      }
+    },
+  )
+
   it('pins counting, both sign-in layers and lock checks to one statement each', async () => {
     const budget = signInBudget(limits)
     for (let n = 0; n < 8; n++) {
@@ -50,9 +138,9 @@ describe('shared counted limits', () => {
     )
     expect(check.statements).toBe(1)
     expect(check.result).toBe(300)
-    expect((await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, ''))?.dueAt).toBe(
-      NOW + 300_000,
-    )
+    expect(
+      (await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'sign-in.source'))?.dueAt,
+    ).toBe(NOW + 300_000)
   })
 
   it('shares failures with a new instance and preserves a live lock under concurrent failures', async () => {
@@ -117,25 +205,36 @@ describe('shared counted limits', () => {
       }),
     ).rejects.toThrow('rollback')
     expect(await rows()).toEqual([])
-    expect(await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, '')).toBeUndefined()
+    expect(await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'test')).toBeUndefined()
     await limits.count([attempt()], NOW)
     const held = await store.database.jobs.claim({
       workspace: '',
       kind: COUNTED_LIMIT_EXPIRY_KIND,
-      key: '',
+      key: 'test',
       lane: 'worker',
       holder: 'test',
       holdMs: 60_000,
     })
     expect(held).toBeDefined()
     await limits.count([attempt('other')], NOW + 1)
-    expect((await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, ''))?.pendingDueAt).toBe(
-      NOW + 60_001,
-    )
+    expect(
+      (await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'test'))?.pendingDueAt,
+    ).toBe(NOW + 60_001)
   })
 })
 
 describe('counter expiry job', () => {
+  it('sweeps only its own scope and leaves another scope deadline intact', async () => {
+    await limits.count([attempt('one')], NOW - 120_000)
+    await limits.count([{ ...attempt('two'), scope: 'other' }], NOW - 120_000)
+    const other = await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'other')
+    const kinds = createJobKinds()
+    defineCountedLimitExpiry(kinds, () => NOW)
+    await runJobNow(store.database, kinds, { kind: COUNTED_LIMIT_EXPIRY_KIND, key: 'test' })
+    expect((await rows()).map((row) => row.key)).toEqual(['two'])
+    expect(await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'other')).toEqual(other)
+  })
+
   it('removes at most 100 expired rows, preserves live windows and reschedules without a timer', async () => {
     for (let n = 0; n < 102; n++) await limits.count([attempt(`expired-${n}`)], NOW - 120_000)
     await limits.count([attempt('live')], NOW)
@@ -143,24 +242,26 @@ describe('counter expiry job', () => {
     const kinds = createJobKinds()
     defineCountedLimitExpiry(kinds, () => NOW)
     expect(
-      (await runJobNow(store.database, kinds, { kind: COUNTED_LIMIT_EXPIRY_KIND }))?.outcome,
+      (await runJobNow(store.database, kinds, { kind: COUNTED_LIMIT_EXPIRY_KIND, key: 'test' }))
+        ?.outcome,
     ).toBe('again')
     expect(await rows()).toHaveLength(4)
     expect(
-      (await runJobNow(store.database, kinds, { kind: COUNTED_LIMIT_EXPIRY_KIND }))?.outcome,
+      (await runJobNow(store.database, kinds, { kind: COUNTED_LIMIT_EXPIRY_KIND, key: 'test' }))
+        ?.outcome,
     ).toBe('again')
     expect((await rows()).map((row) => row.key)).toEqual(['identifier', 'live'])
-    expect((await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, ''))?.dueAt).toBe(
+    expect((await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'test'))?.dueAt).toBe(
       NOW + 60_000,
     )
     const later = createJobKinds()
     defineCountedLimitExpiry(later, () => NOW + 60_000)
     expect(
-      (await runJobTwice(store.database, later, { kind: COUNTED_LIMIT_EXPIRY_KIND })).map(
-        (r) => r?.outcome,
-      ),
+      (
+        await runJobTwice(store.database, later, { kind: COUNTED_LIMIT_EXPIRY_KIND, key: 'test' })
+      ).map((r) => r?.outcome),
     ).toEqual(['done', 'done'])
     expect((await rows()).map((row) => row.key)).toEqual(['identifier'])
-    expect(await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, '')).toBeUndefined()
+    expect(await store.database.jobs.get('', COUNTED_LIMIT_EXPIRY_KIND, 'test')).toBeUndefined()
   })
 })

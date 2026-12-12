@@ -393,7 +393,9 @@ lock, and one indexed read checks it. Pairing keys include their workspace. The 
 `(scope, key)` and `window_start` moves in the upsert so the existing windows still start on the
 first attempt. Identifier failures have no expiry before success or lock; finite windows and
 locks have a `due` deadline. Deadline triggers on both engines schedule `limits.expire` in that
-same statement. The background worker removes at most 100 expired rows per run and reschedules
+same statement, one job per scope. The upsert orders its scopes so counter rows and job rows
+are always locked in the same order. The background worker removes at most 100 expired rows
+of that scope per run and reschedules
 at the next deadline. No timer owns a budget or its cleanup. Memory-capacity eviction is no
 longer needed and cannot lift a lock.
 
