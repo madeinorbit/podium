@@ -26,13 +26,20 @@ const syncChild = async (): Promise<boolean> => {
   const { runSyncChildIfRequested } = await import('../apps/server/src/sync-child.js')
   return await runSyncChildIfRequested()
 }
+// A self-hosted server's machine child (POD-8168), the same way.
+const machineChild = async (): Promise<boolean> => {
+  if (process.env.PODIUM_MACHINE_CHILD !== '1') return false
+  const { runMachineChildIfRequested } = await import('../apps/server/src/machine-child.js')
+  return await runMachineChildIfRequested()
+}
 // The live database files are read by a child of this binary too (POD-7865): a
 // descriptor the server itself closed would release SQLite's locks on them.
 if (
   !(await runSnapshotVerifierChildIfRequested()) &&
   !(await runLiveFileChildIfRequested()) &&
   !(await backgroundWorkerChild()) &&
-  !(await syncChild())
+  !(await syncChild()) &&
+  !(await machineChild())
 ) {
   await main()
 }

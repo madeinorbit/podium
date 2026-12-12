@@ -68,6 +68,15 @@ export interface ChildSupervisorOptions {
   readonly onStatus?: (status: SupervisedChildStatus) => void
   /** Called when the child says `ready`, with the port it named (a child on loopback TCP). */
   readonly onReady?: (ready: { readonly port?: number }) => void
+  /**
+   * The child ASKS this process's supervisor something on its line (`lifecycle-channel.ts`,
+   * `onControlRequest`): a self-hosted server's machine child asks for the server's own update
+   * swap and handover (POD-8168). Absent: the ask is never heard.
+   */
+  readonly onControlRequest?: (
+    request: Record<string, unknown>,
+    respond: (result: Record<string, unknown>) => boolean,
+  ) => void
 }
 
 export class ChildSupervisor {
@@ -145,6 +154,7 @@ export class ChildSupervisor {
           this.set('running')
         }
       },
+      ...(this.options.onControlRequest ? { onControlRequest: this.options.onControlRequest } : {}),
     })
     this.exited = new Promise<void>((resolve) => {
       child.once('exit', (code, signal) => {

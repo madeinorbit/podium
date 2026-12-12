@@ -450,21 +450,19 @@ the two processes cannot disagree about what they are measuring.
 
 ## `PODIUM_SERVER_ROLES` — the parts one server process runs
 
-The server binary is one program with several parts. A process runs any mix of
-`api`, `machine` and `worker`; with none named it runs those three, which is how
-every self-hosted install runs (one service, SQLite, nothing to configure). The
+The server binary is one program with several parts. A process runs a mix of
+`api`, `machine` and `worker`, but never `api` and `machine` together: that list
+refuses the start, on a self-hosted server too. With none named a process runs
+`api` and `worker`, and starts the rest as its children: a self-hosted install is
+still one service on one port, with SQLite and nothing to configure (below). The
 Sync process (`sync`) is always a process of its own: a self-hosted server starts
-one as its child (below), and a hosted deployment runs a pool of `sync` processes.
-A hosted deployment runs a pool of processes per role over one Postgres, and never
-runs `api` and `machine` in one process: `api` and `machine` are separate processes.
-A self-hosted server still runs both in its one process; once POD-8168 has landed it
-runs the `machine` role as a child process, beside its Sync child and its background
-worker child.
+one as its child, and a hosted deployment runs a pool of `sync` processes. A hosted
+deployment runs a pool of processes per role over one Postgres.
 
 | Role | What the process runs |
 |---|---|
 | `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. It loads a workspace's data (its store, files and identity) on the first request that names it and drops it when idle; it never holds a workspace's session objects, and no request it serves can reach one: each reads and writes rows, creates a machine command, or passes a machine query to the process that holds the machine. |
-| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, the in-process daemon link an all-in-one daemon uses, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). It loads a workspace's live state (its sessions, machines and messaging) after a link or client socket is admitted, and runs that workspace's loops: the effect runner and its sweep, machine nudges and commands, the delivery and queued-input sweeps, the quota sampler and backfill, the operations cleanup. On a self-hosted server it also runs the update target's resolution and refresh and the update reconciler's boot sweep. |
+| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). It loads a workspace's live state (its sessions, machines and messaging) after a link or client socket is admitted, and runs that workspace's loops: the effect runner and its sweep, machine nudges and commands, the delivery and queued-input sweeps, the quota sampler and backfill, the operations cleanup. On a self-hosted server it also runs the update target's resolution and refresh, the update reconciler's boot sweep, the update rollout and its operations engine, and the telemetry emitter. |
 | `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health`, `/ready` and `/version` only. It cannot be listed with another role. |
 | `worker` | Background work that needs no workspace loaded: the background jobs (below), the sweep of temp files left by interrupted writes and, in a process that also holds the self-hosted workspace, the sign-in carry-over sweep, the transcript lake conversion and the recovery-snapshot catalogue. A worker-only process builds no workspace composition and no session registry. |
 
@@ -553,19 +551,19 @@ Migrating the database is not a role. On Postgres it is the deploy step
 
 Name the roles in one of three places, first one wins:
 
-1. `startServerProcess({ roles: ['api', 'machine'] })`, for a composition root
+1. `startServerProcess({ roles: ['api', 'worker'] })`, for a composition root
    (`startServer` refuses `sync`: the Sync process is another program, which
    `startServerProcess` hands over to before anything of the serving process loads);
-2. `podium server --roles api,machine`;
-3. `PODIUM_SERVER_ROLES=api,machine` in the process's environment.
+2. `podium server --roles api,worker`;
+3. `PODIUM_SERVER_ROLES=api,worker` in the process's environment.
 
 The list is comma-separated; spaces around names are ignored. An unknown name
-(`room` among them: live traffic is the `machine` role's), an empty list, or `sync`
-together with any other role fails the boot (the CLI reports it as a usage error
+(`room` among them: live traffic is the `machine` role's), an empty list, `api`
+together with `machine`, or `sync` together with any other role fails the boot (the CLI reports it as a usage error
 before anything starts), naming the accepted roles: a process that runs less
 than it was asked to must not come up looking healthy. `--roles` belongs to
-`podium server` only; `all-in-one` hosts a daemon beside its server and always
-runs every role.
+`podium server` only; `all-in-one` hosts a daemon beside its server, which starts
+its children like any self-hosted server.
 
 What a process without a role does not do: it opens none of that role's
 listeners, sockets, timers or loops. Concretely:
@@ -657,7 +655,8 @@ A `machine` process that finds none warns at start, and its agents start without
 server's tools. A hosted server adds the session's workspace to the URL.
 
 Every process logs the socket paths it serves once at start (`serving sockets`). A
-process with no role list also says there that `/feed` is relayed to its Sync child.
+process with no role list also says there that `/feed` is relayed to its Sync child and the
+live sockets to its machine child.
 
 Saved data reaches a client app on `/feed` only, from a Sync process; no process that writes
 serves it (POD-7769). A write in any process (a command, a background job, a machine report)
@@ -723,6 +722,46 @@ Sync process. A process with an explicit role list starts none (a hosted deploym
 - **Stop and update.** A stop closes the relayed sockets, then stops the child (bounded, then
   killed). `podium update` restarts the service: the new main process starts the new child and
   removes the old socket file. Nothing else changes in an update or a rollback.
+
+### The machine child of a self-hosted server (POD-8168)
+
+A server with **no role list** (every self-hosted install, all-in-one and the desktop app
+included) runs its `machine` role in ONE child process, as a hosted deployment runs it in a
+pool of its own. The person still starts one `podium server` on one port, with one service unit
+and one logs folder; each child's log lines name its role. A crash of the machine child does
+not take sign-in or the web app down. A process with an explicit role list starts none.
+
+- **The processes.** The parent (`api` and `worker`) owns the port and starts three children:
+  the Sync child, the machine child and the background worker. It migrates the database first,
+  then starts them, and reports itself ready once the machine child is.
+- **The child** is the same program: the compiled binary re-runs itself with
+  `PODIUM_MACHINE_CHILD=1` and the argument `machine-process` (a source checkout runs
+  `scripts/cli.ts` the same way). It opens the same database and state folder (on SQLite as a
+  second writer of the file) and holds every live part: the session registry, the daemon links,
+  the client sockets, the update rollout and its operations engine, the telemetry emitter.
+- **Its socket** is the Sync child's kind: `<database folder>/machine/<database name>.sock`
+  (mode 0700 folder, 0600 socket), or loopback TCP with a secret of that start on Windows
+  (`PODIUM_MACHINE_CHILD_SECRET`). It never listens on a network port.
+- **The relay.** The parent passes `/client`, `/daemon`, `/machine` and `/desktop-stream/` to
+  the child as it passes `/feed` to the Sync child: the child admits each socket (sign-in,
+  origin, the same-machine rule) on the connection facts the parent relays, and frames pass
+  unread. A client app that stops reading holds the child's sends: the parent tells the child
+  how many bytes wait on the client app's side, and the child's own limits apply to that count
+  as to a socket of its own. The procedures that need the update rollout or the emitter
+  (`updates.*`, `operations.*`, `telemetry.preview`, `telemetry.recordGithubStar`, `logs.crash`)
+  are passed to the child one call at a time; every other request is the parent's.
+- **The all-in-one daemon** stays in the CLI process and links to the machine child over
+  `/daemon` through the parent's port, as an installed daemon does.
+- **Supervision** as for the Sync child: a crash or a missed heartbeat restarts the child with
+  backoff (0, 1, 3, 10, 30 s). Meanwhile `/health`, sign-in, the web app and tRPC answer as
+  usual; the relayed sockets close with 1012 and client apps reconnect; the procedures above
+  answer 503 until it is back. `/version` shows it under `components.machine`. It exits by
+  itself as soon as the parent is gone.
+- **Stop and update.** A stop accepts nothing new, closes the relayed sockets with 1001 (going
+  away), stops the machine child, then the others. An update is driven by the operations engine
+  in the machine child, but replaces the parent and every child: the child asks the parent,
+  which asks its own supervisor to hand over; the new machine child picks the operation up from
+  its rows.
 
 ### Background jobs and the background worker child
 

@@ -127,8 +127,15 @@ export interface ServerProcess {
   readonly role: ServerRoleConfig
   readonly roles: ReadonlySet<ServerProcessRole>
   readonly runs: ProcessRuns
-  /** True when a role list named the roles; a process named by none runs everything. */
+  /** True when a role list named the roles; a process named by none is a self-hosted parent. */
   readonly rolesNamed: boolean
+  /**
+   * A self-hosted server's machine child (POD-8168, `machine-child.ts`): the connection facts of
+   * a request are its parent's judgement (`gateway/relay-facts.ts`), never its private
+   * listener's own peer; and the installation's rows-only half reads its facts but repeats none
+   * of the one-time work its parent did at start.
+   */
+  readonly machineChild: boolean
   /** A server-move recovery start: the store is query-only and nothing writes. */
   readonly recoveryOnly: boolean
   /** An upgrade rehearsal (PODIUM_REHEARSAL): no background dispatch, no traffic. */
@@ -145,7 +152,10 @@ export interface ServerProcess {
   readonly started: Set<string>
   /** Wall time the start began: a temp file older than it is a crashed write's. */
   readonly bootEnteredAt: number
-  /** The port this process listens on once bound; the requested one before. */
+  /**
+   * The server's public port once bound; the requested one before. A machine child's is its
+   * parent's (POD-8168).
+   */
   port(): number
   /**
    * The address this server claims: what Connect publishes, what the locate proof signs over and

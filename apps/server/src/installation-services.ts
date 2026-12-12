@@ -17,7 +17,6 @@
  */
 import type { OneTimeCodeOperations } from '@podium/identity'
 import type { MachineId } from '@podium/model'
-import type { LocalPortableStateControl } from '@podium/protocol'
 import {
   SERVER_MOVE_CAPABILITY,
   SERVER_MOVE_VAULT_KEY_CAPABILITY,
@@ -67,8 +66,6 @@ export interface InstallationServiceParts {
   readonly clientRelocationCodes: (() => OneTimeCodeOperations) | undefined
   /** The transcript lake's mirror, held still across a server move's final snapshot. */
   readonly transcriptLake: Pick<TranscriptLake, 'pauseMirroring' | 'resumeMirroring'>
-  /** The all-in-one process's own daemon upload fence, once it is attached. */
-  localDaemonPortableState(): LocalPortableStateControl | undefined
   readonly backgroundFileWork: { pause(): Promise<void>; resume(): void } | undefined
   readonly portableStateFence: PortableStateFenceHandle
   readonly afterServerMoveJournalCommitted: (() => void) | undefined
@@ -129,7 +126,6 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
   // restart in after it: the mirror pauses before the portable fence goes up
   // (modules/server-transfer/source-fence.ts).
   const sourceFence = sourceTransferFence({
-    daemon: () => parts.localDaemonPortableState(),
     background: parts.backgroundFileWork,
     mirror: {
       pause: async () => await parts.transcriptLake.pauseMirroring(),

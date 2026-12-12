@@ -672,7 +672,6 @@ export async function createDaemonHostRuntime(args: {
     : loadIdentity({ dir: identityStateDir })
   const machineId = opts.machineId ?? identity.machineId
   const portableStateFence = new PortableStateFence()
-  opts.localLink?.attachPortableState?.(portableStateFence)
   await mkdir(instance.runtimeDir, { recursive: true })
   const bindingStore = await BindingStore.open({
     dir: join(instance.runtimeDir, 'session-bindings'),
@@ -1389,15 +1388,15 @@ export async function createDaemonHostRuntime(args: {
   const logForwarding = installDaemonLogForwarding({
     boot: resolveLevel('daemon'),
     /**
-     * A LOCAL LINK MEANS THIS DAEMON IS THE SERVER'S OWN PROCESS (POD-3184).
+     * THIS DAEMON MAY BE THE SERVER'S OWN PROCESS (POD-3184, POD-8168).
      *
-     * It is the same fact the boot record reports as `topology: 'local-link'`,
+     * It is the same fact the boot record reports as `topology: 'server-process'`,
      * read from the same option. There the steady stream would file a second
      * copy of records this process's own file sink has already written to this
      * machine's disk, so it is off — and a raise still forwards, which is what
      * makes an all-in-one install answer a raise with its whole process.
      */
-    coResident: opts.localLink !== undefined,
+    coResident: opts.inServerProcess === true,
     // The socket DROPS rather than queues when the link is down
     // (`connection-state.ts`), so this reports whether the frame went out and
     // the sink keeps the batch when it did not.

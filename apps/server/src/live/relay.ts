@@ -29,7 +29,6 @@ import {
   spawnedByParentSessionId,
 } from '@podium/model'
 import type {
-  LocalPortableStateControl,
   ServerMessage,
   UpdateKeyRotation,
   VisibilityResolver,
@@ -693,7 +692,6 @@ export class SessionRegistry {
   readonly memberAccess: MemberAccessFollower
   private readonly store: SessionStore
   private readonly now: () => number
-  private localDaemonPortableState: LocalPortableStateControl | undefined
   private unsubscribeAccessChanges: (() => void) | undefined
   /** Stop the client log level holder's wake-up subscription (POD-8164). */
   private closeClientLogLevels: (() => void) | undefined
@@ -3122,7 +3120,6 @@ export class SessionRegistry {
       clients: clientRegistry,
       clientRelocationCodes: options.clientRelocationCodes,
       transcriptLake,
-      localDaemonPortableState: () => this.localDaemonPortableState,
       backgroundFileWork: options.backgroundFileWork,
       portableStateFence,
       afterServerMoveJournalCommitted: options.afterServerMoveJournalCommitted,
@@ -3933,11 +3930,6 @@ export class SessionRegistry {
   async writeReceiptNow(): Promise<WriteReceipt> {
     const identity = await this.syncDelta.serving.identity()
     return { feedId: identity.feedId, epoch: identity.epoch, seq: await this.ledger.cursor() }
-  }
-
-  /** Register the daemon-local upload fence for the all-in-one process. */
-  attachLocalDaemonPortableState(control: LocalPortableStateControl): void {
-    this.localDaemonPortableState = control
   }
 
   /** All callers await one shutdown, even after its live ports have been released. */

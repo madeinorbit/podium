@@ -14,19 +14,10 @@
  *
  * A part is in the first only if it reads no field of the live composition but `data`.
  */
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createLogger, describeError } from '@podium/logger'
 import { asMachineId, asUserId } from '@podium/model'
-import {
-  CAP_TERMINAL_INPUT_BINARY_V1,
-  CAP_TERMINAL_OUTPUT_BINARY_V1,
-  type DaemonPtyInputBatch,
-  type LocalDaemonLink,
-  PeerHelloReply,
-  type UpdateTarget,
-} from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { MEMBER_FENCE_HEADER, type UpdateTarget } from '@podium/protocol'
 import {
   deleteLegacyInstancePasswordFile,
   hashPassword,
@@ -35,6 +26,7 @@ import {
 import {
   type ChildCommand,
   ChildSupervisor,
+  type ChildSupervisorOptions,
   type SupervisedChildStatus,
 } from '@podium/runtime/child-supervisor'
 import {
@@ -60,19 +52,27 @@ import { serverBuildSourceDigest } from './build-version'
 import { controlSocketHandler } from './control-socket'
 import { getFeatureStates } from './features'
 import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './first-admin-password'
-import { IN_PROCESS_DAEMON_LINK } from './gateway/daemon-link-kind'
 import {
-  createDaemonAcceptor,
-  prepareDaemonFrame,
-  recordHelloBuild,
-} from './gateway/peer-handshake'
-import { RELAY_SECRET_HEADER } from './gateway/relay-facts'
-import { createSyncPipe, type SyncPipe } from './gateway/sync-pipe'
+  CHILD_PIPE_FORWARDED_HEADERS,
+  type ChildPipe,
+  createChildPipe,
+  MACHINE_PIPE_FORWARDED_HEADERS,
+} from './gateway/child-pipe'
+import type { DaemonLinkFacts } from './gateway/daemon-link-kind'
+import { FEED_SEND_QUEUE_MAX_BYTES } from './gateway/feed-send-budget'
+import { NATIVE_BACKPRESSURE_LIMIT_BYTES } from './gateway/native-socket'
+import { RELAY_SECRET_HEADER, relayDaemonLinkHeader, relayFactHeaders } from './gateway/relay-facts'
 import { hostSignIns } from './host-sign-ins'
 import { isAllowedHttpOrigin } from './http-cors'
 import { MemberHasNoAccount } from './identity/member-credentials'
 import { buildInstallationServices } from './installation-services'
 import type { LiveComposition } from './live/live-composition'
+import { MACHINE_CHILD_STOP_BOUND_MS, machineChildAddress } from './machine-child'
+import {
+  type MachineChildCall,
+  machineChildAnswer,
+  machineChildCallPath,
+} from './machine-child-procedures'
 import type { memberLinks } from './member-links'
 import {
   convertArtifactKeys,
@@ -86,7 +86,6 @@ import { scheduleJob } from './modules/jobs/schedule'
 import { localRefreshOf } from './modules/local-refresh'
 import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
 import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
-import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { serverMoveAuthorization } from './modules/server-transfer/authorization'
 import {
   legacyTransferInProgress,
@@ -137,6 +136,7 @@ import { reportParkedUpstreamMutations } from './upstream-retirement'
 import { servedWebIdentity, servedWebSourceDigest } from './web-bundle-stamp'
 import { desktopWebDir, phoneWebDir } from './web-dirs'
 import type { DataComposition } from './workspace-composition'
+import { routedPath } from './workspace-edge'
 import { runOutsideLogContext } from './workspace-log-context'
 
 // The server's own namespace: these lines were the composition root's before they moved here.
@@ -145,12 +145,106 @@ const log = createLogger('server:http')
 /** How often expired invitations and one-time codes are deleted. */
 const IDENTITY_SWEEP_INTERVAL_MS = 60 * 60 * 1000
 
-/** The Sync child's component in `/version` (POD-7767). */
+/** The Sync child's component in `/version` (POD-7767), and the machine child's (POD-8168). */
 export interface SyncChildComponent extends SupervisedChildStatus {
-  /** The child accepted its socket and answers: `/feed` is relayed to it. */
+  /** The child accepted its socket and answers: its paths are relayed to it. */
   readonly ready: boolean
-  /** The client sockets relayed to it now. */
+  /** The sockets relayed to it now. */
   readonly sockets: number
+}
+
+/** A private child as the server's handle gives it to tests. */
+export interface PrivateChildHandle {
+  status(): SyncChildComponent
+  address(): SyncChildAddress | undefined
+  fetch(path: string): Promise<Response>
+}
+
+/** One supervised private child and the pipe to it (`private-child.ts`, `child-pipe.ts`). */
+class PrivateChild {
+  supervisor: ChildSupervisor | undefined
+  private command: ChildCommand | undefined
+  private readyPort: number | undefined
+  /** Ready once, at least: the process reports itself ready only after its machine child. */
+  readonly firstReady: Promise<void>
+  private markReady!: () => void
+  everReady = false
+
+  constructor(
+    readonly name: 'sync' | 'machine',
+    readonly pipe: ChildPipe,
+    private readonly addressOf: (
+      command: ChildCommand,
+      readyPort: number | undefined,
+    ) => SyncChildAddress | undefined,
+  ) {
+    this.firstReady = new Promise((resolve) => {
+      this.markReady = resolve
+    })
+  }
+
+  start(input: {
+    command: () => ChildCommand
+    stopGraceMs: number
+    onControlRequest?: ChildSupervisorOptions['onControlRequest']
+  }): void {
+    this.supervisor = runOutsideLogContext(
+      () =>
+        new ChildSupervisor({
+          name: this.name,
+          // Read at every start: a restart gets a new secret (Windows).
+          command: () => {
+            this.readyPort = undefined
+            this.command = input.command()
+            return this.command
+          },
+          stopGraceMs: input.stopGraceMs,
+          onReady: (ready) => {
+            this.readyPort = ready.port
+            this.everReady = true
+            this.markReady()
+          },
+          ...(input.onControlRequest ? { onControlRequest: input.onControlRequest } : {}),
+        }),
+    )
+  }
+
+  /** The child's address while it is ready; undefined while it starts, backs off or stalls. */
+  target(): SyncChildAddress | undefined {
+    if (this.supervisor?.status().state !== 'running' || this.command === undefined)
+      return undefined
+    return this.addressOf(this.command, this.readyPort)
+  }
+
+  component(): SyncChildComponent | undefined {
+    if (this.supervisor === undefined) return undefined
+    return {
+      ...this.supervisor.status(),
+      ready: this.target() !== undefined,
+      sockets: this.pipe.status().sockets,
+    }
+  }
+
+  handle(): PrivateChildHandle | undefined {
+    if (this.supervisor === undefined) return undefined
+    return {
+      status: () => this.component() as SyncChildComponent,
+      address: () => this.target(),
+      fetch: async (path: string) => {
+        const target = this.target()
+        if (target === undefined) throw new Error(`the ${this.name} child is not ready`)
+        return 'unix' in target
+          ? await fetch(`http://localhost${path}`, { unix: target.unix } as RequestInit)
+          : await fetch(`http://127.0.0.1:${target.port}${path}`, {
+              headers: { [RELAY_SECRET_HEADER]: target.secret },
+            })
+      },
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.supervisor?.close()
+  }
 }
 
 /** What {@link startInstallation} read and built: the rows-only half of the installation. */
@@ -167,22 +261,27 @@ export interface Installation extends InstallationFacts {
   /** The Sync child and the background worker child of this process (POD-7767, POD-7291). */
   /** Start what serves once the listener is bound: the Connect publisher. */
   startServing(): void
+  /** The local programs' control socket (POD-4640), on behalf of the HTTP app. */
+  openControlSocket(deps: {
+    port: number
+    memberInvites: ReturnType<typeof memberLinks>
+  }): Promise<void>
   /** The rows-only half's shutdown steps. */
   readonly persist: readonly PersistStep[]
 }
 
 /**
- * THE CHILDREN OF THIS PROCESS: the Sync child it relays `/feed` to (POD-7767) and the
- * background worker child that runs lane `worker` (POD-7291). Built at start, started where the
- * server's start says (after the listener binds), closed with the background jobs.
+ * THE CHILDREN OF THIS PROCESS: the Sync child it relays `/feed` to (POD-7767), the machine child
+ * it relays the live sockets to (POD-8168), and the background worker child that runs lane
+ * `worker` (POD-7291). Built at start, started where the server's start says (after the listener
+ * binds), closed with the background jobs: the machine child first.
  */
 export class InstallationChildren {
-  /** The Sync child's pipe, when this process relays `/feed` to one. */
-  readonly syncPipe: SyncPipe | undefined
-  private syncChild: ChildSupervisor | undefined
-  private syncChildCommand: ChildCommand | undefined
-  private syncChildReadyPort: number | undefined
-  private syncChildClosing = false
+  /** The Sync child, when this process relays `/feed` to one. */
+  private readonly sync: PrivateChild | undefined
+  /** The machine child, when this process relays the live sockets to one. */
+  private readonly machine: PrivateChild | undefined
+  private childrenClosing = false
   private backgroundWorkerChild: ChildSupervisor | undefined
   private startBackgroundChild: (() => void) | undefined
   private backgroundFilesPaused = false
@@ -192,61 +291,134 @@ export class InstallationChildren {
   constructor(
     private readonly process: ServerProcess,
     /** Where the Sync child runs: `off`, the production command, or a test's command. */
-    readonly syncChildPlacement: 'child' | 'off' | { readonly command: () => ChildCommand },
+    readonly syncChildPlacement: ChildPlacement,
+    /** Where the machine child runs, the same way (POD-8168). */
+    readonly machineChildPlacement: ChildPlacement,
+    /**
+     * The facts a daemon link's kind is judged from, read here at the port (`daemon-link-kind.ts`):
+     * the machine child reads them from the relay (POD-8168).
+     */
+    daemonLink: (request: Request) => DaemonLinkFacts,
   ) {
-    this.syncPipe =
-      syncChildPlacement === 'off' || process.rehearsal || process.recoveryOnly
+    const location = process.databaseLocation
+    // The facts this process's trust boundary works out, as `/client`'s sign-in reads them.
+    const facts = (request: Request): Record<string, string> =>
+      relayFactHeaders(process.memberOfRequest.read().factsOf(process.observedRequest(request)))
+    const noChildren = process.rehearsal
+    this.sync =
+      syncChildPlacement === 'off' || noChildren || process.recoveryOnly
         ? undefined
-        : createSyncPipe({
-            target: () => this.syncChildTarget(),
-            // The facts this process's trust boundary works out, as `/client`'s sign-in reads them.
-            factsOf: (request) =>
-              process.memberOfRequest.read().factsOf(process.observedRequest(request)),
-          })
+        : new PrivateChild(
+            'sync',
+            createChildPipe({
+              name: 'sync',
+              target: () => this.sync?.target(),
+              relayHeaders: facts,
+              forwardedHeaders: CHILD_PIPE_FORWARDED_HEADERS,
+              sendQueueMaxBytes: FEED_SEND_QUEUE_MAX_BYTES,
+              frameLimit: 'client',
+            }),
+            (command, readyPort) => syncChildAddress(location, command, readyPort),
+          )
+    // A recovery start relays `/daemon` alone, as a machine process of its own would serve it.
+    this.machine =
+      machineChildPlacement === 'off' || noChildren
+        ? undefined
+        : new PrivateChild(
+            'machine',
+            createChildPipe({
+              name: 'machine',
+              target: () => this.machine?.target(),
+              relayHeaders: (request) => {
+                const path = routedPath(request)
+                return path === '/daemon' || path === '/machine'
+                  ? { ...facts(request), ...relayDaemonLinkHeader(daemonLink(request)) }
+                  : facts(request)
+              },
+              forwardedHeaders: MACHINE_PIPE_FORWARDED_HEADERS,
+              // The child paces and drops on the client leg's pressure itself (the pressure
+              // frames); this bound is the last resort, above its own mark.
+              sendQueueMaxBytes: NATIVE_BACKPRESSURE_LIMIT_BYTES,
+              reportsPressure: true,
+            }),
+            (command, readyPort) => machineChildAddress(location, command, readyPort),
+          )
   }
 
-  /** The child's address while it is ready; undefined while it starts, backs off or stalls. */
-  syncChildTarget(): SyncChildAddress | undefined {
-    if (this.syncChild?.status().state !== 'running' || this.syncChildCommand === undefined)
-      return undefined
-    return syncChildAddress(
-      this.process.databaseLocation,
-      this.syncChildCommand,
-      this.syncChildReadyPort,
+  /** The Sync child's pipe, when this process relays `/feed` to one. */
+  get syncPipe(): ChildPipe | undefined {
+    return this.sync?.pipe
+  }
+
+  /** The machine child's pipe, when this process relays the live sockets to one. */
+  get machinePipe(): ChildPipe | undefined {
+    return this.machine?.pipe
+  }
+
+  /**
+   * A call the machine child answers, on behalf of the client of `on` (POD-8168,
+   * `machine-child-procedures.ts`); undefined without a machine child.
+   */
+  machineChildCall(on: Request): ((call: MachineChildCall) => Promise<unknown>) | undefined {
+    const pipe = this.machine?.pipe
+    if (pipe === undefined) return undefined
+    return async (call) => {
+      const { path, method, body } = machineChildCallPath(call)
+      const answer = await pipe.call(on, path, {
+        method,
+        ...(body !== undefined ? { body } : {}),
+        ...(call.signal ? { signal: call.signal } : {}),
+      })
+      return await machineChildAnswer(answer)
+    }
+  }
+
+  /** Whether `path` is the machine child's, in this process (and a recovery start's `/daemon`). */
+  relaysToMachine(path: string): boolean {
+    if (this.machine === undefined) return false
+    if (this.process.recoveryOnly) return path === '/daemon'
+    return (
+      path === '/client' ||
+      path === '/daemon' ||
+      path === '/machine' ||
+      path.startsWith('/desktop-stream/')
     )
   }
 
+  /** The Sync child's address while it is ready. */
+  syncChildTarget(): SyncChildAddress | undefined {
+    return this.sync?.target()
+  }
+
   syncChildComponent(): SyncChildComponent | undefined {
-    if (this.syncChild === undefined) return undefined
-    return {
-      ...this.syncChild.status(),
-      ready: this.syncChildTarget() !== undefined,
-      sockets: this.syncPipe?.status().sockets ?? 0,
-    }
+    return this.sync?.component()
+  }
+
+  machineChildComponent(): SyncChildComponent | undefined {
+    return this.machine?.component()
   }
 
   /** The Sync child, as the server's handle gives it to tests; undefined when none runs. */
-  syncChildHandle():
-    | {
-        status(): SyncChildComponent
-        address(): SyncChildAddress | undefined
-        fetch(path: string): Promise<Response>
-      }
-    | undefined {
-    if (this.syncChild === undefined) return undefined
-    return {
-      status: () => this.syncChildComponent() as SyncChildComponent,
-      address: () => this.syncChildTarget(),
-      fetch: async (path: string) => {
-        const target = this.syncChildTarget()
-        if (target === undefined) throw new Error('the Sync child is not ready')
-        return 'unix' in target
-          ? await fetch(`http://localhost${path}`, { unix: target.unix } as RequestInit)
-          : await fetch(`http://127.0.0.1:${target.port}${path}`, {
-              headers: { [RELAY_SECRET_HEADER]: target.secret },
-            })
-      },
-    }
+  syncChildHandle(): PrivateChildHandle | undefined {
+    return this.sync?.handle()
+  }
+
+  /** The machine child, as the server's handle gives it to tests; undefined when none runs. */
+  machineChildHandle(): PrivateChildHandle | undefined {
+    return this.machine?.handle()
+  }
+
+  /**
+   * Resolves once the machine child said `ready` for the first time (at once without one): the
+   * process reports itself ready only then (POD-8168).
+   */
+  machineChildFirstReady(): Promise<void> {
+    return this.machine?.firstReady ?? Promise.resolve()
+  }
+
+  /** False until the machine child said `ready` once; true without one. */
+  machineChildStarted(): boolean {
+    return this.machine === undefined || this.machine.everReady
   }
 
   /**
@@ -254,27 +426,33 @@ export class InstallationChildren {
    * and the listener is bound. It reads the database the boot migrated, on a private socket.
    */
   startSyncChild(productionCommand: () => ChildCommand): void {
-    if (!this.syncPipe || this.syncChildClosing) return
-    const placement = this.syncChildPlacement
-    const command =
-      placement === 'child'
-        ? productionCommand
-        : (placement as { command: () => ChildCommand }).command
-    this.syncChild = new ChildSupervisor({
-      name: 'sync',
-      // Read at every start: a restart gets a new secret (Windows). The served kinds are the
-      // build's list, whether or not this process holds a workspace (POD-8148).
-      command: () => {
-        this.syncChildReadyPort = undefined
-        this.syncChildCommand = withSyncChildEffectKinds(command(), SERVED_EFFECT_KINDS)
-        return this.syncChildCommand
-      },
+    if (!this.sync || this.childrenClosing) return
+    const command = placedCommand(this.syncChildPlacement, productionCommand)
+    this.sync.start({
+      // The served kinds are the build's list, whether or not this process holds a workspace
+      // (POD-8148).
+      command: () => withSyncChildEffectKinds(command(), SERVED_EFFECT_KINDS),
       stopGraceMs: SYNC_CHILD_STOP_BOUND_MS + 3_000,
-      onReady: (ready) => {
-        this.syncChildReadyPort = ready.port
-      },
     })
     this.process.started.add('sync.child')
+  }
+
+  /**
+   * THE MACHINE CHILD (POD-8168): the `machine` role in a process of its own, started once the
+   * database is booted and the listener is bound. Its asks on its lifecycle line (the update's
+   * swap and handover) are passed up to this process's own supervisor, when it has one.
+   */
+  startMachineChild(
+    productionCommand: () => ChildCommand,
+    onControlRequest: ChildSupervisorOptions['onControlRequest'],
+  ): void {
+    if (!this.machine || this.childrenClosing) return
+    this.machine.start({
+      command: placedCommand(this.machineChildPlacement, productionCommand),
+      stopGraceMs: MACHINE_CHILD_STOP_BOUND_MS + 3_000,
+      onControlRequest,
+    })
+    this.process.started.add('machine.child')
   }
 
   /** The background jobs' start, which a pause of the background file work waits for. */
@@ -330,14 +508,31 @@ export class InstallationChildren {
   /** No child starts from now on: the shutdown has begun. */
   stopStarting(): void {
     this.jobsClosing = true
-    this.syncChildClosing = true
+    this.childrenClosing = true
   }
 
-  /** Stop both children; with the background job runners, before the store drains. */
+  /**
+   * Stop the children; with the background job runners, before the store drains. The machine
+   * child first (its sockets already got their going-away close from the pipe): its live
+   * compositions close while the other children still run.
+   */
   async close(): Promise<void> {
     this.stopStarting()
-    await Promise.all([this.backgroundWorkerChild?.close(), this.syncChild?.close()])
+    await this.machine?.close()
+    await Promise.all([this.backgroundWorkerChild?.close(), this.sync?.close()])
   }
+}
+
+/** Where a private child runs: not at all, the production command, or a test's command. */
+export type ChildPlacement = 'child' | 'off' | { readonly command: () => ChildCommand }
+
+function placedCommand(
+  placement: ChildPlacement,
+  productionCommand: () => ChildCommand,
+): () => ChildCommand {
+  return placement === 'child'
+    ? productionCommand
+    : (placement as { command: () => ChildCommand }).command
 }
 
 /**
@@ -346,10 +541,25 @@ export class InstallationChildren {
  */
 export function syncChildPlacementOf(
   process: Pick<ServerProcess, 'rolesNamed' | 'options'>,
-): InstallationChildren['syncChildPlacement'] {
+): ChildPlacement {
+  return process.rolesNamed ? 'off' : (process.options.syncChild ?? defaultPlacement())
+}
+
+/**
+ * Where this process's machine child runs (POD-8168): as the Sync child's, never with a role
+ * list, and never beside a test's in-process machine role.
+ */
+export function machineChildPlacementOf(
+  process: Pick<ServerProcess, 'rolesNamed' | 'options' | 'runs'>,
+): ChildPlacement {
+  if (process.rolesNamed || process.runs.machine) return 'off'
+  return process.options.machineChild ?? defaultPlacement()
+}
+
+/** A test run starts no child unless it says so. */
+function defaultPlacement(): ChildPlacement {
   const env = globalThis.process.env
-  const isTestRun = env.VITEST !== undefined || env.NODE_ENV === 'test'
-  return process.rolesNamed ? 'off' : (process.options.syncChild ?? (isTestRun ? 'off' : 'child'))
+  return env.VITEST !== undefined || env.NODE_ENV === 'test' ? 'off' : 'child'
 }
 
 /**
@@ -364,9 +574,13 @@ export async function startInstallation(
   const { capabilities, hostMachine, recoveryOnly, rehearsal, runs, started } = process
   const { store, credentials, identity } = api
   const env = globalThis.process.env
+  // THE ONE-TIME WORK OF A START is the parent's (POD-8168): a self-hosted server's machine child
+  // reads the facts its parent made, and repeats none of the conversions, the setup enrollment
+  // or the reports its parent did before it started the child.
+  const oneTimeWork = !recoveryOnly && !process.machineChild
   // Artifacts stored before the blob store under names that are not key segments move to
   // their encoded keys, once, before anything serves them (POD-7054).
-  if (!recoveryOnly && process.fileStorage.backend === 'local') {
+  if (oneTimeWork && process.fileStorage.backend === 'local') {
     await convertArtifactKeys({ stateDir: stateDir(), log, fence: process.fence })
     // Composer uploads kept their records in meta.json files; those become rows (POD-7055).
     await convertPendingUploadRecords({
@@ -382,10 +596,10 @@ export async function startInstallation(
   // In the store's server_secrets, read through its lifecycle port (POD-6994).
   const updateSigningKey = capabilities.instanceSigningKey
     ? await process.database.updateSigningKey({
-        allowCreate: !recoveryOnly && (await store.machines.listMachines()).length === 0,
+        allowCreate: oneTimeWork && (await store.machines.listMachines()).length === 0,
       })
     : undefined
-  if (capabilities.serverTransfer) {
+  if (capabilities.serverTransfer && !process.machineChild) {
     const activeServerMove = (await store.operations.active()).find(
       (row) => row.kind === 'server-move',
     )?.operation
@@ -466,7 +680,7 @@ export async function startInstallation(
     stopIdentitySweep = () => clearInterval(signInCarryOverSweep)
   }
   const setupStarted = performance.now()
-  if (!recoveryOnly) {
+  if (oneTimeWork) {
     const supervisorSetup = hostMachine ? loadSupervisorState(stateDir()) : undefined
     const setupRequest = supervisorSetup?.setupEnrollment
     if (hostMachine && setupRequest && !supervisorSetup?.enrolledPublicKey) {
@@ -523,11 +737,11 @@ export async function startInstallation(
   // Anything an operator had QUEUED in `upstream_outbox` when this build lands is
   // parked, not discarded: `reportParkedUpstreamMutations` is the operator-visible
   // half of that (ADR 5 D8: "silent discard of poison/pending work is forbidden").
-  if (!recoveryOnly) await reportParkedUpstreamMutations(store.sync, store.events)
+  if (oneTimeWork) await reportParkedUpstreamMutations(store.sync, store.events)
   // Telemetry. The server is the sole emitter (D10). The install id is minted here, once,
   // when a tier is on by default (never on a query-only recovery boot); a failure must never
   // stop the server booting. The reporter itself is the live half's: it reads the bus.
-  if (!recoveryOnly) await store.settings.ensureTelemetryIdentity().catch(() => false)
+  if (oneTimeWork) await store.settings.ensureTelemetryIdentity().catch(() => false)
   // Keeps Connect's record of where this server is reachable current. Started
   // once the listener is up; reads PODIUM_CONNECT and the public URL per tick,
   // so both land without a restart. The base URL is a boot fact.
@@ -547,8 +761,8 @@ export async function startInstallation(
   // SIGN-INS FROM BEFORE SHARED SIGN-IN (POD-6751): only on a server that
   // built its own identity core, and not on a store that cannot be written.
   // The period is fixed here, after the migrations and the local identity
-  // upgrade and before the server listens.
-  if (identity.local && !recoveryOnly) {
+  // upgrade and before the server listens. Read by the HTTP app: the api process's.
+  if (identity.local && !recoveryOnly && runs.api) {
     signInCarryOver = createSignInCarryOver({
       store: store.signInCarryOver,
       identity: identity.workspace,
@@ -598,6 +812,7 @@ export async function startInstallation(
       })
     : undefined
   let lakeConversionWork: Promise<unknown> | undefined
+  let controlSocket: { close(): Promise<void> | void } | undefined
   const installation: Installation = {
     identity: installationIdentity,
     publicKey: installationPublicKey,
@@ -632,17 +847,108 @@ export async function startInstallation(
     startLakeConversion: () => {
       // The conversion's pass is the worker's (POD-8102, design 2.6): it reads and writes
       // files, and holds no session.
-      if (!lake || !runs.worker || rehearsal) return
-      started.add('worker.lakeConversion')
+      // Its pass joins the mirror's writes file by file, in memory: it runs where they are
+      // written, so in a self-hosted server's machine child, when it has one (POD-8168).
+      const writesHere = process.machineChild
+        ? true
+        : runs.worker && machineChildPlacementOf(process) === 'off'
+      if (!lake || !writesHere || rehearsal) return
+      started.add(process.machineChild ? 'machine.lakeConversion' : 'worker.lakeConversion')
       lakeConversionWork = lake.run().catch((err) => {
         if (!lakeConversionAbort.signal.aborted) {
           log.warn('transcript lake conversion paused; will resume on restart', { err })
         }
       })
     },
+    // THE LOCAL PROGRAMS' CONTROL SOCKET is the HTTP app's, so the api process's: a self-hosted
+    // server's parent, never its machine child (POD-8168).
+    openControlSocket: async ({ port, memberInvites }) => {
+      // Local programs (the quick-tunnel utility first) reach this server on a
+      // user-only unix socket; a new public URL written there reaches Connect at
+      // once instead of on the publisher's 5-minute tick (POD-4640). A socket that
+      // cannot be bound costs only that; the server serves regardless.
+      // The local programs' control plane answers on behalf of the HTTP app.
+      const { connect } = installation
+      controlSocket =
+        recoveryOnly || rehearsal || !capabilities.controlSocket || !runs.api
+          ? undefined
+          : await listenUserSocket(
+              serverControlSocketPath({ instanceId: process.instanceId }),
+              controlSocketHandler({
+                ...(capabilities.hostSignIn &&
+                identity.workspace.core.capabilities().adminEndDeviceSignIn
+                  ? {
+                      hostSignIns: hostSignIns(
+                        identity.workspace,
+                        (deviceSignInId) => process.sockets.revokeClientCredential(deviceSignInId),
+                        installation.signInCarryOver,
+                      ),
+                    }
+                  : {}),
+                tunnelHealth: (report) => installation.tunnelHealth.report(report),
+                diagnostics: async () => ({
+                  connect: await connect.diagnostics(),
+                  tunnelHealth: installation.readTunnelHealth(),
+                }),
+                publishConnect: () => connect.republish(),
+                setPublicUrl: (url, opts) => {
+                  const result = applyPublicUrl(url, opts)
+                  if (result.ok && result.changed) connect.publicUrlChanged()
+                  return result
+                },
+                // `podium setup` sets the first admin's password on the running server
+                // (POD-3274): auth.json is only read by a first boot.
+                loginPassword: {
+                  isSet: async () => {
+                    const admin = await store.users.earliestAdmin()
+                    return admin ? await credentials.hasPassword(asUserId(admin.id)) : false
+                  },
+                  set: async (password) => {
+                    const admin = await store.users.earliestAdmin()
+                    if (!admin) return { ok: false, error: 'this instance has no admin account' }
+                    const userId = asUserId(admin.id)
+                    try {
+                      await credentials.setPassword(userId, password)
+                    } catch (error) {
+                      if (!(error instanceof MemberHasNoAccount)) throw error
+                      return { ok: false, error: error.message }
+                    }
+                    await grantHostMachineIfUnowned(store, hostMachine, userId)
+                    return { ok: true }
+                  },
+                },
+                // `podium auth recovery-link`: the host-local way back in (POD-6298).
+                memberRecovery: async (email) => {
+                  try {
+                    const invite = await memberInvites.createHostRecovery(email)
+                    const url = new URL(
+                      resolveAppUrl(loadConfig(), env) ||
+                        resolvePublicUrl(loadConfig(), env) ||
+                        `http://127.0.0.1:${port}`,
+                    )
+                    url.hash = `invite=${invite.token}`
+                    return { ok: true, url: url.href, expiresAt: invite.expiresAt }
+                  } catch (error) {
+                    return {
+                      ok: false,
+                      error: error instanceof Error ? error.message : 'recovery link refused',
+                    }
+                  }
+                },
+              }),
+              'server control socket',
+            ).catch((error: unknown) => {
+              log.warn('control socket unavailable; local programs cannot reach this server', {
+                err: error,
+              })
+              return undefined
+            })
+      if (controlSocket) started.add('api.controlSocket')
+    },
     persist: [
       // A sweep that outlives the server would delete against a closed store.
       ['identity.stopSweep', stopIdentitySweep],
+      ['controlSocket.close', async () => await controlSocket?.close()],
       ['connect.stop', () => connect.stop()],
       [
         'lake.stopConversion',
@@ -663,8 +969,6 @@ export interface LiveInstallation {
   /** Only so telemetry.preview can show the REAL report. */
   readonly telemetry: ReturnType<typeof wireTelemetry>
   readonly devPublisher: Awaited<ReturnType<typeof wireDevBundlePublisher>>
-  /** The in-process daemon link [POD-196], handed to an all-in-one start. */
-  readonly localDaemonLink: LocalDaemonLink
   /**
    * THE SERVER'S UPDATE ROLLOUT (POD-8160 option c, POD-8190; `modules/updates/update-rollout.ts`):
    * this installation's update service, its operations engine and the machines' space checks,
@@ -688,10 +992,6 @@ export interface LiveInstallation {
    */
   resolveTargetsOnBoot(): Promise<void>
   /** Open the local programs' control socket (POD-4640), once the server serves. */
-  openControlSocket(deps: {
-    port: number
-    memberInvites: ReturnType<typeof memberLinks>
-  }): Promise<void>
   /** The live half's shutdown steps. */
   readonly persist: readonly PersistStep[]
 }
@@ -775,11 +1075,10 @@ export async function startLiveInstallation(
   process: ServerProcess,
   machine: LiveComposition,
 ): Promise<LiveInstallation> {
-  const { capabilities, hostMachine, recoveryOnly, rehearsal, runs, serverPlacement, started } =
-    process
+  const { capabilities, hostMachine, recoveryOnly, rehearsal, serverPlacement, started } = process
   const {
     registry,
-    data: { store, identity, credentials },
+    data: { store },
   } = machine
   const installation = process.installation.read() as Installation
   const env = globalThis.process.env
@@ -1203,168 +1502,11 @@ export async function startLiveInstallation(
     }
   }
 
-  // In-process daemon link [POD-196]: the local-machine equivalent of
-  // wireDaemonSocket, minus serialization. It still drives the SAME
-  // acceptor and daemonSecret strategy. Composition-root reachability is
-  // not proof of machine identity and grants no ambient `use` (M4).
-  // queueMicrotask keeps delivery async so neither side re-enters the
-  // other's call stack (the ordering the WS transport implied).
-  const localDaemonLink: LocalDaemonLink = {
-    attachPortableState: (control) => registry.attachLocalDaemonPortableState(control),
-    attach: async ({ hello, deliver, deliverInput, signChallenge }) => {
-      const credentialCurrent = registry.live.machines.credentialFence()
-      let credentialLive = true
-      const acceptor = createDaemonAcceptor({
-        machines: registry.live.machines,
-        connectionId: `local-daemon-${randomUUID()}`,
-        verifyOnly: registry.recoveryOnly,
-      })
-      let { outcome } = await prepareDaemonFrame(acceptor, JSON.stringify(hello))
-      if (outcome.kind === 'challenge' && signChallenge) {
-        const signed = await signChallenge(outcome.reply)
-        ;({ outcome } = await prepareDaemonFrame(acceptor, JSON.stringify(signed)))
-      }
-      if (outcome.kind !== 'established' || !credentialCurrent(outcome.principal.machine)) {
-        const reply =
-          outcome.kind === 'rejected'
-            ? PeerHelloReply.parse(outcome.reply)
-            : { type: 'peerHelloRejected' as const, reason: 'unexpected-frame' as const }
-        return { established: false as const, reply }
-      }
-      const { principal } = outcome
-      const unregisterCredential = registry.live.machines.registerCredentialConnection(
-        principal.machine,
-        () => {
-          credentialLive = false
-        },
-      )
-      perf.record(
-        'phase',
-        outcome.acceptedCaps.includes(CAP_TERMINAL_OUTPUT_BINARY_V1)
-          ? 'terminal.output.daemon.capability.binary'
-          : 'terminal.output.daemon.capability.base64',
-        0,
-        DEPLOYMENT,
-      )
-      perf.record(
-        'phase',
-        outcome.acceptedCaps.includes(CAP_TERMINAL_INPUT_BINARY_V1)
-          ? 'terminal.input.daemon.capability.binary'
-          : 'terminal.input.daemon.capability.base64',
-        0,
-        DEPLOYMENT,
-      )
-      if (!registry.recoveryOnly) {
-        await recordHelloBuild(registry.live.machines, outcome.machineId, {
-          build: outcome.build,
-          caps: outcome.offeredCaps,
-          at: new Date().toISOString(),
-        })
-      }
-      if (!credentialLive) {
-        unregisterCredential()
-        return {
-          established: false as const,
-          reply: { type: 'peerHelloRejected' as const, reason: 'unexpected-frame' as const },
-        }
-      }
-      const send = (msg: ControlMessage): void =>
-        queueMicrotask(() => {
-          if (credentialLive) deliver(msg)
-        })
-      const transport = {
-        send,
-        sendInput: (input: DaemonPtyInputBatch): void => {
-          if (deliverInput && outcome.acceptedCaps.includes(CAP_TERMINAL_INPUT_BINARY_V1)) {
-            perf.record(
-              'phase',
-              'terminal.input.daemon.direct',
-              0,
-              DEPLOYMENT,
-              input.bytes.byteLength,
-            )
-            queueMicrotask(() => {
-              if (credentialLive) deliverInput(input)
-            })
-            return
-          }
-          perf.record(
-            'phase',
-            'terminal.input.daemon.base64',
-            0,
-            DEPLOYMENT,
-            input.bytes.byteLength,
-          )
-          send({
-            type: 'input',
-            sessionId: input.sessionId,
-            inputOrigin: input.inputOrigin,
-            data: Buffer.from(input.bytes).toString('base64'),
-            ...(input.attribution ? { attribution: input.attribution } : {}),
-          })
-        },
-      }
-      // AWAITED: attach records the machine's daemon COMPONENT, and the
-      // capability guards read that row. Dropped, the hello returns before the
-      // component is written, so the very next call decides the machine "runs no
-      // Podium daemon" -- and the write then lands after the store's scheduler
-      // has begun draining, surfacing as an unhandled SchedulerClosedError.
-      // This link never leaves the computer: it is `local` for credentials.
-      const linkOwner = {}
-      registry.daemonLinks.connected(principal.machine, IN_PROCESS_DAEMON_LINK, linkOwner)
-      if (registry.recoveryOnly) {
-        await registry.live.machines.attach(principal.machine, send)
-        await registry.live.machines.flushQueued(principal.machine)
-      } else {
-        await registry.gateway.attachDaemon(principal, transport, outcome.acceptedCaps)
-      }
-      return {
-        established: true as const,
-        reply: PeerHelloReply.parse(outcome.reply),
-        machineId: principal.machine,
-        // This link routes the WHOLE daemon union through one seam: the gateway's
-        // routing table.
-        deliver: (msg) => {
-          if (
-            registry.recoveryOnly &&
-            msg.type !== 'serverTransferResult' &&
-            msg.type !== 'serverEndpointResult'
-          )
-            return
-          queueMicrotask(() => {
-            if (credentialLive) registry.gateway.routeDaemonFrame(principal, msg)
-          })
-        },
-        deliverOutput: (batch) => {
-          perf.record(
-            'phase',
-            'terminal.output.daemon.direct',
-            0,
-            DEPLOYMENT,
-            batch.bytes.byteLength,
-          )
-          queueMicrotask(() => {
-            if (credentialLive) registry.gateway.routeDaemonOutput(principal, batch)
-          })
-        },
-        close: () => {
-          credentialLive = false
-          unregisterCredential()
-          registry.daemonLinks.disconnected(principal.machine, linkOwner)
-          if (registry.recoveryOnly) registry.live.machines.detach(principal.machine, send)
-          else registry.gateway.detachDaemon(principal, transport)
-        },
-      }
-    },
-  }
-
   const feedPollingEnabled = resolveUpdateFeedPolling(process.config, env)
   let targetRefresh: { stop(): void } = { stop: () => {} }
-  let controlSocket: { close(): Promise<void> | void } | undefined
   return {
     telemetry,
     devPublisher,
-    localDaemonLink,
     updateRollout: {
       updates: registry.live.updates,
       operations: registry.live.operations,
@@ -1424,89 +1566,6 @@ export async function startLiveInstallation(
             })
       if (!recoveryOnly && !rehearsal) started.add('machine.updateTargetRefresh')
     },
-    openControlSocket: async ({ port, memberInvites }) => {
-      // Local programs (the quick-tunnel utility first) reach this server on a
-      // user-only unix socket; a new public URL written there reaches Connect at
-      // once instead of on the publisher's 5-minute tick (POD-4640). A socket that
-      // cannot be bound costs only that; the server serves regardless.
-      // The local programs' control plane answers on behalf of the HTTP app.
-      const { connect } = installation
-      controlSocket =
-        recoveryOnly || rehearsal || !capabilities.controlSocket || !runs.api
-          ? undefined
-          : await listenUserSocket(
-              serverControlSocketPath({ instanceId: process.instanceId }),
-              controlSocketHandler({
-                ...(capabilities.hostSignIn &&
-                identity.workspace.core.capabilities().adminEndDeviceSignIn
-                  ? {
-                      hostSignIns: hostSignIns(
-                        identity.workspace,
-                        (deviceSignInId) => process.sockets.revokeClientCredential(deviceSignInId),
-                        installation.signInCarryOver,
-                      ),
-                    }
-                  : {}),
-                tunnelHealth: (report) => installation.tunnelHealth.report(report),
-                diagnostics: async () => ({
-                  connect: await connect.diagnostics(),
-                  tunnelHealth: installation.readTunnelHealth(),
-                }),
-                publishConnect: () => connect.republish(),
-                setPublicUrl: (url, opts) => {
-                  const result = applyPublicUrl(url, opts)
-                  if (result.ok && result.changed) connect.publicUrlChanged()
-                  return result
-                },
-                // `podium setup` sets the first admin's password on the running server
-                // (POD-3274): auth.json is only read by a first boot.
-                loginPassword: {
-                  isSet: async () => {
-                    const admin = await store.users.earliestAdmin()
-                    return admin ? await credentials.hasPassword(asUserId(admin.id)) : false
-                  },
-                  set: async (password) => {
-                    const admin = await store.users.earliestAdmin()
-                    if (!admin) return { ok: false, error: 'this instance has no admin account' }
-                    const userId = asUserId(admin.id)
-                    try {
-                      await credentials.setPassword(userId, password)
-                    } catch (error) {
-                      if (!(error instanceof MemberHasNoAccount)) throw error
-                      return { ok: false, error: error.message }
-                    }
-                    await grantHostMachineIfUnowned(store, hostMachine, userId)
-                    return { ok: true }
-                  },
-                },
-                // `podium auth recovery-link`: the host-local way back in (POD-6298).
-                memberRecovery: async (email) => {
-                  try {
-                    const invite = await memberInvites.createHostRecovery(email)
-                    const url = new URL(
-                      resolveAppUrl(loadConfig(), env) ||
-                        resolvePublicUrl(loadConfig(), env) ||
-                        `http://127.0.0.1:${port}`,
-                    )
-                    url.hash = `invite=${invite.token}`
-                    return { ok: true, url: url.href, expiresAt: invite.expiresAt }
-                  } catch (error) {
-                    return {
-                      ok: false,
-                      error: error instanceof Error ? error.message : 'recovery link refused',
-                    }
-                  }
-                },
-              }),
-              'server control socket',
-            ).catch((error: unknown) => {
-              log.warn('control socket unavailable; local programs cannot reach this server', {
-                err: error,
-              })
-              return undefined
-            })
-      if (controlSocket) started.add('api.controlSocket')
-    },
     persist: [
       ['serverMove.stopDeferredPromotionPoll', () => stopDeferredPromotionPoll()],
       ['serverMove.stopDeferredSourceMovePoll', () => stopDeferredSourceMovePoll()],
@@ -1515,7 +1574,6 @@ export async function startLiveInstallation(
       ['updates.stopTargetRefresh', () => targetRefresh.stop()],
       // A publish that outlives the server would advertise a URL that
       // is about to stop answering; the next boot republishes anyway.
-      ['controlSocket.close', async () => await controlSocket?.close()],
       ['updates.localParticipant.close', () => localUpdateParticipant?.close()],
       // Stop the flush timer + unsubscribe. Deliberately NOT awaiting a
       // final network flush: shutdown is a user-visible latency path

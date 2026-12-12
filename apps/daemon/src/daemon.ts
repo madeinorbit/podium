@@ -116,7 +116,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     wireSchemaDigest: build.wireSchemaDigest,
     installKind: build.installKind,
     serverUrl: opts.serverUrl,
-    topology: opts.localLink ? 'local-link' : 'remote-websocket',
+    topology: opts.inServerProcess ? 'server-process' : 'remote-websocket',
     supervised: process.env.PODIUM_DESKTOP_SUPERVISED === '1',
     underParent: process.env.PODIUM_UNDER_PARENT === '1',
     stateDir: process.env.PODIUM_STATE_DIR,
@@ -124,7 +124,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   })
   // The server judges the connection and sends no credentials over a plain one
   // (credential management §8); this line tells the person reading the log why.
-  const plainLink = opts.localLink ? undefined : plainRemoteServerWarning(opts.serverUrl)
+  const plainLink = opts.inServerProcess ? undefined : plainRemoteServerWarning(opts.serverUrl)
   if (plainLink !== undefined) log.warn(plainLink, { serverUrl: opts.serverUrl })
   /**
    * THE EXIT SEAM, DISARMED WHERE EXITING IS FATAL (POD-2210).
@@ -440,7 +440,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   log.info('daemon connection start', {
     pid: process.pid,
     serverUrl: options.serverUrl,
-    topology: options.localLink ? 'local-link' : 'remote-websocket',
+    topology: options.inServerProcess ? 'server-process' : 'remote-websocket',
   })
   try {
     await connection.start()

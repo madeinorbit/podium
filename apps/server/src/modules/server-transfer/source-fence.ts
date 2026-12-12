@@ -10,15 +10,13 @@
  * segment resumes from the persisted cursor; fenced first, the same reply's
  * part write would be refused and back the segment off for minutes.
  *
- *   fence:         daemon drain → mirror pause → portable fence → store fence
- *   releaseFence:  store fence → portable fence → mirror resume → daemon resume
+ *   fence:         background pause → mirror pause → portable fence → store fence
+ *   releaseFence:  store fence → portable fence → mirror resume → background resume
  *
  * A failure while fencing undoes the steps already taken, in reverse.
  */
 
 export interface SourceFenceParts {
-  /** The co-located daemon's portable writers, when this process hosts one. */
-  daemon?: (() => { pauseAndDrain(): Promise<void>; resume(): void } | undefined) | undefined
   background?: { pause(): Promise<void>; resume(): void }
   mirror: { pause(): Promise<void>; resume(): Promise<void> }
   portable: { acquire(): Promise<void>; release(): void }
@@ -33,8 +31,6 @@ export interface SourceFence {
 export function sourceTransferFence(parts: SourceFenceParts): SourceFence {
   return {
     async fence() {
-      const daemon = parts.daemon?.()
-      await daemon?.pauseAndDrain()
       let backgroundPaused = false
       let mirrorPaused = false
       let portableHeld = false
@@ -50,7 +46,6 @@ export function sourceTransferFence(parts: SourceFenceParts): SourceFence {
         if (portableHeld) parts.portable.release()
         if (mirrorPaused) await parts.mirror.resume()
         if (backgroundPaused) parts.background?.resume()
-        daemon?.resume()
         throw error
       }
     },
@@ -59,7 +54,6 @@ export function sourceTransferFence(parts: SourceFenceParts): SourceFence {
       parts.portable.release()
       await parts.mirror.resume()
       parts.background?.resume()
-      parts.daemon?.()?.resume()
     },
   }
 }

@@ -29,7 +29,7 @@
  * `loaded` whether the workspace is in its live host now (also while it loads or drains).
  *
  * TWO ADAPTERS, one interface ({@link LinkHolderPipe}):
- * - LOCAL ({@link localLinkHolderPipe}): a Unix socket in the server's state folder (folder
+ * - LOCAL ({@link socketLinkHolderPipe}): a Unix socket in the server's state folder (folder
  *   0700, socket 0600), the shape of the Sync child's pipe (`gateway/sync-pipe.ts`); the file's
  *   permissions are the sign-in. On Windows a loopback port and a secret made at the start, which
  *   the background worker child is handed in its environment. A self-hosted server uses it, and
@@ -515,7 +515,7 @@ async function claimSocketPath(folder: string, holder: string): Promise<string> 
  * process's own when another live process serves the shared one. On Windows: a loopback port and
  * `secret` (made here when absent; hand it to the background worker child).
  */
-export function localLinkHolderPipe(options: {
+export function socketLinkHolderPipe(options: {
   readonly stateDir: string
   readonly holder: string
   readonly platform?: NodeJS.Platform
@@ -781,7 +781,7 @@ export function linkHolderPipeFor(options: {
   const network = resolveLinkHolderPipeSettings(options.env, options.listens)
   if (network) return networkLinkHolderPipe(network)
   const secret = options.env[LOCAL_PIPE_SECRET_ENV] || undefined
-  return localLinkHolderPipe({
+  return socketLinkHolderPipe({
     stateDir: options.stateDir,
     holder: options.holder,
     ...(options.listens ? { limits: pipeLimits(options.env) } : {}),

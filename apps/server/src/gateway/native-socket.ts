@@ -7,6 +7,7 @@
 import { createLogger } from '@podium/logger'
 import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
 import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
+import { PIPE_PRESSURE_PREFIX } from './relay-facts'
 import { HELLO_TIMEOUT_MS } from './socket-limits'
 import { type GatewaySocket, shouldCompressWebSocketFrame, WS_MAX_PAYLOAD_BYTES } from './ws-send'
 
@@ -146,15 +147,43 @@ export class NativeGatewaySocket implements GatewaySocket {
     if (this.helloTimer !== undefined) clearTimeout(this.helloTimer)
     this.helloTimer = undefined
   }
+  /** The client leg's buffered bytes, as the parent's pipe last reported them (POD-8168). */
+  private relayed = 0
 
-  constructor(private readonly native: NativeServerWebSocket<unknown>) {}
+  constructor(
+    private readonly native: NativeServerWebSocket<unknown>,
+    private readonly options: {
+      /**
+       * The socket is a machine child's, piped by its parent (`child-pipe.ts`): its pressure is
+       * the client leg's too, which the parent reports in pressure frames.
+       */
+      readonly relayedPressure?: boolean
+    } = {},
+  ) {}
 
   get readyState(): number {
     return this.native.readyState
   }
 
+  /** What waits on this socket: Bun's buffer, plus the client leg's behind a pipe. */
   get bufferedAmount(): number {
-    return this.native.getBufferedAmount()
+    return this.native.getBufferedAmount() + this.relayed
+  }
+
+  /**
+   * A PRESSURE FRAME of the parent's pipe (POD-8168): the client leg's buffered bytes. Taken
+   * here, never handled as the client's: true when `message` was one. A report that went down
+   * is a drain: a paused sender looks again, as on Bun's own `drain`.
+   */
+  takePressureFrame(message: string | Buffer): boolean {
+    if (this.options.relayedPressure !== true || typeof message !== 'string') return false
+    if (!message.startsWith(PIPE_PRESSURE_PREFIX)) return false
+    const bytes = Number(message.slice(PIPE_PRESSURE_PREFIX.length))
+    if (!Number.isSafeInteger(bytes) || bytes < 0) return true
+    const drained = bytes < this.relayed
+    this.relayed = bytes
+    if (drained) void this.emit('drain')
+    return true
   }
 
   send(data: string, compress = shouldCompressWebSocketFrame(data)): number {

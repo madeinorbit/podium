@@ -22,6 +22,7 @@ import { type AuthorityPort, FeedIdentityRegistry } from '@podium/sync'
 import { type ApiServices, composeApiServices } from './api-services'
 import { DataEvents } from './data-events'
 import { FeedPosition } from './gateway/feed-position'
+import { readRelayFacts } from './gateway/relay-facts'
 import { type MemberCredentials, memberCredentials } from './identity/member-credentials'
 import { createMemberOfRequest, type MemberOfRequest } from './identity/member-of-request'
 import { openServerIdentity, type ServerIdentity } from './identity/server-identity'
@@ -101,6 +102,7 @@ export type DataProcess = Pick<
   | 'trustedProxyHops'
   | 'hostMachine'
   | 'claimedPublicUrl'
+  | 'machineChild'
   | 'runs'
   | 'rehearsal'
   | 'logWriters'
@@ -182,6 +184,8 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       trustedProxyHops: process.trustedProxyHops,
       hostMachine: process.hostMachine,
       publicUrl: process.claimedPublicUrl,
+      // A machine child judges nothing about a connection itself: its parent did (POD-8168).
+      ...(process.machineChild ? { factsOf: readRelayFacts } : {}),
     })
     // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the write
     // receipt and the live feed answer identity, floor and access moves from one unit.

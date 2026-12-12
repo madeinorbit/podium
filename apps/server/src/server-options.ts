@@ -3,6 +3,7 @@ import type { WorkspaceId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import type { IdentitySeam } from './identity/server-identity'
 import type { PodiumPlugin, ServerErrorReport } from './plugins'
+import type { MachineChildRun } from './private-child'
 import type { ServerRoleConfig } from './roles'
 import type { ServerMode } from './server-mode'
 import type { WorkspaceLimits } from './workspace-limits'
@@ -30,10 +31,10 @@ export interface StartServerOptions {
   /**
    * THE PARTS THIS PROCESS RUNS (POD-7332; POD-6954 design 4.1): any of
    * `api` (the HTTP app), `machine` (the client request sockets and the daemon
-   * links) and `worker` (background jobs); a `sync` process starts through
-   * `startServerProcess`. Absent: PODIUM_SERVER_ROLES, else all of them, which
-   * is every self-hosted server. A role this process does not run opens none of
-   * its listeners or loops.
+   * links) and `worker` (background jobs), never `api` with `machine`; a `sync` process starts
+   * through `startServerProcess`. Absent: PODIUM_SERVER_ROLES, else the self-hosted server's
+   * parent: `api` and `worker` here, the machine role and Sync in child processes (POD-8168).
+   * A role this process does not run opens none of its listeners or loops.
    */
   roles?: readonly string[]
   /** Build-time extensions (the cloud seam — plugins.ts). OSS ships none. */
@@ -162,4 +163,28 @@ export interface StartServerOptions {
    * `child` the production command, or a child started by the test's own command.
    */
   syncChild?: 'child' | 'off' | { readonly command: () => ChildCommand }
+  /**
+   * The machine child (POD-8168). A process with no role list starts ONE: the machine role of
+   * this self-hosted server, in a process of its own (`machine-child.ts`), and relays
+   * `/client`, `/daemon`, `/machine` and `/desktop-stream/` to it. Any explicit role list starts
+   * none. There is no setting that turns it off: this is a test's choice only, `off` being the
+   * default under a test runner (the worker child's rule), `child` the production command, or a
+   * child started by the test's own command.
+   */
+  machineChild?: 'child' | 'off' | { readonly command: () => ChildCommand }
+  /**
+   * SET ONLY BY THE MACHINE CHILD'S ENTRY (`runMachineChildIfRequested`): this process is a
+   * self-hosted server's machine child, with the role `machine` alone. It listens on its private
+   * listener only, reads the connection facts its parent relays, and names the parent's public
+   * port as the server's.
+   */
+  asMachineChild?: MachineChildRun
+  /**
+   * TESTS ONLY, refused by a built server, and written only in the files
+   * `scripts/check-api-and-machine-tests.ts` lists (`bun run lint:api-and-machine-tests`):
+   * this process runs `api` and `machine` together, which no role list allows (POD-8168). For
+   * unit-level tests that drive a registry and a request in one process; a test of the
+   * deployed shape starts the machine child instead.
+   */
+  apiAndMachineInOneProcessForTests?: true
 }

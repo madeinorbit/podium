@@ -164,7 +164,9 @@ export interface DaemonLogWireRecord {
 }
 
 const clamp = (value: string, max: number): { text: string; clamped: boolean } =>
-  value.length <= max ? { text: value, clamped: false } : { text: value.slice(0, max), clamped: true }
+  value.length <= max
+    ? { text: value, clamped: false }
+    : { text: value.slice(0, max), clamped: true }
 
 /**
  * PURE: one logger record, clamped to the wire's caps and marked when anything
@@ -342,9 +344,9 @@ export interface DaemonLogForwardOptions {
    * `true` turns the steady `warn`+ stream OFF, and nothing else: a raise still
    * forwards. The records are already on that machine's disk, written by this
    * same process's file sink, so the steady stream would be a second copy of
-   * them. Only the caller knows — the daemon composition root reads it off the
-   * local link (`apps/daemon/src/daemon-options.ts`), which is the same fact its
-   * boot record reports as `topology: 'local-link'`.
+   * them. Only the caller knows — the daemon composition root reads its
+   * `inServerProcess` option (`apps/daemon/src/daemon-options.ts`), which is the
+   * same fact its boot record reports as `topology: 'server-process'`.
    *
    * Defaults to `false`, so a caller that has not thought about it gets the
    * remote posture: forwarding on. That is the safe direction — the cost of
@@ -378,9 +380,7 @@ export interface DaemonLogForwarding {
  * buffer's whole value is that it was already running when the thing an operator
  * later asks about happened.
  */
-export function installDaemonLogForwarding(
-  options: DaemonLogForwardOptions,
-): DaemonLogForwarding {
+export function installDaemonLogForwarding(options: DaemonLogForwardOptions): DaemonLogForwarding {
   const flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE
   const maxQueue = options.maxQueue ?? DEFAULT_MAX_QUEUE

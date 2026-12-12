@@ -34,7 +34,7 @@
  * | PODIUM_ALLOWED_ORIGINS        | config.allowedOrigins   | `resolveAllowedOrigins()` — credentialed CORS list      |
  * | PODIUM_UPDATE_SCOPE           | config.updateScope      | `resolveUpdateScope()` — 'fleet-only' = CI owns server  |
  * | PODIUM_TRANSCRIPT_LAKE        | config.transcriptLake   | `resolveTranscriptLake()` — 'off' = no mirroring        |
- * | PODIUM_SERVER_ROLES           | — (env-only, per process)| `resolveServerProcessRoles()` — api,machine,worker,sync; api,machine,worker if unset |
+ * | PODIUM_SERVER_ROLES           | — (env-only, per process)| `resolveServerProcessRoles()` — api,machine,worker,sync; api,worker (+ children) if unset |
  * | PODIUM_MCP_URL                | — (env-only, per process)| apps/server `configuredMcpUrl()` — where agents reach `/mcp` |
  * | PODIUM_FILE_STORAGE_BACKEND   | config.fileStorage      | `resolveFileStorage()` — 'local' (default) or 's3'     |
  * | PODIUM_FILE_STORAGE_ENDPOINT/_BUCKET/_REGION | config.fileStorage.* | `resolveFileStorage()` — the bucket, for 's3' |
@@ -2635,10 +2635,11 @@ export function resolveLoggingMode(
  * session object; `machine` holds the live traffic: the client request socket (`/client`)
  * and the daemon links (`/daemon`, `/machine`); `sync` is the Sync process, which only
  * pushes saved changes to client apps over `/feed` and never writes (POD-7766); `worker`
- * runs background jobs. A self-hosted server runs `api`, `machine` and `worker` in one
- * process; a hosted deployment runs pools that each name theirs, and never `api` and
- * `machine` in one process. Migrating the database is not a role: it is
- * the `podium server migrate` deploy step.
+ * runs background jobs. No process runs `api` and `machine` together (POD-8168): a hosted
+ * deployment runs pools that each name theirs, and a self-hosted server (named by no list)
+ * runs `api` itself and the machine role, Sync and the background worker in child processes
+ * of its own. Migrating the database is not a role: it is the `podium server migrate` deploy
+ * step.
  *
  * Until POD-7766 `sync` named what `machine` names now. A list that still says `sync` with
  * another role is refused (see {@link parseServerProcessRoles}), so a deployment that kept
@@ -2648,14 +2649,23 @@ export const SERVER_PROCESS_ROLES = ['api', 'sync', 'machine', 'worker'] as cons
 export type ServerProcessRole = (typeof SERVER_PROCESS_ROLES)[number]
 
 /**
- * What a process named by no role list runs: every available role but `sync`, which is a
- * process of its own (the self-hosted Sync child is POD-7767's).
+ * What a process named by no role list runs ITSELF: the self-hosted server's parent. It serves
+ * the HTTP app (`api`) and supervises the background worker child (`worker`); the machine role
+ * and Sync run in child processes of their own (POD-8168, POD-7767).
  */
-export const DEFAULT_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
-  'api',
-  'machine',
-  'worker',
-]
+export const DEFAULT_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = ['api', 'worker']
+
+/**
+ * The refusal of a list that names `api` and `machine` together (POD-8168): an api process
+ * never holds a workspace's session objects, on hosted and on self-hosted alike.
+ */
+export function apiWithMachineRefusal(source: string): string {
+  return (
+    `${source}: the 'api' and 'machine' roles never run in one process. Run them in separate ` +
+    `processes (a hosted deployment's pools), or name no role list: a self-hosted server runs ` +
+    `'api' itself and the machine role in a child process of its own`
+  )
+}
 
 /** The variable a process names its roles in: a comma-separated list. */
 export const SERVER_ROLES_ENV = 'PODIUM_SERVER_ROLES'
@@ -2688,6 +2698,7 @@ export function parseServerProcessRoles(
         `role now: name 'machine' instead of 'sync' in this list, and run 'sync' by itself`,
     )
   }
+  if (roles.has('api') && roles.has('machine')) throw new Error(apiWithMachineRefusal(source))
   return roles
 }
 
@@ -2702,8 +2713,8 @@ export function isSyncProcess(roles: ReadonlySet<ServerProcessRole>): boolean {
  * PODIUM_SERVER_ROLES, else {@link DEFAULT_SERVER_PROCESS_ROLES}.
  *
  * Deliberately not a `config.json` key: a role belongs to a process, and every
- * process of an instance reads the same file. Self-hosted names nothing and
- * runs `api`, `machine` and `worker` in one process.
+ * process of an instance reads the same file. Self-hosted names nothing: its parent runs
+ * `api` and `worker`, and starts the machine role as a child process (POD-8168).
  */
 export function resolveServerProcessRoles(
   explicit: string | readonly string[] | undefined,

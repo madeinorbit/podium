@@ -15,7 +15,7 @@ export type ReportServerError = (
 
 /** Only declared process roles may become telemetry tags, including during an invalid boot. */
 export function serverErrorRole(roles?: readonly string[]): string {
-  const names = roles ?? process.env.PODIUM_SERVER_ROLES?.split(',') ?? ['api', 'machine', 'worker']
+  const names = roles ?? process.env.PODIUM_SERVER_ROLES?.split(',') ?? ['api', 'worker']
   const known = names
     .map((name) => name.trim())
     .filter((name) => ['api', 'machine', 'sync', 'worker'].includes(name))

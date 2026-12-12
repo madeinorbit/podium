@@ -23,7 +23,6 @@ import {
   type DaemonPtyOutputBatch,
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
-  type LocalDaemonAttachment,
   MachineChallenge,
   MIN_DAEMON_WIRE_VERSION,
   type PeerBuild,
@@ -317,7 +316,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   const openSocket = deps.openSocket ?? ((url: string) => new WebSocket(url) as SocketLike)
   let state: DaemonConnectionState = 'idle'
   let socket: SocketLike | undefined
-  let localAttachment: Extract<LocalDaemonAttachment, { established: true }> | undefined
   let reconnectTimer: unknown | undefined
   let socketGeneration = 0
   let openDeadline: { generation: number; handle: unknown } | undefined
@@ -539,15 +537,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
 
   const sendConnected = (frame: DaemonMessage): boolean => {
     const msg = forLink(frame)
-    if (localAttachment) {
-      try {
-        localAttachment.deliver(msg)
-        return true
-      } catch (error) {
-        log.warn('could not deliver a daemon frame over the local link', { err: error })
-        return false
-      }
-    }
     return deps.sendApplicationFrame(socket, msg)
   }
 
@@ -597,7 +586,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       return
     }
     sendConnected(event)
-    if (!localAttachment) runtimeEventsOnLink.set(event.deliveryId, ++linkWrites)
+    runtimeEventsOnLink.set(event.deliveryId, ++linkWrites)
     runtimeEventSentAtTick.set(event.deliveryId, runtimeEventRetryTick)
   }
 
@@ -723,7 +712,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
    * current server only; Connect is not asked.
    */
   const confirmLocateProof = (): void => {
-    if (options.localLink || closing) return
+    if (closing) return
     let installationId: string | undefined
     let installationPublicKey: string | undefined
     try {
@@ -766,7 +755,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
    * toward the NEXT ask, never this one: it has not elapsed yet.
    */
   const maybeResolveLocator = (armedDelayMs: number): void => {
-    if (options.localLink) return
     const due = locatorAsksThisOutage === 0 || locatorBackoffSinceAttemptMs >= locatorNextAskMs
     if (due && !locatorInFlight) {
       locatorAsksThisOutage += 1
@@ -844,8 +832,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     })
     reconnectTimer = timers.setTimeout(() => {
       reconnectTimer = undefined
-      if (options.localLink) void connectLocal().catch(retryLocalHandshake)
-      else connectSocket()
+      connectSocket()
     }, delay)
     reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
@@ -1082,8 +1069,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       active.close()
       return
     }
-    localAttachment?.close()
-    localAttachment = undefined
     state = 'closed'
     linkLost()
   }
@@ -1233,61 +1218,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         ...(options.name ? { name: options.name } : {}),
       },
     })
-  }
-
-  const retryLocalHandshake = (error: unknown): void => {
-    lastSocketError = describeSocketError(error)
-    scheduleReconnect()
-  }
-
-  const connectLocal = async (): Promise<void> => {
-    if (closing) return
-    acceptedCaps.clear()
-    state = 'connecting'
-    report({ state: 'connecting' })
-    const localLink = options.localLink
-    if (!localLink) {
-      terminal('blocked', 'configuration', 'local connection requested without a local link')
-      return
-    }
-    const bindingSessionIds = deps.bindingSessionIds ? await deps.bindingSessionIds() : undefined
-    if (closing) return
-    let dialer: ReturnType<typeof createHandshakeDialer>
-    try {
-      dialer = makeDialer(bindingSessionIds)
-    } catch (error) {
-      retryLocalHandshake(error)
-      return
-    }
-    state = 'awaiting-ack'
-    report({ state: 'awaiting-ack' })
-    const attachment = await localLink.attach({
-      hello: firstHello(dialer),
-      signChallenge: (challenge) => signChallenge(dialer, challenge),
-      deliver: (msg) => deps.receiveApplicationFrame(Buffer.from(JSON.stringify(msg))),
-      deliverInput: (input) => {
-        if (!acceptedCaps.has(CAP_TERMINAL_INPUT_BINARY_V1)) {
-          closeForInvalidBinary(
-            undefined,
-            'unnegotiated',
-            new Error('local binary PTY input arrived before capability negotiation'),
-          )
-          return
-        }
-        deps.receiveBinaryInput?.(
-          {
-            v: 1,
-            type: 'ptyInput',
-            sessionId: input.sessionId,
-            inputOrigin: input.inputOrigin,
-            ...(input.attribution === undefined ? {} : { attribution: input.attribution }),
-          },
-          input.bytes,
-        )
-      },
-    })
-    if (attachment.established) localAttachment = attachment
-    receiveReply(dialer, Buffer.from(JSON.stringify(attachment.reply)), undefined)
   }
 
   function connectSocket(): void {
@@ -1491,17 +1421,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     start() {
       if (!started) {
         started = true
-        if (options.localLink)
-          return connectLocal()
-            .catch(retryLocalHandshake)
-            .then(() => ready)
-        else {
-          // Preserve the daemon entrypoint's availability semantics: an offline
-          // server does not block boot; the state machine keeps retrying.
-          const grace = setTimeout(resolveStart, 10_000)
-          grace.unref?.()
-          connectSocket()
-        }
+        // Preserve the daemon entrypoint's availability semantics: an offline
+        // server does not block boot; the state machine keeps retrying.
+        const grace = setTimeout(resolveStart, 10_000)
+        grace.unref?.()
+        connectSocket()
       }
       return ready
     },
@@ -1534,10 +1458,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // binary frame and terminate the link. The capability is only accepted
         // together with binary output (E8), so a socket link can carry it.
         if (!acceptedCaps.has(CAP_TERMINAL_PICTURE_V1)) return
-        if (localAttachment) {
-          localAttachment.deliverOutput(batch)
-          return
-        }
         if (!socket) return
         try {
           socket.send(
@@ -1559,10 +1479,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         return
       }
       assertOutputBatch(batch)
-      if (localAttachment) {
-        localAttachment.deliverOutput(batch)
-        return
-      }
       if (socket && acceptedCaps.has(CAP_TERMINAL_OUTPUT_BINARY_V1)) {
         try {
           socket.send(
@@ -1586,13 +1502,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     retryHandshake() {
       if (closing || state !== 'connected') return
-      if (socket) socket.close()
-      else {
-        localAttachment?.close()
-        localAttachment = undefined
-        linkLost()
-        scheduleReconnect()
-      }
+      socket?.close()
     },
     send(msg) {
       if (
@@ -1647,9 +1557,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         if (msg.type === 'transcriptDelta') transcriptGaps.add(msg.sessionId)
         return
       }
-      // The in-process link delivers or says it did not; only a socket can swallow a frame.
-      if (msg.type === 'transcriptDelta' && !localAttachment)
-        transcriptsOnLink.set(msg.sessionId, ++linkWrites)
+      if (msg.type === 'transcriptDelta') transcriptsOnLink.set(msg.sessionId, ++linkWrites)
       if (msg.type === 'runtimeEvent' && isRetainedRuntimeEvent && msg.deliveryId) {
         sendRuntimeEvent({ ...msg, deliveryId: msg.deliveryId })
         scheduleRuntimeEventRetry()
@@ -1726,8 +1634,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         reconnectTimer = undefined
       }
       clearHandshakeDeadlines()
-      localAttachment?.close()
-      localAttachment = undefined
       linkLost()
       const active = socket
       acceptedCaps.clear()

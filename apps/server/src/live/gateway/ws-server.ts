@@ -208,6 +208,13 @@ export interface WsTransportDeps {
     noteFrame(wallMs: number): void
     gate(): Promise<void> | undefined
   }
+  /**
+   * A self-hosted server's machine child (POD-8168): every socket arrives through its parent's
+   * pipe (`gateway/child-pipe.ts`) on a private listener. Its one peer compresses for the client
+   * leg, so this one compresses nothing, and a socket reads the client leg's pressure from the
+   * pipe's pressure frames.
+   */
+  piped?: boolean
 }
 
 /** The process's two hosts, as the socket plane reads them (POD-8102). */
@@ -502,7 +509,7 @@ export function attachWebSockets(
 
   const websocket: NativeWebSocketHandler<SocketData> = {
     data: {} as SocketData,
-    perMessageDeflate: { compress: '3KB', decompress: '3KB' },
+    perMessageDeflate: deps.piped ? false : { compress: '3KB', decompress: '3KB' },
     maxPayloadLength: DAEMON_MESSAGE_BYTES,
     // THE NATIVE LIMIT SITS ABOVE THE APPLICATION MARK, BY ONE FRAME (POD-3931).
     // The sender pauses on `-1` and whenever Bun's buffer is at the plane's
@@ -591,7 +598,7 @@ export function attachWebSockets(
       native.data.outdatedClose = timer
       return
     }
-    const socket = new NativeGatewaySocket(native)
+    const socket = new NativeGatewaySocket(native, { relayedPressure: deps.piped === true })
     native.data.socket = socket
     // Desktop media streams authenticate at upgrade and have no hello frame.
     if (!native.data.stream) socket.expectHello()
@@ -664,6 +671,8 @@ export function attachWebSockets(
   function receiveFrame(native: NativeServerWebSocket<SocketData>, message: string | Buffer): void {
     const socket = native.data.socket
     if (!socket) return
+    // The parent's report of the client leg's pressure (POD-8168): the pipe's, not the client's.
+    if (socket.takePressureFrame(message)) return
     const admission = native.data.admission
     if (refuseOversizedMessage(native, message, admission ? 'client' : native.data.kind)) return
     if (admission) {

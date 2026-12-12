@@ -34,6 +34,7 @@ import type { CloudRuntimeProvider } from './cloud-runtime'
 import { actsInOrReport, type CommandPrincipal } from './command-principal'
 import type { MemberCredentials } from './identity/member-credentials'
 import type { Capability } from './issue-authz'
+import { type MachineChildCall, runsInMachineChild } from './machine-child-procedures'
 import type { ConnectPublisher } from './modules/connect/publisher'
 import { credentialRefusalIn, refusalInPlaceOfFault } from './modules/credentials/refusal-error'
 import { foreignPrincipalRefusal } from './modules/front-door'
@@ -105,6 +106,12 @@ export interface Context {
    * where this process runs it, the single-process self-hosted server (POD-8160, POD-8190).
    */
   updateRollout?: UpdateRollout
+  /**
+   * A self-hosted parent's call to its machine child (POD-8168, `machine-child-procedures.ts`):
+   * present only in a process that starts one. The procedures that read the update rollout or the
+   * installation's emitter are answered there.
+   */
+  machineChildCall?: (call: MachineChildCall) => Promise<unknown>
   /** Runtime role composition (roles.ts): hub-only procs 404 when the hub role
    *  is off. Optional so existing context builders keep the historical shape
    *  (absent = core + hub, exactly as before roles existed). */
@@ -494,9 +501,33 @@ const callNamed = core.middleware(async ({ ctx, path, next }) =>
   ),
 )
 
+/**
+ * A procedure the machine child answers (POD-8168): a self-hosted parent passes the call on, with
+ * its raw input, and answers with the child's result. Never a subscription; never in the child,
+ * whose context names no child.
+ */
+const toMachineChild = core.middleware(async ({ ctx, path, type, getRawInput, signal, next }) => {
+  if (ctx.machineChildCall === undefined || type === 'subscription' || !runsInMachineChild(path)) {
+    return await next()
+  }
+  const data = await ctx.machineChildCall({
+    path,
+    type,
+    input: await getRawInput(),
+    ...(signal ? { signal } : {}),
+  })
+  // tRPC's own success result (`{ ok, data, marker }`); the marker is a type brand only.
+  return { ok: true, data, marker: undefined } as unknown as Awaited<ReturnType<typeof next>>
+})
+
 /** The base procedure: the always-on timing middleware, the operation scope,
  *  and refusals answered as refusals. */
-const baseProcedure = core.procedure.use(rpcTiming).use(callNamed).use(oneOperation).use(refusals)
+const baseProcedure = core.procedure
+  .use(rpcTiming)
+  .use(callNamed)
+  .use(toMachineChild)
+  .use(oneOperation)
+  .use(refusals)
 
 // ---------------------------------------------------------------------------
 // The query-only builder (ADR 12 D9, POD-6593)

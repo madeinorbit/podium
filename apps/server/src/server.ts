@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
-import { createLogger } from '@podium/logger'
+import { createLogger, describeError } from '@podium/logger'
 import {
   asMachineId,
   asUserId,
@@ -16,7 +16,6 @@ import {
 } from '@podium/model'
 import {
   CLIENT_WIRE_VERSION,
-  type LocalDaemonLink,
   MIN_CLIENT_WIRE_VERSION,
   type MobileWebIdentity,
   type ServedWebIdentity,
@@ -57,6 +56,7 @@ import {
   type LoopProfileCapture,
   takeProfileRequest,
 } from '@podium/runtime/loop-profile-capture'
+import { parentControlLink, supervisorLineOpen } from '@podium/runtime/parent-control'
 import {
   drainHeavyStatementReads,
   formatQueryCost,
@@ -91,9 +91,19 @@ import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
 import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
 import { registerAssetRoute } from './file-asset-route'
 import { createServerFileStorage } from './file-storage'
+import {
+  CHILD_PIPE_GOING_AWAY_CLOSE,
+  childPipeSocketsOnly,
+  withChildPipes,
+} from './gateway/child-pipe'
 import { daemonLinkFactsOf } from './gateway/daemon-link-kind'
-import { stripRelayFactHeaders } from './gateway/relay-facts'
-import { SYNC_PIPE_GOING_AWAY_CLOSE, withSyncPipe } from './gateway/sync-pipe'
+import {
+  readRelayDaemonLink,
+  readRelayFacts,
+  relaySecretMatches,
+  stripRelayFactHeaders,
+} from './gateway/relay-facts'
+import { DAEMON_MESSAGE_BYTES } from './gateway/socket-limits'
 import type { HostMachine } from './host-machine'
 import { podiumCors } from './http-cors'
 import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
@@ -109,6 +119,8 @@ import {
   type Installation,
   InstallationChildren,
   type LiveInstallation,
+  machineChildPlacementOf,
+  type PrivateChildHandle,
   type SyncChildComponent,
   startInstallation,
   startLiveInstallation,
@@ -117,6 +129,7 @@ import {
 import {
   attachWebSockets,
   HTTP_IDLE_TIMEOUT_S,
+  NATIVE_BACKPRESSURE_LIMIT_BYTES,
   type NativeServer,
   serveNative,
   type WsHandle,
@@ -127,6 +140,8 @@ import { composeLive, type LiveComposition } from './live/live-composition'
 import { OwnershipRecheck } from './live/ownership-recheck'
 import { SessionRegistry } from './live/relay'
 import { registerLocateProofRoute } from './locate-proof-route'
+import { machineChildCommand } from './machine-child'
+import { runsInMachineChild } from './machine-child-procedures'
 import { registerMcpRoute } from './mcp-route'
 import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
@@ -364,14 +379,6 @@ export interface ServerHandle {
   signInCarryOver?: SignInCarryOver
   /** True when this process exposes only durable server-move recovery APIs. */
   recoveryOnly: boolean
-  /**
-   * In-process daemon seam [POD-196]: hands the all-in-one daemon a direct
-   * message channel so per-frame traffic skips the loopback WebSocket + JSON +
-   * schema re-validation. Only the composition root wires this; remote daemons
-   * keep the authenticated WS path. A daemon link is the `machine` role's, so a
-   * process without it has none.
-   */
-  localDaemonLink?: LocalDaemonLink
   /** The roles this process runs (POD-7332, POD-7766): `api`, `machine`, `worker`. */
   roles: ReadonlySet<ServerProcessRole>
   /**
@@ -404,6 +411,11 @@ export interface ServerHandle {
     address(): SyncChildAddress | undefined
     fetch(path: string): Promise<Response>
   }
+  /**
+   * The machine child (POD-8168), when this process starts one: as {@link syncChild}, with the
+   * child's pid in its status.
+   */
+  readonly machineChild?: PrivateChildHandle
   close(): Promise<void>
 }
 
@@ -547,6 +559,14 @@ export function registerVersionRoute(
       | undefined
     /** The Sync child (POD-7767): absent when this process starts none. */
     sync?: () => SyncChildComponent | undefined
+    /** The machine child (POD-8168): absent when this process starts none. */
+    machine?: () => SyncChildComponent | undefined
+    /**
+     * The live fields of a self-hosted server whose live composition is its machine child's
+     * (POD-8168): the update target and the host machine's link, as the child's
+     * own `/version` answers them. None while it is not ready.
+     */
+    liveVersion?: () => Promise<RelayedLiveVersion | undefined>
   },
 ): void {
   /**
@@ -593,9 +613,10 @@ export function registerVersionRoute(
   }
 
   app.get('/version', async (c) => {
+    const relayed = deps.liveVersion ? await deps.liveVersion() : undefined
     let target: UpdateTarget | undefined
     try {
-      target = await deps.updateTarget?.()
+      target = deps.liveVersion ? relayed?.target : await deps.updateTarget?.()
     } catch {
       target = undefined
     }
@@ -619,15 +640,23 @@ export function registerVersionRoute(
       web,
       mobileWeb,
     )
-    const daemonConnected = deps.daemonConnected ? deps.daemonConnected() === true : undefined
+    const daemonConnected = deps.liveVersion
+      ? relayed?.daemonConnected === true
+      : deps.daemonConnected
+        ? deps.daemonConnected() === true
+        : undefined
+    const feedScoping = deps.visibilityGrade?.()
     const backgroundWorker = deps.backgroundWorker?.()
     const sync = deps.sync?.()
+    const machine = deps.machine?.()
     const health = await deps.runtimeHealth?.()
     const components = {
       // Named as the operator reads it: "background worker", with its state and restarts.
       ...(backgroundWorker ? { backgroundWorker } : {}),
       // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
       ...(sync ? { sync } : {}),
+      // The machine child: its state, restarts and the live sockets relayed to it.
+      ...(machine ? { machine } : {}),
       ...(daemonConnected === undefined
         ? {}
         : {
@@ -659,7 +688,7 @@ export function registerVersionRoute(
         : {}),
       ...(deps.appUrl?.() ? { appUrl: deps.appUrl() } : {}),
       ...(stableLink ? { stableLink } : {}),
-      ...(deps.visibilityGrade ? { feedScoping: deps.visibilityGrade() } : {}),
+      ...(feedScoping ? { feedScoping } : {}),
       ...(daemonConnected === undefined ? {} : { daemonConnected }),
       components,
       ...(target ? { target } : {}),
@@ -667,6 +696,53 @@ export function registerVersionRoute(
       ...(web ? { web } : {}),
     })
   })
+}
+
+/**
+ * The roles of this process (POD-7332): the list named, else `PODIUM_SERVER_ROLES`, else the
+ * default. A test's {@link StartServerOptions.apiAndMachineInOneProcessForTests} adds `api` and
+ * `machine` to what else it names, past the parse that refuses the pair (POD-8168).
+ */
+function processRolesOf(opts: StartServerOptions): ReadonlySet<ServerProcessRole> {
+  if (!opts.apiAndMachineInOneProcessForTests) {
+    return resolveServerProcessRoles(opts.roles, process.env)
+  }
+  const others = opts.roles?.filter((role) => role.trim() !== 'api' && role.trim() !== 'machine')
+  const rest =
+    others === undefined
+      ? resolveServerProcessRoles(undefined, process.env)
+      : others.length > 0
+        ? resolveServerProcessRoles(others, process.env)
+        : new Set<ServerProcessRole>()
+  return new Set<ServerProcessRole>([...rest, 'api', 'machine'])
+}
+
+/** The live fields of `/version`, as a machine child answers them (POD-8168). */
+interface RelayedLiveVersion {
+  readonly target?: UpdateTarget
+  readonly daemonConnected?: boolean
+}
+
+/** Ask the machine child's own `/version` for its live fields; none while it is not ready. */
+async function relayedLiveVersion(
+  child: { status(): { ready: boolean }; fetch(path: string): Promise<Response> } | undefined,
+): Promise<RelayedLiveVersion | undefined> {
+  if (child === undefined || !child.status().ready) return undefined
+  try {
+    const answer = await child.fetch('/version')
+    if (!answer.ok) return undefined
+    const body = (await answer.json()) as Record<string, unknown>
+    return {
+      ...(body.target && typeof body.target === 'object'
+        ? { target: body.target as UpdateTarget }
+        : {}),
+      ...(typeof body.daemonConnected === 'boolean'
+        ? { daemonConnected: body.daemonConnected }
+        : {}),
+    }
+  } catch {
+    return undefined
+  }
 }
 
 function tlsFromEnv(
@@ -729,7 +805,23 @@ async function bootServer(
   // WHICH PARTS THIS PROCESS RUNS (POD-7332), decided before anything opens:
   // an unknown role fails the boot here. Each listener, timer and loop below
   // asks `runs`, and names itself in `started` when it starts.
-  const roles = resolveServerProcessRoles(opts.roles, process.env)
+  // The test option never runs in a built binary: an installed server is one (POD-8168).
+  if (
+    opts.apiAndMachineInOneProcessForTests !== undefined &&
+    import.meta.url.includes('/$bunfs/')
+  ) {
+    throw new Error(
+      'apiAndMachineInOneProcessForTests is for tests only: a built server refuses it',
+    )
+  }
+  // NEVER `api` WITH `machine` (POD-8168): the parse refuses the pair; only a test's option
+  // (allowlisted files, `scripts/check-api-and-machine-tests.ts`) runs both here.
+  const roles = processRolesOf(opts)
+  // THE MACHINE CHILD (POD-8168): a self-hosted server's machine role, alone in its process.
+  const asMachineChild = opts.asMachineChild
+  if (asMachineChild && (roles.size !== 1 || !roles.has('machine'))) {
+    throw new Error("a machine child runs the role 'machine' alone")
+  }
   // Statements outside every entry name the process's roles (POD-8545, query-tags.ts).
   setProcessQueryRole(roles)
   // THE SYNC PROCESS IS NOT THIS ONE (POD-7766): `startServerProcess` hands a `sync` process
@@ -826,8 +918,10 @@ async function bootServer(
   const serverPlacement: ServerPlacement = hostMachine
     ? { kind: 'fleet', machineId: hostMachine.id }
     : { kind: 'external' }
+  // A machine child's request came through its parent, which judged where it came from.
   const isHostLocal = (request: Request): boolean =>
-    capabilities.sameMachineTrust && isHostLocalRequest(request)
+    capabilities.sameMachineTrust &&
+    (opts.asMachineChild ? readRelayFacts(request).sameMachine : isHostLocalRequest(request))
   const transferBootMode = capabilities.serverTransfer
     ? serverTransferBootMode(stateDir())
     : undefined
@@ -878,6 +972,7 @@ async function bootServer(
     // StoreDatabase.open returns only after the ledger check (PG) or migration (SQLite).
     ledgerPassed: () => true,
     wakeUpReady: () => database.wakeUps.ready(),
+    machineChildStarted: () => children.machineChildStarted(),
   })
   // The process's half of the per-workspace file wiring: the background file jobs of this
   // database are bound to this storage, and each workspace takes its handle in `composeData`.
@@ -987,6 +1082,7 @@ async function bootServer(
     roles,
     runs,
     rolesNamed,
+    machineChild: asMachineChild !== undefined,
     recoveryOnly,
     rehearsal,
     instanceId,
@@ -997,13 +1093,18 @@ async function bootServer(
     trustedProxyHops,
     started,
     bootEnteredAt,
-    port: () => boundPort,
+    // A machine child's server is its parent's: the public port, not its private listener's.
+    port: () => asMachineChild?.publicPort ?? boundPort,
     claimedPublicUrl,
     // Where an agent reaches the `/mcp` route (POD-7901), asked at each start.
     mcpUrl: () =>
       serverMcpUrl({
         configured: mcpUrlConfigured,
-        apiPort: runs.api && boundPort > 0 ? boundPort : undefined,
+        apiPort: asMachineChild
+          ? asMachineChild.publicPort
+          : runs.api && boundPort > 0
+            ? boundPort
+            : undefined,
         publicUrl: claimedPublicUrl(),
       }),
     dataPlane,
@@ -1026,10 +1127,13 @@ async function bootServer(
     },
     sockets: new SocketPlanePort(),
   }
-  // The Sync child and the background worker child: the process's, whatever it holds.
+  // The Sync child, the machine child and the background worker child: the process's, whatever
+  // it holds.
   const children: InstallationChildren = new InstallationChildren(
     serverProcess,
     syncChildPlacementOf(serverProcess),
+    machineChildPlacementOf(serverProcess),
+    (request) => daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
   )
   // A WORKSPACE EXISTS WHEN IT IS PROVISIONED: its feed identity row (POD-7766).
   const workspaceExists = async (id: WorkspaceId): Promise<boolean> =>
@@ -1359,7 +1463,10 @@ async function bootServer(
    * upgrade is bound to a workspace before any handler runs; a bound HTTP request holds its
    * workspace's data composition until its response body ended.
    */
-  const factsOf = connectionFactsOf({ trustedProxyHops, hostMachine })
+  // A machine child judges no connection itself: its parent relays its judgement (POD-8168).
+  const factsOf = asMachineChild
+    ? readRelayFacts
+    : connectionFactsOf({ trustedProxyHops, hostMachine })
   const workspaceEdge = createWorkspaceEdge<DataComposition>({
     mode: capabilities.mode,
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
@@ -1647,6 +1754,14 @@ async function bootServer(
     web: () => servedWebIdentity(desktopWebDir()),
     backgroundWorker: () => children.backgroundWorker(),
     sync: () => children.syncChildComponent(),
+    ...(children.machineChildPlacement === 'off' || hosted
+      ? {}
+      : {
+          machine: () => children.machineChildComponent(),
+          liveVersion: () => relayedLiveVersion(children.machineChildHandle()),
+          // The feed scoping is the write funnel's, which the data composition holds.
+          ...(api ? { visibilityGrade: () => api.services.funnel.visibilityGrade() } : {}),
+        }),
   })
   // The setup UI fetches /setup/config from the desktop webview, whose origin (tauri://localhost)
   // differs from the local server — same cross-origin case as /trpc. Without CORS the fetch is
@@ -2068,6 +2183,7 @@ async function bootServer(
         // The principal is a member OF that workspace (POD-7483): every command
         // behind this context runs over its store.
         contextPrincipal(principal, data.id)
+        const machineChildCall = children.machineChildCall(request)
         return {
           // The registered repositories, from rows and machine queries (POD-8196).
           repos: data.services.repos,
@@ -2113,6 +2229,8 @@ async function bootServer(
           ...(live ? { telemetry: live.telemetry } : {}),
           // The self-hosted server's update rollout (POD-8160, POD-8190): only where it runs.
           ...(live ? { updateRollout: live.updateRollout } : {}),
+          // A self-hosted parent passes the rollout's procedures to its machine child (POD-8168).
+          ...(machineChildCall ? { machineChildCall } : {}),
           // Hub-only procs (machines fleet admin + pairing) 404 when the hub
           // role is off — see the hubProc guard in router.ts.
           role,
@@ -2271,6 +2389,10 @@ async function bootServer(
     // The desktop stream's HTTP handlers are live traffic (POD-8091): the machine role's, served
     // from the request's live composition, and registered only where there is a live host.
     if (liveHost && path.startsWith('/desktop-stream/')) return true
+    // A machine child answers the procedures its parent passes on, and only those (POD-8168).
+    if (asMachineChild) {
+      return path.startsWith('/trpc/') && runsInMachineChild(path.slice('/trpc/'.length))
+    }
     return runs.api
   }
   const listen = async (
@@ -2355,12 +2477,16 @@ async function bootServer(
             allowedOrigins,
             onOriginRefused: reportOriginRefusal,
             desktopStreamsOf,
+            // A machine child's daemon link was read by its parent, at its port (POD-8168).
             daemonLink: (request) =>
-              daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
+              asMachineChild
+                ? readRelayDaemonLink(request)
+                : daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
             // POD-8093: the failed-admission counts (hosted) and the limits per workspace.
             ...(admission ? { admission } : {}),
             limits: workspaceLimits,
             ...(ownershipRecheck ? { ownershipRecheck } : {}),
+            ...(asMachineChild ? { piped: true } : {}),
           },
         )
       : undefined
@@ -2374,6 +2500,9 @@ async function bootServer(
       ...(children.syncChildPlacement === 'off'
         ? {}
         : { sync: '/feed is relayed to the Sync child' }),
+      ...(children.machinePipe
+        ? { machine: '/client, /daemon, /machine and /desktop-stream/ are relayed to the machine child' }
+        : {}),
     })
     // Signing a device out closes its sockets in every workspace of this process at once.
     if (ws) serverProcess.sockets.bind((credentialId) => ws.revokeClientCredential(credentialId))
@@ -2389,22 +2518,45 @@ async function bootServer(
     // A process with neither `api` nor `machine` serves nobody from outside.
     // A worker-only test process exposes only its loopback health listener
     // on loopback alone, on a port of its own: no public port is opened.
-    const servesNetwork = runs.api || runs.machine
+    // A machine child listens on its PRIVATE listener only (POD-8168): its parent's port is the
+    // server's.
+    const servesNetwork = (runs.api || runs.machine) && !asMachineChild
+    const privateListener = asMachineChild?.listener
+    const childSecret =
+      privateListener && 'secret' in privateListener ? privateListener.secret : undefined
     try {
       server = serveNative({
-        port: servesNetwork ? requestedPort : 0,
-        hostname: servesNetwork ? host : '127.0.0.1',
+        ...(privateListener && 'unix' in privateListener
+          ? { unix: privateListener.unix }
+          : {
+              port: servesNetwork ? requestedPort : 0,
+              hostname: servesNetwork ? host : '127.0.0.1',
+            }),
         idleTimeout: HTTP_IDLE_TIMEOUT_S,
         maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
         ...(tls && servesNetwork ? { tls } : {}),
+        // The sockets this process holds, and the client legs of its children's pipes.
         ...(ws
           ? {
-              websocket: children.syncPipe
-                ? withSyncPipe(ws.websocket, children.syncPipe)
-                : ws.websocket,
+              websocket:
+                children.syncPipe || children.machinePipe
+                  ? withChildPipes(ws.websocket)
+                  : ws.websocket,
             }
-          : {}),
+          : children.syncPipe || children.machinePipe
+            ? {
+                websocket: childPipeSocketsOnly({
+                  perMessageDeflate: { compress: '3KB', decompress: '3KB' },
+                  maxPayloadLength: DAEMON_MESSAGE_BYTES,
+                  backpressureLimit: NATIVE_BACKPRESSURE_LIMIT_BYTES,
+                }),
+              }
+            : {}),
         async fetch(request, nativeServer) {
+          // A machine child on loopback TCP (Windows) answers its parent alone (POD-8168).
+          if (childSecret !== undefined && !relaySecretMatches(request, childSecret)) {
+            return new Response('Forbidden', { status: 403 })
+          }
           if (request.method === 'GET' && routedPath(request) === '/ready') {
             return processReadinessResponse(processReadiness.status())
           }
@@ -2422,11 +2574,16 @@ async function bootServer(
             }
             const peerAddress = nativeServer.requestIP?.(request)?.address
             if (peerAddress) requestPeerAddresses.set(request, peerAddress)
-            // Only this process may tell its Sync child the connection facts (POD-7767).
-            stripRelayFactHeaders(request.headers)
+            // Only this process may tell its children the connection facts (POD-7767). A machine
+            // child reads them: they came from its parent, on its private listener.
+            if (!asMachineChild) stripRelayFactHeaders(request.headers)
             // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
             if (children.syncPipe && !dataPlane.deferred && routedPath(request) === '/feed') {
               return await children.syncPipe.handleRequest(request, nativeServer as never)
+            }
+            // The live sockets and the desktop stream's pages are the machine child's (POD-8168).
+            if (children.machinePipe && children.relaysToMachine(routedPath(request))) {
+              return await children.machinePipe.handleRequest(request, nativeServer as never)
             }
             const upgrade =
               !ws || dataPlane.deferred
@@ -2613,6 +2770,37 @@ async function bootServer(
     // THE SYNC CHILD (POD-7767): one Sync process of its own, started once the database is booted
     // and this listener is bound. It reads the database the boot migrated, on a private socket.
     children.startSyncChild(() => productionSyncChildCommand({ mode: capabilities.mode }))
+    // THE MACHINE CHILD (POD-8168): the `machine` role in a process of its own, on the database
+    // this boot migrated. It names this listener's port as the server's. Its asks of a
+    // supervisor (the update's swap and handover) go up this process's own line, when there is
+    // one: what is replaced is this whole server, this process and every child.
+    const publicPort = server.port as number
+    children.startMachineChild(
+      () =>
+        machineChildCommand({
+          location: databaseLocation,
+          publicPort,
+          mode: capabilities.mode,
+          supervised: supervisorLineOpen(),
+          ...(machineQueryPipe?.pipe.secret === undefined
+            ? {}
+            : { pipeSecret: machineQueryPipe.pipe.secret }),
+        }),
+      (request, respond) => {
+        const requestId = typeof request.requestId === 'string' ? request.requestId : randomUUID()
+        const refused = (error: string) =>
+          respond({ requestId, kind: request.kind, ok: false, error })
+        const line = parentControlLink()
+        if (line?.open() !== true) {
+          refused('this server has no supervisor to ask')
+          return
+        }
+        line.request(requestId, request).then(
+          (result) => respond(result),
+          (error: unknown) => refused(describeError(error)),
+        )
+      },
+    )
     // Bootstrap reads have their own thread; jobs run in the background worker process.
     syncWorkerStarting = (async () => {
       if (rehearsal) return
@@ -2866,7 +3054,14 @@ async function bootServer(
       // Connect advertises where this server's HTTP app is reached: the api's.
       installation?.startServing()
       // The local programs' control socket (POD-4640), on behalf of the HTTP app.
-      if (memberInvites) await live?.openControlSocket({ port: server.port, memberInvites })
+      if (memberInvites) {
+        await installation?.openControlSocket({ port: server.port as number, memberInvites })
+      }
+      // A SELF-HOSTED SERVER IS UP ONCE ITS MACHINE CHILD IS (POD-8168): it said `ready` with its
+      // workspace live and its listener bound. Until then `/ready` says `machine-child`.
+      const machineChildWait = performance.now()
+      await children.machineChildFirstReady()
+      if (children.machineChildComponent()) bootStage('machine child ready', machineChildWait)
       resolve({
         port: server.port,
         syncWorker: () => syncWorker,
@@ -2888,11 +3083,11 @@ async function bootServer(
         capabilities,
         ...(installation?.signInCarryOver ? { signInCarryOver: installation.signInCarryOver } : {}),
         recoveryOnly,
-        ...(live ? { localDaemonLink: live.localDaemonLink } : {}),
         roles,
         started: () => started,
         ...(loopAccounting ? { loopAccounting } : {}),
         ...(children.syncChildHandle() ? { syncChild: children.syncChildHandle() } : {}),
+        ...(children.machineChildHandle() ? { machineChild: children.machineChildHandle() } : {}),
         jobs: () => ({
           runners: jobRunners.map((runner) => runner.diagnostics()),
           ...(children.backgroundWorker() ? { backgroundWorker: children.backgroundWorker() } : {}),
@@ -2912,7 +3107,8 @@ async function bootServer(
             closeWebSockets: async () => {
               acceptingRequests = false
               // The client legs first (the Sync child's, POD-7767).
-              children.syncPipe?.closeAll(SYNC_PIPE_GOING_AWAY_CLOSE)
+              children.syncPipe?.closeAll(CHILD_PIPE_GOING_AWAY_CLOSE)
+              children.machinePipe?.closeAll(CHILD_PIPE_GOING_AWAY_CLOSE)
             },
             finishRequests: async () => {
               if (apiStopGrace === 0 || requestsInFlight.size === 0) return
