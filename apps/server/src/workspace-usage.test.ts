@@ -13,7 +13,9 @@ import { createJobKinds } from './modules/jobs/kinds'
 import { defineUsageMeasureJob } from './modules/usage/measure-job'
 import { registerOperatorRoutes } from './operator-routes'
 import type { SessionStore } from './store'
+import { WorkspaceSuspendedError } from './store/executor/errors'
 import { spanOpen } from './store/executor/executor'
+import { workspaceQueries } from './store/executor/sync-drizzle'
 import { WorkspaceUsageStatements } from './store/workspace-usage'
 import { runJobNow } from './test-support/jobs'
 import { openTestStore } from './test-support/open-test-store'
@@ -161,6 +163,17 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(900)
   })
 
+  it('uses three reservation statements and one release statement regardless of accepted bytes', async () => {
+    const f = await fixture()
+    for (const bytes of [1, 1000]) {
+      const reserved = await countStatements(f.store, () => f.lifecycle.reserveUploadBytes(WS, bytes, null))
+      expect(reserved.result).toEqual({ ok: true })
+      expect(reserved.statements).toBe(3)
+      const released = await countStatements(f.store, () => f.lifecycle.releaseUploadBytes(WS, bytes))
+      expect(released.statements).toBe(1)
+    }
+  })
+
   it('initializes absent usage, accepts an unlimited reservation and rejects invalid byte counts', async () => {
     const f = await fixture()
     expect(await f.lifecycle.reserveUploadBytes(WS, 123, null)).toEqual({ ok: true })
@@ -202,6 +215,34 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     await f.run()
     expect(f.kind.recurring?.everyMs).toBe(2 * 60 * 60_000)
     expect((await f.job())!.dueAt).toBeGreaterThanOrEqual(before + 2 * 60 * 60_000)
+  })
+
+  it('estimates Postgres rows per workspace and explicitly reports zero row bytes on SQLite', async () => {
+    const [a, b] = await openWorkspaceStores(['ws_rows_a', 'ws_rows_b'])
+    opened.push(a)
+    const statements = new WorkspaceUsageStatements(a.database.queries.db)
+    const dbA = workspaceQueries(a.database.queries, a.workspaceId).db
+    const dbB = workspaceQueries(a.database.queries, b.workspaceId).db
+    const beforeA = await statements.measureRows(dbA)
+    const beforeB = await statements.measureRows(dbB)
+    await a.database.queries.rootDb.run(sql`
+      INSERT INTO workspace_meta (workspace_id, key, value) VALUES (${a.workspaceId}, 'usage-test-row', 'storage estimate')`)
+    const afterA = await statements.measureRows(dbA)
+    expect(await statements.measureRows(dbB)).toBe(beforeB)
+    if (testStoreEngine() === 'pg') expect(afterA).toBeGreaterThan(beforeA)
+    else expect([beforeA, beforeB, afterA]).toEqual([0, 0, 0])
+  })
+
+  it('measures install-owned usage while the workspace is suspended', async () => {
+    const f = await fixture()
+    await f.put('artifacts/suspended', 19)
+    await f.lifecycle.suspend(WS, { kind: 'billing', level: 'suspended', reason: 'usage test', by: 'test' })
+    await f.run()
+    expect((await f.saved())?.storedBlobBytes).toBe(19)
+    expect(await f.lifecycle.reserveUploadBytes(WS, 1, null)).toEqual({ ok: true })
+    await expect(f.store.transact(async () => {
+      await f.store.sync.appendChanges([{ entity: 'agentProfile', entityId: 'ap_usage_refused', op: 'upsert', payload: '{}' }], Date.now())
+    })).rejects.toThrow(WorkspaceSuspendedError)
   })
 
   it('serializes competing reserves on separate Postgres connections', async () => {

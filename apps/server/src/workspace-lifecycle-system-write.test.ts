@@ -19,6 +19,8 @@ const MINT_MODULE = `${SERVER_SRC}/store/executor/transaction-context`
 
 /** The files that may import the pass, each with why. */
 const SYSTEM_WRITE_IMPORTERS: Record<string, string> = {
+  'apps/server/src/modules/usage/measure-job.ts':
+    'usage.measure must commit install-owned accounting while its workspace is suspended; blob listing and row estimation stay outside the transaction (POD-8505)',
   'apps/server/src/workspace-lifecycle.test.ts':
     "proves a system write passes a suspended workspace's lock",
 }

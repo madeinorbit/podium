@@ -1,7 +1,8 @@
 /** Bounded storage measurement: every blob operation is outside the final transaction. */
 import { type BlobKey, blobKey } from '@podium/blob-store'
-import { workspaceQueries } from '../../store/executor/sync-drizzle'
+import { systemWriteQueries, workspaceQueries } from '../../store/executor/sync-drizzle'
 import { WorkspaceUsageStatements } from '../../store/workspace-usage'
+import { systemWrite } from '../../workspace-lifecycle'
 import { fileJobStorage } from '../files/job-storage'
 import type { JobKinds, JobRunContext } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
@@ -19,6 +20,11 @@ export async function runUsageMeasure(
   if (!workspace || !ctx.store || ctx.key !== workspace)
     throw new Error('usage.measure requires its workspace id as the job key')
   const statements = new WorkspaceUsageStatements(ctx.database.queries.db)
+  // Accounting must still finish under suspension. Only these short commits carry the pass;
+  // listing and row estimation run before a transaction is opened.
+  const queries = systemWriteQueries(ctx.database.queries, workspace, systemWrite)
+  const commit: typeof ctx.commit = async (write, outcome) =>
+    await queries.createOrJoinTransaction(async () => await ctx.commit(write, outcome))
   const acceptedAtStart =
     ctx.payload?.acceptedAtStart ?? (await statements.read(workspace))?.acceptedUploadBytes ?? 0
   let blobBytes = ctx.payload?.blobBytes ?? 0
@@ -36,7 +42,7 @@ export async function runUsageMeasure(
   }
   if (listed === ctx.maxItems && after !== undefined) {
     const payload = { after, blobBytes, acceptedAtStart }
-    return await ctx.commit(async () => {
+    return await commit(async () => {
       await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
         workspaceId: workspace,
         key: workspace,
@@ -50,7 +56,7 @@ export async function runUsageMeasure(
     workspaceQueries(ctx.database.queries, workspace).db,
   )
   ctx.signal.throwIfAborted()
-  return await ctx.commit(async () => {
+  return await commit(async () => {
     await statements.measured(
       workspace,
       blobBytes,
