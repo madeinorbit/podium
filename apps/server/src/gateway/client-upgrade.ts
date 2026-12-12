@@ -63,8 +63,9 @@ export type WsWorkspaceBinding =
   | { workspaceId: WorkspaceId }
   | {
       refused: {
-        status: 400 | 401 | 403 | 404 | 429 | 503
-        body: { error: string; message?: string }
+        status: 400 | 401 | 403 | 404 | 410 | 429 | 503
+        /** `reason`: the kind of a suspension, told to a member (POD-8491). */
+        body: { error: string; reason?: string; message?: string }
         /** Seconds, sent as `Retry-After` (POD-8093). */
         retryAfter?: number
       }
