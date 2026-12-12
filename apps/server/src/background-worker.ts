@@ -57,6 +57,8 @@ import { loadServerJobKinds } from './modules/jobs/server-kinds'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { loadPluginJobKinds } from './plugin-job-kinds'
+import type { PodiumPlugin } from './plugins'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { type ServerMode, serverCapabilities } from './server-mode'
 import {
@@ -87,6 +89,8 @@ export const BACKGROUND_WORKER_HEARTBEAT_ENV = 'PODIUM_BACKGROUND_WORKER_HEARTBE
 export const BACKGROUND_WORKER_STOP_BOUND_MS = 5_000
 
 export interface BackgroundWorkerOptions {
+  /** The hosted root's plugins: declare their kinds before this worker can claim a job. */
+  readonly plugins?: readonly PodiumPlugin[]
   /** Hosted workers require the deployment's shared vault key. Default: self-hosted. */
   readonly mode?: ServerMode
   /** The store's location: a SQLite file path or a Postgres URL. */
@@ -130,6 +134,7 @@ export async function startBackgroundWorker(
   options: BackgroundWorkerOptions,
 ): Promise<BackgroundWorker> {
   await loadServerJobKinds()
+  const kinds = loadPluginJobKinds(options.plugins, options.runner?.kinds)
   // AS ITS PARENT OPENS IT (POD-8092): a SQLite file holds the self-hosted workspace, whose
   // settings decide the search index; a Postgres database boots none.
   const bootWorkspace =
@@ -196,6 +201,7 @@ export async function startBackgroundWorker(
   stores.onDropped((id) => machineQueries.forget(id))
   const runner = new JobRunner({
     ...options.runner,
+    kinds,
     database,
     lane: 'worker',
     workspaceStore,

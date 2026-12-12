@@ -14,7 +14,11 @@ export { createMemberOfRequest, refusalAnswer } from './identity/member-of-reque
 // The identity seam of a hosted composition root (docs/design/people-and-sign-in.md, section 3).
 export type { ExistingMember, IdentitySeam, IdentitySeamDeps } from './identity/server-identity'
 export type { EventBus, EventMap } from './modules/bus'
+export type { JobKindRef, JobOutcome, JobRunContext } from './modules/jobs/kinds'
 export type {
+  PluginJobKindDefinition,
+  PluginJobKinds,
+  PluginJobs,
   PluginMachineWorkspace,
   PluginWorkspace,
   PodiumPlugin,

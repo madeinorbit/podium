@@ -156,6 +156,8 @@ import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
 import { pluginHooksFor } from './plugins'
+import { loadPluginJobKinds } from './plugin-job-kinds'
+import { pluginJobs } from './plugin-jobs'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters } from './process-log-writers'
 import {
@@ -670,6 +672,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       "a 'sync' process starts through startServerProcess (server-process.ts), not startServer",
     )
   }
+  // Every serving role knows the same plugin kinds before registration can schedule one.
+  // Load core definitions first so a plugin cannot shadow one, even in an api-only process.
+  const { jobKinds } = await import('./modules/jobs/kinds')
+  const { loadServerJobKinds } = await import('./modules/jobs/server-kinds')
+  if (opts.plugins?.some((plugin) => plugin.jobKinds)) await loadServerJobKinds()
+  const kinds = loadPluginJobKinds(opts.plugins, jobKinds)
   const runs = { api: roles.has('api'), machine: roles.has('machine'), worker: roles.has('worker') }
   // A process named by no role list runs everything, its background jobs in a child of its
   // own (POD-7291); a list names exactly what this process runs.
@@ -1998,6 +2006,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // a failing plugin aborts startup loudly rather than half-composing.
   // A plugin reaches a workspace through its compositions (`onWorkspace`, `onMachineWorkspace`;
   // POD-8184) and a request's through `workspaceOf(request)`; `register` gets no registry.
+  const jobs = pluginJobs(database, kinds)
   // A hosted process also hands them the workspace lifecycle (POD-8490): `hooks.lifecycle`.
   const pluginHooks = pluginHooksFor({
     hono: app,
@@ -2005,6 +2014,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     role,
     mode: capabilities.mode,
     lifecycle: () => database.workspaceLifecycle,
+    jobs,
   })
   for (const plugin of opts.plugins ?? []) await plugin.register(pluginHooks)
 
@@ -2285,13 +2295,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     // ONE supervised child.
     jobsStarting = (async () => {
       if (rehearsal || recoveryOnly || (!runs.worker && !runs.machine) || jobsClosing) return
-      const {
-        jobKinds,
-        JobRunner,
-        jobHeldConcurrencyFromEnvironment,
-        jobPollMsFromEnvironment,
-        loadServerJobKinds,
-      } = await import('./modules/jobs')
+      const { JobRunner, jobHeldConcurrencyFromEnvironment, jobPollMsFromEnvironment } =
+        await import('./modules/jobs')
       const pollMs = jobPollMsFromEnvironment(process.env)
       const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
       const jobPoll = {
@@ -2350,6 +2355,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       if (placement === 'inline') {
         const runner = new JobRunner({
           database,
+          kinds,
           lane: 'worker',
           workspaceStore,
           machineQueries: jobMachineQueries,

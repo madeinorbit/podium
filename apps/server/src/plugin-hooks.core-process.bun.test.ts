@@ -118,7 +118,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // lifecycle (POD-8490), which only a hosted process hands out.
       for (const index of [P, M]) {
         expect(kinds(await traceOf(cluster, index), 'register')).toEqual([
-          { kind: 'register', keys: ['config', 'hono', 'lifecycle', 'role'] },
+          { kind: 'register', keys: ['config', 'hono', 'jobs', 'lifecycle', 'role'] },
         ])
       }
       const alice = await member(cluster, A, 'alice')
