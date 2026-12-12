@@ -235,14 +235,16 @@ describe('MachineRepoDiscovery.scan', () => {
     const scanRepos = vi.fn(async () => gate)
     const { svc } = makeService({ listRepos: async () => [], scanRepos })
 
-    const a = svc.scan(asMachineId('mac'), { deep: false, atPath: '/a' })
-    const b = svc.scan(asMachineId('mac'), { deep: false, atPath: '/b' })
+    const firstSignal = new AbortController().signal
+    const secondSignal = new AbortController().signal
+    const a = svc.scan(asMachineId('mac'), { deep: false, atPath: '/a', signal: firstSignal })
+    const b = svc.scan(asMachineId('mac'), { deep: false, atPath: '/b', signal: secondSignal })
     resolveScan(scanResult([]))
     const [first, second] = await Promise.all([a, b])
     expect(second).not.toBe(first)
     expect(scanRepos.mock.calls).toEqual([
-      [['/a'], { includeHome: false, maxDepth: 6 }, 'mac'],
-      [['/b'], { includeHome: false, maxDepth: 6 }, 'mac'],
+      [['/a'], { includeHome: false, maxDepth: 6 }, 'mac', firstSignal],
+      [['/b'], { includeHome: false, maxDepth: 6 }, 'mac', secondSignal],
     ])
   })
 })
