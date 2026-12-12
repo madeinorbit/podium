@@ -4328,6 +4328,22 @@ export const issuePanelStates = sqliteTable(
  * issue deletion removes the row and the staging together
  * (`IssueArtifactStore.removeIssue`), and the day-old sweep removes the rest.
  */
+/** Ordinary file removals retained for the database backup window (POD-8560). */
+export const blobDeletions = sqliteTable(
+  'blob_deletions',
+  {
+    ...workspaceColumn(),
+    key: text().notNull(),
+    isPrefix: integer('is_prefix', { mode: 'boolean' }).notNull(),
+    requestedAt: integer('requested_at').notNull(),
+    dueAt: integer('due_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.key, t.isPrefix], name: 'blob_deletions_pk' }),
+    index('idx_blob_deletions_due').on(t.workspaceId, t.dueAt, t.key, t.isPrefix),
+  ],
+)
+
 export const artifactUploads = sqliteTable(
   'artifact_uploads',
   {

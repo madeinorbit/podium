@@ -130,6 +130,7 @@ import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
+import { blobDeletionsFor } from './modules/files/delete-blobs-later'
 import { bindFileJobStorage } from './modules/files/job-storage'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
 import type { JobRunner } from './modules/jobs/runner'
@@ -1811,7 +1812,11 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     (workspaceId, request) => {
       const data = workspaceOf<DataComposition>(request)
       return data.id === workspaceId
-        ? new IssueArtifactStore({ files: data.files, uploads: data.store.artifactUploads })
+        ? new IssueArtifactStore({
+            files: data.files,
+            uploads: data.store.artifactUploads,
+            deletions: blobDeletionsFor(data.store, data.files),
+          })
         : undefined
     },
     edgeWorkspaceBinding(capabilities.mode),

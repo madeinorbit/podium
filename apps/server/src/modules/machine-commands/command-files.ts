@@ -33,11 +33,10 @@ import {
   type MachineCommandKind,
 } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
-import { afterCommit } from '../../store/executor/executor'
 import type { CommandFileObjects } from '../../store/machine-command-files'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { scheduleFileAudit } from '../files/cleanup-refs'
-import { fileJobStorage } from '../files/job-storage'
+import { deleteBlobsLater } from '../files/delete-blobs-later'
 import type { MachineCommandKinds, MachineCommandView } from './kinds'
 
 const log = createLogger('server:machine-command-files')
@@ -194,44 +193,31 @@ export async function insertCommandFiles(
 }
 
 /**
- * The workspace's file storage in this process: the one every server role binds
- * (`bindFileJobStorage`), so the worker's expiry deletes what an api process staged.
- */
-function workspaceFiles(store: SessionStore): BlobStore {
-  return fileJobStorage(store.database).files.forWorkspace(store.workspaceId)
-}
-
-/**
  * Delete these objects once the current transaction commits, each only when no row names its
  * key any more. Best effort: a failure is logged, and the orphan audit removes the object.
  */
-export function deleteObjectsAfterCommit(
+export async function deleteObjectsAfterCommit(
   store: SessionStore,
   objects: readonly CommandFileObjects[],
-): void {
+): Promise<void> {
   if (objects.length === 0) return
-  afterCommit(async () => {
-    try {
-      const named = await store.machineCommandFiles.keysStillNamed(
-        objects.map((file) => file.storageKey),
-      )
-      const files = workspaceFiles(store)
-      for (const file of objects) {
-        if (named.has(file.storageKey)) continue
-        if (file.parts === null) await files.delete(blobKey(file.storageKey))
-        else {
-          // Include one uncommitted part left by a crash between PUT and the row's advance.
-          for (let part = 0; part <= Math.min(file.parts, 63); part++) {
-            await files.delete(blobKey(commandFilePartKey(file.storageKey, part)))
-          }
+  await store.queries.createOrJoinTransaction(async () => {
+    const named = await store.machineCommandFiles.keysStillNamed(
+      objects.map((file) => file.storageKey),
+    )
+    const keys = []
+    for (const file of objects) {
+      if (named.has(file.storageKey)) continue
+      if (file.parts === null) keys.push(blobKey(file.storageKey))
+      else {
+        // Include one uncommitted part left by a crash between PUT and the row's advance.
+        for (let part = 0; part <= Math.min(file.parts, 63); part++) {
+          keys.push(blobKey(commandFilePartKey(file.storageKey, part)))
         }
       }
-    } catch (error) {
-      log.warn('command files were not deleted; the orphan audit removes them', {
-        err: describeError(error),
-      })
     }
-  }, 'machine-command-files.delete')
+    await deleteBlobsLater(store, store.workspaceId, keys)
+  })
 }
 
 /**
@@ -244,7 +230,10 @@ export async function deleteCommandFiles(
 ): Promise<void> {
   // A running export may answer late. Deleting its row alone would let its next part recreate it.
   await store.machineCommandFiles.close(commandIds)
-  deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteOfCommands(commandIds))
+  await deleteObjectsAfterCommit(
+    store,
+    await store.machineCommandFiles.deleteOfCommands(commandIds),
+  )
 }
 
 /** Share complete bytes with a later command, without copying objects. Call in the ending transaction. */
@@ -296,7 +285,7 @@ export async function commandFilesEnded(
     removedAtCommandEnd(kinds, row.kind).map((name) => ({ commandId: row.id, name })),
   )
   if (files.length > 0) {
-    deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteFiles(files))
+    await deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteFiles(files))
   }
   for (const row of rows) {
     // Failed/cancelled/incomplete exports cannot leave readable partial work. A successful
@@ -309,7 +298,7 @@ export async function commandFilesEnded(
         row.filesClosed ||
         file?.sha256 === null
       ) {
-        deleteObjectsAfterCommit(
+        await deleteObjectsAfterCommit(
           store,
           await store.machineCommandFiles.deleteFiles([{ commandId: row.id, name }]),
         )
@@ -324,7 +313,10 @@ export async function purgedCommandFiles(
   store: SessionStore,
   commandIds: readonly string[],
 ): Promise<void> {
-  deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteOfCommands(commandIds))
+  await deleteObjectsAfterCommit(
+    store,
+    await store.machineCommandFiles.deleteOfCommands(commandIds),
+  )
 }
 
 /** The declared file `name` of `kind`, or `undefined`. */

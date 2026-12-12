@@ -52,6 +52,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AutomationsRepository } from './store/automations'
+import { BlobDeletionsRepository } from './store/blob-deletions'
 import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
 import { CheckoutsRepository } from './store/checkouts'
 import { ConcertmasterRepository } from './store/concertmaster'
@@ -1501,6 +1502,7 @@ export class SessionStore {
   /** Files picked in a composer (POD-6963 design 2.5): their records; the bytes are blobs. */
   readonly pendingUploads: PendingUploadsRepository
   readonly fileAudit: FileAuditRepository
+  readonly blobDeletions: BlobDeletionsRepository
   /** Workspace-scoped occurrence receipts for outside effects. */
   readonly maintenance: MaintenanceRepository
   readonly housekeeping: HousekeepingRepository
@@ -1707,6 +1709,7 @@ export class SessionStore {
       () => database.wakeUps.publishJob(workspaceId),
     )
     this.fileAudit = new FileAuditRepository(this.queries)
+    this.blobDeletions = new BlobDeletionsRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {

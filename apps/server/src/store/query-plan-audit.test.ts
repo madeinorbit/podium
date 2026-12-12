@@ -214,6 +214,10 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/blob-deletions.ts:next',
+    'The first due_at entry of the workspace covering index, LIMIT 1: a head seek independent of the retained file count (POD-8560).',
+  ],
+  [
     'apps/server/src/store/sessions.ts:sessionsStopping',
     'Walks the partial index idx_sessions_stopping, which holds only sessions with an open ' +
       'access stop (POD-7880): a few during member removal or credential withdrawal, none ' +

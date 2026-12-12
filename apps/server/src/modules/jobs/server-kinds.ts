@@ -18,6 +18,7 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   // Deadline maintenance (POD-7295).
   await import('../credentials/expiry-job')
   await import('../files/cleanup-jobs')
+  await import('../files/blob-deletion-job')
   await import('../files/upload-move-job')
   await import('../../identity/expiry-job')
   await import('../limits/expiry-job')

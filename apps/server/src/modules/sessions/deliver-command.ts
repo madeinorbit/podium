@@ -52,6 +52,7 @@ import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { moved } from '../../store/messages'
 import type { MessageRow, SessionRow } from '../../store/types'
+import { blobDeletionsFor } from '../files/delete-blobs-later'
 import { fileJobStorage } from '../files/job-storage'
 import { IssueArtifactStore } from '../issues/artifact-store'
 import {
@@ -206,6 +207,7 @@ async function chatUploadEntry(
 
 const artifactsOf = (store: SessionStore): IssueArtifactStore =>
   new IssueArtifactStore({
+    deletions: blobDeletionsFor(store),
     files: fileJobStorage(store.database).files.forWorkspace(store.workspaceId),
     uploads: store.artifactUploads,
     rpc: {

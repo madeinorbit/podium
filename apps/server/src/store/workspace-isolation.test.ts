@@ -27,6 +27,7 @@
  * production code) by its statement without the workspace term must report that repository.
  */
 
+import { blobKey } from '@podium/blob-store'
 import { asIssueId, asMachineId, asSessionId, asUserId, type MutationId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { type SQL, sql } from 'drizzle-orm'
@@ -1208,6 +1209,11 @@ const othersGroup: Group = {
   name: 'others',
   ws: sessions.WS,
   seed: async (store, tag) => {
+    await store.blobDeletions.enqueue(
+      [{ key: 'artifacts/shared/file', isPrefix: false }],
+      tag === 'a' ? 1 : 2,
+      10,
+    )
     await seedSessionRow(store, sessions.scope, sessions.session(tag, 1))
     // POD-7916 (d64ca03fec): queued-input reads must not see the other
     // workspace's exclusive session or machine, even beside the shared ids.
@@ -1356,6 +1362,16 @@ const othersGroup: Group = {
           ...(await store.fileAudit.referenced('artifacts', [{ issue: ISS1, upload: 'upload-1' }])),
         ],
       }),
+    },
+    blobDeletions: {
+      read: async ({ store }) => ({
+        rows: await store.blobDeletions.due(10),
+        due: await store.blobDeletions.nextDue(),
+        pending: [...(await store.blobDeletions.pending([blobKey('artifacts/shared/file')]))],
+      }),
+      write: async ({ store }) => {
+        await store.blobDeletions.remove(await store.blobDeletions.due(10))
+      },
     },
   },
 }

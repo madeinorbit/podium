@@ -9,6 +9,7 @@ import {
   PENDING_UPLOAD_EXPIRY,
   UPLOAD_MAX_AGE_MS,
 } from './cleanup-refs'
+import { blobDeletionsFor, deleteBlobsLater } from './delete-blobs-later'
 import { fileJobStorage, filePassFenced } from './job-storage'
 import { ORPHAN_AUDIT_BATCH, OrphanAudit } from './orphan-audit'
 
@@ -36,11 +37,11 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
       await filePass(ctx, async () => {
         const store = ctx.store
         if (!store) throw new Error('file cleanup requires a workspace')
-        const files = fileJobStorage(ctx.database).files.forWorkspace(store.workspaceId)
         const rows = await store.pendingUploads.createdBefore(
           now() - UPLOAD_MAX_AGE_MS,
           ctx.maxItems,
         )
+        const keys: BlobKey[] = []
         for (const row of rows) {
           ctx.signal.throwIfAborted()
           let key: BlobKey | undefined
@@ -49,11 +50,12 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
           } catch {
             /* an invalid row names no blob */
           }
-          if (key !== undefined) await files.delete(key)
+          if (key !== undefined) keys.push(key)
         }
         return await ctx.commit(
           async () => {
             await store.pendingUploads.deleteBatch(rows.map((row) => row.id))
+            await deleteBlobsLater(store, store.workspaceId, keys)
             const oldest = await store.pendingUploads.oldestCreatedAt()
             return at(oldest === undefined ? undefined : oldest + UPLOAD_MAX_AGE_MS)
           },
@@ -68,23 +70,16 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
       await filePass(ctx, async () => {
         const store = ctx.store
         if (!store) throw new Error('file cleanup requires a workspace')
-        const files = fileJobStorage(ctx.database).files.forWorkspace(store.workspaceId)
-        // One upload can itself contain many chunks: bound the blobs as well as the rows.
+        // A prefix request keeps even a large upload's row removal to one short transaction.
         const [row] = await store.artifactUploads.createdBefore(now() - UPLOAD_MAX_AGE_MS, 1)
-        if (row) {
-          const prefix = joinKey('artifacts', '.uploads', row.issueId, row.uploadId)
-          let count = 0
-          for await (const entry of files.list(prefix)) {
-            ctx.signal.throwIfAborted()
-            await files.delete(entry.key)
-            count++
-            if (count === ctx.maxItems) break
-          }
-          if (count === ctx.maxItems) return 'more'
-        }
         return await ctx.commit(
           async () => {
-            if (row) await store.artifactUploads.delete(row.issueId, row.uploadId)
+            if (row) {
+              await store.artifactUploads.delete(row.issueId, row.uploadId)
+              await deleteBlobsLater(store, store.workspaceId, {
+                prefix: joinKey('artifacts', '.uploads', row.issueId, row.uploadId),
+              })
+            }
             const oldest = await store.artifactUploads.oldestCreatedAt()
             return at(oldest === undefined ? undefined : oldest + UPLOAD_MAX_AGE_MS)
           },
@@ -111,6 +106,8 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
           store.workspaceId,
           {
             references: store.fileAudit,
+            pending: store.blobDeletions,
+            deletions: blobDeletionsFor(store),
             lake: auditTranscripts,
           },
           { now },

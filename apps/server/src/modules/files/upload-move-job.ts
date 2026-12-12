@@ -14,6 +14,7 @@ import type { PendingUploadRow } from '../../store/pending-uploads'
 import { IssueArtifactStore } from '../issues/artifact-store'
 import { pendingUploadKey } from '../issues/pending-uploads'
 import { type JobKinds, type JobRunContext, jobKinds } from '../jobs/kinds'
+import { blobDeletionsFor } from './delete-blobs-later'
 import { fileJobStorage } from './job-storage'
 import { UPLOAD_MOVE } from './upload-move-refs'
 
@@ -37,6 +38,7 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
   if (!store) throw new Error('upload move requires a workspace')
   const storage = fileJobStorage(ctx.database)
   const artifacts = new IssueArtifactStore({
+    deletions: blobDeletionsFor(store),
     files: storage.files.forWorkspace(store.workspaceId),
     uploads: store.artifactUploads,
   })
@@ -69,7 +71,6 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
             entry: row.entry,
           })
           if (!(await same(row))) return 'done' as const
-          await artifacts.adoptDelete(key)
           let release = false
           await ctx.checkpoint(async () => {
             const issue = await store.issues.getIssue(issueId)
@@ -96,6 +97,7 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
                     return
                   throw new UploadMoveChanged('upload move changed before its claim commit')
                 }
+                await artifacts.adoptDelete(key)
                 await store.issues.panel.save(
                   scope,
                   'issuePanelArtifact',
@@ -132,13 +134,13 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
           if (ctx.signal.aborted) return 'done' as const
           await artifacts.relinquishCopy({ issueId, artifactId, to: key })
           if (!(await same(row))) return 'done' as const
-          await artifacts.relinquishDelete(issueId, artifactId)
           await ctx.checkpoint(async () => {
             if (!(await store.pendingUploads.finishRelease(row.id, issueId, artifactId))) {
               const current = await store.pendingUploads.get(row.id)
               if (!current?.claimed && !current?.move) return
               throw new UploadMoveChanged('upload move changed before its release commit')
             }
+            await artifacts.relinquishDelete(issueId, artifactId)
           })
         }
       } catch (error) {

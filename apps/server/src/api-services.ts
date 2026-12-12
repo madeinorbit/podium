@@ -100,6 +100,7 @@ import {
 } from './modules/effects/queries'
 import { registerEffectCommands } from './modules/effects/sync-write'
 import { assetRootMachine, listMachineDir, readAssetSlice } from './modules/files/asset-query'
+import { blobDeletionsFor } from './modules/files/delete-blobs-later'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
@@ -836,6 +837,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
   const issueArtifacts = new IssueArtifactStore({
     files: parts.files,
+    deletions: blobDeletionsFor(store, parts.files),
     uploads: store.artifactUploads,
     rpc: {
       // A machine query from rows (POD-8194): the root's machine when the snapshot names none.
@@ -867,6 +869,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
   const pendingUploads = new PendingUploadStore({
     files: parts.files,
+    deletions: blobDeletionsFor(store, parts.files),
     records: store.pendingUploads,
   })
   const hostSetup = new HostSetup({

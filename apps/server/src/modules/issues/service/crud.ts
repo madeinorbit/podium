@@ -278,7 +278,12 @@ export class IssueCrudModule {
                     ('artifactId' in r && r.artifactId === op.artifactId)),
               )
             : at()
-        if (record) await repo.remove(scope, entity, row.id, record.id)
+        if (record) {
+          await repo.remove(scope, entity, row.id, record.id)
+          if (entity === 'issuePanelArtifact' && 'artifactId' in record && record.artifactId) {
+            await this.store.deps.artifacts?.remove(row.id, record.artifactId)
+          }
+        }
       } else {
         const existing =
           op.op === 'artifact-add'
@@ -306,6 +311,15 @@ export class IssueCrudModule {
                 })
               : IssuePanelArtifactWire.parse({ ...op, ...identity, addedAt: this.store.now() })
         await repo.save(scope, entity, value)
+        if (
+          existing &&
+          'artifactId' in existing &&
+          existing.artifactId &&
+          op.op === 'artifact-add' &&
+          existing.artifactId !== op.artifactId
+        ) {
+          await this.store.deps.artifacts?.remove(row.id, existing.artifactId)
+        }
       }
       return await this.store.projection(row)
     })
@@ -348,7 +362,6 @@ export class IssueCrudModule {
       op: 'artifact-add',
       ...staged.entry,
     })
-    if (plan.replaces) void store.remove(plan.issueId, plan.replaces).catch(() => {})
     return wire
   }
 
@@ -603,7 +616,6 @@ export class IssueCrudModule {
         entry: snapshot.entry,
         files: snapshot.files,
       })
-      if (existing?.artifactId) void artifacts.remove(row.id, existing.artifactId).catch(() => {})
       return wire
     } catch (error) {
       await artifacts.remove(row.id, snapshot.artifactId).catch(() => {})
@@ -762,9 +774,6 @@ export class IssueCrudModule {
       path: removed.path,
       artifactId: removed.artifactId,
     })
-    if (removed?.artifactId && this.store.deps.artifacts) {
-      void this.store.deps.artifacts.remove(row.id, removed.artifactId).catch(() => {})
-    }
     return wire
   }
 
@@ -1748,6 +1757,7 @@ export class IssueCrudModule {
         // a half-deleted issue must never be observable.
         await this.store.deps.store.sessions.detachTombstonesFromIssue(scope, id)
         await this.store.deps.store.issues.deleteIssue(id)
+        if (!opts?.keepArtifacts) await this.store.deps.artifacts?.removeIssue(id)
       },
     })
     // Hard delete: drop any artifact snapshots too (, best-effort).
@@ -1755,7 +1765,6 @@ export class IssueCrudModule {
     // into a directory this is still deleting (POD-2148).
     // Kept when a chat upload could not be handed back: the dir may hold its
     // only copy, and a retry under this id re-adopts it in place.
-    if (!opts?.keepArtifacts) await this.store.deps.artifacts?.removeIssue(id).catch(() => {})
   }
 
   /** Build the issue half of a cross-aggregate restore without exposing the row

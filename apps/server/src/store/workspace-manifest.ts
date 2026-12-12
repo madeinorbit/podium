@@ -77,6 +77,10 @@ const identity = <const G extends IdGeneration>(idgen: G, reason: string, hard?:
   ({ class: 'identity', origin: 'schema', idgen, reason, ...(hard ? { hard } : {}) }) as const
 
 export const TABLE_MANIFEST = {
+  blob_deletions: workspace(
+    'natural',
+    'Ordinary file deletion requests retained with their workspace until the backup window ends (POD-8560)',
+  ),
   counted_limits: {
     class: 'install',
     origin: 'schema',

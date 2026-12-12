@@ -61,6 +61,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   machine_moves: {
     text: 'workspace_id id session_id source_machine_id target_machine_id step outcome reason requested_by accountable_member effect_id source_repo_path target_repo_path target_cwd source_abort target_abort',
   },
+  blob_deletions: { text: 'workspace_id key' },
   credential_sign_in_attempts: {
     text: 'workspace_id id credential_id user_id machine_id credential_type harness label home_id session_id state reason',
     json: 'outcome_json',

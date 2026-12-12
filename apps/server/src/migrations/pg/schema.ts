@@ -315,6 +315,24 @@ export const automations = pgTable(
   ],
 )
 
+export const blobDeletions = pgTable(
+  'blob_deletions',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'blobDeletions'>['workspaceId']>(),
+    key: textC('key').notNull().$type<SqliteRow<'blobDeletions'>['key']>(),
+    isPrefix: boolean('is_prefix').notNull().$type<SqliteRow<'blobDeletions'>['isPrefix']>(),
+    requestedAt: int8('requested_at').notNull().$type<SqliteRow<'blobDeletions'>['requestedAt']>(),
+    dueAt: int8('due_at').notNull().$type<SqliteRow<'blobDeletions'>['dueAt']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'blob_deletions_pk',
+      columns: [table.workspaceId, table.key, table.isPrefix],
+    }),
+    index('idx_blob_deletions_due').on(table.workspaceId, table.dueAt, table.key, table.isPrefix),
+  ],
+)
+
 export const carriedSignIns = pgTable(
   'carried_sign_ins',
   {

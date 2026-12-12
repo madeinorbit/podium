@@ -242,6 +242,21 @@ that holds the machine's link reads it back for the machine. The text stays in f
 until the save ends, so a saved file (perhaps a `.env`) is protected at rest only as well as the
 configured storage protects it.
 
+### `PODIUM_BLOB_DELETE_DELAY_DAYS`
+
+A non-negative whole number of days to retain deleted files, default **0**. At 0,
+ordinary file deletes run immediately after the database transaction commits, preserving
+self-hosted behavior. A positive value keeps the bytes in storage until the window ends;
+the background worker's `blob.delete-due` job then removes them in bounded batches. The
+deletion request commits in the same transaction that removes the file's reference, and
+the orphan audit leaves pending files alone. An object written again after the deletion
+request is kept.
+
+The deleted workspace's `workspace.purge-blobs` job uses the same setting, measured from
+the workspace purge. Hosted deployments set it to the database backup retention window
+(14 days recommended), so a restored database can still find its files. Set the same value
+on every server role and worker. Retained bytes still count toward stored file usage.
+
 ### `PODIUM_CONNECT`, `PODIUM_CONNECT_URL`, `PODIUM_CONNECT_PROBE_KEYS`
 
 Podium Connect is the small service at `connect.podium.do` that lets a client

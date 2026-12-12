@@ -12,8 +12,10 @@ import { createLogger } from '@podium/logger'
 import type { MachineId, WorkspaceId } from '@podium/model'
 import { LAKE_PART_BYTES } from '@podium/sync'
 import { z } from 'zod'
+import type { BlobDeletionsRepository } from '../../store/blob-deletions'
 import type { FileAuditReference, FileAuditRepository } from '../../store/file-audit'
 import { isPendingUploadId } from '../issues/pending-uploads'
+import { type BlobDeletions, immediateBlobDeletions } from './delete-blobs-later'
 
 /**
  * One workspace's daily stored-file audit. Each run lists at most 100 keys and
@@ -53,6 +55,8 @@ const LAKE_DIGITS = 8
 
 export interface OrphanAuditRecords {
   references: Pick<FileAuditRepository, 'referenced'>
+  pending?: Pick<BlobDeletionsRepository, 'pending'>
+  deletions?: BlobDeletions
   /** Absent or false when transcript mirroring is off. */
   lake?: boolean
 }
@@ -228,12 +232,16 @@ export class OrphanAudit {
     }
     const candidates: Array<{ key: BlobKey; ref: FileAuditReference }> = []
     const orphans: BlobKey[] = []
+    const pending =
+      (await this.records.pending?.pending(entries.map((entry) => entry.key))) ?? new Set<BlobKey>()
     for (const entry of entries) {
       if (state.phase === 'delete' && (state.through === undefined || entry.key > state.through))
         continue
       if (state.phase === 'count') counts.listed++
       const ref = reference(root, entry.key, this.options.partBytes ?? LAKE_PART_BYTES)
-      if (ref === 'foreign') {
+      if (pending.has(entry.key)) {
+        if (state.phase === 'count') counts.referenced++
+      } else if (ref === 'foreign') {
         if (state.phase === 'count') counts.foreign++
       } else if (entry.modifiedAt >= state.cutoff) {
         if (state.phase === 'count') counts.young++
@@ -284,11 +292,9 @@ export class OrphanAudit {
       const deletions = orphans.slice(0, Math.max(0, counts.orphans - state.spent))
       state.spent += deletions.length
       await reserve(structuredClone(state))
-      for (const key of deletions) {
-        signal?.throwIfAborted()
-        await this.files.delete(key)
-        counts.deleted++
-      }
+      signal?.throwIfAborted()
+      await (this.records.deletions ?? immediateBlobDeletions(this.files)).delete(deletions)
+      counts.deleted += deletions.length
       if (end || state.spent >= counts.orphans) return this.next(state, report)
       state.after = last
     }

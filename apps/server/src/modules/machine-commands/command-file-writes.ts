@@ -123,22 +123,22 @@ export async function answerCommandFileWrite(
   return await store.transact(async () => {
     const currentLimit = await checkCommand()
     const current = await store.machineCommandFiles.get(msg.commandId, msg.name)
-    const unused = (): void =>
+    const unused = async (): Promise<void> =>
       deleteObjectsAfterCommit(store, [{ storageKey, parts: msg.part + 1 }])
     if (typeof currentLimit === 'string') {
-      unused()
+      await unused()
       return refuse(currentLimit)
     }
     const answer = checkPart(current)
     if (answer !== undefined) {
-      if (current?.storageKey !== storageKey) unused()
+      if (current?.storageKey !== storageKey) await unused()
       return answer
     }
     // Another first part won while PUT was in flight. Its prefix owns the generation.
     if (
       continuing ? current?.storageKey !== storageKey : current?.generation !== previous?.generation
     ) {
-      unused()
+      await unused()
       return current === undefined ? refuse('command-ended') : ok(current)
     }
     const digests = [...(continuing ? current!.partDigests : []), msg.partSha256]
@@ -155,11 +155,11 @@ export async function answerCommandFileWrite(
       createdAt: Date.now(),
     }
     if (!(await store.machineCommandFiles.saveWritten(written, current))) {
-      unused()
+      await unused()
       return refuse('stale-generation')
     }
     if (current !== undefined && current.storageKey !== storageKey)
-      deleteObjectsAfterCommit(store, [current])
+      await deleteObjectsAfterCommit(store, [current])
     return ok(written)
   })
 }

@@ -30,6 +30,7 @@ import { ASSET_SLICE_BYTES } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
 import type { AssetSlice } from '../files/asset-query'
+import { type BlobDeletions, immediateBlobDeletions } from '../files/delete-blobs-later'
 
 /**
  * Permanent artifact snapshot store (#441), on the workspace's
@@ -175,6 +176,7 @@ export interface IssueArtifactStoreOptions {
   files: BlobStore
   /** This workspace's `artifact_uploads` rows. */
   uploads: ArtifactUploadState
+  deletions?: BlobDeletions
   /**
    * How a snapshot reaches a machine. Absent in a store that only reads and stages (the read
    * route of an `api` process, the upload move job): adding an artifact from a machine path
@@ -337,12 +339,14 @@ export class IssueArtifactStore {
   private readonly uploads: ArtifactUploadState
   private readonly rpc: ArtifactRpc | undefined
   private readonly now: () => number
+  private readonly deletions: BlobDeletions
 
   constructor(options: IssueArtifactStoreOptions) {
     this.files = options.files
     this.uploads = options.uploads
     this.rpc = options.rpc
     this.now = options.now ?? Date.now
+    this.deletions = options.deletions ?? immediateBlobDeletions(options.files)
   }
 
   /** The machine side of a snapshot; a store built without one refuses to add from a machine. */
@@ -542,8 +546,10 @@ export class IssueArtifactStore {
       await this.deletePrefix(prefix).catch(() => {})
       throw error
     }
-    await this.deletePrefix(uploadPrefix(issueId, uploadId))
-    await this.uploads.delete(issueId, uploadId)
+    await this.deletions.transact(async () => {
+      await this.uploads.delete(issueId, uploadId)
+      await this.deletePrefix(uploadPrefix(issueId, uploadId))
+    })
     return {
       path: meta.path,
       ...(meta.title !== undefined ? { title: meta.title } : {}),
@@ -608,8 +614,10 @@ export class IssueArtifactStore {
 
   /** Delete an upload's staging, then its row. */
   private async discardUpload(issueId: IssueId, uploadId: string): Promise<void> {
-    await this.deletePrefix(uploadPrefix(issueId, uploadId))
-    await this.uploads.delete(issueId, uploadId)
+    await this.deletions.transact(async () => {
+      await this.uploads.delete(issueId, uploadId)
+      await this.deletePrefix(uploadPrefix(issueId, uploadId))
+    })
   }
 
   /**
@@ -754,7 +762,7 @@ export class IssueArtifactStore {
 
   /** The worker re-reads the move row and its hold after copying, before deleting. */
   async adoptDelete(from: BlobKey): Promise<void> {
-    await this.files.delete(from)
+    await this.deletions.delete([from])
   }
 
   /** Copy a chat upload's artifact back to `to`, its pending key
@@ -908,9 +916,11 @@ export class IssueArtifactStore {
   /** Delete every snapshot and staged upload of an issue (hard issue deletion). */
   async removeIssue(issueId: IssueId): Promise<void> {
     if (!ID_RE.test(issueId)) return
-    await this.deletePrefix(joinKey(ARTIFACTS, issueId))
-    await this.deletePrefix(uploadsPrefix(issueId))
-    await this.uploads.deleteIssue(issueId)
+    await this.deletions.transact(async () => {
+      await this.uploads.deleteIssue(issueId)
+      await this.deletePrefix(joinKey(ARTIFACTS, issueId))
+      await this.deletePrefix(uploadsPrefix(issueId))
+    })
   }
 
   private async keysUnder(prefix: BlobKey): Promise<BlobKey[]> {
@@ -919,8 +929,8 @@ export class IssueArtifactStore {
     return keys
   }
 
-  /** List, then delete: a listing is never walked while it is being deleted. */
+  /** Queue the prefix in the caller's transaction; storage follows the commit. */
   private async deletePrefix(prefix: BlobKey): Promise<void> {
-    for (const key of await this.keysUnder(prefix)) await this.files.delete(key)
+    await this.deletions.delete({ prefix })
   }
 }

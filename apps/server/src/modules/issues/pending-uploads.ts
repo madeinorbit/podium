@@ -3,6 +3,7 @@ import { type BlobKey, type BlobStore, joinKey, keySegment } from '@podium/blob-
 import type { IssueId, UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { PendingUploadRow, PendingUploadsRepository } from '../../store/pending-uploads'
+import { type BlobDeletions, immediateBlobDeletions } from '../files/delete-blobs-later'
 import { artifactContentType } from './artifact-store'
 
 /**
@@ -57,6 +58,7 @@ export interface PendingUploadStoreOptions {
   files: BlobStore
   /** This workspace's `pending_uploads` rows. */
   records: PendingUploadRecords
+  deletions?: BlobDeletions
   now?: () => number
 }
 
@@ -86,11 +88,13 @@ export class PendingUploadStore {
   private readonly files: BlobStore
   private readonly records: PendingUploadRecords
   private readonly now: () => number
+  private readonly deletions: BlobDeletions
 
   constructor(options: PendingUploadStoreOptions) {
     this.files = options.files
     this.records = options.records
     this.now = options.now ?? Date.now
+    this.deletions = options.deletions ?? immediateBlobDeletions(options.files)
   }
 
   /** Where the upload's bytes are; what a claim copies from and a relinquish back to. */
@@ -130,7 +134,7 @@ export class PendingUploadStore {
     try {
       await this.records.insert(meta)
     } catch (error) {
-      await this.files.delete(key).catch(() => {})
+      await this.deletions.delete([key]).catch(() => {})
       throw error
     }
     return meta
@@ -158,9 +162,11 @@ export class PendingUploadStore {
   async discard(id: string, ownerUserId: UserId): Promise<boolean> {
     const meta = await this.meta(id)
     if (!meta || meta.ownerUserId !== ownerUserId || meta.claimed) return false
-    if (!(await this.records.deleteUnclaimed(id, ownerUserId))) return false
-    await this.files.delete(this.fileKey(meta))
-    return true
+    return await this.deletions.transact(async () => {
+      if (!(await this.records.deleteUnclaimed(id, ownerUserId))) return false
+      await this.deletions.delete([this.fileKey(meta)])
+      return true
+    })
   }
 
   /**
@@ -183,8 +189,10 @@ export class PendingUploadStore {
           key = undefined
         }
         try {
-          if (key !== undefined) await this.files.delete(key)
-          await this.records.delete(upload.id)
+          await this.deletions.transact(async () => {
+            await this.records.delete(upload.id)
+            if (key !== undefined) await this.deletions.delete([key])
+          })
           removed += 1
         } catch {
           return removed
