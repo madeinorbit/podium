@@ -27,6 +27,7 @@ import {
 import type { IdentitySeamDeps } from './identity/server-identity'
 import { scheduleJob } from './modules/jobs/schedule'
 import { SessionRegistry } from './relay'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { startServer } from './server'
 import { DATABASE_URL_ENV, type SessionStore } from './store'
 import { openTestStore, testStoreLocation } from './test-support/open-test-store'
@@ -187,6 +188,30 @@ describe('hosted identity binding lifetimes', () => {
     })
     return server
   }
+
+  it('sign-out wakes the store serving a legacy identity seam with a different workspace id', async () => {
+    const handle = await boot(['api'], {
+      mode: 'self-hosted',
+      identity: workspaces.identity(A),
+    })
+    const held = await handle.hosts.data.acquire(SELF_HOSTED_WORKSPACE_ID, 'request')
+    const notified: string[] = []
+    const unsubscribe = handle.database.wakeUps.subscribeMemberAccess(
+      held.workspace.id,
+      (memberId) => {
+        if (memberId !== undefined) notified.push(memberId)
+      },
+    )
+    try {
+      expect(held.workspace.id).not.toBe(A)
+      expect(held.workspace.identity.workspace.workspaceId).toBe(A)
+      await held.workspace.signInEnded('ended-device', member(A).accountId)
+      await vi.waitFor(() => expect(notified).toContain(member(A).memberId), { timeout: 2_000 })
+    } finally {
+      unsubscribe()
+      held.release()
+    }
+  })
 
   it('load, drop, load binds the fresh store and catches up changes made while unloaded', async () => {
     const registries = SessionRegistry.constructed

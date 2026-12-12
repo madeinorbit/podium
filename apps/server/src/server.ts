@@ -1610,6 +1610,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   const signInEndedFor = (data: DataComposition): DataComposition['signInEnded'] => {
     const notified = new Map<string | null, Promise<void>>()
     return (id, accountId) => {
+      // End every device's sockets here before coalescing account-wide notifications.
+      // Those wake-ups are best-effort; local sign-out must not wait for a heartbeat.
+      serverProcess.sockets.revokeClientCredential(id)
       let ended = notified.get(accountId)
       if (!ended) {
         ended = data.signInEnded(id, accountId)
@@ -1721,7 +1724,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     ? memberLinks({
         users: api.store.users,
         identity: api.identity.workspace,
-        onDeviceSignInEnded: api.signInEnded,
+        onDeviceSignInEnded: (id, accountId) => {
+          serverProcess.sockets.revokeClientCredential(id)
+          return api.signInEnded(id, accountId)
+        },
       })
     : undefined
   // THE DATA ROUTES (POD-8091): each takes its workspace's parts from the request's data

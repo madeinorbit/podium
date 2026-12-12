@@ -172,18 +172,32 @@ it("signing Bob out closes that device's connection; ending all his sign-ins ref
   const inst = await boot()
   const { bob } = inst.members
   const first = await inst.as('bob')
-  const second = await inst.login('bob')
-  const secondCookie = second.headers.get('set-cookie')!.split(';', 1)[0]!
+  const secondCookie = await inst.signInDevice('bob')
   const firstFeed = await first.feed()
   const secondFeed = await inst.feedWith(secondCookie)
   expect(connectionsOf(inst, bob.id)).toHaveLength(2)
+  const queuedAt = Date.now()
+  const agentEdit = (description: string) =>
+    inst.agent(inst.sessions.bob).client.issues.update.mutate({
+      id: inst.tasks.bob,
+      patch: { description },
+    })
+  await agentEdit('before device sign-out')
 
   // One device signs out: only its own socket closes.
+  const signedOutAt = Date.now()
   expect((await first.fetch('/auth/logout', { method: 'POST' })).status).toBe(200)
-  await firstFeed.until(() => firstFeed.closed(), 2000)
+  await firstFeed.until(() => firstFeed.closed(), Math.max(1, 2000 - (Date.now() - signedOutAt)))
+  expect(Date.now() - signedOutAt).toBeLessThan(2000)
   expect(secondFeed.closed()).toBe(false)
   expect(connectionsOf(inst, bob.id)).toHaveLength(1)
-  const queuedAt = Date.now()
+  await agentEdit('after device sign-out')
+  expect(await dispatch(inst, inst.sessions.bob, queuedBy(bob.id), queuedAt)).toEqual({ ok: true })
+  expect(
+    (await fetch(`${inst.origin}/trpc/machines.list`, { headers: { cookie: secondCookie } }))
+      .status,
+  ).toBe(200)
+  await expect(inst.feedWith(first.cookie)).rejects.toThrow()
   await tick()
 
   // Ending every device sign-in of Bob's account refuses his other device from

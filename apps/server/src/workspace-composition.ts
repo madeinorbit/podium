@@ -238,10 +238,13 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
         try {
           const members = await identity.workspace.core.membersOfAccount(accountId)
           for (const member of members) {
-            store.database.wakeUps.publishMemberAccess(
-              asWorkspaceId(member.workspaceId),
-              asUserId(member.memberId),
-            )
+            // LEGACY(remove-after: 2027-03): target old one-workspace seams; removing this drops their cross-process sign-out wake-up.
+            // Their identity workspace can differ from the store serving its sockets.
+            const workspaceId =
+              member.workspaceId === identity.workspace.workspaceId
+                ? id
+                : asWorkspaceId(member.workspaceId)
+            store.database.wakeUps.publishMemberAccess(workspaceId, asUserId(member.memberId))
           }
         } catch (err) {
           log.warn('could not announce a sign-in ended; the socket heartbeat will recheck', { err })

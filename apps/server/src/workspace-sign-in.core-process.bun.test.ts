@@ -129,6 +129,45 @@ async function client(cluster: Cluster, workspace: string, cookie: string) {
 }
 
 for (const engine of ['sqlite', 'pg'] as const) {
+  test(`${engine}: signing out one of two devices through the API closes only its sockets on the machine process`, async () => {
+    const cluster = await split(engine)
+    const sockets: WebSocket[] = []
+    try {
+      const bob = await member(cluster, A, 'bob')
+      const alice = await member(cluster, A, 'alice')
+      const second = (await cluster.workspace(P, {
+        op: 'renewalSignIn',
+        workspaceId: A,
+        accountId: bob.accountId,
+      })) as { cookie: string }
+      const first = await client(cluster, A, bob.cookie)
+      const sameDevice = await client(cluster, A, bob.cookie)
+      const other = await client(cluster, A, second.cookie)
+      const bystander = await client(cluster, A, alice.cookie)
+      sockets.push(first.socket, sameDevice.socket, other.socket, bystander.socket)
+      const endedAt = Date.now()
+      expect((await request(cluster, A, '/auth/logout', bob.cookie, {})).status).toBe(200)
+      await until(
+        () => first.ended() !== undefined && sameDevice.ended() !== undefined,
+        Math.max(1, 2_000 - (Date.now() - endedAt)),
+      )
+      expect(Date.now() - endedAt).toBeLessThan(2_000)
+      await other.ping()
+      await bystander.ping()
+      expect(other.ended()).toBeUndefined()
+      expect(bystander.ended()).toBeUndefined()
+      expect((await request(cluster, A, '/auth/status', second.cookie)).body).toMatchObject({
+        authed: true,
+        memberId: bob.memberId,
+      })
+      expect((await request(cluster, A, '/trpc/machines.list', bob.cookie)).status).toBe(401)
+      await apiHasNoRegistry(cluster)
+    } finally {
+      for (const socket of sockets) socket.terminate()
+      await cluster.close()
+    }
+  }, 120_000)
+
   test(`${engine}: sign-in, people, invitations, phone codes and renewal use the request workspace without a registry`, async () => {
     const cluster = await split(engine)
     try {
