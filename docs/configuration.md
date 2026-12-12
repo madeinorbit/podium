@@ -717,6 +717,24 @@ namespace `server:workspace-activity`, 60 seconds): written by the workspace's f
 frame or job run after its interval ran out, and when it leaves the process, so no timer runs and
 an idle workspace writes nothing. They are not in the perf feed and not on `/version`.
 
+## `PODIUM_DATABASE_QUERY_TAGS` — which workspace and route a statement is for
+
+Environment only, read once when a Postgres pool opens; SQLite never tags. Unset or `0`: no
+tags (the default; self-hosted). `1` (hosted sets it):
+
+- every statement the server sends for a caller ends with a SQLCommenter comment naming the
+  process role and the route, before any trailing semicolon, so the database console (PlanetScale
+  Insights, `pg_stat_activity`) can group load by them:
+  `SELECT … /*role='api',route='trpc.issues.list'*/`;
+- every transaction names its workspace in `application_name` (`podium:<workspace id>`), set
+  with `set_config(…, true)` beside its `BEGIN`, so it ends with the transaction.
+
+`text-workspace` puts the workspace in the comment instead. It is kept only to repeat the
+measurement that rejected it (POD-8545): postgres.js prepares one statement per distinct text per
+connection, so a workspace in the text multiplies each connection's prepared statements by the
+workspaces it serves. Any other value refuses the boot. The format, the routes and the numbers
+are in [server-data.md § Statement tags](agents/server-data.md#statement-tags).
+
 ## Forced settings in the UI
 
 `setup.provenance` reports, for every layered key, which layer answered and — when
