@@ -57,7 +57,11 @@ import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
 import { CredentialSignInAttemptsRepository } from './store/credential-sign-in-attempts'
 import { CredentialsRepository, type VaultKeyCheck } from './store/credentials'
-import { provisionWorkspaceFeed, workspaceFeedIdentity } from './store/database'
+import {
+  provisionWorkspaceFeed,
+  workspaceFeedIdentity,
+  workspaceMemberExists,
+} from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
@@ -819,6 +823,15 @@ export class StoreDatabase {
   ): Promise<{ feedId: string; epoch: string } | null> {
     const [row] = await workspaceFeedIdentity(fleetDb(this.queries)).all({ workspaceId })
     return row === undefined ? null : { feedId: row.feedId, epoch: row.epoch }
+  }
+
+  /**
+   * Whether the named workspace has this member row, in any state. A detached identity
+   * handle can check it without opening a store or holding the workspace in this process.
+   */
+  async memberExists(workspaceId: WorkspaceId, memberId: string): Promise<boolean> {
+    const [row] = await workspaceMemberExists(fleetDb(this.queries)).all({ workspaceId, memberId })
+    return row !== undefined
   }
 
   /**

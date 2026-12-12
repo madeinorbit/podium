@@ -3,12 +3,12 @@
  *
  * `StoreDatabase` (in `../store.ts`, beside `SessionStore`: each needs the other
  * at run time, and two modules would be a runtime import cycle) runs these
- * itself: the global provisioning insert and the allowlisted feed-identity read before a
- * workspace store opens (POD-7766).
+ * itself: the global provisioning insert and the allowlisted feed-identity and member
+ * existence reads that open no workspace store (POD-7766, POD-8418).
  */
 
-import { eq, sql } from 'drizzle-orm'
-import { WORKSPACE_FEED_IDENTITY } from './cross-workspace-allowlist'
+import { and, eq, sql } from 'drizzle-orm'
+import { WORKSPACE_FEED_IDENTITY, WORKSPACE_MEMBER_EXISTS } from './cross-workspace-allowlist'
 import { preparedAcross, preparedGlobal, type StoreTables } from './executor/sync-drizzle'
 
 /**
@@ -58,5 +58,19 @@ export const workspaceFeedIdentity = preparedAcross(WORKSPACE_FEED_IDENTITY, (db
     })
     .from(t.syncFeed)
     .where(eq(t.syncFeed.workspaceId, sql.placeholder('workspaceId')))
+    .prepare(),
+)
+
+/** A detached identity handle checks only the member row of its named workspace. */
+export const workspaceMemberExists = preparedAcross(WORKSPACE_MEMBER_EXISTS, (db, t) =>
+  db
+    .select({ id: t.users.id })
+    .from(t.users)
+    .where(
+      and(
+        eq(t.users.workspaceId, sql.placeholder('workspaceId')),
+        eq(t.users.id, sql.placeholder('memberId')),
+      ),
+    )
     .prepare(),
 )

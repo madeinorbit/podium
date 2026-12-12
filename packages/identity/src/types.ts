@@ -75,6 +75,12 @@ export interface IdentityConfig {
    */
   newMemberId: () => string
   /**
+   * Read whether this workspace has the named application member row, in any state.
+   * Detached workspace handles use this database lookup without holding a member-row
+   * binding. Absent: use the workspace's bound member rows, if any.
+   */
+  memberExists?: (workspaceId: string, memberId: string) => Promise<boolean>
+  /**
    * The link an invitee opens, for an edition that mails invitations. Absent:
    * no invitation is mailed and the admin copies the link the route builds.
    */
@@ -486,7 +492,8 @@ export interface MemberRows {
   /**
    * Whether a member row with this id exists, in any state. An invitation may
    * name a member that has no membership yet only when its row exists (a
-   * move). Absent: such an invitation is refused.
+   * move). Absent without an edition's `memberExists` lookup: such an
+   * invitation is refused.
    */
   exists?(memberId: string): Promise<boolean>
 }

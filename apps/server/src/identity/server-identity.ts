@@ -175,6 +175,8 @@ export async function openServerIdentity(
     },
     rateLimit: { storage: 'memory' },
     newMemberId: opts.newMemberId ?? newMemberId,
+    memberExists: async (id, memberId) =>
+      id === workspaceId && (await store.database.memberExists(workspaceId, memberId)),
     // A store that cannot be written is only read: a sign-in's last-seen time is not touched
     // (POD-7766, the Sync process resolves sign-ins on a read-only connection).
     ...(opts.readOnly ? { readOnly: true } : {}),

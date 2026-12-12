@@ -160,6 +160,19 @@ export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.free
   issue: 'POD-7766',
 })
 
+/** Detached identity operations check a member without loading its workspace (POD-8418). */
+export const WORKSPACE_MEMBER_EXISTS: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/database.ts',
+  name: 'workspaceMemberExists',
+  reason:
+    'An invitation naming an existing member must check the application member row even ' +
+    'when this process holds no workspace binding. This primary-key lookup reads only the ' +
+    'member id in the named workspace and opens or retains no workspace store.',
+  index: 'users primary key (workspace_id, id)',
+  issue: 'POD-8418',
+})
+
 /** Every entry, in the order they were added. */
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
@@ -169,6 +182,7 @@ export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] 
   JOB_DUE_SCAN_OF_SET,
   JOB_NEXT_DUE,
   JOB_NEXT_DUE_OF_SET,
+  WORKSPACE_MEMBER_EXISTS,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */
