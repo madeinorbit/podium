@@ -368,10 +368,10 @@ database rows; for files, the file store is the guard.
 
 | Need | Use | Established by | Code to copy |
 | --- | --- | --- | --- |
-| Follow-up work that must run once per key, now or later | A job keyed by what must not run twice, scheduled in the reason's transaction | POD-7291, POD-8114 | `modules/jobs/schedule.ts` (`scheduleJob`); `issues.close-park` |
-| An action on a machine, once | A machine command: its id, and its partition for order | POD-7680, POD-8068 | `modules/sessions/run-request.ts` (`sessionPartition`) |
-| A decision that rests on rows | Read and write inside the write transaction | POD-8100 | `packages/sync/src/mutation-ledger.ts` (`MutationLedger.apply`) |
-| One thing made once | A unique row: `INSERT … ON CONFLICT DO NOTHING`, then read it | POD-8113, POD-8111 | `modules/credentials/vault.ts` (`insertVaultKeyIfAbsent`) |
+| Follow-up work that must run once per key, now or later | A job keyed by what must not run twice, scheduled in the reason's transaction | POD-7291, POD-8114 | `modules/jobs/schedule.ts` (`scheduleJob`) |
+| An action on a machine, once and in order | A machine command: its id, and its partition for order | POD-8062, POD-8064 | `modules/sessions/park-command.ts` (`sessionPartition`) |
+| A decision that rests on rows | Read and write inside the write transaction | POD-8100, POD-8111 | `packages/sync/src/mutation-ledger.ts` (`MutationLedger.apply`) |
+| One thing made once | A unique row: `INSERT … ON CONFLICT DO NOTHING`, then read it | POD-8113 | `modules/credentials/vault.ts` (`insertVaultKeyIfAbsent`) |
 | One call outside the database in flight per key | A held job (`held: true`, a short `holdMs`) | POD-8106 | `modules/credentials/chatgpt-plan/renew-job.ts` |
 | Files | The file store's conditions (`ifAbsent`, `ifMatch`) | POD-8128 | `packages/blob-store/src/local.ts` |
 
