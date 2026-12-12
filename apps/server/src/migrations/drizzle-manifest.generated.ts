@@ -290,6 +290,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261212195108_retire-unused-signing-key", sql: "-- Retire an install secret whose signing endpoint has been removed.\n-- reactions: none, because install secrets build no synced record.\nDELETE FROM server_secrets WHERE key = 'liveGrants.signingKeys';\n" },
   { name: "20261212201017_scans-steward-on-worker", sql: "-- Saved scans and reminders keep their deadlines, holds and retry state.\n-- reactions: none, because only jobs move and no synced record reads jobs\nUPDATE jobs SET lane = 'worker'\nWHERE lane = 'machine-link' AND kind IN ('housekeeping.connect-scans', 'housekeeping.steward-poll');\n" },
   { name: "20261212212606_archive-landing-on-worker", sql: "-- Preserve deadlines, holds and retries for all workspaces.\n-- reactions: none, because only jobs move and no synced record reads jobs\nUPDATE jobs SET lane = 'worker'\nWHERE lane = 'machine-link' AND kind IN (\n  'housekeeping.issue-auto-archive', 'housekeeping.session-auto-archive', 'issues.finish-landing'\n);\n" },
+  { name: "20261212220517_operations-cleanup-on-worker", sql: "-- Preserve due times, holds, attempts and pending schedules for every workspace.\n-- reactions: none, because only jobs move and no synced record reads jobs\nUPDATE jobs SET lane = 'worker'\nWHERE lane = 'machine-link' AND kind = 'operations.cleanup';\n" },
 ]
 
 /**

@@ -44,6 +44,8 @@ export interface JobKindRef<Payload = unknown> {
   readonly kind: string
   readonly lane: JobLane
   readonly payload: JobPayloadSchema<Payload>
+  /** Installation work which a hosted deployment must never schedule. */
+  readonly selfHostedOnly?: true
 }
 
 /** How a run ends when it did not finish through `ctx.commit`. */

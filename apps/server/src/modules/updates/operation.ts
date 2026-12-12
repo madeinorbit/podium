@@ -720,6 +720,8 @@ export interface UpdateOperationDetails {
    * renamed: operation details are a persisted contract.
    */
   coordinatorSnapshotGrantId?: string
+  /** Written before asking the supervisor to prepare, so a worker can check release proof. */
+  coordinatorPreparationGrantId?: string
   /**
    * EVERY ROUND OF GRANTS THIS OPERATION'S WAVE ISSUED (POD-2754), oldest
    * first — see {@link WaveRound} for why a record and not an observation.
@@ -2501,6 +2503,9 @@ async function runCoordinatorReplacement(
   let prepared: PreparedCoordinatorUpdate | void = undefined
   if (context.prepareCoordinatorUpdate) {
     try {
+      if (grant) {
+        await recordOperationDetails(operation.id, { coordinatorPreparationGrantId: grant.grantId })
+      }
       prepared = await context.prepareCoordinatorUpdate(details.target, grant)
       if (prepared) heldCoordinatorUpdates.set(operation.id, prepared)
     } catch (error) {

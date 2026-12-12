@@ -6,8 +6,4 @@
  * flagged kind has one line here, kind → the task that removes the flag, and `defineJobKind`
  * refuses a flagged kind without one (or with a different task). An empty map is the goal.
  */
-export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<string, string>([
-  // A canceled operation's cleanup retry (POD-8127): the engine and its kinds are the machine
-  // process's.
-  ['operations.cleanup', 'POD-7710'],
-])
+export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<string, string>()

@@ -251,12 +251,9 @@ describe('operation cancellation cleanup', () => {
     })
   })
 
-  it('keeps cancel terminal on cleanup failure and lets the janitor converge history', async () => {
-    const { registry, engine, store, onChanged } = harness()
-    const onCancel = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('target offline'))
-      .mockResolvedValueOnce({ cleanup: 'complete' as const })
+  it('keeps cancel terminal on cleanup failure without replaying the live hook', async () => {
+    const { registry, engine, store } = harness()
+    const onCancel = vi.fn().mockRejectedValue(new Error('target offline'))
     registry.register(
       kind({
         runners: { first: runner(blocks, true), second: runner(done) },
@@ -274,14 +271,8 @@ describe('operation cancellation cleanup', () => {
         pending: [{ what: 'operation cleanup', retryable: true }],
       },
     })
-    expect(await engine.retryPendingCleanup()).toBe(1)
-    expect(onCancel).toHaveBeenCalledTimes(2)
-    expect(onChanged).toHaveBeenLastCalledWith(
-      expect.objectContaining({ state: 'canceled' }),
-      'canceled',
-    )
-    expect((await store.get('op_1'))?.operation?.details).toMatchObject({
-      cleanup: { status: 'complete' },
-    })
+    engine.stop()
+    expect(onCancel).toHaveBeenCalledOnce()
+    expect((await store.get('op_1'))?.state).toBe('canceled')
   })
 })

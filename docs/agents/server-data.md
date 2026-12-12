@@ -390,6 +390,11 @@ registry, scheduling and the runner.
   owner's read and the current issue or stopped session before archiving. A landed
   issue closes with the closer's park commands and the job finish in one transaction.
   A disconnected machine receives its commands when it connects.
+- **Canceled server operations** keep live cancellation in the self-hosted machine child
+  (POD-8479). Their `operations.cleanup` retry runs on lane `worker`, reading terminal rows
+  and installation files only. A supervisor or server-move release without durable proof
+  becomes `cleanup.status: needs-attention`; the worker never replays a live cancel hook.
+  Scheduling the kind on a hosted deployment throws.
 - **Asking a machine.** The worker never hands a job to another process, but may reach a
   machine through the link holder: a run's `ctx.machineQueries.ask` passes the question to the
   process that holds the machine's link (`machine_links`, POD-8030) and only the answer comes back.

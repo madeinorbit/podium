@@ -192,6 +192,7 @@ async function bootBackgroundWorker(
   const bootWorkspace =
     storeEngineFor(options.location) === 'pg' ? undefined : SELF_HOSTED_WORKSPACE_ID
   const database = await StoreDatabase.open(options.location, options.hostMachine, {
+    capabilities: serverCapabilities({ mode: options.mode }),
     createVaultKey: options.mode !== 'hosted',
     ...(bootWorkspace === undefined ? {} : { bootWorkspace }),
     // Migrating is the serving process's boot (SQLite) or the deploy step (Postgres).

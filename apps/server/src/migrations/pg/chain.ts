@@ -220,6 +220,7 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
     '_automation-fires-on-worker',
     '_scans-steward-on-worker',
     '_archive-landing-on-worker',
+    '_operations-cleanup-on-worker',
   ]) {
     const move = sqliteNames.find((name) => name.endsWith(suffix))
     if (move)

@@ -1,11 +1,8 @@
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { runDrizzleMigrations } from '../../migrations'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
 import { selfHostedQueriesOver } from '../../test-support/self-hosted-queries'
-import { createJobKinds, type JobRunContext } from '../jobs/kinds'
-import { OPERATION_CLEANUP_RETRY_MS } from './cleanup'
-import { defineOperationCleanupJob } from './cleanup-job'
 import { OperationStore, type PersistedOperation } from './store'
 
 /** A real database over the real migration chain — the operations table has to
@@ -542,25 +539,5 @@ describe('operations.cleanup', () => {
     await s.update(canceled(2200, { status: 'complete' }))
     expect(scheduled).toBe(1)
     expect(await s.pendingCleanup()).toEqual([])
-  })
-
-  it('retries through the engine, again after a minute while one is pending, then ends', async () => {
-    const job = defineOperationCleanupJob(createJobKinds())
-    expect(job.lane).toBe('machine-link')
-    expect(job.recurring).toBeUndefined()
-    let left = 1
-    const retryPendingCleanup = vi.fn(async () => 0)
-    const ctx = {
-      kind: job.kind,
-      store: { operations: { pendingCleanup: async () => Array.from({ length: left }) } },
-      machine: { live: { operations: { engine: { retryPendingCleanup } } } },
-    } as unknown as JobRunContext<undefined>
-    expect(await job.run(ctx)).toEqual({ again: { delayMs: OPERATION_CLEANUP_RETRY_MS } })
-    left = 0
-    expect(await job.run(ctx)).toBe('done')
-    expect(retryPendingCleanup).toHaveBeenCalledTimes(2)
-    await expect(
-      job.run({ ...ctx, machine: undefined } as JobRunContext<undefined>),
-    ).rejects.toThrow('needs its workspace')
   })
 })

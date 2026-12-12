@@ -49,6 +49,7 @@ import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AutomationsRepository } from './store/automations'
@@ -281,6 +282,8 @@ export function storeMigratesAtBoot(
 
 /** What {@link StoreDatabase.open} takes beyond the path and the host machine. */
 export type StoreDatabaseOptions = SnapshotVerifierDeps & {
+  /** Deployment capabilities, also enforced when scheduling installation-only work. */
+  capabilities?: ServerCapabilities
   queryOnly?: boolean
   /** The vault's outside key file. Default: `resolveVaultKeyPath` for this instance. */
   vaultKeyFile?: string
@@ -505,14 +508,21 @@ export class StoreDatabase {
     try {
       if (lifecycle.applied.length > 0)
         log.info('applied migrations', { applied: lifecycle.applied })
-      store = new StoreDatabase(location, hostMachine, lifecycle, options.wakeUp ?? {}, {
-        vaultKeyPath,
-        createVaultKey,
-        queryOnly: options.queryOnly === true || options.readOnly === true,
-        legacyPlaintext: options.legacyPlaintext ?? {},
-        secondWriter: options.secondWriter === true,
-        readOnly: options.readOnly === true,
-      })
+      store = new StoreDatabase(
+        location,
+        hostMachine,
+        lifecycle,
+        options.wakeUp ?? {},
+        {
+          vaultKeyPath,
+          createVaultKey,
+          queryOnly: options.queryOnly === true || options.readOnly === true,
+          legacyPlaintext: options.legacyPlaintext ?? {},
+          secondWriter: options.secondWriter === true,
+          readOnly: options.readOnly === true,
+        },
+        options.capabilities ?? SELF_HOSTED_CAPABILITIES,
+      )
       // The local wake-up socket is served (or connected to) before anything writes, so a
       // further writer never commits while nobody could hear it.
       await store.localWakeUps?.start()
@@ -581,6 +591,7 @@ export class StoreDatabase {
       /** POD-7766: a reader's workspaces open with no repair, seed or provisioning. */
       readonly readOnly?: boolean
     },
+    readonly capabilities: ServerCapabilities,
   ) {
     this.hostMachine = hostMachine
     this.executor = lifecycle.executor

@@ -1,31 +1,54 @@
-/**
- * THE `operations.cleanup` JOB (POD-8127): see `cleanup.ts` for when it is scheduled and why
- * it is not recurring.
- *
- * SAFE TO REPEAT: `retryPendingCleanup` re-runs each kind's idempotent `onCancel` for the rows
- * still pending and writes their new cleanup status; a row already complete is not touched.
- */
+/** The restart-safe cancellation retry. Live `onCancel` runs only in the machine child. */
+import { isTerminalOperationState } from '@podium/protocol'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
-import { OPERATION_CLEANUP_RETRY_MS, OPERATIONS_CLEANUP } from './cleanup'
+import { cleanupCanceledServerMove } from '../server-transfer/cleanup'
+import { cleanupCanceledUpdate } from '../updates/cleanup'
+import { type DurableCleanupResult, OPERATIONS_CLEANUP } from './cleanup'
+import { isCleanupPending } from './store'
 
 /** Declare the kind with `registry`; tests pass their own. */
 export function defineOperationCleanupJob(registry: JobKinds = jobKinds) {
   return registry.define({
     ...OPERATIONS_CLEANUP,
     maxItems: 1,
-    // One `onCancel` may take its whole cancel deadline (60 s) per pending row.
-    holdMs: 5 * 60_000,
-    // The engine and the kinds' `onCancel` live in the machine process (POD-7710 decides
-    // where the machine's services go).
-    needsMachineLink: { removedBy: 'POD-7710' },
     run: async (ctx) => {
-      const { store, machine } = ctx
-      if (store === undefined || machine === undefined) {
-        throw new Error(`${ctx.kind} needs its workspace's composition`)
+      const { store } = ctx
+      if (store === undefined) throw new Error(`${ctx.kind} needs its workspace's store`)
+      if (!ctx.database.capabilities.serverUpdates) {
+        throw new Error(`${ctx.kind} is only available on a self-hosted server`)
       }
-      await machine.live.operations.engine.retryPendingCleanup()
-      const pending = await store.operations.pendingCleanup()
-      return pending.length > 0 ? { again: { delayMs: OPERATION_CLEANUP_RETRY_MS } } : 'done'
+      const row = (await store.operations.pendingCleanup())[0]
+      if (!row?.operation) return 'done'
+      const cleanup: DurableCleanupResult =
+        row.kind === 'update'
+          ? cleanupCanceledUpdate(row.operation)
+          : row.kind === 'server-move'
+            ? await cleanupCanceledServerMove(row.operation)
+            : {
+                status: 'needs-attention',
+                pending: [{ what: `Inspect cancellation cleanup for operation kind ${row.kind}.` }],
+              }
+      return await ctx.commit(
+        async () => {
+          // Read under the write lease: the live cancel or another writer may have finished.
+          const current = await store.operations.get(row.id)
+          if (
+            current?.operation &&
+            isTerminalOperationState(current.state) &&
+            isCleanupPending(current.operation)
+          ) {
+            await store.operations.update({
+              ...current.operation,
+              exclusionGroup: current.exclusionGroup,
+              createdAt: current.createdAt,
+              updatedAt: Date.now(),
+              details: { ...current.operation.details, cleanup },
+            })
+          }
+          return (await store.operations.pendingCleanup()).length > 0
+        },
+        (left) => (left ? 'more' : 'done'),
+      )
     },
   })
 }

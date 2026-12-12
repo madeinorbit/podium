@@ -1,30 +1,20 @@
 /**
- * THE CLEANUP OF A CANCELED OPERATION, AS A JOB (POD-8127).
- *
- * A cancel whose kind cleanup could not finish leaves the operation's row terminal with
- * `details.cleanup.status: 'pending'`. Its retry used to be a timer loop in every process with
- * an engine; it is the job `operations.cleanup` now, one row per workspace, NOT recurring:
- *
- *  - the store schedules it, due now, in the transaction that first marks a row's cleanup
- *    pending ({@link OperationStore.update}), so a pending cleanup always has its job;
- *  - a run retries every pending cleanup through the engine, then answers `again` after
- *    {@link OPERATION_CLEANUP_RETRY_MS} while one is still pending, else `done`, and the row ends;
- *  - a machine process's start schedules it once when a pending cleanup is on record
- *    (`installation.ts`), for a row whose job was parked or never written.
- *
- * Its handler reaches the kind's `onCancel` through the workspace's engine, which lives in the
- * machine process: lane `machine-link` (`cleanup-job.ts`).
- *
- * A leaf module: the store schedules the kind without loading its handler.
+ * Cancellation has two halves (POD-8479). The machine child's engine calls `onCancel`
+ * directly to stop its live runners. A terminal row whose cleanup is pending schedules
+ * this worker retry in the same transaction. The retry reads only rows and installation
+ * files: it never recreates an engine or replays a hook against lost process state.
  */
 import { NO_PAYLOAD } from '../jobs/kinds'
 
 /** One row per workspace (key `''`): a second schedule joins the first. */
 export const OPERATIONS_CLEANUP = {
   kind: 'operations.cleanup',
-  lane: 'machine-link',
+  lane: 'worker',
   payload: NO_PAYLOAD,
+  selfHostedOnly: true,
 } as const
 
-/** How long a run waits before it retries a cleanup that is still pending. */
-export const OPERATION_CLEANUP_RETRY_MS = 60_000
+/** A missing release proof needs the operator, rather than an invented successful cancel. */
+export type DurableCleanupResult =
+  | { status: 'complete' }
+  | { status: 'needs-attention'; pending: Array<{ what: string }> }

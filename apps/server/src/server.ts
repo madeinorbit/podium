@@ -950,6 +950,7 @@ async function bootServer(
   // background worker opens its own connections on the same location.
   const databaseLocation = storeLocation(process.env, config)
   const database = await StoreDatabase.open(databaseLocation, hostMachine, {
+    capabilities,
     createVaultKey: !hosted,
     queryOnly: recoveryOnly,
     // A hosted store opens with no boot workspace: its workspaces open on demand (POD-8089).
