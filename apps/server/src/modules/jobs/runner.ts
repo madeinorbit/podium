@@ -27,7 +27,9 @@
  * statement leaves out lost its hold, and its signal fires. Each run keeps its own deadline.
  *
  * LANES. A background worker process runs lane `worker`, over every workspace of the database: a
- * run opens the job's workspace store and builds no composition. A process with the `machine`
+ * run opens the job's workspace store, and a kind that asks gets the workspace's api services
+ * (`ctx.services`: database writes, machine commands and machine queries; POD-8471), never a
+ * live composition. A process with the `machine`
  * role runs ONE runner on lane `machine-link` on its main loop, the kinds flagged
  * `needsMachineLink`, one at a time per workspace (a few workspaces at once, so one workspace's
  * slow run, such as a connect scan waiting on its machine, holds up no other workspace's), and
@@ -54,6 +56,7 @@ import { randomUUID } from 'node:crypto'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import { countLiveConstruction } from '../../live/live-census'
 import type { ReportServerError } from '../../server-errors'
 import type { SessionStore, StoreDatabase } from '../../store'
@@ -206,6 +209,11 @@ export interface JobRunnerOptions {
 export interface JobStoreHold {
   readonly store: SessionStore
   /**
+   * The workspace's api services, kept with the store (POD-8471): the run's `ctx.services`.
+   * Absent: the run gets none.
+   */
+  readonly services?: () => Promise<ApiServices>
+  /**
    * End the hold: when the run ends (also on a throw and on an abort), or when the runner's
    * close gives up waiting for it. Idempotent.
    */
@@ -213,23 +221,32 @@ export interface JobStoreHold {
 }
 
 /** What holds a workspace's store: the data host, or the background worker's own host. */
-export interface JobStoreHost {
+export interface JobStoreHost<Workspace extends { readonly store: SessionStore }> {
   acquire(
     workspaceId: WorkspaceId,
     why: 'job' | 'permanent',
   ): Promise<{
-    readonly workspace: { readonly store: SessionStore }
+    readonly workspace: Workspace
     release(): void
   }>
 }
 
-/** {@link JobRunnerOptions.workspaceStore} over `host`: each run holds its workspace for its time. */
-export function heldJobStores(
-  host: JobStoreHost,
+/**
+ * {@link JobRunnerOptions.workspaceStore} over `host`: each run holds its workspace for its time.
+ * `servicesOf`: the held workspace's api services, the run's `ctx.services` (POD-8471).
+ */
+export function heldJobStores<Workspace extends { readonly store: SessionStore }>(
+  host: JobStoreHost<Workspace>,
+  servicesOf?: (workspace: Workspace) => Promise<ApiServices>,
 ): (workspaceId: WorkspaceId) => Promise<JobStoreHold> {
   return async (workspaceId) => {
     const hold = await host.acquire(workspaceId, 'job')
-    return { store: hold.workspace.store, release: () => hold.release() }
+    const { workspace } = hold
+    return {
+      store: workspace.store,
+      ...(servicesOf ? { services: async () => await servicesOf(workspace) } : {}),
+      release: () => hold.release(),
+    }
   }
 }
 
@@ -788,6 +805,7 @@ export class JobRunner {
         store,
         database: this.database,
         machine: live?.machine,
+        services: storeHold?.services,
         machineQueries:
           workspaceId === undefined || store === undefined
             ? undefined

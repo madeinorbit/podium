@@ -2439,7 +2439,8 @@ async function bootServer(
       // is left and its idle time passed, so this process keeps no store for a workspace whose
       // jobs are done.
       const { heldJobStores } = await import('./modules/jobs/runner')
-      const workspaceStore = heldJobStores(dataHost)
+      // A job that asks gets the data composition's api services (POD-8471), as a request does.
+      const workspaceStore = heldJobStores(dataHost, async (data) => data.services)
       const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) =>
         jobQueries.of(workspaceId, jobStore)
       if (liveHost && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {

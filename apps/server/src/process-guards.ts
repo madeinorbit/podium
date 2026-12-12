@@ -175,6 +175,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     until: 'POD-7710',
   },
   {
+    file: 'apps/server/src/worker-services.ts',
+    name: 'createWorkerServices:kept',
+    reason: 'cache-fill',
+    why: "One build per workspace of the background worker's own api services, keyed by workspace id; another process builds its own, and every service reads and writes the stored rows.",
+  },
+  {
     file: 'apps/server/src/store.ts',
     name: 'StoreDatabase.workspaces',
     reason: 'cache-fill',

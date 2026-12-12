@@ -171,6 +171,10 @@ deliveryPrototype.deliverTarget = async function (target, options) {
     deliveryInFlight.delete(mark)
   }
 }
+// A delivery job run that stalls for good after this many attempts (POD-8471): the test kills
+// the process in the middle of its walk, after those hand-ons committed.
+const stallAfter = Number(process.env.PODIUM_CORE_TEST_DELIVERY_STALL_AFTER)
+let deliveryJobAttempts = 0
 const attemptDelivery = deliveryPrototype.attemptDelivery
 deliveryPrototype.attemptDelivery = async function (writer, message, options) {
   // The delivery job's own mark first, then the reaction whose run made the attempt.
@@ -186,6 +190,12 @@ deliveryPrototype.attemptDelivery = async function (writer, message, options) {
   if (message.id === MAIL_MOVE_MESSAGE) {
     mailMoveAttempts.push({ messageId: message.id, pid: process.pid, at: Date.now(), reaction })
   }
+  if (
+    reaction === MESSAGE_DELIVERY_JOB.kind &&
+    Number.isFinite(stallAfter) &&
+    ++deliveryJobAttempts >= stallAfter
+  )
+    await new Promise<never>(() => undefined)
   return result
 }
 
@@ -347,7 +357,8 @@ if (interactionService) {
   }
 }
 const queuedInput = onLive(coreTestQueuedInput)
-const delivery = onLive(coreTestDelivery)
+// On the store, so a worker-only core answers too (POD-8471: delivery runs on lane `worker`).
+const delivery = coreTestDelivery(store)
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
 // with the session's tool token, nothing when this process knows no URL.
 if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1' && live) {

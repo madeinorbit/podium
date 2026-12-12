@@ -1,6 +1,6 @@
 /**
  * THE MESSAGE DELIVERY JOB IN A TEST (POD-7917): run the `messages.deliver` rows of a store with a
- * given message service, as the machine-link runner would, and read them. A unit test's service is
+ * given message service, as the background worker would, and read them. A unit test's service is
  * not a process's modules, so its kind resolves the service it is given.
  */
 import { MESSAGE_PENDING, type WorkspaceId } from '@podium/model'

@@ -8,11 +8,11 @@
  */
 import { asIssueId, asSessionId, asThreadId, type IssueId, subscriptionRowId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
+import type { ApiServices } from '../../api-services'
 import type { MessageRow } from '../../store'
 import {
   crashBetweenEffectAndFinish,
   expectWithinLoopBudget,
-  linkedTo,
   runJobNow,
   runJobTwice,
 } from '../../test-support/jobs'
@@ -26,10 +26,15 @@ import {
 import { messageTestWriter } from '../../test-support/message-writer'
 import { seedMessage } from '../../test-support/seed-message'
 import { countStatements } from '../../test-support/statement-count'
+import { createJobKinds } from '../jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
 import { JobRunner } from '../jobs/runner'
 import { type MailHarness, mailHarness } from './characterization-support'
-import { DELIVERY_RECHECK_MS, MESSAGE_DELIVERY_JOB_KIND } from './delivery-job'
+import {
+  DELIVERY_RECHECK_MS,
+  defineMessageDeliveryJob,
+  MESSAGE_DELIVERY_JOB_KIND,
+} from './delivery-job'
 import {
   DELIVERY_SAFETY_NET_MS,
   MESSAGE_DELIVERY_JOB,
@@ -90,16 +95,60 @@ async function waiting(h: MailHarness, count: number, live: boolean, prefix = 'm
 }
 
 describe('the messages.deliver kind', () => {
-  it('is held, parks at its limit, pages by the delivery page and names POD-7344', () => {
+  it('runs on lane worker, held, parks at its limit and pages by the delivery page (POD-8471)', () => {
     expect(MESSAGE_DELIVERY_JOB_KIND).toMatchObject({
       kind: 'messages.deliver',
-      lane: 'machine-link',
+      lane: 'worker',
       held: true,
       atLimit: 'park',
       maxItems: DELIVERY_TARGET_PAGE_LIMIT,
-      needsMachineLink: { removedBy: 'POD-7344' },
     })
-    expect(MACHINE_LINK_ALLOWLIST.get('messages.deliver')).toBe('POD-7344')
+    expect(MESSAGE_DELIVERY_JOB.lane).toBe('worker')
+    expect(MESSAGE_DELIVERY_JOB_KIND.needsMachineLink).toBeUndefined()
+    expect(MACHINE_LINK_ALLOWLIST.has('messages.deliver')).toBe(false)
+  })
+
+  it("runs the pass of the workspace's api services it is given (ctx.services)", async () => {
+    await withHarness(async (h) => {
+      const target = await waiting(h, 2, true)
+      await requestMessageDelivery(h.store.messages, [target])
+      const kinds = createJobKinds()
+      defineMessageDeliveryJob(kinds)
+      const asked: string[] = []
+      const result = await runJobNow(h.store.database, kinds, {
+        kind: DELIVERY_KIND,
+        workspace: h.store.workspaceId,
+        key: deliveryTargetKey(target),
+        services: async () => {
+          asked.push('services')
+          return { messages: h.svc } as unknown as ApiServices
+        },
+      })
+      expect(result?.outcome).toBe('done')
+      expect(asked).toEqual(['services'])
+      expect(
+        h.pushes.map((push) => (push as { sourceMessageId?: string }).sourceMessageId),
+      ).toEqual(['m-0', 'm-1'])
+    })
+  })
+
+  it('refuses to run where no api services are given', async () => {
+    await withHarness(async (h) => {
+      const target = await waiting(h, 1, true)
+      await requestMessageDelivery(h.store.messages, [target])
+      const kinds = createJobKinds()
+      defineMessageDeliveryJob(kinds)
+      const result = await runJobNow(h.store.database, kinds, {
+        kind: DELIVERY_KIND,
+        workspace: h.store.workspaceId,
+        key: deliveryTargetKey(target),
+      })
+      expect(result?.outcome).toBe('failed')
+      expect(result?.error).toContain("runs where a workspace's api services are")
+      // The row waits for its retry: nothing was handed on.
+      expect(h.pushes).toEqual([])
+      expect(await deliveryJob(h.store, target)).toBeDefined()
+    })
   })
 })
 
@@ -224,7 +273,6 @@ describe('a trigger (design 7)', () => {
         database: h.store.database,
         kinds: deliveryJobKinds(h.svc),
         lane: MESSAGE_DELIVERY_JOB.lane,
-        ...linkedTo(h.store.workspaceId),
       })
       const counted = await countStatements(h.store, async () => await runner.pollOnce())
       expect([...counted.byQuery.keys()].filter((query) => /\bmessages\b/.test(query))).toEqual([])
@@ -280,7 +328,7 @@ describe('a run that repeats or dies (design 6)', () => {
 })
 
 describe('a long walk', () => {
-  it('a full page stays inside the machine-link loop budget', async () => {
+  it('a full page stays inside the loop budget', async () => {
     await withHarness(async (h) => {
       const target = await waiting(h, DELIVERY_TARGET_PAGE_LIMIT, false)
       await requestMessageDelivery(h.store.messages, [target])

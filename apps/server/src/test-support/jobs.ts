@@ -8,6 +8,7 @@
 
 import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
+import type { ApiServices } from '../api-services'
 import type { JobKinds, JobMachineParts } from '../modules/jobs/kinds'
 import { DEFAULT_LOOP_BUDGET_MS, JobRunner, type JobRunResult } from '../modules/jobs/runner'
 import type { StoreDatabase } from '../store'
@@ -25,6 +26,8 @@ export interface RunJobTarget {
   readonly identity?: WorkspaceIdentity
   /** Lane `machine-link`: the workspace's api and live services. Default: none (any use throws). */
   readonly machine?: JobMachineParts
+  /** The workspace's api services, the run's `ctx.services` (POD-8471). Default: none. */
+  readonly services?: () => Promise<ApiServices>
 }
 
 /**
@@ -111,6 +114,15 @@ export async function runJobNow(
     lane: kind.lane,
     // A machine-link or identity runner serves the job's workspace (POD-8092, POD-7947).
     ...bound(kind.lane, workspace, target),
+    ...(target.services
+      ? {
+          workspaceStore: async (id: WorkspaceId) => ({
+            store: await database.workspace(id),
+            services: target.services,
+            release: () => undefined,
+          }),
+        }
+      : {}),
     holder: target.holder ?? `test-runner-${Math.random().toString(36).slice(2, 8)}`,
   })
   try {
@@ -193,6 +205,7 @@ export async function crashBetweenEffectAndFinish(
       store,
       database,
       machine: undefined,
+      services: undefined,
       machineQueries: undefined,
       identity: kind.lane === 'identity' ? target.identity : undefined,
       payload: parsed.data,

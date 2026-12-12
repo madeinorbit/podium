@@ -27,6 +27,7 @@ import {
 import { PartedLake } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ApiServices } from '../api-services'
 import { createServerFileStorage } from '../file-storage'
 import type { MemberOfRequest } from '../identity/member-of-request'
 import { createJobMachineQueries } from '../modules/machine-queries/job-queries'
@@ -36,6 +37,7 @@ import { PROCESS_STATE, PROCESS_STATE_BY_HAND } from '../process-state'
 import type { SessionStore } from '../store'
 import { seedSessionRow } from '../test-support/session-row-seed'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
+import { createWorkerServices } from '../worker-services'
 import {
   countWorkspaceStatement,
   resetWorkspaceActivity,
@@ -302,6 +304,29 @@ describe('process-level state with the same ids in two workspaces', () => {
     expect(services.size).toBe(2)
     services.forget(WS.b)
     expect(services.size).toBe(1)
+  })
+
+  it("worker api services: B's services are built on B's store", async () => {
+    const built: { workspaceId: string; store: SessionStore }[] = []
+    const closed: string[] = []
+    const services = createWorkerServices(async (workspaceId, store) => {
+      built.push({ workspaceId, store })
+      return {
+        services: { store } as unknown as ApiServices,
+        close: () => closed.push(workspaceId),
+      }
+    })
+    const storeOf = (got: ApiServices) => (got as unknown as { store: SessionStore }).store
+    expect(storeOf(await services.of(WS.b, stores.b))).toBe(stores.b)
+    expect(storeOf(await services.of(WS.a, stores.a))).toBe(stores.a)
+    // Kept by the workspace id: B's job gets B's services whichever handle asks, built once.
+    expect(storeOf(await services.of(WS.b, stores.a))).toBe(stores.b)
+    expect(built.map((entry) => entry.workspaceId)).toEqual([WS.b, WS.a])
+    expect(services.size).toBe(2)
+    services.forget(WS.b)
+    expect(services.size).toBe(1)
+    await services.close()
+    expect(closed.sort()).toEqual([WS.a, WS.b].sort())
   })
 
   it('local files: the same key in A and B holds each its own bytes', async () => {

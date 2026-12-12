@@ -51,9 +51,8 @@ const DeliveryTargetPayload = z
 /** The kind's name, lane and payload: what scheduling needs (the kind is `delivery-job.ts`). */
 export const MESSAGE_DELIVERY_JOB: JobKindRef<DeliveryTarget> = Object.freeze({
   kind: 'messages.deliver',
-  // EXCEPTION, temporary: the pass runs in the message service, which only a serving process
-  // builds (POD-7344 removes the flag).
-  lane: 'machine-link',
+  // The background worker, for every workspace, machines connected or not (POD-8471).
+  lane: 'worker',
   payload: DeliveryTargetPayload,
 })
 

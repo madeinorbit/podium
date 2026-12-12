@@ -12,7 +12,6 @@ export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<strin
   ['housekeeping.connect-scans', 'POD-7303'],
   ['housekeeping.automation-fires', 'POD-7301'],
   ['housekeeping.steward-poll', 'POD-7301'],
-  ['messages.deliver', 'POD-7344'],
   // A merged issue's close (POD-8067): the close parks sessions through the composed issues.
   ['issues.finish-landing', 'POD-7301'],
   // A canceled operation's cleanup retry (POD-8127): the engine and its kinds are the machine

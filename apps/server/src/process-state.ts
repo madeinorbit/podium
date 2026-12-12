@@ -49,6 +49,7 @@ const CASE = {
   slices: 'transcript slices: the same machine and session in A and B are cached apart',
   activity: "workspace activity: B's figures count only B",
   jobQueries: "job machine queries: B's service reads B's store",
+  workerServices: "worker api services: B's services are built on B's store",
   files: 'local files: the same key in A and B holds each its own bytes',
   // POD-8181's and POD-8104's, in their own files.
   perf: `${S}server.on-demand.bun.test.ts#serves file queries and perf snapshots only from their workspace with matching ids`,
@@ -1382,6 +1383,20 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
     CASE.jobQueries,
     "the link-less machine query service of a workspace a job asks in; a data drop (the worker's: its job store's drop) forgets it",
     { perWorkspace: true },
+  ),
+  // The background worker child's: the server's 300-cycle test does not run it (POD-8471).
+  scoped(
+    `${S}worker-services.ts`,
+    'createWorkerServices kept',
+    'workspace id',
+    CASE.workerServices,
+    "the api services of a workspace a background worker job asked for; its job store's drop forgets them",
+  ),
+  nothing(
+    `${S}background-worker.ts`,
+    'startBackgroundWorker logIngest',
+    'none: one service',
+    "the client log ingestion a job's api services take; it opens no file until a client forwards logs, which no job does",
   ),
   scoped(
     `${S}file-storage.ts`,

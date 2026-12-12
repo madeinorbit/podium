@@ -84,7 +84,9 @@ export const SESSION_RETRACT_KIND = 'session.retract' as const
 export const SESSION_DELIVER_TEXT_MAX_BYTES = 32_768 * 4
 
 /** The id prefix of a row's tries of `kind`: `deliver:<row id>:` or `retract:<row id>:`. */
-const triesPrefix = (kind: 'deliver' | 'retract', rowId: string): string => `${kind}:${rowId}:`
+/** The id prefix of a row's tries of `kind`; each try is the prefix and its number. */
+export const triesPrefix = (kind: 'deliver' | 'retract', rowId: string): string =>
+  `${kind}:${rowId}:`
 
 /**
  * The tries of one row, newest first. The next try's number is one more than the highest number

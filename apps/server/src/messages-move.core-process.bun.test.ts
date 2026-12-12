@@ -1,7 +1,7 @@
 /**
  * The mail re-check is saved with the move (POD-7848). Its reaction touches rows only and runs in
  * the background worker; it schedules the delivery job `messages.deliver` of every target with
- * waiting mail, which runs where the message service is, on the machine-link lane (POD-7917).
+ * waiting mail, which runs on lane `worker` too, on the workspace's api services (POD-8471).
  */
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
@@ -171,7 +171,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
       test(`${engine}: ${kind} move in ${worker ? 'a worker job' : 'a process without a machine link'} rechecks the old mail within 2 s`, async () => {
         const { cluster, socket } = await fixture(engine, worker, kind !== 'session')
         try {
-          const before = (await deliveryAttempts(cluster, 0)).length
+          // The delivery job runs on lane `worker`: the worker-only process 1 when there is one.
+          const runner = worker ? 1 : 0
+          const before = (await deliveryAttempts(cluster, runner)).length
+          // The fixture's own seeding pass ran in process 0; every later attempt is the move's.
+          const otherBefore = (await deliveryAttempts(cluster, 1 - runner)).length
           const movedAt = Date.now()
           if (worker) {
             await cluster.scheduleTestJob(1, {
@@ -183,7 +187,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
             await cluster.mailMove(1, { op: 'move', move: { kind } })
           }
           const retried = await until('mail retried by the delivery job', async () => {
-            const rows = await deliveryAttempts(cluster, 0)
+            const rows = await deliveryAttempts(cluster, runner)
             return rows.length > before ? rows[before] : undefined
           }).catch(async (cause: unknown) => {
             throw new Error(
@@ -203,7 +207,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
             )
           })
           expect(retried.at - movedAt).toBeLessThan(2_000)
-          expect(retried.pid).toBe(cluster.route(0).pid)
+          expect(retried.pid).toBe(cluster.route(runner).pid)
           expect(await cluster.mailMove(1, { op: 'state' })).toMatchObject({
             members: [],
             message: { deliveryStatus: 'stored' },
@@ -224,19 +228,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
           const writer = await cluster.jobDiagnostics(1)
           expect(runsOf(worker ? writer : here, REACTION)).toBeGreaterThan(0)
           if (worker) expect(runsOf(here, REACTION)).toBe(0)
-          // The delivery job runs where the message service is: the machine-link lane.
-          expect(runsOf(here, DELIVER)).toBeGreaterThan(0)
-          expect(runsOf(writer, DELIVER)).toBe(0)
-          // A worker-only process shows the flagged kind as not taken (POD-7291 criterion 12).
-          if (worker)
-            expect(
-              writer.runners.some((runner) =>
-                runner.notTakenHere.some(
-                  (entry) => entry.kind === DELIVER && entry.reason.includes('POD-7344'),
-                ),
-              ),
-            ).toBe(true)
-          expect(await deliveryAttempts(cluster, 1)).toEqual([])
+          // The delivery job runs on lane `worker` too (POD-8471): never on the machine-link lane.
+          expect(runsOf(worker ? writer : here, DELIVER)).toBeGreaterThan(0)
+          if (worker) expect(runsOf(here, DELIVER)).toBe(0)
+          for (const diagnostics of [here, writer])
+            for (const each of diagnostics.runners)
+              if (each.lane === 'machine-link') expect(each.kinds[DELIVER]?.runs ?? 0).toBe(0)
+          // The other process made no attempt for the move: it runs no lane `worker` here.
+          expect((await deliveryAttempts(cluster, 1 - runner)).slice(otherBefore)).toEqual([])
         } finally {
           socket.terminate()
           await cluster.close()
@@ -245,7 +244,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }
   }
 
-  test(`${engine}: a machine-link process without a link of the workspace runs the delivery job, with no wait for a link`, async () => {
+  test(`${engine}: a worker in a process without a link of the workspace runs the delivery job, with no wait for a link`, async () => {
     const { cluster, socket } = await fixture(engine, false, false, true)
     let frozen: number | undefined
     try {

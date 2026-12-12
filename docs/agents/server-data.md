@@ -328,15 +328,19 @@ registry, scheduling and the runner.
   names an idle workspace.
 - **Where they run.** Lane `worker` runs in a worker-only process, or, in a self-hosted server
   with no role list, in one supervised background worker child (`background-worker.ts`), for every
-  workspace of the database. A kind flagged `needsMachineLink` (it needs a daemon link) runs on
+  workspace of the database. A run that acts as a request of its workspace would asks for that
+  workspace's api services (`ctx.services`, POD-8471): the data composition's in a server
+  process, built by `worker-services.ts` in the child; database writes, machine commands and
+  machine queries only. A kind flagged `needsMachineLink` (it needs a daemon link) runs on
   lane `machine-link`, one at a time, against the loop budget; each flag has a line in
   `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
 - **A job that needs a daemon link** runs in the machine process that holds its workspace live
   (`live/machine-link-jobs.ts`, POD-8092); on hosted it waits while no machine of the workspace is
   connected and never loads a workspace (a workspace whose machines are all asleep runs no
   automation and no mail delivery until one wakes); a self-hosted server runs them with or
-  without a machine. Mail delivery and scheduled automations are among them until their flags
-  are removed (POD-7344, POD-7301).
+  without a machine. Scheduled automations are among them until their flag is removed
+  (POD-8473). Mail delivery (`messages.deliver`) runs on lane `worker` since POD-8471: a machine
+  that is off gets its `session.deliver` and `session.run` commands when it connects.
 - **Asking a machine.** The worker never hands a job to another process, but may reach a
   machine through the link holder: a run's `ctx.machineQueries.ask` passes the question to the
   process that holds the machine's link (`machine_links`, POD-8030) and only the answer comes back.

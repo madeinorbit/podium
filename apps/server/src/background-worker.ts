@@ -54,6 +54,7 @@ import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
 import { heldJobStores, JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
+import { LogIngestService } from './modules/logs/service'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
@@ -70,6 +71,7 @@ import {
 } from './store'
 import { setProcessQueryRole } from './store/executor/query-tags'
 import { storeEngineFor } from './store-database'
+import { composeWorkerServices, createWorkerServices } from './worker-services'
 
 const log = createLogger('server:background-worker')
 
@@ -175,7 +177,10 @@ async function bootBackgroundWorker(
     wakeUp: storeWakeUpOptions(),
     ...(options.secondWriter ? { secondWriter: true } : {}),
   })
+  // The workspaces' files, for the file jobs and for a job's api services (POD-8471).
+  let blobStorage: BlobStorage
   if (options.fileStorage) {
+    blobStorage = options.fileStorage.storage
     bindFileJobStorage(
       database,
       options.fileStorage.storage,
@@ -191,6 +196,7 @@ async function bootBackgroundWorker(
       stateDir: stateDir(),
       fence,
     })
+    blobStorage = files.storage
     bindFileJobStorage(
       database,
       files.storage,
@@ -211,7 +217,6 @@ async function bootBackgroundWorker(
     effectExecutors: effectPublication(options.effectKinds),
     now: Date.now,
   })
-  const workspaceStore = heldJobStores(stores)
   // The pipe to the link holders, as a caller only: this process holds no daemon link. The
   // local adapter in the server's state folder, or the deployment's network one.
   const { stateDir } = await import('@podium/runtime/local-machine')
@@ -222,8 +227,31 @@ async function bootBackgroundWorker(
   const machineQueries = createJobMachineQueries({
     withoutLinks: (store) => machineQueriesWithoutLinks(store, { holder, pipe }),
   })
-  // Built on a workspace's store: it goes with that store.
-  stores.onDropped((id) => machineQueries.forget(id))
+  // A job's api services (POD-8471): built on the workspace's job store at the first ask, as a
+  // data composition builds them, and kept by workspace id (process-state.ts). Its machine
+  // queries relay through the same pipe.
+  let logIngest: LogIngestService | undefined
+  const services = createWorkerServices(
+    composeWorkerServices({
+      files: blobStorage,
+      capabilities: serverCapabilities({ mode: options.mode }),
+      machineQueryPipe: { holder, pipe },
+      logIngest: () => {
+        logIngest ??= new LogIngestService()
+        return logIngest
+      },
+      ...(options.plugins ? { plugins: options.plugins } : {}),
+    }),
+  )
+  const workspaceStore = heldJobStores(
+    stores,
+    async (workspace) => await services.of(workspace.id, workspace.store),
+  )
+  // Built on a workspace's store: they go with that store.
+  stores.onDropped((id) => {
+    machineQueries.forget(id)
+    services.forget(id)
+  })
   const runner = new JobRunner({
     ...options.runner,
     kinds,
@@ -256,6 +284,8 @@ async function bootBackgroundWorker(
   } catch (err) {
     await identityRunner?.close(0)
     await runner.close(0)
+    await services.close()
+    await logIngest?.close()
     await stores.close()
     await database.close()
     throw err
@@ -273,6 +303,8 @@ async function bootBackgroundWorker(
       closing ??= (async () => {
         await identityRunner?.close(boundMs)
         await runner.close(boundMs)
+        await services.close()
+        await logIngest?.close()
         await stores.close()
         await database.close()
       })()

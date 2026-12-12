@@ -136,15 +136,14 @@ describe('waiting mail after a move', () => {
     }
   })
 
-  it('is declared once on lane worker; only the delivery job keeps an allowlist line', () => {
+  it('is declared once on lane worker; no messages kind keeps an allowlist line', () => {
     expect(serverReactions.all()).toContain(messagesRecheckAfterMove)
     expect(messagesRecheckAfterMove.key).toBe('workspace')
     expect(messagesRecheckAfterMove.jobKind).toMatchObject({ lane: 'worker', maxItems: 1 })
     expect(messagesRecheckAfterMove.jobKind.needsMachineLink).toBeUndefined()
     expect(MACHINE_LINK_ALLOWLIST.has(messagesRecheckAfterMove.jobKind.kind)).toBe(false)
-    expect([...MACHINE_LINK_ALLOWLIST].filter(([kind]) => kind.includes('messages'))).toEqual([
-      ['messages.deliver', 'POD-7344'],
-    ])
+    // The delivery job left the machine-link lane too (POD-8471).
+    expect([...MACHINE_LINK_ALLOWLIST].filter(([kind]) => kind.includes('messages'))).toEqual([])
   })
 
   it('runs without modules: every target with waiting mail gets its delivery job', async () => {
@@ -157,6 +156,7 @@ describe('waiting mail after a move', () => {
       store,
       database: store.database,
       machine: undefined,
+      services: undefined,
       machineQueries: undefined,
       identity: undefined,
       payload: {

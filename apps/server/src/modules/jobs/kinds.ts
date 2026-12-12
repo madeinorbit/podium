@@ -82,6 +82,14 @@ export interface JobRunContext<Payload> {
    */
   readonly machine: JobMachineParts | undefined
   /**
+   * THE JOB'S WORKSPACE'S API SERVICES (POD-8471): what a request of the workspace may reach,
+   * database writes, machine commands and machine queries only, never a session object or a
+   * daemon link. Composed on the first ask and kept with the workspace's store for as long as
+   * the process holds it: the data composition's in a server process, the background worker's
+   * own otherwise. `undefined` for an install job, and where the runner offers none.
+   */
+  readonly services: (() => Promise<ApiServices>) | undefined
+  /**
    * The workspace's machine queries (POD-8030), on every lane; `undefined` for an install job. A
    * process without the machine's link passes the query to the link holder: the job never moves,
    * only its question to the machine does.
