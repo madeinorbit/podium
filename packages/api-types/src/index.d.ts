@@ -1,9 +1,9 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, EffectRecordWire, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
-import * as _podium_protocol from '@podium/protocol';
+import * as Protocol from '@podium/protocol';
 import { ConvergenceState, MobileWebIdentity } from '@podium/protocol';
 
 /**
@@ -351,6 +351,18 @@ declare const logsSetDaemonLevelInput: z.ZodObject<{
 type LogsSetLevelInput = z.infer<typeof logsSetLevelInput>;
 type LogsSetDaemonLevelInput = z.infer<typeof logsSetDaemonLevelInput>;
 
+interface UserAccountRow {
+    id: string;
+    displayName: string;
+    email: string | null;
+    accountId?: string | null;
+    avatar?: string | null;
+    role: UserRole;
+    createdAt: string;
+    /** ADR 9's disable-before-remove. A disabled account is not an actor. */
+    disabledAt: string | null;
+}
+
 /**
  * The send vocabulary — the nouns every messages module and every caller of the
  * delivery service speaks (POD-1397).
@@ -378,98 +390,93 @@ type LogsSetDaemonLevelInput = z.infer<typeof logsSetDaemonLevelInput>;
  *   - `dead_letter` the target was gone; NOT delivered. */
 type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
 
-interface UserAccountRow {
-    id: string;
-    displayName: string;
-    email: string | null;
-    accountId?: string | null;
-    avatar?: string | null;
-    role: UserRole;
-    createdAt: string;
-    /** ADR 9's disable-before-remove. A disabled account is not an actor. */
-    disabledAt: string | null;
-}
+/** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
 
-/**
- * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
- * way 2, §10 "Homes"; epic plan Task 9).
- *
- * The person picks a machine and a harness's login type. Podium makes a home
- * for the login on that machine and opens the vendor's own sign-in in a
- * terminal there, with the harness's directory variable pointed at the home:
- * `claude auth login` (a link, then a code pasted back) or
- * `codex login --device-auth` (a link and a one-time code). Podium never sees
- * the login: the home keeps it, and the machine's inventory reports only who
- * it is (`AgentInventory.logins`).
- *
- * The credential row is written when that report arrives, not before, so a
- * sign-in that is cancelled, fails or is abandoned leaves no credential, and
- * the home it made is removed again. A home is only ever made on a machine
- * the person holds custody of or sent the credential to (§8).
- *
- * The attempt is a saved row moved on by machine commands and the machine's
- * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
- * step shares: the refusal, the status a person reads, and the binding of a
- * home's reported login to a credential.
- *
- * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
- * the one the credential gets. If the person signed in as an account they
- * already hold a credential for, the home is attached to that credential; if
- * they re-signed a credential with another account and hold none for it, that
- * credential now names the account that signed in. Either way the result
- * names the account, so the switch is shown, not hidden.
- */
-
-type SignInOutcome = 
-/** A new credential for the account that signed in. */
-'new'
-/** The credential signed in again as the account it already named. */
- | 'same'
-/** The account already had a credential: the home now belongs to it. */
- | 'attached'
-/** The credential named another account; it now names the one that signed in. */
- | 'identity-changed';
-
-/**
- * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the sign-in, the keeper,
- * and the machine that listens for the browser's return.
- *
- * - THE SIGN-IN ({@link ChatgptSignInFlow}) reads and writes rows only, so any server process
- *   serves it, an `api` process included (POD-8189): it is an api service
- *   (`ApiServices.chatgptSignIn`, built by {@link composeChatgptSignIn}). A machine's listener is
- *   the machine command `chatgpt.listen` (`listen-command.ts`), created with the attempt.
- * - THE KEEPER ({@link ChatgptPlanService}, `registry.live.chatgptPlan`) issues and renews the
- *   plan's tokens for the machine process.
- */
-
-type ChatgptSignInVia = 'machine' | 'paste';
-
-/** What the command line app reads of one record. */
-interface CommandRecordReply {
-    readonly record: EffectRecordWire;
-    /**
-     * Whether the record's machine has a daemon link, from the machine's SAVED row
-     * (`machines.availability_json`), never from this process's links: an api process holds
-     * none. `undefined` when the machine never saved one.
-     */
-    readonly machineOnline: boolean | undefined;
-    readonly machineName: string | undefined;
-}
-
-type ReclaimDiskEstimateState = {
-    status: 'unknown';
-    recoverableBytes: null;
-    measuredAt: null;
-    error?: string;
-} | {
-    status: 'measuring';
-    recoverableBytes: null;
-    measuredAt: null;
-} | {
-    status: 'ready';
-    recoverableBytes: number;
-    measuredAt: string;
+declare const TunnelHealthReport: z.ZodObject<{
+    state: z.ZodEnum<["starting", "working", "unhealthy", "restarting", "stopped"]>;
+    url: z.ZodNullable<z.ZodString>;
+    lastOkAt: z.ZodNullable<z.ZodNumber>;
+    failedSince: z.ZodNullable<z.ZodNumber>;
+    lastError: z.ZodNullable<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
+    lastError: string | null;
+    url: string | null;
+    lastOkAt: number | null;
+    failedSince: number | null;
+}, {
+    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
+    lastError: string | null;
+    url: string | null;
+    lastOkAt: number | null;
+    failedSince: number | null;
+}>;
+type TunnelHealthReport = z.infer<typeof TunnelHealthReport>;
+type TunnelHealth = TunnelHealthReport & {
+    reportedAt: number;
 };
+
+/** A tier's stored consent. 'absent' = never chosen; see {@link TIER_DEFAULTS}. */
+type ConsentState = 'on' | 'off' | 'absent';
+/** Why telemetry is force-disabled, for UI that must explain itself. */
+type SuppressionReason = 'DO_NOT_TRACK' | 'PODIUM_TELEMETRY';
+interface TelemetryState {
+    usage: ConsentState;
+    crash: ConsentState;
+    /** Present once any tier has been on (the server mints it then; never by an opt-out). */
+    installId?: string;
+    /** Epoch ms the clock started — set with installId (D5). */
+    since?: number;
+    /** Set ⇒ both tiers are forced off regardless of the stored values. */
+    suppressedBy?: SuppressionReason;
+    /** Where reports would be POSTed (resolved through the full precedence). */
+    endpoint: string;
+}
+
+type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual';
+
+type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent';
+type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed';
+interface CloudProviderCapabilities {
+    provider: string;
+    cloudMachines: boolean;
+    cloudAgents: boolean;
+    previews: boolean;
+    artifacts: boolean;
+    wake: boolean;
+    suspend: boolean;
+    destroy: boolean;
+}
+interface CloudRuntime {
+    id: string;
+    kind: CloudRuntimeKind;
+    tenantId: string;
+    state: CloudRuntimeState;
+    provider: string;
+    displayName: string;
+    machineId: MachineId;
+    createdAt: string;
+    updatedAt: string;
+    previewBaseUrl?: string | undefined;
+    metadata?: Record<string, unknown> | undefined;
+}
+
+/**
+ * THE REACHABILITY VOCABULARY (POD-4534). `connect.check` asks Podium Connect to
+ * probe a public URL from the outside and say precisely why it does not work;
+ * these are the codes it can answer with, and the one human sentence each one
+ * is shown as during setup.
+ *
+ * Pure strings, no IO — which is why this lives in @podium/runtime rather than
+ * beside the signed HTTP client: the CLI setup flow (node-only) and, later, the
+ * web setup screen (browser-safe, via `trpc.connect.check`) share the wording
+ * without either dragging the other's transport along.
+ */
+type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED' | 'TLS_INVALID' | 'PORT_NOT_REACHABLE' | 'UNREACHABLE' | 'NOT_PODIUM' | 'IDENTITY_MISMATCH'
+/** Connect cannot probe this port. No opinion about the address's reachability. */
+ | 'PORT_UNSUPPORTED'
+/** Connect itself could not be reached or refused the request. Never a failed check. */
+ | 'CONNECT_UNAVAILABLE';
 
 /** One artifact's stored content, as `panelArtifactRead` answers it. */
 interface IssueArtifactContent {
@@ -690,80 +697,7 @@ type MachineApplyOutcome = {
     platform: string;
 };
 
-interface LinearIssue {
-    identifier: string;
-    title: string;
-    state: string;
-    assignee?: string;
-    url: string;
-}
-
-/** One machine for which the setting was saved, including machines that are away. */
-interface RaisedDaemon {
-    machineId: MachineId;
-    name: string;
-    /** Whether its daemon is connected, from the saved machine record. */
-    connected: boolean;
-}
-interface SetDaemonLevelResult {
-    level: LogsSetDaemonLevelInput['level'];
-    /** Absolute end time of the saved value, in Unix milliseconds. */
-    until: number;
-    /** Every machine for which the setting was saved, in registry order. */
-    daemons: RaisedDaemon[];
-}
-
-/**
- * `logs.setLevel` — THE OPERATOR REACHING A RUNNING CLIENT (POD-1920, chunk 7 of
- * [spec:2026-08-11-logging-strategy-design]).
- *
- * Its whole job is to turn "raise this one user's client to `debug`" into `setLogLevel` frames
- * on the client app connections that match a selector.
- *
- * ---------------------------------------------------------------------------
- * THE RAISE IS A ROW, WITH AN ABSOLUTE DEADLINE (POD-8164)
- * ---------------------------------------------------------------------------
- * Any process may take the command, an api process too, and it holds no client socket. So the
- * command saves the workspace's newest raise (`settings.saveClientLogLevel`: level, selector,
- * deadline) and, after the commit, sends the `client-log-level` wake-up. Every process holding
- * client sockets ({@link ClientLogLevelHolder}) reads the row and pushes the frame down the
- * `/client` socket of each matching connection, with the time left until the deadline. It also
- * pushes it to a matching client that says `hello` before the deadline. A client never holds a
- * raise past the deadline the operator was told: a reconnect or a reload gets only the time
- * left, and after the deadline nothing is pushed. A null level puts the matching clients back
- * to their default and ends the saved raise.
- *
- * ---------------------------------------------------------------------------
- * THE REPLY IS THE DISCOVERY MECHANISM
- * ---------------------------------------------------------------------------
- * There is no separate "list connected clients" query. Each socket holder writes which of its
- * connections it reached (`settings.saveClientLogLevelAnswer`, one row per holder) and sends the
- * wake-up again; the command waits for the first answer to its raise, a few seconds at most,
- * and replies with the connections the answers name, each with the self-description it sent in
- * `hello`. So an operator with no idea what is connected raises everything, reads who that
- * was, and narrows on the next call. When no holder answers in time, the reply has no
- * `clients`: the raise is saved and reaches matching clients as they connect.
- *
- * A `clientId` selector names one connection, as a previous reply listed it. When that
- * connection is gone by the time a holder reads the raise, nothing happens, and a new
- * connection never matches it: its id is new.
- */
-
-/** One connection a raise reached, as the operator needs to see it. */
-interface RaisedClient {
-    clientId: string;
-    role?: string;
-    v?: string;
-    machineId?: MachineId;
-}
-interface SetLevelResult {
-    /** What the level now is on the clients below; `null` means "their default". */
-    level: LogsSetLevelInput['level'];
-    /** The saved raise's deadline, Unix milliseconds. */
-    until: number;
-    /** The connections the socket holders reached; absent when none answered in time. */
-    clients?: RaisedClient[];
-}
+type OperationActionResult = Record<string, unknown>;
 
 /**
  * CLIENT LOG INGESTION — the service behind `logs.forward` and `logs.crash`
@@ -840,6 +774,171 @@ interface ForwardResult {
 interface CrashResult {
     /** The stored event's id, or undefined when the write failed. */
     id?: string;
+}
+
+/**
+ * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the sign-in, the keeper,
+ * and the machine that listens for the browser's return.
+ *
+ * - THE SIGN-IN ({@link ChatgptSignInFlow}) reads and writes rows only, so any server process
+ *   serves it, an `api` process included (POD-8189): it is an api service
+ *   (`ApiServices.chatgptSignIn`, built by {@link composeChatgptSignIn}). A machine's listener is
+ *   the machine command `chatgpt.listen` (`listen-command.ts`), created with the attempt.
+ * - THE KEEPER ({@link ChatgptPlanService}, `registry.live.chatgptPlan`) issues and renews the
+ *   plan's tokens for the machine process.
+ */
+
+type ChatgptSignInVia = 'machine' | 'paste';
+
+type NativeLoginAttemptStatus = NativeLoginAttemptState;
+interface NativeLoginAttempt {
+    readonly sessionId: SessionId;
+    readonly machineId: MachineId;
+    readonly machineName: string;
+    readonly status: NativeLoginAttemptStatus;
+    readonly error?: string;
+}
+
+/**
+ * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
+ * way 2, §10 "Homes"; epic plan Task 9).
+ *
+ * The person picks a machine and a harness's login type. Podium makes a home
+ * for the login on that machine and opens the vendor's own sign-in in a
+ * terminal there, with the harness's directory variable pointed at the home:
+ * `claude auth login` (a link, then a code pasted back) or
+ * `codex login --device-auth` (a link and a one-time code). Podium never sees
+ * the login: the home keeps it, and the machine's inventory reports only who
+ * it is (`AgentInventory.logins`).
+ *
+ * The credential row is written when that report arrives, not before, so a
+ * sign-in that is cancelled, fails or is abandoned leaves no credential, and
+ * the home it made is removed again. A home is only ever made on a machine
+ * the person holds custody of or sent the credential to (§8).
+ *
+ * The attempt is a saved row moved on by machine commands and the machine's
+ * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
+ * step shares: the refusal, the status a person reads, and the binding of a
+ * home's reported login to a credential.
+ *
+ * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
+ * the one the credential gets. If the person signed in as an account they
+ * already hold a credential for, the home is attached to that credential; if
+ * they re-signed a credential with another account and hold none for it, that
+ * credential now names the account that signed in. Either way the result
+ * names the account, so the switch is shown, not hidden.
+ */
+
+type SignInOutcome = 
+/** A new credential for the account that signed in. */
+'new'
+/** The credential signed in again as the account it already named. */
+ | 'same'
+/** The account already had a credential: the home now belongs to it. */
+ | 'attached'
+/** The credential named another account; it now names the one that signed in. */
+ | 'identity-changed';
+
+/** What the command line app reads of one record. */
+interface CommandRecordReply {
+    readonly record: EffectRecordWire;
+    /**
+     * Whether the record's machine has a daemon link, from the machine's SAVED row
+     * (`machines.availability_json`), never from this process's links: an api process holds
+     * none. `undefined` when the machine never saved one.
+     */
+    readonly machineOnline: boolean | undefined;
+    readonly machineName: string | undefined;
+}
+
+type ReclaimDiskEstimateState = {
+    status: 'unknown';
+    recoverableBytes: null;
+    measuredAt: null;
+    error?: string;
+} | {
+    status: 'measuring';
+    recoverableBytes: null;
+    measuredAt: null;
+} | {
+    status: 'ready';
+    recoverableBytes: number;
+    measuredAt: string;
+};
+
+interface LinearIssue {
+    identifier: string;
+    title: string;
+    state: string;
+    assignee?: string;
+    url: string;
+}
+
+/** One machine for which the setting was saved, including machines that are away. */
+interface RaisedDaemon {
+    machineId: MachineId;
+    name: string;
+    /** Whether its daemon is connected, from the saved machine record. */
+    connected: boolean;
+}
+interface SetDaemonLevelResult {
+    level: LogsSetDaemonLevelInput['level'];
+    /** Absolute end time of the saved value, in Unix milliseconds. */
+    until: number;
+    /** Every machine for which the setting was saved, in registry order. */
+    daemons: RaisedDaemon[];
+}
+
+/**
+ * `logs.setLevel` — THE OPERATOR REACHING A RUNNING CLIENT (POD-1920, chunk 7 of
+ * [spec:2026-08-11-logging-strategy-design]).
+ *
+ * Its whole job is to turn "raise this one user's client to `debug`" into `setLogLevel` frames
+ * on the client app connections that match a selector.
+ *
+ * ---------------------------------------------------------------------------
+ * THE RAISE IS A ROW, WITH AN ABSOLUTE DEADLINE (POD-8164)
+ * ---------------------------------------------------------------------------
+ * Any process may take the command, an api process too, and it holds no client socket. So the
+ * command saves the workspace's newest raise (`settings.saveClientLogLevel`: level, selector,
+ * deadline) and, after the commit, sends the `client-log-level` wake-up. Every process holding
+ * client sockets ({@link ClientLogLevelHolder}) reads the row and pushes the frame down the
+ * `/client` socket of each matching connection, with the time left until the deadline. It also
+ * pushes it to a matching client that says `hello` before the deadline. A client never holds a
+ * raise past the deadline the operator was told: a reconnect or a reload gets only the time
+ * left, and after the deadline nothing is pushed. A null level puts the matching clients back
+ * to their default and ends the saved raise.
+ *
+ * ---------------------------------------------------------------------------
+ * THE REPLY IS THE DISCOVERY MECHANISM
+ * ---------------------------------------------------------------------------
+ * There is no separate "list connected clients" query. Each socket holder writes which of its
+ * connections it reached (`settings.saveClientLogLevelAnswer`, one row per holder) and sends the
+ * wake-up again; the command waits for the first answer to its raise, a few seconds at most,
+ * and replies with the connections the answers name, each with the self-description it sent in
+ * `hello`. So an operator with no idea what is connected raises everything, reads who that
+ * was, and narrows on the next call. When no holder answers in time, the reply has no
+ * `clients`: the raise is saved and reaches matching clients as they connect.
+ *
+ * A `clientId` selector names one connection, as a previous reply listed it. When that
+ * connection is gone by the time a holder reads the raise, nothing happens, and a new
+ * connection never matches it: its id is new.
+ */
+
+/** One connection a raise reached, as the operator needs to see it. */
+interface RaisedClient {
+    clientId: string;
+    role?: string;
+    v?: string;
+    machineId?: MachineId;
+}
+interface SetLevelResult {
+    /** What the level now is on the clients below; `null` means "their default". */
+    level: LogsSetLevelInput['level'];
+    /** The saved raise's deadline, Unix milliseconds. */
+    until: number;
+    /** The connections the socket holders reached; absent when none answered in time. */
+    clients?: RaisedClient[];
 }
 
 /**
@@ -993,232 +1092,6 @@ interface TranscriptSlice {
     };
 }
 
-/** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
-
-declare const TunnelHealthReport: z.ZodObject<{
-    state: z.ZodEnum<["starting", "working", "unhealthy", "restarting", "stopped"]>;
-    url: z.ZodNullable<z.ZodString>;
-    lastOkAt: z.ZodNullable<z.ZodNumber>;
-    failedSince: z.ZodNullable<z.ZodNumber>;
-    lastError: z.ZodNullable<z.ZodString>;
-}, "strip", z.ZodTypeAny, {
-    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
-    lastError: string | null;
-    url: string | null;
-    lastOkAt: number | null;
-    failedSince: number | null;
-}, {
-    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
-    lastError: string | null;
-    url: string | null;
-    lastOkAt: number | null;
-    failedSince: number | null;
-}>;
-type TunnelHealthReport = z.infer<typeof TunnelHealthReport>;
-type TunnelHealth = TunnelHealthReport & {
-    reportedAt: number;
-};
-
-/** A tier's stored consent. 'absent' = never chosen; see {@link TIER_DEFAULTS}. */
-type ConsentState = 'on' | 'off' | 'absent';
-/** Why telemetry is force-disabled, for UI that must explain itself. */
-type SuppressionReason = 'DO_NOT_TRACK' | 'PODIUM_TELEMETRY';
-interface TelemetryState {
-    usage: ConsentState;
-    crash: ConsentState;
-    /** Present once any tier has been on (the server mints it then; never by an opt-out). */
-    installId?: string;
-    /** Epoch ms the clock started — set with installId (D5). */
-    since?: number;
-    /** Set ⇒ both tiers are forced off regardless of the stored values. */
-    suppressedBy?: SuppressionReason;
-    /** Where reports would be POSTed (resolved through the full precedence). */
-    endpoint: string;
-}
-
-type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual';
-
-type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent';
-type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed';
-interface CloudProviderCapabilities {
-    provider: string;
-    cloudMachines: boolean;
-    cloudAgents: boolean;
-    previews: boolean;
-    artifacts: boolean;
-    wake: boolean;
-    suspend: boolean;
-    destroy: boolean;
-}
-interface CloudRuntime {
-    id: string;
-    kind: CloudRuntimeKind;
-    tenantId: string;
-    state: CloudRuntimeState;
-    provider: string;
-    displayName: string;
-    machineId: MachineId;
-    createdAt: string;
-    updatedAt: string;
-    previewBaseUrl?: string | undefined;
-    metadata?: Record<string, unknown> | undefined;
-}
-
-/**
- * THE REACHABILITY VOCABULARY (POD-4534). `connect.check` asks Podium Connect to
- * probe a public URL from the outside and say precisely why it does not work;
- * these are the codes it can answer with, and the one human sentence each one
- * is shown as during setup.
- *
- * Pure strings, no IO — which is why this lives in @podium/runtime rather than
- * beside the signed HTTP client: the CLI setup flow (node-only) and, later, the
- * web setup screen (browser-safe, via `trpc.connect.check`) share the wording
- * without either dragging the other's transport along.
- */
-type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED' | 'TLS_INVALID' | 'PORT_NOT_REACHABLE' | 'UNREACHABLE' | 'NOT_PODIUM' | 'IDENTITY_MISMATCH'
-/** Connect cannot probe this port. No opinion about the address's reachability. */
- | 'PORT_UNSUPPORTED'
-/** Connect itself could not be reached or refused the request. Never a failed check. */
- | 'CONNECT_UNAVAILABLE';
-
-type NativeLoginAttemptStatus = NativeLoginAttemptState;
-interface NativeLoginAttempt {
-    readonly sessionId: SessionId;
-    readonly machineId: MachineId;
-    readonly machineName: string;
-    readonly status: NativeLoginAttemptStatus;
-    readonly error?: string;
-}
-
-type OperationActionResult = Record<string, unknown>;
-
-interface UpdateFleetMachine {
-    id: MachineId;
-    name?: string;
-    version: string;
-    state: ConvergenceState;
-    online: boolean;
-    busy: boolean;
-    detail?: string;
-    reason?: WaveMachine['reason'];
-}
-interface UpdateFleetBlocker {
-    id: MachineId;
-    name?: string;
-    reason: 'legacy-instance-trust';
-}
-interface UpdateFleetSnapshot {
-    /** Running coordinator version; additive so an older web bundle can ignore it. */
-    appVersion?: string;
-    /** Running coordinator source identity; authoritative when comparing build labels. */
-    sourceDigest?: string;
-    /** Served desktop-web checkout identity. A digest is comparison evidence, not display copy. */
-    servedWebDigest?: string;
-    /** Served phone bundle identity, absent when this installation has no phone export. */
-    servedMobileWeb?: MobileWebIdentity;
-    targetVersion: string | null;
-    total: number;
-    behind: number;
-    converging: number;
-    failed: number;
-    /** Machines that are behind but cannot safely join this wave without host-local repair. */
-    blocked?: number;
-    /** Kept separate from the grantable machine set: visible, but never authorized. */
-    blockers?: UpdateFleetBlocker[];
-    preparation?: {
-        webReady: boolean;
-        bundleReady: boolean;
-        failureDetail?: string;
-    };
-    machines: UpdateFleetMachine[];
-    /**
-     * Every registered machine, whatever its channel. `machines` above is the
-     * dev-authority wave the global dialog accounts for; Settings needs one row
-     * per machine so an edge/stable row can show its own convergence.
-     */
-    allMachines: UpdateFleetMachine[];
-    /**
-     * When each channel in use was last checked and what came back (POD-2100).
-     * ADDITIVE and tolerant of absence per the frozen-contract law (spec P8): an
-     * old bundle rendering a new server ignores it, and a channel that has never
-     * been checked has no entry rather than a fabricated one.
-     */
-    channelChecks: ChannelCheckRecord[];
-    /** Whether the server would accept the update action represented by this snapshot. */
-    startability?: UpdateStartability;
-    /**
-     * The durable operation currently converging this fleet, if one is (POD-2098).
-     *
-     * ADDITIVE, and deliberately only an id: this payload is the OLD read model
-     * and it stays exactly as it was, so the current dialog and Settings do not
-     * change. The id is the thread from here to `operations.active`, which the
-     * update panel picks up in its own issue. An old bundle ignores it (P8).
-     */
-    operationId?: string;
-    operation?: {
-        id: string;
-        failureReason?: string;
-    };
-    /**
-     * A version published while the operation ran, waiting its turn (§3.2). Shown
-     * so "0.4.4 arrived and will be offered when this finishes" is sayable rather
-     * than a target that silently changes underneath the panel.
-     */
-    nextTargetVersion?: string;
-}
-/**
- * The preconditions that must refuse BEFORE an operation exists (§6.3).
- *
- * "Never show an internal precondition as an error" cuts both ways: the panel
- * must not render one, and the server must not manufacture an operation that
- * exists only to fail with one. A refusal here is the same sentence the old
- * `startUpdate` produced, so the current dialog's copy is unchanged.
- */
-type UpdateStartability = {
-    startable: true;
-} | {
-    startable: false;
-    reason: string;
-};
-
-/**
- * Tiered repo discovery for a (newly paired or reconnecting) machine —
- * POD-787. Answers "what repos does this machine have?" without ever walking blindly:
- *
- *   T1 probe    — exact-path probes derived from repos registered on OTHER machines
- *                 (raw path + home-translated `~/…` form). maxDepth 0: a handful of
- *                 stats on the daemon, no walk. The common "same layout on my laptop"
- *                 case completes here in milliseconds.
- *   T2 adjacent — a shallow walk (depth 2) of the PARENT directories of everything
- *                 known on that machine (registered + T1 hits): repos cluster, so
- *                 siblings of known repos are where the rest usually live.
- *   T3 sweep    — a bounded $HOME walk (depth 4, standard ignore list). Only when
- *                 `deep: true` (the explicit "scan this machine" action) — never on
- *                 the automatic connect trigger, so reconnects stay cheap.
- *
- * All walking happens ON THE DAEMON (the target machine); the hub only awaits RPC
- * replies, so nothing here contends with the hub main loop or session reattach.
- *
- * Registration policy: a discovered repo whose origin URL matches a repo already
- * registered on another machine is auto-registered (identity converges to the same
- * repo_id via deriveRepoId, so it is unambiguously "the same repo, here too");
- * anything else is returned as a candidate for the user to confirm — never a
- * silent add.
- *
- * A scan runs as a `machine.scan` effect record (POD-6396,
- * `modules/fleet/discovery-effects.ts`): the record says that it runs and what
- * it found, so this service holds no state of its own — no map of running
- * scans, no last results.
- */
-type DiscoveredRepo = {
-    path: string;
-    originUrl?: string;
-    branch?: string;
-    status: 'registered' | 'auto-registered' | 'candidate';
-    /** Names of other machines that carry the same repo (origin match). */
-    alsoOn: string[];
-};
-
 /** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
 interface DepReportRef {
     seq: number;
@@ -1365,6 +1238,133 @@ interface CodexServerAiMarker {
     machineName?: string;
     lastError?: string;
 }
+
+interface UpdateFleetMachine {
+    id: MachineId;
+    name?: string;
+    version: string;
+    state: ConvergenceState;
+    online: boolean;
+    busy: boolean;
+    detail?: string;
+    reason?: WaveMachine['reason'];
+}
+interface UpdateFleetBlocker {
+    id: MachineId;
+    name?: string;
+    reason: 'legacy-instance-trust';
+}
+interface UpdateFleetSnapshot {
+    /** Running coordinator version; additive so an older web bundle can ignore it. */
+    appVersion?: string;
+    /** Running coordinator source identity; authoritative when comparing build labels. */
+    sourceDigest?: string;
+    /** Served desktop-web checkout identity. A digest is comparison evidence, not display copy. */
+    servedWebDigest?: string;
+    /** Served phone bundle identity, absent when this installation has no phone export. */
+    servedMobileWeb?: MobileWebIdentity;
+    targetVersion: string | null;
+    total: number;
+    behind: number;
+    converging: number;
+    failed: number;
+    /** Machines that are behind but cannot safely join this wave without host-local repair. */
+    blocked?: number;
+    /** Kept separate from the grantable machine set: visible, but never authorized. */
+    blockers?: UpdateFleetBlocker[];
+    preparation?: {
+        webReady: boolean;
+        bundleReady: boolean;
+        failureDetail?: string;
+    };
+    machines: UpdateFleetMachine[];
+    /**
+     * Every registered machine, whatever its channel. `machines` above is the
+     * dev-authority wave the global dialog accounts for; Settings needs one row
+     * per machine so an edge/stable row can show its own convergence.
+     */
+    allMachines: UpdateFleetMachine[];
+    /**
+     * When each channel in use was last checked and what came back (POD-2100).
+     * ADDITIVE and tolerant of absence per the frozen-contract law (spec P8): an
+     * old bundle rendering a new server ignores it, and a channel that has never
+     * been checked has no entry rather than a fabricated one.
+     */
+    channelChecks: ChannelCheckRecord[];
+    /** Whether the server would accept the update action represented by this snapshot. */
+    startability?: UpdateStartability;
+    /**
+     * The durable operation currently converging this fleet, if one is (POD-2098).
+     *
+     * ADDITIVE, and deliberately only an id: this payload is the OLD read model
+     * and it stays exactly as it was, so the current dialog and Settings do not
+     * change. The id is the thread from here to `operations.active`, which the
+     * update panel picks up in its own issue. An old bundle ignores it (P8).
+     */
+    operationId?: string;
+    operation?: {
+        id: string;
+        failureReason?: string;
+    };
+    /**
+     * A version published while the operation ran, waiting its turn (§3.2). Shown
+     * so "0.4.4 arrived and will be offered when this finishes" is sayable rather
+     * than a target that silently changes underneath the panel.
+     */
+    nextTargetVersion?: string;
+}
+/**
+ * The preconditions that must refuse BEFORE an operation exists (§6.3).
+ *
+ * "Never show an internal precondition as an error" cuts both ways: the panel
+ * must not render one, and the server must not manufacture an operation that
+ * exists only to fail with one. A refusal here is the same sentence the old
+ * `startUpdate` produced, so the current dialog's copy is unchanged.
+ */
+type UpdateStartability = {
+    startable: true;
+} | {
+    startable: false;
+    reason: string;
+};
+
+/**
+ * Tiered repo discovery for a (newly paired or reconnecting) machine —
+ * POD-787. Answers "what repos does this machine have?" without ever walking blindly:
+ *
+ *   T1 probe    — exact-path probes derived from repos registered on OTHER machines
+ *                 (raw path + home-translated `~/…` form). maxDepth 0: a handful of
+ *                 stats on the daemon, no walk. The common "same layout on my laptop"
+ *                 case completes here in milliseconds.
+ *   T2 adjacent — a shallow walk (depth 2) of the PARENT directories of everything
+ *                 known on that machine (registered + T1 hits): repos cluster, so
+ *                 siblings of known repos are where the rest usually live.
+ *   T3 sweep    — a bounded $HOME walk (depth 4, standard ignore list). Only when
+ *                 `deep: true` (the explicit "scan this machine" action) — never on
+ *                 the automatic connect trigger, so reconnects stay cheap.
+ *
+ * All walking happens ON THE DAEMON (the target machine); the hub only awaits RPC
+ * replies, so nothing here contends with the hub main loop or session reattach.
+ *
+ * Registration policy: a discovered repo whose origin URL matches a repo already
+ * registered on another machine is auto-registered (identity converges to the same
+ * repo_id via deriveRepoId, so it is unambiguously "the same repo, here too");
+ * anything else is returned as a candidate for the user to confirm — never a
+ * silent add.
+ *
+ * A scan runs as a `machine.scan` effect record (POD-6396,
+ * `modules/fleet/discovery-effects.ts`): the record says that it runs and what
+ * it found, so this service holds no state of its own — no map of running
+ * scans, no last results.
+ */
+type DiscoveredRepo = {
+    path: string;
+    originUrl?: string;
+    branch?: string;
+    status: 'registered' | 'auto-registered' | 'candidate';
+    /** Names of other machines that carry the same repo (origin match). */
+    alsoOn: string[];
+};
 
 type Input_automations_create = {
     agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
@@ -5098,7 +5098,7 @@ type Output_machineQueries_ask = ({
 }) | ({
     readonly message: string;
     readonly ok: false;
-    readonly reason: _podium_protocol.MachineQueryReason;
+    readonly reason: Protocol.MachineQueryReason;
 });
 type Output_machines_applyUpdate = {
     machines: {
@@ -5527,7 +5527,7 @@ type Output_machines_uninstall = {
         versionState?: "ahead" | "behind" | "current" | "unreported" | undefined;
         wireSchemaDigest?: null | string | undefined;
     }[];
-    outcomes: _podium_protocol.UninstallEditOutcome[];
+    outcomes: Protocol.UninstallEditOutcome[];
     removesState: boolean;
 };
 type Output_operations_action = ({
@@ -5543,7 +5543,7 @@ type Output_operations_cancel = ({
     step?: string;
 }) | ({
     canceled: true;
-    operation: _podium_protocol.Operation;
+    operation: Protocol.Operation;
 });
 type Output_repos_listDetailed = Array<{
     defaultParentBranch: null | string;
@@ -6234,7 +6234,7 @@ type Output_updates_repairPayload = {
         version: string;
     } | {
         result: "in-flight";
-        state: _podium_protocol.ConvergenceState;
+        state: Protocol.ConvergenceState;
     };
 };
 type Output_updates_retry = {
@@ -6933,14 +6933,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "desktop": {
         "act": TRPC.TRPCMutationProcedure<{
             input: Input_desktop_act;
-            output: _podium_protocol.DesktopActionResult;
+            output: Protocol.DesktopActionResult;
             meta: unknown;
         }>;
         "frame": TRPC.TRPCMutationProcedure<{
             input: {
                 sessionId: string;
             };
-            output: (_podium_protocol.DesktopFramePicture) | (null);
+            output: (Protocol.DesktopFramePicture) | (null);
             meta: unknown;
         }>;
     };
@@ -7009,7 +7009,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 [k: string]: unknown;
             } & {});
-            output: _podium_protocol.FeatureStates;
+            output: Protocol.FeatureStates;
             meta: unknown;
         }>;
     };
@@ -7020,7 +7020,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 issueId: string;
                 path: string;
             };
-            output: _podium_protocol.FileReadAnswer;
+            output: Protocol.FileReadAnswer;
             meta: unknown;
         }>;
         "write": TRPC.TRPCMutationProcedure<{
@@ -7049,14 +7049,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 limit?: number | undefined;
                 sessionId: string;
             };
-            output: Array<_podium_protocol.PendingInteractionWire>;
+            output: Array<Protocol.PendingInteractionWire>;
             meta: unknown;
         }>;
         "list": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 sessionId?: string | undefined;
             });
-            output: Array<_podium_protocol.PendingInteractionWire>;
+            output: Array<Protocol.PendingInteractionWire>;
             meta: unknown;
         }>;
     };
@@ -7718,7 +7718,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "lock": {
         "acquire": TRPC.TRPCMutationProcedure<{
             input: Input_lock_acquire;
-            output: _podium_protocol.LockAcquireResultWire;
+            output: Protocol.LockAcquireResultWire;
             meta: unknown;
         }>;
         "cancel": TRPC.TRPCMutationProcedure<{
@@ -7737,7 +7737,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 repoPath: string;
             };
             output: {
-                next: _podium_protocol.LockHolderWire | null;
+                next: Protocol.LockHolderWire | null;
                 released: true;
             };
             meta: unknown;
@@ -7748,7 +7748,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 repoPath: string;
                 ttlSeconds?: number | undefined;
             };
-            output: _podium_protocol.LockWire;
+            output: Protocol.LockWire;
             meta: unknown;
         }>;
         "status": TRPC.TRPCQueryProcedure<{
@@ -7756,7 +7756,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 name?: string | undefined;
                 repoPath: string;
             };
-            output: Array<_podium_protocol.LockWire>;
+            output: Array<Protocol.LockWire>;
             meta: unknown;
         }>;
         "steal": TRPC.TRPCMutationProcedure<{
@@ -7767,8 +7767,8 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 ttlSeconds?: number | undefined;
             };
             output: {
-                lock: _podium_protocol.LockWire;
-                previousHolder: _podium_protocol.LockHolderWire | null;
+                lock: Protocol.LockWire;
+                previousHolder: Protocol.LockHolderWire | null;
             };
             meta: unknown;
         }>;
@@ -7826,7 +7826,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 machineId: string;
             };
-            output: Array<_podium_protocol.HarnessDescriptorWire>;
+            output: Array<Protocol.HarnessDescriptorWire>;
             meta: unknown;
         }>;
         "list": TRPC.TRPCQueryProcedure<{
@@ -8031,7 +8031,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 group?: string | undefined;
             });
-            output: (_podium_protocol.Operation) | (null);
+            output: (Protocol.Operation) | (null);
             meta: unknown;
         }>;
         "cancel": TRPC.TRPCMutationProcedure<{
@@ -8063,7 +8063,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: Input_perf_report;
             output: {
                 ok: true;
-                process?: _podium_protocol.PerfProcess;
+                process?: Protocol.PerfProcess;
             };
             meta: unknown;
         }>;
@@ -8073,7 +8073,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             } & {});
             output: {
                 ok: true;
-                process?: _podium_protocol.PerfProcess;
+                process?: Protocol.PerfProcess;
             };
             meta: unknown;
         }>;
@@ -8081,7 +8081,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 [k: string]: unknown;
             } & {});
-            output: _podium_protocol.PerfSnapshot;
+            output: Protocol.PerfSnapshot;
             meta: unknown;
         }>;
     };
@@ -8238,7 +8238,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 limit?: number | undefined;
                 text: string;
             };
-            output: Array<_podium_protocol.SearchResultWire>;
+            output: Array<Protocol.SearchResultWire>;
             meta: unknown;
         }>;
     };
@@ -8399,7 +8399,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 identifier: string;
             };
-            output: _podium_protocol.SessionIdentifierResolution;
+            output: Protocol.SessionIdentifierResolution;
             meta: unknown;
         }>;
         "resume": TRPC.TRPCMutationProcedure<{
@@ -8640,7 +8640,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "sync": {
         "submit": TRPC.TRPCMutationProcedure<{
             input: Input_sync_submit;
-            output: _podium_protocol.SyncSubmitReply;
+            output: Protocol.SyncSubmitReply;
             meta: unknown;
         }>;
     };
@@ -8691,7 +8691,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 headSha: string;
                 version: string;
             };
-            output: (_podium_protocol.ReleaseProposal) | (null);
+            output: (Protocol.ReleaseProposal) | (null);
             meta: unknown;
         }>;
         "checkNow": TRPC.TRPCMutationProcedure<{
@@ -8704,7 +8704,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 expectedVersion?: string | undefined;
                 scope?: "all" | "operation" | undefined;
             });
-            output: _podium_protocol.UpdateSpacePreview;
+            output: Protocol.UpdateSpacePreview;
             meta: unknown;
         }>;
         "fleet": TRPC.TRPCQueryProcedure<{
@@ -8714,7 +8714,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "proposal": TRPC.TRPCQueryProcedure<{
             input: void;
-            output: (_podium_protocol.ReleaseProposal) | (null);
+            output: (Protocol.ReleaseProposal) | (null);
             meta: unknown;
         }>;
         "repairCompatibility": TRPC.TRPCMutationProcedure<{
@@ -8783,7 +8783,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
                 startStepId?: string | undefined;
             };
-            output: _podium_protocol.WorkflowRunWire;
+            output: Protocol.WorkflowRunWire;
             meta: unknown;
         }>;
         "assignStep": TRPC.TRPCMutationProcedure<{
@@ -8793,7 +8793,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 sessionId: null | string;
                 stepId: string;
             };
-            output: _podium_protocol.WorkflowNextActionWire;
+            output: Protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "bindings": TRPC.TRPCQueryProcedure<{
@@ -8805,7 +8805,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "checkpoint": TRPC.TRPCMutationProcedure<{
             input: Input_workflows_checkpoint;
-            output: _podium_protocol.WorkflowNextActionWire;
+            output: Protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "create": TRPC.TRPCMutationProcedure<{
@@ -8850,7 +8850,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
                 stepId: string;
             };
-            output: _podium_protocol.WorkflowNextActionWire;
+            output: Protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "revise": TRPC.TRPCMutationProcedure<{
@@ -8860,7 +8860,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "runs": TRPC.TRPCQueryProcedure<{
             input: Input_workflows_runs;
-            output: Array<_podium_protocol.WorkflowRunWire>;
+            output: Array<Protocol.WorkflowRunWire>;
             meta: unknown;
         }>;
         "skip": TRPC.TRPCMutationProcedure<{
@@ -8870,14 +8870,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
                 stepId: string;
             };
-            output: _podium_protocol.WorkflowNextActionWire;
+            output: Protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "status": TRPC.TRPCQueryProcedure<{
             input: {
                 runId?: string | undefined;
             };
-            output: _podium_protocol.WorkflowRunWire;
+            output: Protocol.WorkflowRunWire;
             meta: unknown;
         }>;
     };
