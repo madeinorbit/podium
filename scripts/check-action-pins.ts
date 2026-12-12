@@ -14,7 +14,9 @@ export function unpinnedActions(source: string): string[] {
           !child.split('/').includes('..')
         const remote =
           typeof child === 'string' &&
-          (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_./-]+)?@[a-fA-F0-9]{40}$/.test(child) ||
+          (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_./-]+)?@[a-fA-F0-9]{40}$/.test(
+            child,
+          ) ||
             /^docker:\/\/[^\s@]+@sha256:[a-fA-F0-9]{64}$/.test(child))
         if (!local && !remote) errors.push(String(child))
       } else {
@@ -54,7 +56,8 @@ if (import.meta.main) {
     if (errors.length) {
       console.error(errors.join('\n'))
       process.exitCode = 1
-    } else console.log('All external GitHub Actions are pinned to full commit SHAs or image digests')
+    } else
+      console.log('All external GitHub Actions are pinned to full commit SHAs or image digests')
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 1

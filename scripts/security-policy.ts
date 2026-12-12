@@ -119,16 +119,22 @@ export function evaluate(findings: Finding[], exceptions: Exception[]) {
 
 if (import.meta.main) {
   try {
-    const [kind, reportPath, allowlistPath = '.github/security-allowlist.json'] = process.argv.slice(2)
+    const [kind, reportPath, allowlistPath = '.github/security-allowlist.json'] =
+      process.argv.slice(2)
     const exceptions = validateAllowlist(JSON.parse(readFileSync(allowlistPath, 'utf8')))
     if (kind === 'validate') {
       console.log(`Security allowlist valid (${exceptions.length} entries)`)
     } else {
       if (!reportPath || (kind !== 'osv' && kind !== 'trivy')) {
-        throw new Error('Usage: bun scripts/security-policy.ts validate|osv|trivy [report.json] [allowlist.json]')
+        throw new Error(
+          'Usage: bun scripts/security-policy.ts validate|osv|trivy [report.json] [allowlist.json]',
+        )
       }
       const report: unknown = JSON.parse(readFileSync(reportPath, 'utf8'))
-      const results = evaluate(kind === 'osv' ? osvFindings(report) : trivyFindings(report), exceptions)
+      const results = evaluate(
+        kind === 'osv' ? osvFindings(report) : trivyFindings(report),
+        exceptions,
+      )
       for (const finding of results) {
         console.log(
           `${finding.status} ${finding.severity || 'UNKNOWN'} ${finding.package} ${finding.ids.join(', ')}${

@@ -13,7 +13,7 @@ package and are omitted.
 
 | License | Packages |
 | --- | --- |
-| MIT | 463 |
+| MIT | 465 |
 | Apache-2.0 | 32 |
 | ISC | 26 |
 | BSD-3-Clause | 7 |
@@ -354,43 +354,43 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2019 Material-UI SAS
 
-### @better-auth/core@1.7.4
+### @better-auth/core@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com
 
-### @better-auth/drizzle-adapter@1.7.4
+### @better-auth/drizzle-adapter@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/drizzle
 
-### @better-auth/kysely-adapter@1.7.4
+### @better-auth/kysely-adapter@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/kysely
 
-### @better-auth/memory-adapter@1.7.4
+### @better-auth/memory-adapter@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com
 
-### @better-auth/mongo-adapter@1.7.4
+### @better-auth/mongo-adapter@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/mongodb
 
-### @better-auth/prisma-adapter@1.7.4
+### @better-auth/prisma-adapter@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/prisma
 
-### @better-auth/telemetry@1.7.4
+### @better-auth/telemetry@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
@@ -407,6 +407,11 @@ package and are omitted.
 - Copyright (c) 2024 - present, Bereket Engida
 
 ### @better-fetch/fetch@1.3.1
+
+- License: MIT
+- Copyright (c) Bereket Engida
+
+### @better-fetch/fetch@1.3.2
 
 - License: MIT
 - Copyright (c) Bereket Engida
@@ -869,85 +874,85 @@ package and are omitted.
 
 - License: MIT OR Apache-2.0
 
-### @tiptap/core@3.27.3
+### @tiptap/core@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-bold@3.27.3
+### @tiptap/extension-bold@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-bubble-menu@3.27.3
+### @tiptap/extension-bubble-menu@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-code@3.27.3
+### @tiptap/extension-code@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-floating-menu@3.27.3
+### @tiptap/extension-floating-menu@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-horizontal-rule@3.27.3
+### @tiptap/extension-horizontal-rule@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-italic@3.27.3
+### @tiptap/extension-italic@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-paragraph@3.27.3
+### @tiptap/extension-paragraph@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-strike@3.27.3
+### @tiptap/extension-strike@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-text@3.27.3
+### @tiptap/extension-text@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-underline@3.27.3
+### @tiptap/extension-underline@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extensions@3.27.3
+### @tiptap/extensions@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/pm@3.27.3
+### @tiptap/pm@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/react@3.27.3
+### @tiptap/react@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
@@ -1147,7 +1152,7 @@ package and are omitted.
 - copyright license to reproduce, prepare Derivative Works of,
 - Copyright [yyyy] [name of copyright owner]
 
-### better-auth@1.7.4
+### better-auth@1.7.7
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
@@ -1438,7 +1443,7 @@ package and are omitted.
 - License: BSD-3-Clause
 - Copyright (c) 2009-2015, Kevin Decker <kpdecker@gmail.com>
 
-### dompurify@3.4.9
+### dompurify@3.5.1
 
 - License: (MPL-2.0 OR Apache-2.0)
 - copyright notice that is included in or attached to the work
@@ -1809,7 +1814,7 @@ package and are omitted.
 - Copyright (c) 2006, Ivan Sagalaev.
 - https://highlightjs.org/
 
-### hono@4.12.23
+### hono@4.13.26
 
 - License: MIT
 - Copyright (c) 2021 - present, Yusuke Wada and Hono contributors
@@ -2560,6 +2565,11 @@ package and are omitted.
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
+### prosemirror-model@1.25.13
+
+- License: MIT
+- Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
 ### prosemirror-schema-list@1.5.1
 
 - License: MIT
@@ -2580,7 +2590,7 @@ package and are omitted.
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
-### prosemirror-view@1.42.0
+### prosemirror-view@1.42.3
 
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -3119,7 +3129,7 @@ package and are omitted.
 - copyright notice and this permission notice appear in all copies.
 - https://github.com/npm/wrappy
 
-### ws@8.21.0
+### ws@8.23.2
 
 - License: MIT
 - Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
