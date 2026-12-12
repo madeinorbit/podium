@@ -76,6 +76,19 @@ function sequenceOf(messages: Array<ReturnType<typeof welcome>>): SendSequenceSo
 }
 
 describe('send pump: native results and drain', () => {
+  it('a drain sends everything queued behind the pause, not one prepared batch (POD-8168)', async () => {
+    // Every write after the drain is accepted whole, so no later drain comes: the pump must
+    // carry on by itself until the queue is empty.
+    const { ws, sent } = scriptedSocket([10, -1])
+    const sink = new OrderedClientSend(ws, limits)
+    const all = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    for (const id of all) sink.send(welcome(id))
+    expect(ids(sent)).toEqual(['a', 'b'])
+    await ws.drain()
+    expect(ids(sent)).toEqual(all)
+    expect(sink.stats().queuedFrames).toBe(0)
+  })
+
   it('advances once on -1, sends nothing while paused, resumes exactly once on drain', async () => {
     const { ws, sent } = scriptedSocket([10, -1, 10, 10])
     const sink = new OrderedClientSend(ws, limits)

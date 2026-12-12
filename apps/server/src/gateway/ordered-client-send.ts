@@ -256,6 +256,12 @@ export class OrderedClientSend implements PlaneSink {
   private yieldScheduled = false
   private drainScheduled = false
   private turnBytes = 0
+  /**
+   * Frames staged or gone from `ready`, ever: what tells the pump a pass moved something. A sum of
+   * the queues and `sentFrames` cannot: a pass that stages two frames and writes them both leaves
+   * that sum as it was, and the pump stopped with the rest queued until some other event (POD-8168).
+   */
+  private moves = 0
   private paused = false
   private pumping = false
   private rerun = false
@@ -475,11 +481,10 @@ export class OrderedClientSend implements PlaneSink {
       let moved = true
       while ((moved || this.rerun) && !this.stopped) {
         this.rerun = false
-        const before = this.sentFrames + this.readyBytes + this.queue.length + this.ready.length
+        const before = this.moves
         this.prepare()
         this.write()
-        const after = this.sentFrames + this.readyBytes + this.queue.length + this.ready.length
-        moved = after !== before
+        moved = this.moves !== before
       }
       if (!this.stopped) this.armProgressTimer()
     } finally {
@@ -579,6 +584,7 @@ export class OrderedClientSend implements PlaneSink {
   }
 
   private stage(frame: Frame): void {
+    this.moves += 1
     this.ready.push(frame)
     this.readyBytes += frame.charge
   }
@@ -647,6 +653,7 @@ export class OrderedClientSend implements PlaneSink {
 
   /** The head of `ready` leaves the pump, sent or dropped. */
   private drop(frame: Frame, sent: boolean): void {
+    this.moves += 1
     frame.sent = sent
     this.ready.shift()
     this.readyBytes -= frame.charge
