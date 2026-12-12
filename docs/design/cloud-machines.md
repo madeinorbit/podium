@@ -18,8 +18,8 @@ The main text names no provider mechanism. What differs by option is in the appe
 [Per provider option](#appendix-per-provider-option). The inference decision (POD-8509) is named
 where it matters and does not change this design.
 
-Facts were read on 2026-12-12 from podium `integrate/6951-cloud-hosting` (5ae74bd73f), podium-cloud
-`main` (ecdb3ee2), and two unmerged prototypes: podium-cloud `issue/7210-cloud-sandboxes`
+Facts were read on 2026-12-12 from podium `integrate/6951-cloud-hosting` (0fcb26598f), podium-cloud
+`main` (d52756a8), and two unmerged prototypes: podium-cloud `issue/7210-cloud-sandboxes`
 (7dd16336) and podium `issue/7212-cloud-machines-in-podium` (ff033e67cc, 2026-11-20).
 
 ## Contents
