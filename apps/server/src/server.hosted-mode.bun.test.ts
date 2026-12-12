@@ -9,7 +9,7 @@
  * names none, and refuses one that names another workspace of the same
  * database, which this process did not load.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -361,6 +361,33 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(body).toHaveProperty('wireVersion')
       expect(body).toHaveProperty('process')
       expect(f.server.hosts.data.counts().loads).toBe(loadsBefore)
+    })
+
+    it('runs no server update or rollout: the fleet and a check refuse, a channel refreshes nothing (POD-8408)', async () => {
+      const refusal = {
+        code: 'PRECONDITION_FAILED',
+        message:
+          'Server updates and server moves run only on a self-hosted server. This installation is updated by its deployment.',
+      }
+      await expect(f.caller.updates.fleet()).rejects.toMatchObject(refusal)
+      await expect(f.caller.updates.checkNow()).rejects.toMatchObject(refusal)
+      await expect(f.caller.updates.repairPayload({ id: 'machine-a' })).rejects.toMatchObject(
+        refusal,
+      )
+      // The workspace's channel is its own row; no update target follows it here.
+      const ports = f.server.hosts.data.loaded(asWorkspaceId(HOSTED_WORKSPACE))?.ports
+      if (ports === undefined) throw new Error('the hosted workspace is not loaded')
+      const refresh = spyOn(ports.updateTarget.call, 'refreshTarget')
+      try {
+        await f.caller.setup.setChannel({ channel: 'edge' })
+        expect(await f.caller.setup.channel()).toMatchObject({
+          scope: 'workspace',
+          channel: 'edge',
+        })
+        expect(refresh).not.toHaveBeenCalled()
+      } finally {
+        refresh.mockRestore()
+      }
     })
 
     it('publishes no development release', async () => {

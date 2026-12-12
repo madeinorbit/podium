@@ -10,8 +10,9 @@
  * feed for the channel's target, after the commit (POD-6417).
  *
  * From rows (POD-8188): the gate and the writes read the api services' machines, so any
- * process serves it. The release feed's target is the machine process's (`updateTarget`, a port
- * until POD-8131).
+ * process serves it. The release feed's target is the machine process's (`updateTarget`, a
+ * port), refreshed only on the self-hosted server that runs updates (POD-8160 option c,
+ * POD-8408): a hosted installation keeps the pin and refreshes nothing.
  */
 
 import { MACHINE_RECORD } from '@podium/commands'

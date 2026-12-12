@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { PodiumEventRecord } from '../../store/events'
 import { EventBus } from '../bus'
 import {
+  readSessionActivityHistory,
   SESSION_ACTIVITY_WINDOW_MS,
   SESSION_PHASE_EVENT,
   SessionActivityHistory,
@@ -18,6 +19,8 @@ function rig(clock: { now: number } = { now: NOW }): {
   bus: EventBus
   rows: PodiumEventRecord[]
   history: SessionActivityHistory
+  /** The read, as any process makes it (POD-8408). */
+  read(sessionIds: readonly string[]): ReturnType<typeof readSessionActivityHistory>
 } {
   const bus = new EventBus()
   const rows: PodiumEventRecord[] = []
@@ -38,7 +41,13 @@ function rig(clock: { now: number } = { now: NOW }): {
       return [...(prior ? [prior] : []), ...inWindow]
     },
   }
-  return { bus, rows, history: new SessionActivityHistory({ events, bus, now: () => clock.now }) }
+  return {
+    bus,
+    rows,
+    history: new SessionActivityHistory({ events, bus, now: () => clock.now }),
+    read: async (sessionIds) =>
+      await readSessionActivityHistory(events, sessionIds.map(asSessionId), clock.now),
+  }
 }
 
 describe('SessionActivityHistory', () => {
@@ -71,14 +80,14 @@ describe('SessionActivityHistory', () => {
   })
 
   it('answers per session, omitting sessions with no recorded history', async () => {
-    const { bus, history } = rig()
+    const { bus, history, read } = rig()
     bus.emit('session.stateChanged', {
       sessionId: asSessionId('s1'),
       prev: undefined,
       next: state('working'),
     })
 
-    const result = await history.history([asSessionId('s1'), asSessionId('unknown')])
+    const result = await read(['s1', 'unknown'])
     expect(Object.keys(result.sessions)).toEqual(['s1'])
     expect(result.sessions.s1).toEqual([{ at: new Date(NOW).toISOString(), phase: 'working' }])
     expect(result.sampledAt).toBe(new Date(NOW).toISOString())
@@ -87,13 +96,13 @@ describe('SessionActivityHistory', () => {
 
   it('carries the pre-window phase in as the first sample', async () => {
     const clock = { now: NOW - SESSION_ACTIVITY_WINDOW_MS - 60_000 }
-    const { bus, history } = rig(clock)
+    const { bus, history, read } = rig(clock)
     const sessionId = asSessionId('s1')
     bus.emit('session.stateChanged', { sessionId, prev: undefined, next: state('working') })
     clock.now = NOW
     bus.emit('session.stateChanged', { sessionId, prev: state('working'), next: state('idle') })
 
-    const samples = (await history.history([sessionId])).sessions.s1
+    const samples = (await read([sessionId])).sessions.s1
     expect(samples?.map((sample) => sample.phase)).toEqual(['working', 'idle'])
     history.dispose()
   })

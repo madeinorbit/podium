@@ -96,10 +96,11 @@ export const SESSION_QUERIES = {
         (session) => s.privateAccess.ownsSession(session.sessionId),
       ),
   ),
-  /** Fleet-wide 12-hour concurrency samples for the global shell status strip. */
+  /** Fleet-wide 12-hour concurrency samples for the global shell status strip: saved events,
+   *  in any process (POD-8408). */
   concurrencyHistory: q(
     z.object({}).passthrough().optional(),
-    async (s) => await s.modules.sessions.agentConcurrencyHistory(),
+    async (s) => await s.services.sessionHistory.concurrency(),
   ),
   /** Per-session phase-transition history (48h window) for the Flight Deck
    *  waterfall's on/off segments. Unreadable ids are silently omitted — the
@@ -108,7 +109,7 @@ export const SESSION_QUERIES = {
   activityHistory: q(
     z.object({ sessionIds: z.array(SessionIdField).max(200) }),
     async (s, input) =>
-      await s.modules.sessions.sessionActivityHistory(
+      await s.services.sessionHistory.phases(
         await filterAsync(input.sessionIds, (sessionId) => s.privateAccess.ownsSession(sessionId)),
       ),
   ),

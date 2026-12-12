@@ -63,6 +63,13 @@ export interface ServerCapabilities {
   /** Publishing development releases from this server's source checkout. */
   readonly devUpdateFeed: boolean
   /**
+   * Server updates and their rollout to the fleet: the update panel's fleet, a check for a new
+   * version and the fleet's channel (POD-8160, operator option c; POD-8408). They run only on a
+   * self-hosted server; a hosted installation is updated by its deployment and refuses them with
+   * `SELF_HOSTED_ONLY_MESSAGE`.
+   */
+  readonly serverUpdates: boolean
+  /**
    * The installation holds exactly one workspace, so the installation's id can
    * name that workspace to devices (identity/replica-boundary.ts). A hosted
    * installation holds many, and only the request's bound workspace names one.
@@ -91,6 +98,7 @@ export function serverCapabilities(
       setupRoutes: false,
       hostSetup: false,
       devUpdateFeed: false,
+      serverUpdates: false,
       installationNamesWorkspace: false,
     }
   }
@@ -106,6 +114,7 @@ export function serverCapabilities(
     setupRoutes: true,
     hostSetup: true,
     devUpdateFeed: hostMachine,
+    serverUpdates: true,
     installationNamesWorkspace: true,
   }
 }

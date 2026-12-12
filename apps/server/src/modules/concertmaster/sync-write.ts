@@ -13,8 +13,9 @@
  * question. Another member's session, an admin's call included, answers as
  * unknown. An agent's call is refused: a person's answer is theirs to give.
  *
- * WHERE THEY RUN (POD-8161): the person's are rows and a message on the api services, so any
- * process serves them; the agent's still reach the machine process's service (POD-8062).
+ * WHERE THEY RUN: the person's are rows and a message on the api services (POD-8161), and so are
+ * the agent's (POD-8408), so any process serves them. All but `ask`: an opened ask raises its
+ * person's attention on the machine process's bus, so it still reaches that process's service.
  *
  * Every write lands in the command's unit of work: the entries through the
  * repository's change-log commit (`feed.concertmaster`), the mark on the
@@ -42,9 +43,9 @@ import {
 } from './service'
 
 export interface ConcertmasterSyncDeps {
-  /** The machine process's service: an agent's own conversation writes (POD-8062). */
+  /** The machine process's service: an opened ask, whose attention is raised on its bus. */
   modules(): RegistryModules
-  /** The person's writes, on rows in any process (POD-8161): `assign` and `respond`. */
+  /** Every other write, on rows in any process (POD-8161, POD-8408). */
   services(): Pick<ApiServices, 'concertmaster' | 'sessionPrincipals'>
 }
 
@@ -105,7 +106,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().say(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.say(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -115,7 +116,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().ack(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.ack(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -135,7 +136,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().update(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.update(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -145,7 +146,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().resolve(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.resolve(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -155,7 +156,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().retract(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.retract(actor(ctx.principal), input)),
       })),
   })
 

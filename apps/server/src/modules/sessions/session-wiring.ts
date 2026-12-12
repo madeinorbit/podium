@@ -762,8 +762,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.interruptText = (input: any) => bag.inbox.interruptText(input)
   bag.queueText = (input: any) =>
     leased(input.sessionId, 'queueText', () => bag.inbox.queueText(input))
-  bag.retractQueuedMessage = (sessionId: SessionId, sourceMessageId: string) =>
-    leased(sessionId, 'retract', () => bag.inbox.retract(sessionId, sourceMessageId))
   bag.hasQueuedMessage = (sessionId: SessionId, sourceMessageId: string) =>
     bag.inbox.hasQueuedMessage(sessionId, sourceMessageId)
   bag.resumeAndSend = (input: any) =>

@@ -192,6 +192,10 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:issues.textRevisions',
   'trpc:effects.list',
   'trpc:quota.history',
+  // Reads found already on rows (POD-8408).
+  'trpc:credentials.signInStatus',
+  'trpc:models.catalog',
+  'trpc:updates.proposal',
   // Its writes: each with a case per branch in `test-support/api-alone-inputs.ts`.
   'trpc:automations.create',
   'trpc:automations.update',
@@ -268,6 +272,11 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:messages.spawnAgent',
   // A message to a running agent and to a parked one it wakes, from the session's row (POD-8383).
   'trpc:messages.send',
+  // A queued message taken back, from its rows (POD-8408).
+  'trpc:messages.cancel',
+  // The recorders' saved events (POD-8408).
+  'trpc:sessions.concurrencyHistory',
+  'trpc:sessions.activityHistory',
   // Session and machine reads from rows (POD-8162).
   'trpc:sessions.list',
   'trpc:sessions.status',
@@ -336,20 +345,24 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['answerAskUserQuestion'], spec('c', 'POD-8108', 'POD-8161')],
     [['sendText', 'resumeAndSend', 'ask'], spec('c', 'POD-8062')],
     [['handoff'], spec('c', 'POD-8072')],
-    [['uploadImage'], spec('b', 'POD-8109', 'POD-8161')],
+    // Held on rows, or placed by an `upload.place` record, from rows (POD-8109, POD-8161).
+    [['uploadImage'], A],
     // From rows (POD-8162).
     [['list', 'status', 'resolve'], A],
     [['read', 'recap', 'transcriptRead', 'contextRead'], spec('d', 'POD-8163')],
-    [['concurrencyHistory'], spec('b', 'POD-8049')],
-    [['activityHistory'], A],
+    // The saved events of the machine process's recorders, read in any process (POD-8408).
+    [['concurrencyHistory', 'activityHistory'], A],
   ]),
   // A person's snooze, by row, in every process (POD-8157).
   ...procedures('snoozes', [[['set', 'clear', 'list'], A]]),
-  ...procedures('sync', [[['submit'], spec('b', 'POD-8158')]]),
+  // The api services' entry point; each registration is a row of its own (POD-8158).
+  ...procedures('sync', [[['submit'], A]]),
   ...procedures('messages', [
     // A running agent's turn is a queued row and its delivery (POD-8372), a parked agent's with
     // the run that wakes it (POD-8383); a shell's terminal stays the machine's.
     [['send'], spec('c', 'POD-8062', 'POD-8372', 'POD-8383')],
+    // A reply is a send; a cancel withdraws the queued row, or a `session.retract` asks the
+    // machine, from rows (POD-8408).
     [['reply', 'cancel'], spec('c', 'POD-8062')],
     // The start is a record on rows (POD-8161); the mail gate's policy reads machine ownership from
     // rows (POD-8162).
@@ -415,7 +428,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
       ],
       A,
     ],
-    [['orphans'], spec('b', 'POD-8025')],
+    // Each checkout's log is a `git.read` query through the relay (POD-8025).
+    [['orphans'], spec('d', 'POD-8025')],
     // Their sessions and machines from rows (POD-8162).
     [
       ['deck', 'get', 'list', 'tree', 'seat', 'prime', 'epicStatus', 'stale', 'ready', 'markRead'],
@@ -450,9 +464,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // An agent caller's session from its row (POD-8187).
     [['create', 'fork', 'publish', 'revise'], A],
     // The coordinator notice is saved in the advance's transaction (POD-8188), its session read
-    // from rows (POD-8162); its hand-over to a running session after the commit is the
-    // resident inbox's (POD-8062).
-    [['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'], spec('b', 'POD-8062')],
+    // from rows (POD-8162); it reaches the session as a queued row and its `session.deliver`
+    // (POD-8372, POD-8383).
+    [['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'], A],
   ]),
   ...procedures('automations', [
     [['list', 'runs'], A],
@@ -512,7 +526,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('credentials', [
     // Rows, and `machine_links` for who is connected (POD-8162).
     [['list', 'serverAiStatus'], A],
-    [['signInStatus'], spec('b', 'POD-8111', 'POD-8106')],
+    // The attempt's row (POD-8111, POD-8106).
+    [['signInStatus'], A],
     // The attempt row and its listener's command row (POD-8189).
     [['chatgptSignInStatus'], A],
     [['signInStart', 'signInCancel', 'login', 'renew'], spec('c', 'POD-8106', 'POD-8027')],
@@ -529,7 +544,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['placementRemoval'], spec('c', 'POD-8187')],
     [['allowMachine', 'disallowMachine', 'useOnMyMachines'], spec('c', 'POD-8027')],
   ]),
-  ...procedures('models', [[['catalog'], spec('b', 'POD-8008')]]),
+  // The saved catalog row of the machine (POD-8008).
+  ...procedures('models', [[['catalog'], A]]),
   ...procedures('operations', [
     // The `operations` rows through the data composition's store (POD-8127).
     [['active', 'history'], A],
@@ -539,15 +555,19 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['action', 'cancel', 'settleAsk'], spec('b', 'POD-6951')],
   ]),
   ...procedures('updates', [
-    [['fleet', 'proposal'], spec('b', 'POD-8131')],
+    // Self-hosted only (POD-8160, operator option c; POD-8408): server updates and their rollout
+    // (a machine's re-delivery included) run on the single-process self-hosted server. A process
+    // without the machine role is hosted, and refuses with `SELF_HOSTED_ONLY_MESSAGE` before any
+    // machine process is asked.
+    [['fleet', 'checkNow', 'repairPayload'], A],
     [['checkSpace'], spec('d', 'POD-8026')],
-    [['approveProposal', 'checkNow'], spec('b', 'POD-8130')],
+    // The development publisher is the self-hosted process's own (POD-8130): an api-only process
+    // has none, answers no proposal and refuses an approval in its words.
+    [['proposal', 'approveProposal'], A],
     // A `server.update` record the machine process runs with its own ports; the answer from the
     // rows (POD-8127). A restart for the web app is the request's own server port: an api-only
     // process has none and refuses in its words.
     [['start', 'retry', 'repairCompatibility'], A],
-    // A machine's re-delivery is the rollout state of `UpdatesService` (POD-8131).
-    [['repairPayload'], spec('c', 'POD-8131')],
   ]),
   ...procedures('logs', [
     // A stored crash is a data event (POD-8187).
@@ -566,7 +586,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['channel', 'commandFor', 'info', 'options', 'provenance', 'activate', 'join'], A],
     // The host machine's setup by rows (`HostSetup`, POD-8187).
     [['complete'], A],
-    [['setChannel'], spec('b', 'POD-8131')],
+    // The channel is a row. Its target refresh is self-hosted only (POD-8160 option c; POD-8408):
+    // hosted saves its workspace's channel and refreshes no update target (`ApiUpdateTarget`).
+    [['setChannel'], A],
     // It scans nothing (POD-8196 checked): the host's mode and its enrollment.
     [['connect'], spec('c', 'POD-8125')],
   ]),
@@ -585,7 +607,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('connect', [[['check'], A]]),
   ...procedures('cost', [
     [['tasks'], A],
-    [['task', 'taskComparison'], spec('b', 'POD-8026')],
+    // The stored figures, and a transcript's presence as a machine query through the relay
+    // (POD-8026).
+    [['task', 'taskComparison'], spec('d', 'POD-8026')],
   ]),
   ...procedures('quota', [
     [['history'], A],
@@ -604,11 +628,16 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
  * 1.2). One that is, is the procedure's verdict.
  */
 export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spec>([
-  ['approvals.request', spec('b', 'POD-8187')],
-  ...['say', 'ack', 'ask', 'update', 'resolve', 'retract'].map((name): [string, Spec] => [
+  // The api services' approvals (POD-8187).
+  ['approvals.request', A],
+  // An agent's own conversation, on the api services' rows (POD-8408).
+  ...['say', 'ack', 'update', 'resolve', 'retract'].map((name): [string, Spec] => [
     `concertmaster.${name}`,
-    spec('b', 'POD-8062'),
+    A,
   ]),
+  // An opened ask raises its person's attention on the machine process's bus: the attention
+  // path from rows is the coordinator's to decide (POD-8408 asked POD-6951).
+  ['concertmaster.ask', spec('b', 'POD-6951')],
   // The person's writes, on rows (POD-8161): the desktop notification follows the column.
   ['concertmaster.assign', A],
   ['concertmaster.respond', A],
@@ -643,13 +672,14 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['records.agentProfile.remove', A],
   ['records.effect.edit', spec('c', 'POD-8161')],
   ['records.instancePreferences.edit', A],
-  ['records.issueProjection.create', spec('b', 'POD-8187')],
+  // Files the issue through the api services' issue commands, starting nothing (POD-8187).
+  ['records.issueProjection.create', A],
   // Its archive and close reach the sessions by row (POD-8156).
   ['records.issueProjection.edit', A],
   ['records.issueUserState.edit', A],
-  // Rows (POD-8188); its gate reads the ownership rows (POD-8162), and a channel pin asks the
-  // update target after the commit (a port until POD-8131).
-  ['records.machine.edit', spec('b', 'POD-8131')],
+  // Rows (POD-8188); its gate reads the ownership rows (POD-8162). A channel pin's target refresh
+  // after the commit is self-hosted only (POD-8160 option c; POD-8408): hosted refreshes nothing.
+  ['records.machine.edit', A],
   ['records.pin.create', A],
   ['records.pin.remove', A],
   // A lifecycle wish and the name label by row (POD-8158); archiving and a work state answer
@@ -834,23 +864,25 @@ const route = (entry: string, edge: string, verdict: Spec): EdgeSpec => ({ entry
  * `sync.submit` rows only, so no row here is in {@link API_DRIVEN}.
  */
 export const EDGE_ROWS: readonly EdgeSpec[] = [
+  // Every route group answers from the request's data composition since POD-8090 and POD-8091
+  // (`ROUTES_NOT_CONVERTED` is empty); the installation's own answers are per process.
   route('http:GET /health', '/health', A),
-  route('http:GET /.well-known/podium', '/.well-known/', spec('b', 'POD-8091')),
+  route('http:GET /.well-known/podium', '/.well-known/', A),
   route('http:GET /', '*', A),
   route('http:GET /workspace', '*', A),
   route('http:GET /desktop', '*', A),
   route('http:GET /mobile/*', '*', A),
-  route('http:GET /locate-proof', '*', spec('b', 'POD-8091')),
+  route('http:GET /locate-proof', '*', A),
   route('http:GET /updates/*', '/updates/', A),
   route('http:ALL /platform/*', '/platform/', A),
-  route('http:GET /version', '/version', spec('b', 'POD-8091')),
-  route('http:GET /readiness', '/readiness', spec('b', 'POD-8090')),
+  route('http:GET /version', '/version', A),
+  route('http:GET /readiness', '/readiness', A),
   // Its machine check from `machine_links` (POD-8162).
   route('http:GET /setup/config', '/setup/', A),
   route('http:GET /setup/mobile', '/setup/', A),
   route('http:GET /auth/status', '/auth/status', A),
   route('http:POST /auth/logout', '/auth/logout', A),
-  route('http:POST /auth/login', '/auth/login', spec('b', 'POD-8090')),
+  route('http:POST /auth/login', '/auth/login', A),
   route('http:POST /auth/members/inspect', '/auth/members/inspect', A),
   route('http:POST /auth/members/complete', '/auth/members/complete', A),
   ...['GET list', 'GET directory', 'POST invite', 'POST role', 'POST recovery'].map((route) => {
@@ -860,16 +892,16 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   ...['revoke', 'disable', 'enable', 'sign-out-everywhere'].map((name) => ({
     entry: `http:POST /auth/members/${name}`,
     edge: '/auth/members/',
-    verdict: spec('b', 'POD-8090'),
+    verdict: A,
   })),
   route('http:GET /auth/admin/viewer', '/auth/admin/', A),
   route('http:POST /auth/admin/setup/finish', '/auth/admin/', A),
   route('http:GET /auth/admin/access', '/auth/admin/', A),
   route('http:GET /auth/admin/audit', '/auth/admin/', A),
   route('http:GET /auth/admin/sign-ins', '/auth/admin/', A),
-  route('http:POST /auth/admin/sign-ins/revoke', '/auth/admin/', spec('b', 'POD-8090')),
+  route('http:POST /auth/admin/sign-ins/revoke', '/auth/admin/', A),
   route('http:GET /auth/client-sessions', '/auth/client-sessions', A),
-  route('http:POST /auth/client-sessions/revoke', '/auth/client-sessions', spec('b', 'POD-8090')),
+  route('http:POST /auth/client-sessions/revoke', '/auth/client-sessions', A),
   route('http:POST /auth/mobile-pair/start', '/auth/mobile-pair/start', A),
   route('http:POST /auth/mobile-pair/approve', '/auth/mobile-pair/approve', A),
   route('http:POST /auth/mobile-pair/deny', '/auth/mobile-pair/deny', A),
@@ -877,21 +909,17 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:POST /auth/mobile-pair/status', '/auth/mobile-pair/', A),
   route('http:POST /auth/mobile-pair/complete', '/auth/mobile-pair/', A),
   // The server move's claim (self-hosted): the installation's transfer, read on the identity.
-  route('http:GET /auth/server-transfer-claim', '/auth/', spec('b', 'POD-8090')),
-  route('http:POST /auth/server-transfer-claim', '/auth/', spec('b', 'POD-8090')),
+  route('http:GET /auth/server-transfer-claim', '/auth/', A),
+  route('http:POST /auth/server-transfer-claim', '/auth/', A),
   // Served from the data composition's `syncServing` since POD-8102.
   route('http:GET /sync/bootstrap', '/sync/', A),
   route('http:GET /sync/delta', '/sync/', A),
   route('http:POST /sync/collections', '/sync/', A),
-  route('http:POST /trpc/*', '/trpc/', spec('b', 'POD-8187')),
-  route('http:POST /live/grant', '/live/', spec('b', 'POD-8091')),
+  route('http:POST /trpc/*', '/trpc/', A),
+  route('http:POST /live/grant', '/live/', A),
   route('http:GET /files/asset', '/files/', spec('d', 'POD-8091', 'POD-8024')),
-  route('http:GET /files/artifact/:issueId/:artifactId/*', '/files/', spec('b', 'POD-8091')),
-  route(
-    'http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*',
-    '/files/',
-    spec('b', 'POD-8091'),
-  ),
+  route('http:GET /files/artifact/:issueId/:artifactId/*', '/files/', A),
+  route('http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*', '/files/', A),
   // A session's tool token, a row of the request's workspace (`workspaceOf`); no tool is mounted.
   route('http:POST /mcp', '/mcp', A),
   route('http:GET /mcp', '/mcp', A),

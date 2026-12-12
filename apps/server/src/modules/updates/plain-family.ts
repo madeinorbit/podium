@@ -7,7 +7,12 @@ import { serverBuildVersion } from '../../build-version'
 import type { Context } from '../../trpc'
 import { familyState } from '../derived-family'
 import { type PlainDefRegistration, trpcRequest } from '../plain-command/registry'
-import { approveReleaseProposal, assertMayUpdate, updateFleet } from './handlers'
+import {
+  approveReleaseProposal,
+  assertMayUpdate,
+  assertServerUpdatesHere,
+  updateFleet,
+} from './handlers'
 import { legacyInstanceTrustMessage } from './service'
 
 export const updateCommands = defineCommands('updates', {
@@ -57,10 +62,14 @@ export const UPDATE_PLAIN_HANDLERS = {
    * want to wait a day. Rate-limited per channel inside the service, so a
    * held-down button is one feed request, not a loop.
    */
-  checkNow: async (ctx) => await familyState(ctx).modules.updates.checkNow(),
+  checkNow: async (ctx) => {
+    assertServerUpdatesHere(ctx)
+    return await familyState(ctx).modules.updates.checkNow()
+  },
   /** Explicit byte repair: same target and same grant machinery, equality notwithstanding. */
   repairPayload: async (ctx, input) => {
     assertMayUpdate(ctx)
+    assertServerUpdatesHere(ctx)
     const state = familyState(ctx)
     const machineId = input?.id ? asMachineId(input.id) : state.store.hostMachine?.id
     if (!machineId)

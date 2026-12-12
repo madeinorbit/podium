@@ -169,6 +169,14 @@ import {
   SessionRecordLiveSlot,
 } from './modules/records/session-lifecycle-record'
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
+import {
+  readSessionActivityHistory,
+  type SessionActivityHistoryResult,
+} from './modules/sessions/activity-history'
+import {
+  type AgentConcurrencyHistoryResult,
+  readAgentConcurrencyHistory,
+} from './modules/sessions/concurrency-history'
 import { SessionContextReads } from './modules/sessions/context-reads'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { createSpawnLaunchInUnit, spawnThroughLaunchRecord } from './modules/sessions/launch-submit'
@@ -198,6 +206,7 @@ import { SessionTranscripts } from './modules/sessions/transcript-read'
 import { SessionTranscriptReads } from './modules/sessions/transcript-reads'
 import {
   recordInboxSendOnRows,
+  retractTurnOnRows,
   sendTurnOnRows,
   type TurnRowParts,
 } from './modules/sessions/turn-rows'
@@ -298,6 +307,15 @@ export interface ApiMachineQueries extends Pick<MachineQueryService, 'ask' | 'ac
   release(): void
 }
 
+/**
+ * The fleet's working-agent count and each session's phases over time (POD-8408): the saved
+ * events, read in any process. The machine process records them.
+ */
+export interface SessionHistoryReads {
+  concurrency(): Promise<AgentConcurrencyHistoryResult>
+  phases(sessionIds: readonly SessionId[]): Promise<SessionActivityHistoryResult>
+}
+
 /** The update coordinator's re-read of the update target, a port to the machine process. */
 export interface ApiUpdateTarget {
   refreshTarget(channel: UpdateChannel): Promise<unknown>
@@ -366,6 +384,8 @@ export interface ApiServices {
   readonly transcriptReads: SessionTranscriptReads
   /** A live session's context from its driver, the `session.context-read` query (POD-8163). */
   readonly contextReads: SessionContextReads
+  /** `sessions.concurrencyHistory` and `sessions.activityHistory`: saved events (POD-8408). */
+  readonly sessionHistory: SessionHistoryReads
   readonly costs: CostService
   /** Host health requests (the reclaim estimate); the live samples are the machine's. */
   readonly hosts: HostsService
@@ -400,11 +420,15 @@ export interface ApiServices {
   readonly messages: MessageDeliveryService
   readonly messageGate: MessageGate
   /**
-   * The Concertmaster's person-side writes and a teammate's check, on rows (POD-8161): `assign`,
-   * `respond`, `teammate`. An agent's own conversation writes stay the machine process's
-   * (POD-8062): this one raises no attention for an opened ask.
+   * The Concertmaster's writes and a teammate's check, on rows: the person's (`assign`,
+   * `respond`, POD-8161) and the agent's (`say`, `ack`, `update`, `resolve`, `retract`, POD-8408).
+   * Not `ask`: this one raises no attention for an opened ask, so that stays the machine
+   * process's.
    */
-  readonly concertmaster: Pick<ConcertmasterService, 'assign' | 'respond' | 'teammate'>
+  readonly concertmaster: Pick<
+    ConcertmasterService,
+    'assign' | 'respond' | 'teammate' | 'say' | 'ack' | 'update' | 'resolve' | 'retract'
+  >
   /** The mail policy: the delivery's apply-time check and the gate's ceiling, one object. */
   readonly mailPolicy: PrincipalMailPolicyPorts
   readonly locks: LockService
@@ -422,7 +446,10 @@ export interface ApiServices {
   readonly credentialSwitch: Pick<CredentialSwitcher, 'switchCredential'>
   /** The request half of the host machine's setup (POD-8187). */
   readonly hostSetup: HostSetup
-  /** The fleet's update target: the machine process's until POD-8131 (a port). */
+  /**
+   * The fleet's update target: a port to the machine process, used only on the self-hosted server
+   * that runs updates (POD-8160 option c; POD-8408).
+   */
   readonly updateTarget: ApiUpdateTarget
 }
 
@@ -768,6 +795,10 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
   const contextReads = new SessionContextReads({ store, queries: machineQueries })
   const costs = new CostService(store, machineQueries)
+  const sessionHistory: SessionHistoryReads = {
+    concurrency: async () => await readAgentConcurrencyHistory(store.events, now()),
+    phases: async (sessionIds) => await readSessionActivityHistory(store.events, sessionIds, now()),
+  }
   const hosts = new HostsService({ queries: machineQueries })
   // A stored client crash is a data event (for a plugin's analytics, `installation.ts`).
   const logs = new WorkspaceLogIngest(parts.logIngest, store.workspaceId, (event) =>
@@ -1183,8 +1214,18 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         await sessionRecords.factsByIssue(worktreePath, issueId),
       readSessionFactsByWorktree: async (worktreePath) =>
         await sessionRecords.factsByWorktree(worktreePath),
-      // A queued message taken back: the resident inbox (POD-8062).
-      ...ports.sessionInbox.call,
+      // A queued message taken back, from its rows (POD-8408): withdrawn here while no machine
+      // holds it, else a `session.retract` asks the machine (POD-8062).
+      retractQueuedMessage: async (sessionId, sourceMessageId) =>
+        await retractTurnOnRows(
+          {
+            store,
+            now,
+            withdrawn: async (messageId) => await messages.onQueuedInputWithdrawn(messageId),
+          },
+          sessionId,
+          sourceMessageId,
+        ),
       // The queue's rows, read in any process (POD-8372).
       queuedMessagePosition: async (sessionId, sourceMessageId) =>
         await queuedMessagePosition(store.sync, sessionId, sourceMessageId),
@@ -2010,6 +2051,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     transcripts,
     transcriptReads,
     contextReads,
+    sessionHistory,
     settings,
     layout,
     notices,
@@ -2055,7 +2097,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     },
     hostSetup,
     updateTarget: {
-      refreshTarget: async (channel) => await ports.updateTarget.call.refreshTarget(channel),
+      // Only where the rollout runs: a self-hosted server (POD-8160, option c; POD-8408). A hosted
+      // installation saves a channel (its workspace's, a machine's pin) and refreshes nothing.
+      refreshTarget: async (channel) =>
+        parts.capabilities.serverUpdates
+          ? await ports.updateTarget.call.refreshTarget(channel)
+          : undefined,
     },
     credentialRenewal,
     chatgptSignIn: composeChatgptSignIn({

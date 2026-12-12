@@ -24,6 +24,7 @@
  *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
  */
 import {
+  actorUser,
   asAutomationId,
   asIssueId,
   asMachineId,
@@ -97,6 +98,12 @@ export type CoreApiAloneOp =
    * launch record the machine process runs.
    */
   | { op: 'automationFire'; automationId: string }
+  /**
+   * A message of the session's person to `sessionId`, queued for it through the api services
+   * (POD-8408); `held`: its row then reserved by the machine's daemon, as a hand-over leaves it.
+   * Answers the message id.
+   */
+  | { op: 'queuedMessage'; sessionId: string; body: string; held: boolean }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -250,6 +257,23 @@ export function coreTestApiAlone(deps: {
       now: new Date(Date.parse(automation.nextRunAt) + 1_000),
     })
     return { applied, runs: await store.automations.listRuns(asAutomationId(automationId)) }
+  }
+
+  async function seedQueuedMessage(
+    op: Extract<CoreApiAloneOp, { op: 'queuedMessage' }>,
+  ): Promise<string> {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const owner = (await store.sessions.getSession(asSessionId(op.sessionId)))?.ownerUserId
+    if (!owner) throw new Error('the session has no person')
+    const person = asUserId(owner)
+    const sent = await services.messages.send(
+      services.issues.reports.store.serverWriter,
+      { kind: 'operator', attribution: { actor: actorUser(person), onBehalfOf: person } },
+      { to: { kind: 'session', id: op.sessionId }, body: op.body },
+    )
+    // The queued row carries the message's id.
+    if (op.held) await store.sync.reserveQueuedDelivery(sent.message.id, 'journal-api-alone')
+    return sent.message.id
   }
 
   async function seedIssue(op: Extract<CoreApiAloneOp, { op: 'issue' }>): Promise<string> {
@@ -411,6 +435,8 @@ export function coreTestApiAlone(deps: {
         return await seedAutomation(op)
       case 'automationFire':
         return await fireAutomation(op.automationId)
+      case 'queuedMessage':
+        return await seedQueuedMessage(op)
       case 'resident': {
         const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined

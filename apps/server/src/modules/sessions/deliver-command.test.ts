@@ -55,6 +55,7 @@ import {
 } from './deliver-command'
 import { SYSTEM_INBOX_PRINCIPAL } from './inbox'
 import { inboxRowOf } from './queued-row'
+import { retractTurnOnRows } from './turn-rows'
 
 const realSetTimeout = globalThis.setTimeout
 const pause = (ms: number) => new Promise((resolve) => realSetTimeout(resolve, ms))
@@ -223,6 +224,38 @@ describe('ensureDeliverCommands, on the store', () => {
     expect(await withdrawQueuedRow(store, session, inboxRowOf(raw!))).toBe('waiting')
     expect((await store.machineCommands.get('retract:row-1:2'))?.state).toBe('waiting')
     expect(await delivery('row-1')).toMatchObject({ retractState: 'waiting' })
+  })
+
+  it('takes a turn back by its message id, from rows (POD-8408): withdrawn here, held, or none', async () => {
+    const sessionId = await seed('live-a', 'live', 0)
+    for (const [id, queuedAt] of [
+      ['msg-held', 1],
+      ['msg-free', 2],
+    ] as const) {
+      await store.sync.enqueueMessage({ id, sessionId, text: id, queuedAt, sourceMessageId: id })
+    }
+    await ensureDeliverCommands(store, sessionId)
+    // The machine holds the first row; the second waits behind its delivery, never handed over.
+    await store.sync.reserveQueuedDelivery('msg-held')
+    const withdrawn: string[] = []
+    const parts = {
+      store,
+      now: () => 1_000,
+      withdrawn: async (messageId: string) => {
+        withdrawn.push(messageId)
+      },
+    }
+    expect(await retractTurnOnRows(parts, sessionId, 'msg-free')).toBe('cancelled')
+    expect(withdrawn).toEqual(['msg-free'])
+    expect(await retractTurnOnRows(parts, sessionId, 'msg-held')).toBe('waiting')
+    expect((await store.machineCommands.get('retract:msg-held:1'))?.state).toBe('waiting')
+    // Only the retract's end settles a held row: the message is not moved here.
+    expect(withdrawn).toEqual(['msg-free'])
+    expect(await retractTurnOnRows(parts, sessionId, 'msg-none')).toBe('not-queued')
+    expect(await retractTurnOnRows(parts, asSessionId('sess-none'), 'msg-held')).toBe('not-queued')
+    expect((await store.sync.listQueuedMessages(sessionId)).map((row) => row.id)).toEqual([
+      'msg-held',
+    ])
   })
 
   it('a withdraw the server cannot ask of the machine could not be withdrawn', async () => {

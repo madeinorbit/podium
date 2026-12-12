@@ -1055,6 +1055,22 @@ export async function startApiAlone(
         ended,
       })
     }
+    // Two messages of the person queued for a running agent (POD-8408): the first held by the
+    // machine's daemon, whose open delivery holds back the second, which no machine has had.
+    const queueAgentId = `sess-api-alone-${mintDeviceId('qa_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: { sessionId: queueAgentId, machineId: daemon.machineId, status: 'live' },
+    })
+    const queued = async (body: string, held: boolean) =>
+      (await world.apiAlone(M, {
+        op: 'queuedMessage',
+        sessionId: queueAgentId,
+        body,
+        held,
+      })) as string
+    const heldMessageId = await queued('api-alone held by the machine', true)
+    const queuedMessageId = await queued('api-alone queued behind it', false)
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
@@ -1100,6 +1116,8 @@ export async function startApiAlone(
       mailShellId,
       parkedMailShellId,
       unresumableAgentId,
+      heldMessageId,
+      queuedMessageId,
       automationId,
       columnSessionId,
       movableSessionId,

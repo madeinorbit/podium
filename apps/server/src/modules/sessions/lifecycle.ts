@@ -88,8 +88,8 @@ export type { SessionSpawnResult }
 // it at a re-export is what went stale after the extraction.
 export { DEFAULT_GEOMETRY }
 
-import type { SessionActivityHistory, SessionActivityHistoryResult } from './activity-history'
-import type { AgentConcurrencyHistory, AgentConcurrencyHistoryResult } from './concurrency-history'
+import type { SessionActivityHistory } from './activity-history'
+import type { AgentConcurrencyHistory } from './concurrency-history'
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
@@ -255,7 +255,6 @@ export class SessionLifecycle {
   readonly sendText!: SessionInbox['sendText']
   readonly interruptText!: SessionInbox['interruptText']
   readonly queueText!: SessionInbox['queueText']
-  readonly retractQueuedMessage!: SessionInbox['retract']
   readonly hasQueuedMessage!: SessionInbox['hasQueuedMessage']
   readonly resumeAndSend!: SessionInbox['resumeAndSend']
   readonly answerAskUserQuestion!: (input: {
@@ -471,14 +470,6 @@ export class SessionLifecycle {
     caller: SessionListCaller,
   ): Promise<SessionMeta[]> {
     return await this.view.list(forPrincipal, caller)
-  }
-  async agentConcurrencyHistory(): Promise<AgentConcurrencyHistoryResult> {
-    return await this.concurrencyHistory.history()
-  }
-  async sessionActivityHistory(
-    sessionIds: readonly SessionId[],
-  ): Promise<SessionActivityHistoryResult> {
-    return await this.activityHistory.history(sessionIds)
   }
   /** The member sessions of ONE issue, without wiring the rest [POD-1639].
    *  Same set and same fields as `sessionsForIssue(path, listSessions(), id)`;

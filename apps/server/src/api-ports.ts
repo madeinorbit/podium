@@ -20,7 +20,6 @@ import { MachineRoleRequired } from './machine-role-required'
 import type { InteractionServiceDeps } from './modules/interactions/service'
 import type { IssueCommandDeps } from './modules/issues/command-ctx'
 import type { IssueDeps } from './modules/issues/service/types'
-import type { MessageDeliveryDeps } from './modules/messages/service'
 import type { RegistryModules } from './relay'
 
 /** The tasks that resolve a port (design POD-8105, section 8.1), and the owners outside it. */
@@ -29,13 +28,10 @@ export type ApiPortOwner =
   | 'POD-8024'
   | 'POD-8025'
   | 'POD-8026'
-  | 'POD-8062'
-  | 'POD-8064'
   | 'POD-8066'
   | 'POD-8076'
   | 'POD-8127'
-  | 'POD-8131'
-  | 'POD-8161'
+  | 'POD-8160'
   | 'POD-8167'
   | 'POD-8190'
 
@@ -117,16 +113,6 @@ export interface SessionRunPorts {
   readonly findRepoOnMachine: NonNullable<IssueDeps['findRepoOnMachine']>
 }
 
-type InboxDelivery = MessageDeliveryDeps['sessions']
-
-/**
- * A queued message taken back from a session's inbox. What its queue holds is read from rows
- * (POD-8372), and every send is a queued row and its `session.deliver` (POD-8383).
- */
-export interface SessionInboxPorts {
-  readonly retractQueuedMessage: NonNullable<InboxDelivery['retractQueuedMessage']>
-}
-
 /** Answering an agent's question: the keystrokes or the driver's reply, on the live session. */
 export interface AnswerPorts {
   /** Deliver a person's answer to the agent (transcript menu, else typed text). */
@@ -163,7 +149,6 @@ export interface RegistryPorts {
 export interface ApiPortGroups {
   readonly registry: OpenPorts<RegistryPorts>
   readonly sessionRuns: OpenPorts<SessionRunPorts>
-  readonly sessionInbox: OpenPorts<SessionInboxPorts>
   readonly answers: OpenPorts<AnswerPorts>
   readonly modelCalls: OpenPorts<ModelCallPorts>
   readonly updateTarget: OpenPorts<UpdateTargetPorts>
@@ -174,9 +159,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
   return {
     sessionRuns: openPorts<SessionRunPorts>('sessionRuns', workspaceId, {
       findRepoOnMachine: true,
-    }),
-    sessionInbox: openPorts<SessionInboxPorts>('sessionInbox', workspaceId, {
-      retractQueuedMessage: true,
     }),
     answers: openPorts<AnswerPorts>('answers', workspaceId, {
       deliver: true,
@@ -220,53 +202,46 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'a machine query, or the repository row (POD-8191)',
   ),
   row(
-    'sessionInbox',
-    'retractQueuedMessage',
-    'POD-8062',
-    'the resident session inbox: a message handed on, its queue in memory (messages)',
-    'a session.deliver record created with the queue row',
-  ),
-  row(
     'answers',
     'deliver',
-    'POD-8064',
-    'the resident session: the answer typed into its terminal (interactions)',
-    'an answer record the machine process delivers',
+    'POD-8167',
+    "the resident session: the answer typed into its terminal (interactions). Reached only from the `session.answer` record's run in the machine process: no api request calls it (POD-8408 checked)",
+    "the machine process's own live services",
   ),
   row(
     'answers',
     'deliverNativeMenu',
-    'POD-8064',
-    'the resident session: a menu its CLI drew (interactions)',
-    'an answer record the machine process delivers',
+    'POD-8167',
+    "the resident session: a menu its CLI drew (interactions). Reached only from the `session.answer` record's run in the machine process: no api request calls it (POD-8408 checked)",
+    "the machine process's own live services",
   ),
   row(
     'answers',
     'contractRouted',
-    'POD-8064',
-    'the resident session: whether its driver is bound (interactions)',
-    'an answer record the machine process delivers',
+    'POD-8167',
+    "the resident session: whether its driver is bound, a fact of the live binding with no column (interactions). Reached only from the machine process: the `session.answer` record's run and the state reaction on its bus; no api request calls it (POD-8408 checked)",
+    "the machine process's own live services",
   ),
   row(
     'answers',
     'answerSessionQuestion',
-    'POD-8064',
-    "the resident session and its inbox: the tray's answer (issueCommands)",
-    'an answer record the machine process delivers',
+    'POD-8167',
+    "the resident session and its inbox: the tray's answer (issueCommands). Reached only from the `session.answer` record's run (`via: 'issue'`) in the machine process: no api request calls it (POD-8408 checked)",
+    "the machine process's own live services",
   ),
   row(
     'modelCalls',
     'complete',
-    'POD-8161',
-    "the credential keeper: Podium's own model call (issues: the assistant)",
-    'a model call through a credential row (owner to be confirmed by POD-6951)',
+    'POD-8167',
+    "the credential keeper: Podium's own model call (issues: the assistant). Reached only from the assistant's digest in the machine process: no api request calls it (POD-8408 checked)",
+    'a model call through a credential row',
   ),
   row(
     'updateTarget',
     'refreshTarget',
-    'POD-8131',
-    "the updates service: the fleet's channel target in memory (instance setup)",
-    'the target read from the settings row',
+    'POD-8160',
+    "the update targets in memory: the fleet channel's refresh (`setup.setChannel`). Self-hosted only (operator option c): a hosted server saves its workspace's channel and refreshes nothing (POD-8408)",
+    'stays: the self-hosted server that runs updates is one process, and holds both ends',
   ),
   row(
     'registry',

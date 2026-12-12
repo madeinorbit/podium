@@ -22,6 +22,7 @@ describe('serverCapabilities', () => {
       setupRoutes: true,
       hostSetup: true,
       devUpdateFeed: true,
+      serverUpdates: true,
       installationNamesWorkspace: true,
     })
     expect(serverCapabilities({ mode: 'self-hosted' })).toEqual(serverCapabilities())
@@ -39,6 +40,7 @@ describe('serverCapabilities', () => {
       setupRoutes: true,
       hostSetup: true,
       devUpdateFeed: false,
+      serverUpdates: true,
       installationNamesWorkspace: true,
     })
   })

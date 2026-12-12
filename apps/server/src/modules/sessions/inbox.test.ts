@@ -736,28 +736,6 @@ describe('SessionInbox authorization and identity', () => {
     expect(h.rows.map((row) => row.id)).toEqual(['msg_handed'])
   })
 
-  it('retracts a source message while the queued input is still held', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
-    // Parked, so the row is still queued when the retraction lands.
-    const h = harness({ agentKind: 'shell', status: 'hibernated' })
-
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'changed my mind',
-      mutationId: asMutationId('queued-cancel'),
-      sourceMessageId: 'msg_cancelled',
-      principal: agentPrincipal(),
-    })
-    expect(await h.inbox.retract(SID, 'msg_cancelled')).toBe('cancelled')
-
-    await vi.advanceTimersByTimeAsync(7_000)
-
-    expect(h.rows).toEqual([])
-    expect(h.applied).not.toHaveBeenCalled()
-  })
-
   it('queues a first Grok send while the TUI is still starting', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)
@@ -1826,18 +1804,6 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     expect(h.rows).toEqual([])
   })
 
-  it('withdraws one row by its message id and leaves the rest queued', async () => {
-    vi.useFakeTimers()
-    const h = harness()
-    await queueOne(h, 'cancel-source', 'cancel-source')
-    await queueOne(h, 'keep-source', 'keep-source')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(await h.inbox.retract(SID, 'cancel-source')).toBe('cancelled')
-    expect(h.withdraw).toHaveBeenCalledTimes(1)
-    expect(h.rows.map((row) => row.id)).toEqual(['keep-source'])
-    expect(h.interrupted).toHaveBeenCalledWith({ sourceMessageId: 'cancel-source', sessionId: SID })
-  })
-
   it('settles failed and dropped outcomes visibly by durable row identity', async () => {
     vi.useFakeTimers()
     const h = harness()
@@ -2531,63 +2497,6 @@ describe('agent drain via the runtime contract', () => {
     await h.setSessionDraft({ sessionId: SID, text: 'new human draft' })
     await h.inbox.deliveryOutcome(SID, { rowId: 'old', outcome: 'failed' })
     expect(h.getDraft()).toBe('new human draft')
-  })
-
-  // A row a machine holds is pulled back only by a `session.retract` (POD-8062): its end, never
-  // the inbox, settles it.
-  it('a row a machine holds waits for its retract: nothing is settled here', async () => {
-    const h = harness({ agentKind: 'codex' })
-    h.rows.push({
-      delivery: 'when-ready',
-      id: 'mail-cancel',
-      sessionId: SID,
-      queuedAt: 1,
-      text: 'cancel me',
-      attempts: 1,
-      deliveryOwner: 'daemon',
-      inputOrigin: 'mail',
-      principal: agentPrincipal(),
-      sourceMessageId: 'mail-cancel',
-    })
-    expect(await h.inbox.retract(SID, 'mail-cancel')).toBe('waiting')
-    expect(h.withdraw).toHaveBeenCalledTimes(1)
-    expect(h.rows).toEqual([
-      expect.objectContaining({ id: 'mail-cancel', deliveryOwner: 'daemon' }),
-    ])
-    expect(h.interrupted).not.toHaveBeenCalled()
-    expect(h.typing).not.toHaveBeenCalled()
-  })
-
-  it('a row no daemon holds is withdrawn here, without asking one', async () => {
-    const h = harness({ agentKind: 'codex', status: 'hibernated' })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'still here',
-      sourceMessageId: 'held',
-      principal: agentPrincipal(),
-    })
-    expect(h.rows).toEqual([expect.objectContaining({ id: 'held' })])
-    expect(h.rows[0]?.deliveryOwner).not.toBe('daemon')
-    expect(await h.inbox.retract(SID, 'held')).toBe('cancelled')
-    expect(h.rows).toEqual([])
-    expect(h.interrupted).toHaveBeenCalledExactlyOnceWith({
-      sourceMessageId: 'held',
-      sessionId: SID,
-    })
-  })
-
-  it('with no deliveries port a retract only waits', async () => {
-    const h = harness({ agentKind: 'codex', status: 'hibernated', noDeliveries: true })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'still here',
-      sourceMessageId: 'held',
-      principal: agentPrincipal(),
-    })
-    expect(await h.inbox.retract(SID, 'held')).toBe('waiting')
-    expect(h.rows).toHaveLength(1)
   })
 })
 

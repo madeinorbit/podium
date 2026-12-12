@@ -3563,7 +3563,6 @@ export class SessionRegistry {
       findRepoOnMachine: async (repoPath, machineId) =>
         await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
     })
-    ports.sessionInbox.bind(sessionsSvc)
     ports.answers.bind({
       deliver: async (input) =>
         await deliverAnswerToSession(

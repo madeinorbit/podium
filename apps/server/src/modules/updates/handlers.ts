@@ -6,6 +6,7 @@ import { stateDir } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'
 import { serverBuildSourceDigest, serverBuildVersion } from '../../build-version'
 import { attributionOf } from '../../command-principal'
+import { SELF_HOSTED_CAPABILITIES } from '../../server-mode'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
@@ -613,6 +614,16 @@ export function assertMayUpdate(ctx: Context): void {
     code: 'FORBIDDEN',
     message: 'Only an administrator can update Podium.',
   })
+}
+
+/**
+ * Server updates and their rollout run only on a self-hosted server (POD-8160, operator option
+ * c; POD-8408): a hosted installation is updated by its deployment, so the fleet's panel, a
+ * check and the fleet's channel refuse there before any machine process is asked.
+ */
+export function assertServerUpdatesHere(ctx: Context): void {
+  if ((familyState(ctx).capabilities ?? SELF_HOSTED_CAPABILITIES).serverUpdates) return
+  throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
 }
 
 /** How long the old route waits for its record to name its operation. */

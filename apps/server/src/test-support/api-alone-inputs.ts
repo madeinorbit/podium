@@ -44,6 +44,10 @@ export interface ApiAloneFixtures {
   /** A hibernated claude-code agent of that machine with no conversation to resume, on the issue
    *  `wakeSpawn`: a wake spawns a fresh agent in its place (POD-8388). */
   readonly unresumableAgentId: string
+  /** Two messages of the person to a running agent of that machine (POD-8408): the first's row
+   *  held by the machine's daemon, the second queued behind it, which no machine has had. */
+  readonly heldMessageId: string
+  readonly queuedMessageId: string
   /** An enabled one-off automation of the person in `/srv/repo`, fresh sessions, armed for
    *  {@link API_ALONE_AUTOMATION_RUN_AT}; the harness fires it (POD-8400). */
   readonly automationId: string
@@ -179,6 +183,13 @@ function sentTo(
       ? []
       : [`no ${kind} command was created`]),
   ]
+}
+
+/** How many `session.retract` commands a case's world added (POD-8408). */
+function retractsAdded(added: Readonly<Record<string, readonly string[]>>): number {
+  return (added.machine_commands ?? [])
+    .map((text) => JSON.parse(text) as { kind?: unknown })
+    .filter((command) => command.kind === 'session.retract').length
 }
 
 /** A session id no row has. */
@@ -904,6 +915,25 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       perProcess: { keys: ['process'], why: 'the trace is kept in the ring of the process named' },
     },
   ],
+  // The saved events of the machine process's recorders, read in any process (POD-8408): each
+  // answer is cut at its own clock.
+  'trpc:sessions.concurrencyHistory': [
+    {
+      name: "the fleet's working-agent count over the window",
+      input: () => undefined,
+      perProcess: {
+        keys: ['sampledAt', 'buckets'],
+        why: "the window and its buckets end at the answering process's clock",
+      },
+    },
+  ],
+  'trpc:sessions.activityHistory': [
+    {
+      name: "a session's phases over the window",
+      input: ({ sessionId, mailAgentId }) => ({ sessionIds: [sessionId, mailAgentId] }),
+      perProcess: { keys: ['sampledAt'], why: "the window ends at the answering process's clock" },
+    },
+  ],
   'trpc:perf.snapshot': [
     {
       name: "the answering process's diagnostics",
@@ -1538,6 +1568,36 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
         lifecycle: 'wake',
       }),
       expect: ({ answer, added }) => sentTo(answer, added, 'session.run'),
+    },
+  ],
+  // A queued message taken back, from its rows (POD-8408): withdrawn here while no machine has
+  // had its row, else a `session.retract` asks the machine, whose end settles it.
+  'trpc:messages.cancel': [
+    {
+      name: 'a message no machine has had: withdrawn here',
+      input: ({ queuedMessageId }) => ({ id: queuedMessageId }),
+      expect: ({ answer, added }) => {
+        const data = (answer.body as { result?: { data?: { deliveryStatus?: unknown } } } | null)
+          ?.result?.data
+        return [
+          ...(answer.status === 200 && data?.deliveryStatus === 'cancelled'
+            ? []
+            : [`the message was not cancelled: ${answer.status} ${JSON.stringify(answer.body)}`]),
+          ...(retractsAdded(added) === 0 ? [] : ['a withdrawal here asked the machine']),
+        ]
+      },
+    },
+    {
+      name: "a message whose row the machine holds: the machine's retract",
+      input: ({ heldMessageId }) => ({ id: heldMessageId }),
+      expect: ({ answer, added }) => [
+        ...(answer.status === 200
+          ? []
+          : [`the cancel failed: ${answer.status} ${JSON.stringify(answer.body)}`]),
+        ...(retractsAdded(added) === 1
+          ? []
+          : [`expected one session.retract, got ${retractsAdded(added)}`]),
+      ],
     },
   ],
   // An agent's spawn is a launch record on rows (POD-8161); the mail gate reads machine

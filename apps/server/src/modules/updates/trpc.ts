@@ -13,6 +13,7 @@ import { plainRoute } from '../write-routes/plain'
 import { syncRoute } from '../write-routes/sync'
 import {
   assertMayUpdate,
+  assertServerUpdatesHere,
   releaseProposalFor,
   serverPlacementOf,
   startUpdateOperation,
@@ -121,7 +122,10 @@ export function updateProcedures() {
       }),
     proposal: t.procedure.query(async ({ ctx }) => await releaseProposalFor(ctx)),
     approveProposal: plainUpdate('approveProposal'),
-    fleet: t.procedure.query(async ({ ctx }) => await updateFleet(ctx)),
+    fleet: t.procedure.query(async ({ ctx }) => {
+      assertServerUpdatesHere(ctx)
+      return await updateFleet(ctx)
+    }),
     checkNow: plainUpdate('checkNow'),
     repairPayload: plainUpdate('repairPayload'),
     repairCompatibility: plainUpdate('repairCompatibility'),

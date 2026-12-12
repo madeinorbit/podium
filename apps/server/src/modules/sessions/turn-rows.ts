@@ -23,6 +23,10 @@
  * resume. Whether a menu holds the shell is the machine's to answer when it types: the server
  * never holds a row on its copy of the session's state.
  *
+ * A QUEUED TURN TAKEN BACK IS ITS ROW TOO (POD-8408). A message's cancel withdraws its row here
+ * while no machine holds it; a row its machine holds waits for that machine's answer to a
+ * `session.retract` (`withdrawQueuedRow`, POD-8062).
+ *
  * The machine process holds no part of a send: every session's turn is answered here.
  */
 import { randomUUID } from 'node:crypto'
@@ -33,18 +37,20 @@ import { driverFamilyForId } from '../../harness-manifest'
 import type { SessionRow, SessionStore } from '../../store'
 import { resolveSessionAccess } from '../credentials/access'
 import type { MessageWriter } from '../messages/writer'
-import { ensureDeliverCommands } from './deliver-command'
+import { ensureDeliverCommands, withdrawQueuedRow } from './deliver-command'
 import {
   archivedSessionSendReason,
   type InboxPrincipalReference,
   inboxActorColumns,
   MESSAGE_ENDED_REASON,
+  type QueuedRetract,
   queuedDeliveryFor,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
 import { storedCredentialOf } from './launch-config'
 import { authorizeQueuedInput, type QueuedInputAuthzPorts } from './queued-input-authz'
 import { enqueueWithRetry } from './queued-input-retry'
+import { inboxRowOf } from './queued-row'
 import { attachmentsBelonging, type ReceiptSendInput, type ReceiptSendResult } from './receipt-send'
 import { runCommandId } from './run-command'
 import { createRunCommand } from './run-request'
@@ -232,6 +238,37 @@ export async function sendTurnOnRows(
 
 /** A queued row, as `queued_messages` stores it. */
 type QueuedRowInput = Parameters<SessionStore['sync']['enqueueMessage']>[0]
+
+/**
+ * TAKE A QUEUED TURN BACK, FROM ITS ROWS (POD-8408; POD-4776, POD-8062). The message's row is
+ * withdrawn in one transaction ({@link withdrawQueuedRow}): deleted while no machine holds it,
+ * and the message moves to `cancelled` (`withdrawn`); a row the machine holds gets a
+ * `session.retract`, whose end settles it (`waiting`). No row carries the message: `not-queued`.
+ */
+export async function retractTurnOnRows(
+  parts: Pick<TurnRowParts, 'store' | 'now'> & {
+    /** The message was withdrawn before any machine had it (`onQueuedInputWithdrawn`). */
+    withdrawn(messageId: string): Promise<void>
+  },
+  sessionId: SessionId,
+  sourceMessageId: string,
+): Promise<QueuedRetract> {
+  const session = await liveSessionRow(parts.store, sessionId)
+  if (session === undefined) return 'not-queued'
+  const row = (await parts.store.sync.listQueuedMessages(sessionId)).find(
+    (entry) => entry.sourceMessageId === sourceMessageId,
+  )
+  if (row === undefined) return 'not-queued'
+  const outcome = await withdrawQueuedRow(
+    parts.store,
+    { id: sessionId, machineId: session.machineId },
+    inboxRowOf(row),
+    { now: parts.now() },
+  )
+  if (outcome === 'waiting') return 'waiting'
+  await parts.withdrawn(sourceMessageId)
+  return 'cancelled'
+}
 
 /**
  * WAKE A PARKED AGENT FOR A QUEUED ROW (POD-8383; the machine's `enqueueWithWake`, on rows). The

@@ -19,6 +19,7 @@ import {
   AGENT_CONCURRENCY_EVENT,
   AgentConcurrencyHistory,
   buildAgentConcurrencyHistory,
+  readAgentConcurrencyHistory,
   workingAgentCount,
 } from './concurrency-history'
 import type { Session } from './session'
@@ -112,7 +113,6 @@ describe('AgentConcurrencyHistory', () => {
         return rows.length
       },
       listKindSubjectSinceWithPrior: async () => rows,
-      listEventsSince: async () => [],
     }
     const history = new AgentConcurrencyHistory({
       sessions: () => sessions,
@@ -145,7 +145,7 @@ describe('AgentConcurrencyHistory', () => {
     expect(rows.map((row) => row.payload)).toEqual([{ count: 1 }, { count: 0 }])
     // The current sentence is zero, while the current half-hour bucket keeps
     // the brief one-agent burst visible as its peak.
-    expect((await history.history()).buckets.at(-1)?.count).toBe(1)
+    expect((await readAgentConcurrencyHistory(events, NOW)).buckets.at(-1)?.count).toBe(1)
     expect(rows).toHaveLength(2)
     history.dispose()
   })
@@ -165,7 +165,6 @@ describe('AgentConcurrencyHistory', () => {
         return rows.length
       },
       listKindSubjectSinceWithPrior: async () => rows,
-      listEventsSince: async () => [],
     }
     const history = new AgentConcurrencyHistory({
       sessions: () => sessions,
@@ -202,8 +201,6 @@ describe('the saved activity time in the count (POD-8049)', () => {
           rows.push({ id: rows.length + 1, repoPath: input.repoPath ?? null, ...input })
           return rows.length
         },
-        listKindSubjectSinceWithPrior: async () => rows,
-        listEventsSince: async () => [],
       },
       bus: new EventBus(),
       now: () => NOW,
@@ -243,17 +240,6 @@ describe('the saved activity time in the count (POD-8049)', () => {
     expect(rows.map((row) => row.payload)).toEqual([{ count: 2 }])
     history.dispose()
   })
-
-  it('(12b) the history read never samples: no activity read, no row, with or without sessions', async () => {
-    for (const sessions of [[], [quietRecord('s-api')]]) {
-      const reads: (readonly string[])[] = []
-      const { history, rows } = recorder(sessions, reads, new Date(NOW).toISOString())
-      await history.history()
-      expect(reads).toEqual([])
-      expect(rows).toEqual([])
-      history.dispose()
-    }
-  })
 })
 
 /**
@@ -261,11 +247,12 @@ describe('the saved activity time in the count (POD-8049)', () => {
  * real-size log the read froze the whole server for seconds: it walked EVERY
  * `fleet.agent_concurrency` row the log had ever kept (4,458 on the POD-4604
  * copy, each on its own page between big `session.runtime` payloads) and sorted
- * them, twice per poll. These run the recorder against the REAL store and judge
+ * them, twice per poll. These run the read against the REAL store and judge
  * the SQL it actually issued — the plan decides the cost; a timing assertion on
- * a small fixture passes either way.
+ * a small fixture passes either way. The read holds nothing between polls
+ * (POD-8408): any process answers it from the log.
  */
-describe('AgentConcurrencyHistory against the real event log', () => {
+describe('readAgentConcurrencyHistory against the real event log', () => {
   const fleetRow = (ts: string, count: number) => ({
     ts,
     kind: AGENT_CONCURRENCY_EVENT,
@@ -314,13 +301,7 @@ describe('AgentConcurrencyHistory against the real event log', () => {
         payload: { t: 'item' },
       })
     }
-    const history = new AgentConcurrencyHistory({
-      sessions: () => [],
-      events: store.events,
-      bus: new EventBus(),
-      now: () => NOW,
-    })
-    return { store, history }
+    return store
   }
 
   // SQLite's own plan (EXPLAIN QUERY PLAN). On Postgres every definition's plan is audited by
@@ -328,11 +309,8 @@ describe('AgentConcurrencyHistory against the real event log', () => {
   it.skipIf(testStoreEngine() === 'pg')(
     'serves every read from an index search, with no scan and no sort',
     async () => {
-      const { store, history } = await seeded()
-      const reads = [
-        ...(await eventReads(store, () => history.history())),
-        ...(await eventReads(store, () => history.history())),
-      ]
+      const store = await seeded()
+      const reads = await eventReads(store, () => readAgentConcurrencyHistory(store.events, NOW))
 
       expect(reads.length).toBeGreaterThan(0)
       for (const read of reads) {
@@ -341,24 +319,16 @@ describe('AgentConcurrencyHistory against the real event log', () => {
         expect(plan, read.sql).not.toContain('SCAN podium_events')
         expect(plan, read.sql).not.toContain('TEMP B-TREE')
       }
-      history.dispose()
     },
   )
 
-  it('reads only the rows appended since its last read, and answers the same', async () => {
-    const { store, history } = await seeded()
-    const first = await history.history()
-
+  it('reads the window and the row carried into it, and answers what the log gives', async () => {
+    const store = await seeded()
     await store.events.appendEvent(fleetRow(new Date(NOW - 1_000).toISOString(), 11))
-    let second: Awaited<ReturnType<typeof history.history>> | undefined
+    let answer: Awaited<ReturnType<typeof readAgentConcurrencyHistory>> | undefined
     const reads = await eventReads(store, async () => {
-      second = await history.history()
+      answer = await readAgentConcurrencyHistory(store.events, NOW)
     })
-
-    // The window held 12+ rows; the steady-state poll must not fetch them again.
-    expect(first.buckets.some((bucket) => bucket.count > 0)).toBe(true)
-    expect(reads.reduce((sum, read) => sum + read.rows, 0)).toBe(1)
-    // …and the answer is exactly what a full re-read of the log gives.
     const since = new Date(
       NOW - AGENT_CONCURRENCY_BUCKET_MS * AGENT_CONCURRENCY_BUCKETS,
     ).toISOString()
@@ -367,9 +337,11 @@ describe('AgentConcurrencyHistory against the real event log', () => {
       'fleet',
       since,
     )
-    expect(second).toEqual(buildAgentConcurrencyHistory(full, NOW))
-    expect(second?.buckets.at(-1)?.count).toBe(11)
-    history.dispose()
+    // The window's rows and the one before it: never the older log.
+    expect(reads.reduce((sum, read) => sum + read.rows, 0)).toBe(full.length)
+    expect(full.length).toBeLessThan(48)
+    expect(answer).toEqual(buildAgentConcurrencyHistory(full, NOW))
+    expect(answer?.buckets.at(-1)?.count).toBe(11)
   })
 })
 

@@ -46,7 +46,28 @@ function samplePhase(record: { payload: unknown; ts: string }): SessionPhaseSamp
   return { at: record.ts, phase: phase as AgentPhase }
 }
 
-/** Durable per-session phase-transition recorder + windowed read model. */
+/**
+ * THE WINDOWED READ (`sessions.activityHistory`), from the saved events only, in any process
+ * (POD-8408): each session's samples of the window, and the one carried into it.
+ */
+export async function readSessionActivityHistory(
+  events: Pick<EventsRepository, 'listKindSubjectSinceWithPrior'>,
+  sessionIds: readonly SessionId[],
+  nowMs: number,
+): Promise<SessionActivityHistoryResult> {
+  const since = new Date(nowMs - SESSION_ACTIVITY_WINDOW_MS).toISOString()
+  const sessions: Record<string, SessionPhaseSample[]> = {}
+  for (const sessionId of new Set(sessionIds)) {
+    const rows = await events.listKindSubjectSinceWithPrior(SESSION_PHASE_EVENT, sessionId, since)
+    const samples = rows
+      .map(samplePhase)
+      .filter((sample): sample is SessionPhaseSample => sample !== null)
+    if (samples.length > 0) sessions[sessionId] = samples
+  }
+  return { sampledAt: new Date(nowMs).toISOString(), sessions }
+}
+
+/** The durable per-session phase-transition recorder, in the machine process. */
 export class SessionActivityHistory {
   /** Last phase we durably recorded per session — the dedupe for the state
    *  changes that keep the phase (a subagent count, a need restated). */
@@ -58,7 +79,7 @@ export class SessionActivityHistory {
 
   constructor(
     private readonly deps: {
-      events: Pick<EventsRepository, 'appendEventGrouped' | 'listKindSubjectSinceWithPrior'>
+      events: Pick<EventsRepository, 'appendEventGrouped'>
       bus: EventBus
       now: () => number
     },
@@ -96,25 +117,6 @@ export class SessionActivityHistory {
     } finally {
       if (this.recording.get(sessionId) === recording) this.recording.delete(sessionId)
     }
-  }
-
-  async history(sessionIds: readonly SessionId[]): Promise<SessionActivityHistoryResult> {
-    const nowMs = this.deps.now()
-    const since = new Date(nowMs - SESSION_ACTIVITY_WINDOW_MS).toISOString()
-    const sessions: Record<string, SessionPhaseSample[]> = {}
-    for (const sessionId of new Set(sessionIds)) {
-      const rows = await this.deps.events.listKindSubjectSinceWithPrior(
-        SESSION_PHASE_EVENT,
-        sessionId,
-        since,
-      )
-      if (rows.length === 0) continue
-      const samples = rows
-        .map(samplePhase)
-        .filter((sample): sample is SessionPhaseSample => sample !== null)
-      if (samples.length > 0) sessions[sessionId] = samples
-    }
-    return { sampledAt: new Date(nowMs).toISOString(), sessions }
   }
 }
 

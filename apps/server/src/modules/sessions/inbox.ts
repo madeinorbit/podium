@@ -712,32 +712,16 @@ export class SessionInbox {
       }
       return false
     }
-    // The same retract as the chat's, so a stop pulls back a queued send only
-    // on the daemon's word, or while no daemon has it (POD-4776).
+    // The same withdrawal as a message's cancel (`retractTurnOnRows`), so a stop pulls back a
+    // queued send only on the daemon's word, or while no daemon has it (POD-4776).
     return (await this.retractRow(session, head)) === 'cancelled'
   }
 
   /**
-   * RETRACT A QUEUED MESSAGE BY ITS ID (POD-4776; POD-4720 §4 rule 5).
-   *
-   * A row no daemon has custody of is deleted here — nothing past the server
-   * ever held it, so nothing can type it — and a delivery command that was not
-   * handed over yet is cancelled with it. A row a daemon holds is the daemon's
-   * to withdraw: a `session.retract` machine command asks it (POD-8062), and
-   * only that command's end settles the row: withdrawn, or "too late" left to
-   * its own outcome. A machine that is away holds the command until it is
-   * back. The server never decides on its own that a row it handed on was not
-   * typed.
+   * Withdraw one queued row (POD-4776): a row no daemon has custody of is deleted here, and a
+   * delivery command not handed over yet is cancelled with it; a row a daemon holds is pulled
+   * back by a `session.retract` (POD-8062), whose end alone settles it.
    */
-  async retract(sessionId: SessionId, sourceMessageId: string): Promise<QueuedRetract> {
-    const session = this.deps.getSession(sessionId)
-    if (!session) return 'not-queued'
-    const queuedRows: Promise<QueuedInboxMessage[]> = this.deps.queue.list(sessionId)
-    const row = (await queuedRows).find((entry) => entry.sourceMessageId === sourceMessageId)
-    if (!row) return 'not-queued'
-    return await this.retractRow(session, row)
-  }
-
   private async retractRow(session: Session, row: QueuedInboxMessage): Promise<QueuedRetract> {
     // A row no machine holds is deleted (its delivery command cancelled if it waits); a held one
     // is pulled back by a `session.retract` command, whose end settles it (POD-8062).
