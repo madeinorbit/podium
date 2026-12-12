@@ -214,7 +214,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     })
 
     it('exposes runtime health with two live workspaces and no workspace id in /version', async () => {
-      const live = server.hosts.live!
+      const live = server.hosts.live
+      if (!live) throw new Error('this process has no live host')
       const a = await live.acquire(A, 'client-socket')
       const b = await live.acquire(B, 'client-socket')
       try {
@@ -232,6 +233,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           score: expect.any(Number),
         })
         expect(body.runtime).toMatchObject({
+          readErrors: { jobLag: false, machineCommands: false },
           jobLag: expect.any(Array),
           machineCommands: expect.any(Array),
           eventLoopDelayP99Ms: expect.any(Number),

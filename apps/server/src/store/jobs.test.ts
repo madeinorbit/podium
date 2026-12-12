@@ -1763,7 +1763,7 @@ describe('the due scan of a set plans on idx_jobs_due_workspace (POD-8092)', () 
     return reads
   }
 
-  it('500 ids: one statement through the new index; 10,000 waiting rows outside the set are not read', async () => {
+  it('500 ids: scan and lag use the served index; 10,000 waiting rows outside the set are not read', async () => {
     kinds.define({
       kind: 'test.flagged',
       payload: NO_PAYLOAD,
@@ -1797,8 +1797,8 @@ describe('the due scan of a set plans on idx_jobs_due_workspace (POD-8092)', () 
     } finally {
       detach()
     }
-    expect(statements).toHaveLength(1)
-    const reads = await jobReads(statements[0] as string)
+    expect(statements).toHaveLength(2)
+    const reads = (await Promise.all(statements.map(jobReads))).flat()
     expect(reads.length, reads.join(' | ')).toBeGreaterThan(0)
     for (const read of reads) {
       if (testStoreEngine() === 'pg') {

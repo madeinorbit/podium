@@ -131,7 +131,7 @@ export interface RuntimeHealthSources {
 
 /**
  * Native delay histogram, read on demand and reset at the existing minute summary. It adds
- * no JavaScript timer. Summary calls from multiple runners/heartbeats coalesce per process.
+ * no JavaScript timer. Summary calls from multiple runners and reads coalesce per process.
  */
 export class ProcessRuntimeHealth {
   private readonly delay = monitorEventLoopDelay({ resolution: 20 })

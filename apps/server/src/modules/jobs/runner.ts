@@ -1,12 +1,13 @@
 /**
  * THE JOB RUNNER (POD-7291; POD-6954 design 4.7): finds due jobs, takes them, runs them.
  *
- * TWO BOUNDED READS PER POLL. Every poll interval (with jitter, so the runners of many processes spread
- * out) and on every job wake-up, the runner reads the next due rows of its lane in ONE bounded
- * statement (`JobsRepository.due`), plus one per-kind lag aggregate (including full pools), and shuffles them so two runners do not race for the same row
- * first, and claims as many as it has room for, each with one guarded update. A claim another
- * runner won returns nothing; the database lets exactly one win. A process with nothing due
- * issues that read and nothing else: no statement names an idle workspace.
+ * TWO BOUNDED READS PER POLL. Every poll interval (with jitter, so runners spread out) and on
+ * every job wake-up, the runner reads the next due rows of its lane in one bounded statement
+ * (`JobsRepository.due`), plus one per-kind lag aggregate (including full pools). It shuffles
+ * the due rows so two runners do not race for the same row first, and claims as many as it has
+ * room for, each with one guarded update. A claim another runner won returns nothing; the
+ * database lets exactly one win. With nothing due, only those two reads run: no statement
+ * names an idle workspace.
  *
  * A RUN gets the job's workspace store, the parsed payload, an abort signal and `commit`: the
  * handler's last write transaction, which also finishes the row. A run that returns without

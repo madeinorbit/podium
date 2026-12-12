@@ -9,6 +9,7 @@ import { createJobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
 import { ProcessRuntimeHealth, RuntimeCounters, runtimeCounters } from '../runtime-health'
 import type { SessionStore } from '../store'
+import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { fleetDb } from './executor/sync-drizzle'
@@ -146,7 +147,8 @@ describe('runtime queue health', () => {
 
 describe('runtime delivery health', () => {
   it('counts an actual socket delivery healed by the safety poll after a dropped signal', async () => {
-    const [store] = await stores()
+    const store = await openTestStore(':memory:')
+    opened.push(store)
     const hub = new WakeUpHub({
       transport: {
         kind: 'in-process',

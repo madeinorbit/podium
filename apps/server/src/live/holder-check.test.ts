@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
+import { runtimeCounters } from '../runtime-health'
 import type { SessionStore } from '../store'
 import type { LiveHolderRow } from '../store/live-holder'
 import { openTestStore } from '../test-support/open-test-store'
@@ -109,15 +110,20 @@ describe('the check before a live load', () => {
   })
 
   it('the holder answers loaded: refused with its id; nothing is deleted', async () => {
+    const before = runtimeCounters.figures().holderChecks.refusals.workspace_held_elsewhere
     const { pipe, links, mark, check } = harness([{ holder: OTHER, loaded: true }])
     const refusal = await refusalOf(check.check(A, links, mark))
     expect(refusal.code).toBe('workspace_held_elsewhere')
     expect(refusal.heldElsewhere).toEqual({ holder: OTHER, reason: 'workspace_held_elsewhere' })
     expect(pipe.calls).toEqual([{ address: ADDRESS, call: { workspaceId: A, holder: OTHER } }])
     expect(links.released).toEqual([])
+    expect(runtimeCounters.figures().holderChecks.refusals.workspace_held_elsewhere).toBe(
+      before + 1,
+    )
   })
 
   it('another process answers at the address: the rows are left over', async () => {
+    const before = runtimeCounters.figures().holderChecks.takeovers['left-over']
     const { links, mark, check } = harness([{ holder: 'a-new-process', loaded: true }])
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
@@ -125,6 +131,7 @@ describe('the check before a live load', () => {
       seen: null,
     })
     expect(links.released).toEqual([OTHER])
+    expect(runtimeCounters.figures().holderChecks.takeovers['left-over']).toBe(before + 1)
   })
 
   it('the holder answers not loaded: the rows are left over', async () => {
@@ -134,6 +141,7 @@ describe('the check before a live load', () => {
   })
 
   it('refused twice in a row: the holder is gone', async () => {
+    const before = runtimeCounters.figures().holderChecks.takeovers.gone
     const { pipe, links, mark, check } = harness(['refused', 'refused'])
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
@@ -142,6 +150,7 @@ describe('the check before a live load', () => {
     })
     expect(pipe.calls).toHaveLength(2)
     expect(links.released).toEqual([OTHER])
+    expect(runtimeCounters.figures().holderChecks.takeovers.gone).toBe(before + 1)
   })
 
   it('a single refused call followed by an answer does not take over (acceptance 6)', async () => {
@@ -185,6 +194,7 @@ describe('the check before a live load', () => {
   })
 
   it('timeouts for less than 30 s are refused; the first dial after 30 s of them takes over', async () => {
+    const before = runtimeCounters.figures().holderChecks
     const { clock, links, mark, check } = harness(['timeout', 'timeout', 'timeout', 'timeout'])
     await refusalOf(check.check(A, links, mark))
     clock.now += 15_000
@@ -200,6 +210,9 @@ describe('the check before a live load', () => {
     })
     expect(links.released).toEqual([OTHER])
     expect(check.notAnswering.size).toBe(0)
+    const after = runtimeCounters.figures().holderChecks
+    expect(after.refusals.holder_not_answering).toBe(before.refusals.holder_not_answering + 3)
+    expect(after.takeovers['not-answering']).toBe(before.takeovers['not-answering'] + 1)
   })
 
   it('a timeout long after the last one starts a new run: nobody asked in between', async () => {

@@ -238,7 +238,10 @@ export class FeedTail {
     this.reads += 1
     const pollHealed = following.pollHealed
     following.pollHealed = false
-    const page = await this.deps.authority.committedAfter(position, pageRows)
+    const page = await this.deps.authority.committedAfter(position, pageRows).catch((error) => {
+      following.pollHealed ||= pollHealed
+      throw error
+    })
     if (this.following !== following || following.position !== position) return false
     if (page.firstSeq === undefined) return false
     if (page.missing === true || page.corrupt === true) {
@@ -266,9 +269,15 @@ export class FeedTail {
         page.oldestCommittedAt === undefined
           ? undefined
           : { committedAt: page.oldestCommittedAt, pollHealed },
-      )
+      ).catch((error) => {
+        following.pollHealed ||= pollHealed
+        throw error
+      })
     }
-    if (page.rowsRead >= pageRows) following.wanted = true
+    if (page.rowsRead >= pageRows) {
+      following.wanted = true
+      following.pollHealed ||= pollHealed
+    }
     return true
   }
 

@@ -600,6 +600,22 @@ const lagOfLane = preparedGlobal((db, t) => {
 
 const lagOfSet = preparedGlobal((db, t) => {
   const now = dbNow(db)
+  if (dialectOf(db) === 'pg') {
+    return db
+      .select({
+        kind: sql<string>`due.kind`,
+        lagMs: sql<number>`${now} - MIN(due.oldest_due_at)`.mapWith(Number),
+      })
+      .from(sql`${SERVED_WORKSPACES(db)} CROSS JOIN LATERAL (
+        SELECT kind, MIN(due_at) AS oldest_due_at FROM ${j(t)}
+        WHERE lane = ${P('lane')} AND workspace_id = served.id COLLATE "C" AND due_at <= ${now}
+        GROUP BY kind
+      ) AS due`)
+      .groupBy(sql`due.kind`)
+      .orderBy(sql`due.kind`)
+      .limit(256)
+      .prepare()
+  }
   const c = bareColumns(j(t))
   return db
     .select({ kind: c.kind, lagMs: sql<number>`${now} - MIN(${c.dueAt})`.mapWith(Number) })
@@ -608,9 +624,7 @@ const lagOfSet = preparedGlobal((db, t) => {
       and(
         sql`${c.lane} = ${P('lane')}`,
         sql`${c.dueAt} <= ${now}`,
-        dialectOf(db) === 'pg'
-          ? sql`${c.workspaceId} IN (SELECT served.id COLLATE "C" FROM ${SERVED_WORKSPACES(db)})`
-          : sql`${c.workspaceId} IN ${SERVED_WORKSPACES(db)}`,
+        sql`${c.workspaceId} IN ${SERVED_WORKSPACES(db)}`,
       ),
     )
     .groupBy(c.kind)

@@ -224,6 +224,16 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
     const device = await openDevice(cluster.route(1))
     // Let the new subscription's first poll pass before the signals are dropped.
     await delay(pollMs * 2)
+    const health = async () => {
+      const response = await fetch(`${cluster.route(1).httpUrl}/version`)
+      expect(response.status).toBe(200)
+      return (await response.json()) as {
+        runtime: {
+          wakeUps: { pollHealedDeliveries: number; latencyMs: { count: number; maxMs: number } }
+        }
+      }
+    }
+    const before = (await health()).runtime.wakeUps
     await cluster.setWakeUpsDropped(1, true)
     const id = profileIds(1, 'lost')[0] as string
     const startedAt = performance.now()
@@ -234,6 +244,10 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
     // The poll runs every `pollMs`; its read and the frame add a little.
     expect(performance.now() - startedAt).toBeLessThan(pollMs + 1_000)
     expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
+    const after = (await health()).runtime.wakeUps
+    expect(after.pollHealedDeliveries).toBeGreaterThan(before.pollHealedDeliveries)
+    expect(after.latencyMs.count).toBeGreaterThan(before.latencyMs.count)
+    expect(after.latencyMs.maxMs).toBeGreaterThan(0)
     device.expectInOrderOnce()
     await device.close()
   } finally {

@@ -14,12 +14,14 @@ const commandAge = preparedAcross(RUNTIME_COMMAND_AGE, (db, t) => {
     .select({
       kind: t.machineCommands.kind,
       oldestUndeliveredAgeMs:
-        sql<number>`${jobDatabaseNow(db)} - MIN(${t.machineCommands.createdAt})`.mapWith(Number),
-      undelivered: sql<number>`COUNT(*)`.mapWith(Number),
+        sql<number>`${jobDatabaseNow(db)} - MIN(${t.machineCommands.createdAt})`
+          .mapWith(Number)
+          .as('oldest_undelivered_age_ms'),
+      undelivered: sql<number>`COUNT(*)`.mapWith(Number).as('undelivered'),
       waitingForOfflineMachine:
-        sql<number>`SUM(CASE WHEN ${t.machineLinks.machineId} IS NULL THEN 1 ELSE 0 END)`.mapWith(
-          Number,
-        ),
+        sql<number>`SUM(CASE WHEN ${t.machineLinks.machineId} IS NULL THEN 1 ELSE 0 END)`
+          .mapWith(Number)
+          .as('waiting_for_offline_machine'),
     })
     .from(t.machineCommands)
     .leftJoin(
