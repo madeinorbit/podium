@@ -168,7 +168,8 @@ export type ServerTransferPromoteRefusal = {
  */
 export interface TransferVault {
   state(): 'ready' | 'empty' | 'locked'
-  status(): { keyPath: string }
+  /** The fixed path remains available after the transfer fences the source store. */
+  loadedStatus(): { keyPath: string }
   /** The data key; null when the vault has none it can open. The caller wipes it. */
   exportDataKey(): Buffer | null
 }

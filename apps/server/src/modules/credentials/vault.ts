@@ -226,7 +226,7 @@ export class Vault implements VaultKeyCheck {
     return this.loadedStatus()
   }
 
-  /** Synchronous diagnostics for the store that just opened this vault. */
+  /** Diagnostics after a load, or the fixed key path while a transfer fences the store. */
   loadedStatus(): VaultStatus {
     return {
       keyPath: this.keyPath,
@@ -313,13 +313,11 @@ export class Vault implements VaultKeyCheck {
     const buffer = Buffer.from(plaintext, 'utf8')
     const attempt = async () => save(await this.seal(bound, buffer))
     try {
-      try {
-        return await attempt()
-      } catch (error) {
-        if (!(error instanceof VaultResetError)) throw error
-        await this.load()
-        return await attempt()
-      }
+      return await attempt()
+    } catch (error) {
+      if (!(error instanceof VaultResetError)) throw error
+      await this.load()
+      return await attempt()
     } finally {
       buffer.fill(0)
     }

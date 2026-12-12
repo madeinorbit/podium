@@ -588,7 +588,7 @@ describe('ServerTransferService vault key hand-over', () => {
 
   const vault = (state: 'ready' | 'empty' | 'locked' = 'ready') => ({
     state: () => state,
-    status: () => ({ keyPath }),
+    loadedStatus: () => ({ keyPath }),
     exportDataKey: () => (state === 'ready' ? Buffer.from(dataKey) : null),
   })
   const capableTarget = () => ({

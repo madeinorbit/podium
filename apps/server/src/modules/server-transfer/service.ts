@@ -1261,7 +1261,7 @@ export class ServerTransferService {
     if (!vault) return undefined
     try {
       if (vault.state() === 'locked') return undefined
-      const path = vault.status().keyPath
+      const path = vault.loadedStatus().keyPath
       try {
         await (this.deps.removeVaultKeyFile ?? ((file) => rm(file, { force: true })))(path)
         return undefined

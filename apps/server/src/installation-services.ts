@@ -170,7 +170,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     // this always answers; a registry built over a bare store still constructs.
     vault: {
       state: () => store.vault.state(),
-      status: () => store.vault.loadedStatus(),
+      loadedStatus: () => store.vault.loadedStatus(),
       exportDataKey: () => store.vault.exportDataKey(),
     },
     targetLinkKind: (machineId) => parts.daemonLinks.daemonLinkKind(machineId),
