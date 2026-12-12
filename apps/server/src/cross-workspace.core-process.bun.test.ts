@@ -169,6 +169,13 @@ function inputsOf(daemon: FakeDaemon, sessionId: SessionId, from: number): strin
  * Written as a deploy step would, before any server process starts.
  */
 async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspace[]) {
+  const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (error) {
+      throw new Error(`seed step '${name}' failed: ${(error as Error).message}`, { cause: error })
+    }
+  }
   const database = await StoreDatabase.open(url, null, { wakeUp: storeWakeUpOptions() })
   const scope = fixtureWriteScope()
   const owner = asUserId(SAME_IDS.memberId)
@@ -177,88 +184,96 @@ async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspac
       const { marker, machineId, cwd } = workspace
       const store = await database.workspace(workspace.id)
       await store.attachChangeLog()
-      const { ledger } = composeWorkspaceLedger(store, { now: Date.now })
-      await ledger.writes.system('boot.reconcile').commit({
-        write: async () => {
-          await store.repos.addRepo(cwd, machineId)
-        },
-      })
-      const repoId = await store.repos.resolveRepoIdForPath(cwd, machineId)
-      const at = new Date().toISOString()
-      await store.issues.upsertIssue(
-        scope,
-        issueRowFixture({
-          id: SAME_ISSUE.id,
-          seq: SAME_ISSUE.seq,
-          ownerUserId: owner,
-          createdByActor: owner,
-          createdByOnBehalfOf: owner,
-          repoPath: cwd,
-          repoId,
-          title: `${marker}issue needle`,
-          description: `${marker}issue text`,
-          stage: 'backlog',
-          worktreePath: null,
-          branch: null,
-          machineId: null,
-          parentId: null,
-          linearId: null,
-          linearIdentifier: null,
-          linearUrl: null,
-          humanQuestionAskedBy: null,
-          revision: 1,
-          deferUntil: null,
-          deletedAt: null,
-          createdAt: at,
-          updatedAt: at,
-        }),
+      composeWorkspaceLedger(store, { now: Date.now })
+      // Direct writes, as provision.ts makes its own: no server has run, so no capture guard
+      // row exists for a ledger commit to name.
+      await step('repository', () => store.repos.addRepo(cwd, machineId))
+      const repoId = await step('repository id', () =>
+        store.repos.resolveRepoIdForPath(cwd, machineId),
       )
-      await store.conversations.index.upsert(scope, [
-        {
-          id: SAME_CONVERSATION,
-          agentKind: 'claude-code',
-          providerId: 'claude-code',
-          title: `${marker}conversation needle`,
-          projectPath: cwd,
-          createdAt: at,
-          updatedAt: at,
-          messageCount: 1,
-          machineId: asMachineId(machineId),
-        } as never,
-      ])
+      const at = new Date().toISOString()
+      await step('issue', () =>
+        store.issues.upsertIssue(
+          scope,
+          issueRowFixture({
+            id: SAME_ISSUE.id,
+            seq: SAME_ISSUE.seq,
+            ownerUserId: owner,
+            createdByActor: owner,
+            createdByOnBehalfOf: owner,
+            repoPath: cwd,
+            repoId,
+            title: `${marker}issue needle`,
+            description: `${marker}issue text`,
+            stage: 'backlog',
+            worktreePath: null,
+            branch: null,
+            machineId: null,
+            parentId: null,
+            linearId: null,
+            linearIdentifier: null,
+            linearUrl: null,
+            humanQuestionAskedBy: null,
+            revision: 1,
+            deferUntil: null,
+            deletedAt: null,
+            createdAt: at,
+            updatedAt: at,
+          }),
+        ),
+      )
+      await step('conversation', () =>
+        store.conversations.index.upsert(scope, [
+          {
+            id: SAME_CONVERSATION,
+            agentKind: 'claude-code',
+            providerId: 'claude-code',
+            title: `${marker}conversation needle`,
+            projectPath: cwd,
+            createdAt: at,
+            updatedAt: at,
+            messageCount: 1,
+            machineId: asMachineId(machineId),
+          } as never,
+        ]),
+      )
       if (workspace.index === 0) {
-        await seedSessionRow(store, scope, {
-          id: ONLY_A_SESSION,
-          ownerUserId: owner,
-          agentKind: 'shell',
-          cwd,
-          title: `${marker}only-session`,
-          name: `${marker}only-name`,
-          originKind: 'spawn',
-          conversationId: null,
-          resumeKind: null,
-          resumeValue: null,
-          status: 'exited',
-          exitCode: 0,
-          durableLabel: `podium-${ONLY_A_SESSION}`,
-          createdAt: at,
-          lastActiveAt: at,
-          lastResumedAt: null,
-          archived: false,
-          workState: null,
-          machineId,
-        } as never)
+        await step('session only in A', () =>
+          seedSessionRow(store, scope, {
+            id: ONLY_A_SESSION,
+            ownerUserId: owner,
+            agentKind: 'shell',
+            cwd,
+            title: `${marker}only-session`,
+            name: `${marker}only-name`,
+            originKind: 'spawn',
+            conversationId: null,
+            resumeKind: null,
+            resumeValue: null,
+            status: 'exited',
+            exitCode: 0,
+            durableLabel: `podium-${ONLY_A_SESSION}`,
+            createdAt: at,
+            lastActiveAt: at,
+            lastResumedAt: null,
+            archived: false,
+            workState: null,
+            machineId,
+          } as never),
+        )
       }
       // Code 1 has expired in A and lives an hour in B; code 2 the other way round. Each mint
       // schedules the workspace's one expiry job (key ''), due at its earliest expiry: now.
       const now = Date.now()
       for (const [position, code] of SAME_CODES.entries()) {
         const expired = position === workspace.index
-        await store.machinePairingCodes.issue(
-          code,
-          JSON.stringify({ note: `${marker}grant` }),
-          now - 120_000,
-          expired ? now - 60_000 : now + 60 * 60_000,
+        await step(`pairing code ${code}`, () =>
+          store.machinePairingCodes.issue(
+            code,
+            JSON.stringify({ note: `${marker}grant` }),
+            now - 120_000,
+            expired ? now - 60_000 : now + 60 * 60_000,
+          ),
         )
       }
       await database.releaseWorkspace(workspace.id)
