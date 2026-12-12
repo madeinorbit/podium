@@ -136,12 +136,6 @@ import { blobDeletionsFor } from './modules/files/delete-blobs-later'
 import { bindFileJobStorage } from './modules/files/job-storage'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
 import type { JobRunner } from './modules/jobs/runner'
-import {
-  LIVE_GRANT_KEYS_FILE_ENV,
-  type LiveGrantKeySource,
-  liveGrantKeySource,
-} from './modules/live-grants/keys'
-import { registerLiveGrantRoutes } from './modules/live-grants/route'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import {
   LOCAL_PIPE_SECRET_ENV,
@@ -2008,44 +2002,6 @@ async function bootServer(
   app.use('/live/*', guard)
   // The keys: the configured file is the process's, read once; otherwise each workspace's own
   // secrets, with their read cached per data composition (DATABASE_RING_TTL_MS).
-  const liveGrantKeyFile = process.env[LIVE_GRANT_KEYS_FILE_ENV]
-  const liveGrantFileKeys = liveGrantKeyFile
-    ? // With a file no workspace's secrets are read.
-      liveGrantKeySource({
-        file: liveGrantKeyFile,
-        hosted,
-        secrets: { liveGrantKeys: async () => undefined },
-      })
-    : undefined
-  const liveGrantKeysByData = new WeakMap<DataComposition, LiveGrantKeySource>()
-  const liveGrantKeysOf = (data: DataComposition): LiveGrantKeySource => {
-    if (liveGrantFileKeys) return liveGrantFileKeys
-    let keys = liveGrantKeysByData.get(data)
-    if (keys === undefined) {
-      keys = liveGrantKeySource({ hosted, secrets: data.store.secrets })
-      liveGrantKeysByData.set(data, keys)
-    }
-    return keys
-  }
-  registerLiveGrantRoutes(app, (request) => {
-    const data = workspaceOf<DataComposition>(request)
-    return {
-      member: async (request) => {
-        const resolution = await memberOfRequest(request)
-        return resolution.kind === 'member'
-          ? { principal: resolution.principal, role: resolution.role }
-          : undefined
-      },
-      workspace: data.id,
-      sources: {
-        sessions: data.store.sessions,
-        // The machine rows and their grant edges, as stored: no connection state.
-        machines: storedMachineRows(data.store),
-        repos: data.store.repos,
-      },
-      keys: liveGrantKeysOf(data),
-    }
-  })
   /**
    * The host-local first-run bootstrap, which acts as the earliest admin
    * before anyone can sign in. Never on a server whose mode has no default

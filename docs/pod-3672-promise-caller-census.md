@@ -44,7 +44,7 @@ All discoveries were filed as top-level Proposed work with `discovered-from` edg
 +   const approved = this.approvedTarget(channel)
 ```
 
-Three failures were explicitly checked for `AssertionError: expected false to be true`: exact asynchronous approval, active pending grant, and the first live-grant approval check. The other two were the undispatched pending grant and the issuance error `Coordinator update requires approval of the exact target.` The negative guard cases continued to pass. This was a behavioral Vitest failure, not a typecheck or import failure.
+Three failures were explicitly checked for `AssertionError: expected false to be true`: exact asynchronous approval, active pending grant, and the first live grant approval check. The other two were the undispatched pending grant and the issuance error `Coordinator update requires approval of the exact target.` The negative guard cases continued to pass. This was a behavioral Vitest failure, not a typecheck or import failure.
 
 The focused command was:
 

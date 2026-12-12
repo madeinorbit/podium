@@ -268,7 +268,7 @@ describe('hosted edge, two workspaces in one database', () => {
     const hono = new Hono()
     hono.use('*', edge.middleware)
     const guard = clientAuthGuard({ memberOfRequest, renew: async () => new Headers() })
-    for (const prefix of ['/trpc/*', '/sync/*', '/live/*', '/files/*']) hono.use(prefix, guard)
+    for (const prefix of ['/trpc/*', '/sync/*', '/files/*']) hono.use(prefix, guard)
     hono.use('/desktop-stream/*', (c, next) =>
       isDesktopViewPath(c.req.path) ? next() : guard(c, next),
     )
@@ -594,7 +594,6 @@ describe('hosted edge, two workspaces in one database', () => {
       '/%66iles/asset',
       '/%74rpc/machines.list',
       '/%73ync/bootstrap',
-      '/%6cive/grant',
       '/auth/%6dobile-pair/start',
     ]
     const paths = [...named, ...HTTP_BOUND.map((entry) => encoded(samplePath(entry)))]
@@ -614,7 +613,6 @@ describe('hosted edge, two workspaces in one database', () => {
       '/%66iles/asset',
       '/%74rpc/x',
       '/%73ync/bootstrap',
-      '/%6cive/grant',
       '/auth/%6dobile-pair/start',
       '/auth/%6dembers/list',
       '/auth/%61dmin/viewer',

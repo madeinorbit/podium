@@ -11,7 +11,6 @@
  *   refused `workspace_selector_conflict`;
  * - `/mcp`: a token resolves in its own workspace only; one of A with B's selector is an unknown
  *   token (401);
- * - live grants: a grant asked in B names only B's sessions, signed for B;
  * - assets: a session of A is readable by its owner through P (no registry: the bytes are a
  *   machine query, here to an offline machine), and a session of A through B is no session;
  * - `/version` of P: process totals only, no installation field, no workspace id, no load;
@@ -20,14 +19,9 @@
  *   composition only while it is live there.
  */
 import { expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { LiveGrantKeyRing, mintLiveGrantKey, verifyLiveGrant } from '@podium/live-grants'
 import { CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION } from '@podium/protocol'
 import WebSocket from 'ws'
-import { LIVE_GRANT_KEYS_FILE_ENV } from './modules/live-grants/keys'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   type CoreWorkspaceHosts,
@@ -46,7 +40,6 @@ const ONLY_A = 'ses_data_only_a'
 const ISSUE = 'iss_1'
 /** One artifact id in both workspaces. */
 const ARTIFACT = 'abc123'
-const ring = new LiveGrantKeyRing([mintLiveGrantKey('k-data-routes')])
 
 interface Member {
   memberId: string
@@ -62,10 +55,9 @@ async function until(check: () => boolean | Promise<boolean>, timeoutMs = 5_000)
   }
 }
 
-async function split(engine: 'sqlite' | 'pg', keyFile: string) {
+async function split(engine: 'sqlite' | 'pg') {
   const env = {
     [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`,
-    [LIVE_GRANT_KEYS_FILE_ENV]: keyFile,
     PODIUM_DEVELOPMENT: '1',
     PODIUM_PUBLIC_URL: 'https://podium.example',
   }
@@ -138,10 +130,7 @@ async function client(cluster: Cluster, workspace: string, cookie: string) {
 
 for (const engine of ['sqlite', 'pg'] as const) {
   test(`${engine}: the data routes serve A and B from an api process, each from its own rows`, async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'podium-data-routes-'))
-    const keyFile = join(dir, 'live-grant-keys.json')
-    writeFileSync(keyFile, ring.toJson({ includePrivate: true }))
-    const cluster = await split(engine, keyFile)
+    const cluster = await split(engine)
     try {
       // (3) P's /version before anything else: the process only, and it loads nothing.
       const before = (await cluster.workspace(P, { op: 'hosts' })) as CoreWorkspaceHosts
@@ -257,29 +246,15 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(await mcp(B, tokenA)).toBe(401)
       expect(await mcp(A, tokenB)).toBe(401)
 
-      // (1, 2) Live grants: each names its own workspace's sessions and is signed for it.
-      const grantIn = async (workspace: string, person: Member) => {
-        const response = await send(cluster, P, workspace, '/live/grant', {
-          cookie: person.cookie,
-          body: { sessions: [SAME_SESSION, ONLY_A] },
-        })
-        expect(response.status).toBe(200)
-        const { grant } = (await response.json()) as { grant: string }
-        const verified = verifyLiveGrant(grant, {
-          keys: ring.publicOnly(),
-          workspace,
-          kind: 'client',
-        })
-        if (!verified.ok) throw new Error(verified.refusal)
-        expect(verified.grant.member).toBe(person.memberId)
-        const other = workspace === A ? B : A
+      // The retired minting endpoint is absent on both server roles.
+      for (const index of [P, M]) {
         expect(
-          verifyLiveGrant(grant, { keys: ring.publicOnly(), workspace: other, kind: 'client' }),
-        ).toEqual({ ok: false, refusal: 'wrong-workspace' })
-        return [...verified.grant.sessionIds()].sort()
+          (await send(cluster, index, A, '/live/grant', {
+            cookie: alice.cookie,
+            body: { sessions: [SAME_SESSION] },
+          })).status,
+        ).toBe(404)
       }
-      expect(await grantIn(A, alice)).toEqual([ONLY_A, SAME_SESSION].sort())
-      expect(await grantIn(B, bob)).toEqual([SAME_SESSION])
 
       // (4) The desktop stream: not registered on P; on M only while the workspace is live there.
       // Checked before the asset reads below: a relayed machine query is answered in the link
@@ -337,7 +312,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(versionAfter.process.registriesConstructed).toBe(0)
     } finally {
       await cluster.close()
-      rmSync(dir, { recursive: true, force: true })
     }
   }, 240_000)
 }

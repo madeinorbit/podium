@@ -40,7 +40,7 @@ import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { seedAgentSessions } from './test-support/agent-session-rows'
 import { holdInProcessLink } from './test-support/host-daemon'
-import { addMember } from './test-support/live-grant-fixture'
+import { addMember } from './test-support/member-machine-fixture'
 import { openTestStore } from './test-support/open-test-store'
 
 type RelayResult = Extract<ControlMessage, { type: 'agentRelayResult' }>

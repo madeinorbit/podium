@@ -923,7 +923,6 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:GET /sync/delta', '/sync/', A),
   route('http:POST /sync/collections', '/sync/', A),
   route('http:POST /trpc/*', '/trpc/', A),
-  route('http:POST /live/grant', '/live/', A),
   route('http:GET /files/asset', '/files/', spec('d', 'POD-8091', 'POD-8024')),
   route('http:GET /files/artifact/:issueId/:artifactId/*', '/files/', A),
   route('http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*', '/files/', A),
