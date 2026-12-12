@@ -22,6 +22,8 @@
  *  (b) Every hand-list entry names a file that exists and a symbol that occurs in it.
  *  (c) {@link COMPOSITION_CALLS} are made only in {@link COMPOSITION_FILES} (and tests).
  *  (d) Every entry that names a two-workspace case names one that exists, by its test name.
+ *  (e) None of {@link REMOVED_NAMES} occurs in the server's sources (tests excluded): the names
+ *      of the one-workspace process (POD-8095), which serves many workspaces now.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -279,10 +281,6 @@ export const COMPOSITION_FILES: readonly { file: string; reason: string }[] = [
     reason: "the job runner's default store opener",
   },
   {
-    file: 'apps/server/src/background-worker.ts',
-    reason: "the background worker's identity lane, beside its job runner",
-  },
-  {
     file: 'apps/server/src/modules/files/cleanup-refs.ts',
     reason: 'the file cleanup of a workspace, run by a job',
   },
@@ -290,6 +288,21 @@ export const COMPOSITION_FILES: readonly { file: string; reason: string }[] = [
     file: 'apps/server/src/store.ts',
     reason: 'StoreDatabase and SessionStore.open define and open the store',
   },
+]
+
+/**
+ * The names of a process that served one workspace (rule e, POD-8095): its start options, the
+ * readers of that one workspace and the list of routes that read it. A process serves many
+ * workspaces, and reaches each through the composition of its request, socket or job.
+ */
+export const REMOVED_NAMES: readonly string[] = [
+  'loadedWorkspaceId',
+  'hostedWorkspaceId',
+  'storeWorkspace:',
+  'opts.workspaceSlug',
+  'opts.workspaceId',
+  'reached the registry of',
+  'ROUTES_NOT_CONVERTED',
 ]
 
 /** The two-workspace test file whose test names the entries cite (rule d). */
@@ -734,7 +747,7 @@ export function scanAll(sources: readonly { file: string; source: string }[]): C
   return sources.flatMap(({ file, source }) => scanSource(file, source, written))
 }
 
-/** Every refusal of the four rules, one line each. */
+/** Every refusal of the five rules, one line each. */
 export function checkWorkspaceScopeInput(input: CheckInput): string[] {
   const errors: string[] = []
   const candidates = scanAll(input.sources)
@@ -782,7 +795,16 @@ export function checkWorkspaceScopeInput(input: CheckInput): string[] {
     input.compositionSources ??
     input.sources.filter(({ file }) => file.startsWith('apps/server/src/'))
   for (const { file, source } of serverSources) {
-    if (allowed.has(file) || skipped(file)) continue
+    if (skipped(file)) continue
+    source.split('\n').forEach((text, index) => {
+      for (const name of REMOVED_NAMES)
+        if (text.includes(name))
+          errors.push(
+            `${file}:${index + 1}: [removed] ${name} names the one-workspace process; a process ` +
+              'serves many workspaces (REMOVED_NAMES in scripts/check-workspace-scope.ts)',
+          )
+    })
+    if (allowed.has(file)) continue
     for (const call of scanCompositionCalls(file, source))
       errors.push(
         `${call.file}:${call.line}: [composition] ${call.label} is made only by the compositions ` +

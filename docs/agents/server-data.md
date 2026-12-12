@@ -111,6 +111,32 @@ ON CONFLICT (workspace_id, kind) DO UPDATE SET generation = sync_kind.generation
 
 (`WHERE true` settles SQLite's parse of an upsert over a `SELECT`.) A bump that names one workspace, or no workspace, is wrong: on a hosted database it would leave the other workspaces' clients on stale records.
 
+**A process serves many workspaces.** No start option, plugin hook or role names one workspace
+(POD-8095): a hosted process starts with none loaded, and loads each on its first request,
+socket or job. Two rules follow:
+
+- Reach workspace state only through the composition of your request, socket or job, never
+  from a variable of the process. A web route calls `workspaceOf(request)`; a client socket
+  frame reads the socket's hold; a job handler gets its workspace's store or live composition
+  from the runner for that run.
+- A web handler gets the data composition (`DataComposition`: the store, the identity, the
+  files) and never the registry. A handler that still needs live state reaches it only through
+  `liveOf(request)` (`srv/live/live-bridge.ts`), and only as a row of
+  `srv/live/live-bridge-allowlist.ts`; that list only shrinks.
+
+Before and after (design POD-8084, section 2.3):
+
+| Handler | Before | After |
+|---|---|---|
+| HTTP route | closes over the `store`, `registry` and `identity` of `startServer` | `workspaceOf(c.req.raw)`: its `store`, `identity`, `files` |
+| tRPC procedure | `ctx.registry`, `ctx.repos`, `ctx.users` | the data parts of `workspaceOf(request)`; live state only through the bridge |
+| Client socket frame | the closure's `registry.clientGateway` | the socket's hold: `socket.data.hold.workspace.registry` |
+| Job of lane `machine-link` | the one registry's `ctx.modules` | the job's workspace's live composition, held for the run |
+| Plugin | `register({ modules, bus })` of the one workspace | `workspaceOf(request)` in its routes; `onWorkspace` and `onMachineWorkspace` per workspace |
+
+`bun run lint:workspace-scope` refuses the names of the one-workspace process in the server's
+sources (`REMOVED_NAMES` in `scripts/check-workspace-scope.ts`).
+
 **Process-level state is listed.** A top-level binding or `static` field in the server and in `packages/runtime`, `logger`, `model`, `sync` and `harness` that holds anything a process fills (a `new Map()`, an empty or written literal, a `let`, a call outside the pure-factory allowlist) has an entry in `apps/server/src/process-state.ts`: its key, its verdict and, when it holds workspace data, the name of its two-workspace case in `store/workspace-scope.test.ts`. `bun run lint:workspace-scope` finds a new one and refuses it until it is listed. It does not prove how an entry is keyed: the named case does.
 
 **Repairs of old installs run at the start of the install, never in a load.** A workspace load writes nothing a migration could have written, and reads no `data_migration:` receipt. The repairs that remain (`repairOldInstall` in `apps/server/src/installation.ts`) run once per start of a self-hosted install, behind their receipts. A hosted workspace was never such an install. So the data move tool (cloud-requirements R10, POD-8152) must take its source from an install that has started once on the current version: an older source can still hold data these repairs have not reached.

@@ -263,13 +263,13 @@ describe('server process roles', () => {
     expect(server.jobs().runners.map((runner) => runner.lane)).toEqual(['machine-link'])
   })
 
-  it('refuses to boot a role it does not know or does not have', async () => {
+  it('refuses to boot a role it does not know', async () => {
     await expect(startServer({ port: 0, roles: ['api', 'cache'] })).rejects.toThrow(
       /unknown server role 'cache'/,
     )
-    await expect(startServer({ port: 0, roles: ['room'] })).rejects.toThrow(
-      /'room' role is not in this build/,
-    )
+    // The live traffic is the `machine` role's: `room` is no role (POD-8095).
+    process.env.PODIUM_SERVER_ROLES = 'room'
+    await expect(startServer({ port: 0 })).rejects.toThrow(/unknown server role 'room'/)
     process.env.PODIUM_SERVER_ROLES = 'worker,'
     expect([...parseServerProcessRoles(process.env.PODIUM_SERVER_ROLES)]).toEqual(['worker'])
   })

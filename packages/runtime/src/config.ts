@@ -2628,28 +2628,21 @@ export function resolveLoggingMode(
 // ---------------------------------------------------------------------------
 
 /**
- * The parts one server binary can run. `api` serves HTTP; `machine` holds the client
- * request socket (`/client`) and the daemon links (`/daemon`, `/machine`); `sync` is the
- * Sync process, which only pushes saved changes to client apps over `/feed` and never
- * writes (POD-7766); `worker` runs background jobs; `room` carries live traffic. A
- * self-hosted server runs `api`, `machine` and `worker` in one process; a hosted
- * deployment runs pools that each name theirs. Migrating the database is not a role: it is
+ * The parts one server binary can run. `api` serves HTTP from the database and holds no
+ * session object; `machine` holds the live traffic: the client request socket (`/client`)
+ * and the daemon links (`/daemon`, `/machine`); `sync` is the Sync process, which only
+ * pushes saved changes to client apps over `/feed` and never writes (POD-7766); `worker`
+ * runs background jobs. A self-hosted server runs `api`, `machine` and `worker` in one
+ * process; a hosted deployment runs pools that each name theirs, and never `api` and
+ * `machine` in one process. Migrating the database is not a role: it is
  * the `podium server migrate` deploy step.
  *
  * Until POD-7766 `sync` named what `machine` names now. A list that still says `sync` with
  * another role is refused (see {@link parseServerProcessRoles}), so a deployment that kept
  * the old name cannot come up without its daemon links.
  */
-export const SERVER_PROCESS_ROLES = ['api', 'sync', 'machine', 'worker', 'room'] as const
+export const SERVER_PROCESS_ROLES = ['api', 'sync', 'machine', 'worker'] as const
 export type ServerProcessRole = (typeof SERVER_PROCESS_ROLES)[number]
-
-/** The roles this build can run. `room` keeps its name until POD-7313 adds it. */
-export const AVAILABLE_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
-  'api',
-  'sync',
-  'machine',
-  'worker',
-]
 
 /**
  * What a process named by no role list runs: every available role but `sync`, which is a
@@ -2665,9 +2658,9 @@ export const DEFAULT_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
 export const SERVER_ROLES_ENV = 'PODIUM_SERVER_ROLES'
 
 /**
- * Parse a list of role names: `"api,machine"` or `['api', 'machine']`. An unknown name, a role
- * this build does not have, an empty list, or `sync` together with any other role throws,
- * naming what is accepted: a process that runs less than it was asked to must not boot.
+ * Parse a list of role names: `"api,machine"` or `['api', 'machine']`. An unknown name, an
+ * empty list, or `sync` together with any other role throws, naming what is accepted: a
+ * process that runs less than it was asked to must not boot.
  */
 export function parseServerProcessRoles(
   raw: string | readonly string[],
@@ -2676,18 +2669,14 @@ export function parseServerProcessRoles(
   const names = (typeof raw === 'string' ? raw.split(',') : raw)
     .map((name) => name.trim())
     .filter((name) => name !== '')
-  const accepted = AVAILABLE_SERVER_PROCESS_ROLES.join(', ')
+  const accepted = SERVER_PROCESS_ROLES.join(', ')
   if (names.length === 0) throw new Error(`${source} names no server role; accepted: ${accepted}`)
   const roles = new Set<ServerProcessRole>()
   for (const name of names) {
     if (!(SERVER_PROCESS_ROLES as readonly string[]).includes(name)) {
       throw new Error(`${source}: unknown server role '${name}'; accepted: ${accepted}`)
     }
-    const role = name as ServerProcessRole
-    if (!AVAILABLE_SERVER_PROCESS_ROLES.includes(role)) {
-      throw new Error(`${source}: the '${role}' role is not in this build; accepted: ${accepted}`)
-    }
-    roles.add(role)
+    roles.add(name as ServerProcessRole)
   }
   if (roles.has('sync') && roles.size > 1) {
     throw new Error(

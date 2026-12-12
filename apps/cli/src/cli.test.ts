@@ -394,7 +394,7 @@ describe('resolvePlan — launch matrix', () => {
     for (const [argv, message] of [
       [['server', '--roles', 'api,cache'], /unknown server role 'cache'/],
       [['server', '--roles', 'api,sync'], /machine/],
-      [['server', '--roles', 'room'], /'room' role is not in this build/],
+      [['server', '--roles', 'room'], /unknown server role 'room'/],
       [['server', '--roles', ''], /names no server role/],
       [['all-in-one', '--roles', 'api'], /applies to `podium server` only/],
     ] as const) {

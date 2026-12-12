@@ -193,7 +193,8 @@ export function makeIssueClient(baseUrl: string, opts: IssueClientOptions = {}):
         'cookie',
         `${deviceSignInCookieName(origin.protocol)}=${encodeURIComponent(sessionToken)}`,
       )
-    if (opts.workspaceId) headers.set('Podium-Workspace-Id', opts.workspaceId)
+    const { workspaceId } = opts
+    if (workspaceId) headers.set('Podium-Workspace-Id', workspaceId)
     const res = await doFetch(input as never, { ...init, headers })
     if (res.ok) return res
     // Read once: a Response body can only be consumed once, so hand the link a fresh

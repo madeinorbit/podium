@@ -440,7 +440,11 @@ The server binary is one program with several parts. A process runs any mix of
 every self-hosted install runs (one service, SQLite, nothing to configure). The
 Sync process (`sync`) is always a process of its own: a self-hosted server starts
 one as its child (below), and a hosted deployment runs a pool of `sync` processes.
-A hosted deployment runs a pool of processes per role over one Postgres.
+A hosted deployment runs a pool of processes per role over one Postgres, and never
+runs `api` and `machine` in one process: `api` and `machine` are separate processes.
+A self-hosted server still runs both in its one process; once POD-8168 has landed it
+runs the `machine` role as a child process, beside its Sync child and its background
+worker child.
 
 | Role | What the process runs |
 |---|---|
@@ -448,9 +452,11 @@ A hosted deployment runs a pool of processes per role over one Postgres.
 | `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, the in-process daemon link an all-in-one daemon uses, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). It loads a workspace's live state (its sessions, machines and messaging) after a link or client socket is admitted, and runs that workspace's loops: the effect runner and its sweep, machine nudges and commands, the delivery and queued-input sweeps, the quota sampler and backfill, the operations cleanup. On a self-hosted server it also runs the update target's resolution and refresh and the update reconciler's boot sweep. |
 | `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health` and `/version` only. It cannot be listed with another role. |
 | `worker` | Background work that needs no workspace loaded: the background jobs (below), the sweep of temp files left by interrupted writes and, in a process that also holds the self-hosted workspace, the sign-in carry-over sweep, the transcript lake conversion and the recovery-snapshot catalogue. A worker-only process builds no workspace composition and no session registry. |
-| `room` | Reserved for the live room (POD-7313). Not in this build: naming it fails the boot. |
 
-**Workspaces load on demand.** A hosted process names no workspace when it starts. Its `api`
+**Workspaces load on demand.** A process serves many workspaces. A hosted process is started
+with no workspace: the composition root names none, and hands the server only a function that
+gives each workspace's identity seam (`startServer({ mode: 'hosted', workspaces: { identity } })`;
+its background worker root takes the same function). Its `api`
 role loads a workspace's data on the first request that names it; its `machine` role loads the
 workspace's live state only once a daemon link or a client socket of that workspace is admitted,
 and drops it 60 seconds after the last one closed (a workspace that admitted nobody is dropped at
@@ -518,8 +524,9 @@ Name the roles in one of three places, first one wins:
 2. `podium server --roles api,machine`;
 3. `PODIUM_SERVER_ROLES=api,machine` in the process's environment.
 
-The list is comma-separated; spaces around names are ignored. An unknown name,
-`room`, an empty list, or `sync` together with any other role fails the boot (the CLI reports it as a usage error
+The list is comma-separated; spaces around names are ignored. An unknown name
+(`room` among them: live traffic is the `machine` role's), an empty list, or `sync`
+together with any other role fails the boot (the CLI reports it as a usage error
 before anything starts), naming the accepted roles: a process that runs less
 than it was asked to must not come up looking healthy. `--roles` belongs to
 `podium server` only; `all-in-one` hosts a daemon beside its server and always

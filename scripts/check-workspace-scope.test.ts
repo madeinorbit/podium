@@ -3,6 +3,7 @@ import {
   type CheckInput,
   checkWorkspaceScopeInput,
   type ListedEntry,
+  REMOVED_NAMES,
   scanSource,
 } from './check-workspace-scope'
 
@@ -78,6 +79,32 @@ describe('the workspace scope check', () => {
       expect.stringContaining(`${SERVER}:2: [composition] database.workspace(`),
       expect.stringContaining(`${SERVER}:3: [composition] openServerIdentity(`),
     ])
+  })
+
+  it('refuses every name of the one-workspace process in the server, and none in its tests (POD-8095)', () => {
+    const names = [
+      'loadedWorkspaceId',
+      'hostedWorkspaceId',
+      'storeWorkspace:',
+      'opts.workspaceSlug',
+      'opts.workspaceId',
+      'reached the registry of',
+      'ROUTES_NOT_CONVERTED',
+    ]
+    expect([...REMOVED_NAMES]).toEqual(names)
+    for (const name of names) {
+      const source = `export const ok = 1\n// ${name}`
+      expect(check({ sources: [{ file: SERVER, source }] }), name).toEqual([
+        expect.stringContaining(`${SERVER}:2: [removed] ${name} names the one-workspace process`),
+      ])
+      // A test, test support or a file outside the server may say it.
+      for (const file of [
+        'apps/server/src/modules/example/thing.test.ts',
+        'apps/server/src/test-support/example.ts',
+        RUNTIME,
+      ])
+        expect(check({ sources: [{ file, source }] }), `${name} in ${file}`).toEqual([])
+    }
   })
 
   it('refuses an entry whose named two-workspace case does not exist', () => {
