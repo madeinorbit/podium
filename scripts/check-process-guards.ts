@@ -9,17 +9,24 @@
  * one of its reasons, and every listed entry must still be found.
  *
  * THE RULE, syntactic on purpose (it may over-report; the list answers an over-report with a
- * reason). A field `this.x`, or a variable declared in a function and used by a function inside
- * it, is a guard when it is BOTH
- *  - written in a method or an inner function (an assignment, `++`/`--`, `delete`, or a call of a
- *    {@link MUTATING_METHODS} method on it; a write in the constructor or a field initializer does
- *    not count), AND
- *  - read in a condition that returns, throws, awaits or skips: the condition of an `if` whose
- *    branch returns, throws, breaks or continues; the operand of an `await`; the receiver of a
- *    `.then(` or `.finally(`; a `??=`, `||=` or `&&=` on it. A local initialized from the field
- *    (`const running = this.chains.get(key)`) reads it too.
- * PLUS every `new` of a class named in `GUARD_HELPERS` (in the list file), wherever it is made.
- * There is no rule by field name: a guard called `gate` is found like one called `busy`.
+ * reason). A field `this.x`, or a variable declared in a function and both written and read by a
+ * function inside it, is a guard when it is written in a method or an inner function (a write in
+ * the constructor, a field initializer or a static block does not count) and one of three shapes
+ * holds:
+ *  - AWAITED: a value taken from it (directly, through `.get`, `??`, a local, `Promise.all` or a
+ *    `.map` callback) is awaited, or chained with `.then(` or `.finally(`;
+ *  - KEYED EXIT: an `if` that returns, throws, breaks or continues while `.has(k)` or `.get(k)`
+ *    finds the key, and the key is set before a wait and released after it (an `await` in the
+ *    same function, or a release in a later callback: `then`, `finally`, `queueMicrotask`, …);
+ *  - EXIT WHILE SET: the same with the field itself (`if (this.running) return`, `??=`), held across
+ *    a wait the same way.
+ * A field whose every write is a timer handle is the timer allowlist's. PLUS every `new` of a class
+ * named in `GUARD_HELPERS` (in the list file), wherever it is made. There is no rule by field
+ * name: a guard called `gate` is found like one called `busy`.
+ *
+ * WHERE. `apps/server/src` and the `src` of every workspace package the server depends on
+ * (apps/server/package.json, followed through their own dependencies), without client-only
+ * packages and the NOT_SERVER_PATHS folders, which the import graph proves the server never uses.
  *
  * WHAT IT DOES NOT DO. Top-level bindings are the workspace scope check's (POD-8103,
  * check-workspace-scope.ts); timers are the timer allowlist's (server-timers.test.ts). It does not
@@ -223,7 +230,7 @@ function exits(statement: ts.Statement | undefined): boolean {
   return ts.isBlock(statement) && statement.statements.some(leaves)
 }
 
-function isFunctionLike(node: ts.Node): node is ts.SignatureDeclaration {
+function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   return (
     ts.isFunctionDeclaration(node) ||
     ts.isFunctionExpression(node) ||
@@ -744,7 +751,7 @@ export function scanGuards(
 }
 
 /** A workspace package the server depends on: its name, folder and `exports`. */
-interface ServerPackage {
+export interface ServerPackage {
   readonly name: string
   readonly dir: string
   readonly exports: Record<string, unknown> | undefined
@@ -778,11 +785,10 @@ export function serverPackages(root: string): ServerPackage[] {
 }
 
 /**
- * Folders of a server package that run only in a client app or in the daemon (the server
- * builds none of their objects), each with its reason. They are not scanned. The check refuses a
- * server file that imports one of them by its own subpath, so a folder that starts running in
- * the server cannot stay here unnoticed. (An index file that re-exports a folder does not make
- * the server run it.)
+ * Folders and files of a server package that run only in a client app or in the daemon, each with
+ * its reason. They are not scanned. {@link notServerReached} proves each one: no server file
+ * uses a name defined there, followed through the import graph, so code that starts running in
+ * the server fails the check instead of staying here unnoticed.
  */
 export const NOT_SERVER_PATHS: readonly { path: string; reason: string }[] = [
   {
@@ -799,28 +805,8 @@ export const NOT_SERVER_PATHS: readonly { path: string; reason: string }[] = [
     reason: 'the phone storage of a client app',
   },
   {
-    path: 'packages/harness/src/adapters/',
-    reason: 'agent adapters: their state providers and launchers run in the daemon',
-  },
-  {
     path: 'packages/harness/src/driver/families/',
     reason: 'harness runtimes: they run agents in the daemon',
-  },
-  {
-    path: 'packages/runtime/src/parent-process.ts',
-    reason:
-      "the installation's parent process, run by the command line and the daemon's host; no " +
-      'server process builds a ParentProcess (child-supervisor.ts imports two functions only)',
-  },
-  {
-    path: 'packages/runtime/src/server-follow.ts',
-    reason:
-      'a client app or the daemon following a server address; no server process builds a ' +
-      'ServerFollower (connect-client.ts and setup.ts import its record parser only)',
-  },
-  {
-    path: 'packages/harness/src/discovery/',
-    reason: 'agent discovery on a machine: it runs in the daemon',
   },
 ]
 
@@ -831,56 +817,231 @@ export const GUARD_SKIPPED: readonly { pattern: RegExp; reason: string }[] = [
 
 const skipped = (file: string) =>
   SKIPPED.some((rule) => rule.pattern.test(file)) ||
-  GUARD_SKIPPED.some((rule) => rule.pattern.test(file)) ||
-  NOT_SERVER_PATHS.some((rule) => file.startsWith(rule.path))
+  GUARD_SKIPPED.some((rule) => rule.pattern.test(file))
 
-/** Every scanned source file, repository-relative: the server's and its packages'. */
-export function scannedSources(root: string): { file: string; source: string }[] {
-  const sources: { file: string; source: string }[] = []
+const notServer = (file: string) => NOT_SERVER_PATHS.some((rule) => file.startsWith(rule.path))
+
+/**
+ * Every source file of the server and its packages, repository-relative, tests left out; the
+ * {@link NOT_SERVER_PATHS} files included, for {@link serverReach}.
+ */
+export function serverFiles(root: string, packages = serverPackages(root)): Map<string, string> {
+  const files = new Map<string, string>()
   const walk = (relative: string): void => {
     for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
       const file = `${relative}/${entry.name}`
       if (entry.isDirectory()) {
         if (entry.name !== 'node_modules' && !skipped(`${file}/`)) walk(file)
       } else if (entry.isFile() && /\.tsx?$/.test(entry.name) && !skipped(file))
-        sources.push({ file, source: readFileSync(join(root, file), 'utf8') })
+        files.set(file, readFileSync(join(root, file), 'utf8'))
     }
   }
-  const roots = ['apps/server/src', ...serverPackages(root).map((pkg) => `${pkg.dir}/src`)]
+  const roots = ['apps/server/src', ...packages.map((pkg) => `${pkg.dir}/src`)]
   for (const scanned of roots) if (existsSync(join(root, scanned))) walk(scanned)
-  return sources
+  return files
+}
+
+/** The scanned files: {@link serverFiles} without {@link NOT_SERVER_PATHS}. */
+export function scannedSources(
+  files: ReadonlyMap<string, string>,
+): { file: string; source: string }[] {
+  return [...files].filter(([file]) => !notServer(file)).map(([file, source]) => ({ file, source }))
+}
+
+/** One file's imports and exports, read from its text (type-only ones left out). */
+interface ModuleShape {
+  /** Names the file declares and exports itself (`default` for a default export). */
+  readonly local: Set<string>
+  /** `export { a as b } from 'm'` and `export { b }` of an imported name: b → [m, a]. */
+  readonly named: Map<string, readonly [string, string]>
+  /** `export * from 'm'`. */
+  readonly star: string[]
+  /** What the file uses when it runs: [specifier, imported name, or `*` for all of it]. */
+  readonly uses: (readonly [string, string])[]
+}
+
+const COMMENTS = /\/\*[\s\S]*?\*\/|(^|[^:'"`\\])\/\/[^\n]*/g
+const IMPORT_FROM =
+  /\bimport\s+(type\s+)?(?:([\w$]+)\s*,?\s*)?(\*\s*as\s+[\w$]+|\{[^}]*\})?\s*from\s*['"]([^'"]+)['"]/g
+const IMPORT_BARE = /\bimport\s*['"]([^'"]+)['"]/g
+const IMPORT_CALL = /(?<!typeof\s)\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+const EXPORT_FROM =
+  /\bexport\s+(type\s+)?(\*(?:\s*as\s+([\w$]+))?|\{[^}]*\})\s*from\s*['"]([^'"]+)['"]/g
+const EXPORT_LIST = /\bexport\s+(type\s+)?\{([^}]*)\}(?!\s*from\b)/g
+const EXPORT_DECL =
+  /\bexport\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|enum)\s+([\w$]+)/g
+
+/** `a, type B, c as d` → [[a, a], [c, d]] (original, local or exported name). */
+function specifiers(list: string): [string, string][] {
+  return list
+    .replace(/[{}]/g, '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part && !part.startsWith('type '))
+    .map((part) => {
+      const [original, alias] = part.split(/\s+as\s+/)
+      return [original as string, (alias ?? original) as string]
+    })
+}
+
+function moduleShape(source: string): ModuleShape {
+  const text = source.replace(COMMENTS, '$1')
+  const shape: ModuleShape = { local: new Set(), named: new Map(), star: [], uses: [] }
+  const importedAs = new Map<string, readonly [string, string]>()
+  for (const [, typeOnly, defaultName, list, from] of text.matchAll(IMPORT_FROM)) {
+    if (typeOnly) continue
+    const spec = from as string
+    if (defaultName) {
+      shape.uses.push([spec, 'default'])
+      importedAs.set(defaultName, [spec, 'default'])
+    }
+    if (list?.startsWith('*')) shape.uses.push([spec, '*'])
+    else if (list)
+      for (const [original, local] of specifiers(list)) {
+        shape.uses.push([spec, original])
+        importedAs.set(local, [spec, original])
+      }
+  }
+  for (const [, from] of text.matchAll(IMPORT_BARE)) shape.uses.push([from as string, '*'])
+  for (const [, from] of text.matchAll(IMPORT_CALL)) shape.uses.push([from as string, '*'])
+  for (const [, typeOnly, what, starAs, from] of text.matchAll(EXPORT_FROM)) {
+    if (typeOnly) continue
+    const spec = from as string
+    if (what === '*') shape.star.push(spec)
+    else if (starAs) shape.named.set(starAs, [spec, '*'])
+    else
+      for (const [original, exported] of specifiers(what as string))
+        shape.named.set(exported, [spec, original])
+  }
+  for (const [, typeOnly, list] of text.matchAll(EXPORT_LIST)) {
+    if (typeOnly) continue
+    for (const [original, exported] of specifiers(list as string)) {
+      const imported = importedAs.get(original)
+      if (imported) shape.named.set(exported, imported)
+      else shape.local.add(exported)
+    }
+  }
+  for (const [, name] of text.matchAll(EXPORT_DECL)) shape.local.add(name as string)
+  if (/\bexport\s+default\b/.test(text)) shape.local.add('default')
+  return shape
+}
+
+/** A package's `exports` target for one subpath, preferring the source condition. */
+function exportTarget(entry: unknown): string | undefined {
+  if (typeof entry === 'string') return entry
+  if (!entry || typeof entry !== 'object') return undefined
+  const conditions = entry as Record<string, unknown>
+  for (const condition of ['@podium/source', 'import', 'default', 'types']) {
+    const found = exportTarget(conditions[condition])
+    if (found) return found
+  }
+  return undefined
 }
 
 /**
- * The package subpaths (`@podium/sync/replica`) whose file lies in a {@link NOT_SERVER_PATHS}
- * folder, with that folder.
+ * Every server-run file the server reaches through what it USES: starting from every file of
+ * `apps/server/src`, a used file uses all it imports; an imported name is followed through index
+ * files (`export *`, `export { x } from`) to the file that declares it, so an index file that
+ * re-exports a client-only folder does not count, but a name taken from that folder does. Each
+ * reached file maps to the file that reached it.
  */
-export function notServerSubpaths(root: string): Map<string, string> {
-  const found = new Map<string, string>()
-  for (const pkg of serverPackages(root))
-    for (const [subpath, entry] of Object.entries(pkg.exports ?? {})) {
-      const conditions = entry as Record<string, string>
-      const target =
-        typeof entry === 'string'
-          ? entry
-          : (conditions['@podium/source'] ?? conditions.import ?? conditions.types)
-      if (!target) continue
-      const file = normalize(join(pkg.dir, target))
-      const folder = NOT_SERVER_PATHS.find((rule) => file.startsWith(rule.path))
-      if (folder) found.set(`${pkg.name}${subpath.slice(1)}`, folder.path)
+export function serverReach(
+  files: ReadonlyMap<string, string>,
+  packages: readonly ServerPackage[],
+): Map<string, string | null> {
+  const shapes = new Map<string, ModuleShape>()
+  const shapeOf = (file: string) => {
+    const known = shapes.get(file)
+    if (known) return known
+    const shape = moduleShape(files.get(file) ?? '')
+    shapes.set(file, shape)
+    return shape
+  }
+  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]))
+  const resolve = (from: string, spec: string): string | undefined => {
+    let base: string
+    if (spec.startsWith('.')) base = normalize(join(dirname(from), spec))
+    else if (spec.startsWith('@podium/')) {
+      const [scope, name, ...rest] = spec.split('/')
+      const pkg = byName.get(`${scope}/${name}`)
+      if (!pkg) return undefined
+      const subpath = rest.length ? `./${rest.join('/')}` : '.'
+      const target = pkg.exports ? exportTarget(pkg.exports[subpath]) : 'src/index.ts'
+      if (!target) return undefined
+      base = normalize(join(pkg.dir, target))
+    } else return undefined
+    const stem = base.replace(/\.js$/, '')
+    return [base, `${stem}.ts`, `${stem}.tsx`, `${stem}/index.ts`, `${stem}/index.tsx`].find((f) =>
+      files.has(f),
+    )
+  }
+  const reached = new Map<string, string | null>()
+  const seen = new Set<string>()
+  // [file, name or `*`, the file that uses it, whether the name is searched through `export *`]
+  const queue: [string, string, string | null, boolean][] = []
+  for (const file of files.keys())
+    if (file.startsWith('apps/server/src/')) queue.push([file, '*', null, false])
+  while (queue.length > 0) {
+    const [file, name, by, searched] = queue.pop() as [string, string, string | null, boolean]
+    if (seen.has(`${file}\0${name}`)) continue
+    seen.add(`${file}\0${name}`)
+    const shape = shapeOf(file)
+    const use = (spec: string, imported: string, via: string | null, search = false) => {
+      const target = resolve(file, spec)
+      if (target) queue.push([target, imported, via, search])
     }
-  return found
+    let runs = name === '*' || shape.local.has(name)
+    if (name === '*') {
+      for (const [spec, original] of shape.named.values()) use(spec, original, by)
+      for (const spec of shape.star) use(spec, '*', by)
+    } else {
+      const named = shape.named.get(name)
+      if (named) use(named[0], named[1], by)
+      else if (!runs) for (const spec of shape.star) use(spec, name, by, true)
+      // A name imported directly that the file's text does not show exported: count the file
+      // as used rather than miss it. A name searched through `export *` may live elsewhere.
+      if (!named && !runs && shape.star.length === 0 && !searched) runs = true
+    }
+    if (runs && !reached.has(file)) {
+      reached.set(file, by)
+      for (const [spec, imported] of shape.uses) use(spec, imported, file)
+    }
+  }
+  return reached
+}
+
+/** The chain of files by which the server reaches `file`, server file first. */
+function reachChain(reached: ReadonlyMap<string, string | null>, file: string): string[] {
+  const chain = [file]
+  for (let by = reached.get(file); by && chain.length < 12; by = reached.get(by)) chain.unshift(by)
+  return chain
+}
+
+/** A refusal for every {@link NOT_SERVER_PATHS} entry the server reaches. */
+export function notServerReached(
+  files: ReadonlyMap<string, string>,
+  packages: readonly ServerPackage[],
+  excluded: readonly { path: string }[] = NOT_SERVER_PATHS,
+): string[] {
+  const reached = serverReach(files, packages)
+  const errors: string[] = []
+  for (const rule of excluded) {
+    const hit = [...reached.keys()].find((file) => file.startsWith(rule.path))
+    if (hit)
+      errors.push(
+        `[not server] ${rule.path} is left out of the scan, but the server uses ${hit}: ` +
+          `${reachChain(reached, hit).join(' -> ')}. Remove it from NOT_SERVER_PATHS in ` +
+          'scripts/check-process-guards.ts and list its guards',
+      )
+  }
+  return errors
 }
 
 export interface GuardCheckInput {
   readonly sources: readonly { file: string; source: string }[]
   readonly entries: readonly GuardEntry[]
   readonly helpers: readonly GuardHelper[]
-  /** {@link notServerSubpaths}: a server file may not import these. */
-  readonly notServer?: ReadonlyMap<string, string>
 }
-
-const IMPORTED = /(?:\bfrom|\bimport)\s*\(?\s*['"](@podium\/[^'"]+)['"]/g
 
 const POD = /POD-\d+/
 /** A file named in a `why`: `modules/machines/service.ts`, `pg-driver.ts`. */
@@ -947,17 +1108,6 @@ export function checkProcessGuardsInput(input: GuardCheckInput): string[] {
     if (helper.why.trim().length < 20)
       errors.push(`[entry] GUARD_HELPERS ${helper.name}: why is missing`)
   }
-  for (const { file, source } of input.sources) {
-    if (!file.startsWith('apps/server/src/') || !input.notServer?.size) continue
-    for (const [, specifier] of source.matchAll(IMPORTED)) {
-      const folder = input.notServer.get(specifier as string)
-      if (folder)
-        errors.push(
-          `[not server] ${file} imports ${specifier}, from ${folder}, which NOT_SERVER_PATHS in ` +
-            'scripts/check-process-guards.ts says the server does not run; remove it there',
-        )
-    }
-  }
   return errors
 }
 
@@ -967,12 +1117,16 @@ export async function checkProcessGuards(root: string): Promise<string[]> {
     PROCESS_GUARD_ALLOWLIST: readonly GuardEntry[]
     GUARD_HELPERS: readonly GuardHelper[]
   }
-  return checkProcessGuardsInput({
-    sources: scannedSources(root),
-    entries: list.PROCESS_GUARD_ALLOWLIST,
-    helpers: list.GUARD_HELPERS,
-    notServer: notServerSubpaths(root),
-  })
+  const packages = serverPackages(root)
+  const files = serverFiles(root, packages)
+  return [
+    ...checkProcessGuardsInput({
+      sources: scannedSources(files),
+      entries: list.PROCESS_GUARD_ALLOWLIST,
+      helpers: list.GUARD_HELPERS,
+    }),
+    ...notServerReached(files, packages),
+  ]
 }
 
 if (import.meta.main) {
@@ -983,7 +1137,7 @@ if (import.meta.main) {
       GUARD_HELPERS: readonly GuardHelper[]
     }
     const helpers = new Set(list.GUARD_HELPERS.map((h) => h.name))
-    for (const { file, source } of scannedSources(root))
+    for (const { file, source } of scannedSources(serverFiles(root)))
       for (const site of scanGuards(file, source, helpers))
         console.log(`${site.file}:${site.line}\t${site.name}\t${site.shape}`)
   } else {

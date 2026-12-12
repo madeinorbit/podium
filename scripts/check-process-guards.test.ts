@@ -6,7 +6,10 @@ import {
   checkProcessGuardsInput,
   type GuardEntry,
   type GuardHelper,
+  notServerReached,
+  type ServerPackage,
   scanGuards,
+  serverFiles,
   serverPackages,
   unlistedMessage,
 } from './check-process-guards'
@@ -260,19 +263,64 @@ describe('the process guard check', () => {
     expect(refused({ name: '*' })).toEqual([expect.stringContaining('never a whole file')])
   })
 
-  it('refuses a server file that imports a folder the check leaves out', () => {
-    const errors = checkProcessGuardsInput({
-      sources: [
-        { file: SERVER, source: "import { Replica } from '@podium/sync/replica'" },
-        HELPER_CLASS,
-      ],
-      entries: [],
-      helpers: HELPERS,
-      notServer: new Map([['@podium/sync/replica', 'packages/sync/src/replica/']]),
+  describe('the folders it leaves out, proven through the import graph', () => {
+    const SYNC: ServerPackage = {
+      name: '@podium/sync',
+      dir: 'packages/sync',
+      exports: { '.': './src/index.ts', './replica': './src/replica/index.ts' },
+    }
+    const LEFT_OUT = [{ path: 'packages/sync/src/replica/' }]
+    const tree = (server: string) =>
+      new Map([
+        [SERVER, server],
+        [
+          'packages/sync/src/index.ts',
+          "export * from './authority'\nexport * from './replica/index'",
+        ],
+        ['packages/sync/src/authority.ts', 'export function applyDelta() {}'],
+        ['packages/sync/src/replica/index.ts', "export { Replica } from './replica'"],
+        [
+          'packages/sync/src/replica/replica.ts',
+          "import { applyDelta } from '../authority'\nexport class Replica {}",
+        ],
+      ])
+    const reached = (server: string) => notServerReached(tree(server), [SYNC], LEFT_OUT)
+
+    it('passes when the server uses only names declared elsewhere, through an index that re-exports the folder', () => {
+      expect(reached("import { applyDelta } from '@podium/sync'")).toEqual([])
+      expect(reached("import type { Replica } from '@podium/sync'")).toEqual([])
     })
-    expect(errors).toEqual([
-      expect.stringContaining(`[not server] ${SERVER} imports @podium/sync/replica`),
-    ])
+
+    it('refuses a name of the folder taken through the index, its subpath or a dynamic import', () => {
+      const refusal = expect.stringContaining(
+        `[not server] packages/sync/src/replica/ is left out of the scan, but the server uses packages/sync/src/replica/replica.ts: ${SERVER} -> packages/sync/src/replica/replica.ts`,
+      )
+      expect(reached("import { Replica } from '@podium/sync'")).toEqual([refusal])
+      expect(reached("import { Replica as R } from '@podium/sync/replica'")).toEqual([refusal])
+      expect(reached("const m = await import('@podium/sync/replica')")).toEqual([
+        expect.stringContaining('the server uses packages/sync/src/replica/'),
+      ])
+    })
+
+    it('follows a used file of a package to what it imports', () => {
+      const files = tree("import { reconcile } from '@podium/sync/helper'")
+      files.set(
+        'packages/sync/src/helper.ts',
+        "import { Replica } from './replica/replica'\nexport const reconcile = () => new Replica()",
+      )
+      const pkg = { ...SYNC, exports: { ...SYNC.exports, './helper': './src/helper.ts' } }
+      expect(notServerReached(files, [pkg], LEFT_OUT)).toEqual([
+        expect.stringContaining(
+          `${SERVER} -> packages/sync/src/helper.ts -> packages/sync/src/replica/replica.ts`,
+        ),
+      ])
+    })
+
+    it('holds for the left-out folders of this repository', () => {
+      const root = dirname(dirname(fileURLToPath(import.meta.url)))
+      const packages = serverPackages(root)
+      expect(notServerReached(serverFiles(root, packages), packages)).toEqual([])
+    })
   })
 
   it('scans the packages of the server package file, without the client-only ones', () => {
