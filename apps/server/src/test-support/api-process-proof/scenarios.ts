@@ -48,6 +48,7 @@ import { fileURLToPath } from 'node:url'
 import { asMachineId, asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import { machinePublicKeyWire } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
+import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../../live/live-census'
 import { appRouter } from '../../router'
@@ -355,9 +356,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
         fleet.held.get(fleet.second.machineId),
       )
     : undefined
-  const sqlite = selfHosted
-    ? new (await import('bun:sqlite')).Database(location, { readonly: true })
-    : undefined
+  const sqlite = selfHosted ? openDatabase(location, { readOnly: true }) : undefined
   const pg = database ? connectPgTest(database.url, 2) : undefined
   const rig: Rig = {
     engine: options.engine,
@@ -383,7 +382,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
     query: async <T>(text: string, params: unknown[] = []) => {
       if (pg) return await pg.unsafe<T>(text, params)
       // SQLite: `$1` placeholders as `?`.
-      const statement = sqlite?.query(text.replace(/\$\d+/g, '?'))
+      const statement = sqlite?.prepare(text.replace(/\$\d+/g, '?'))
       return (statement?.all(...(params as never[])) ?? []) as T[]
     },
   }
@@ -506,10 +505,11 @@ async function sessionRows(rig: Rig, workspaceId: string, ids: readonly string[]
 async function scenario1(rig: Rig): Promise<void> {
   const driver = rig.drivers[0] as WorkspaceDriver
   const fleet = rig.fleet as Fleet
-  const daemons: [FakeDaemon, readonly SessionId[]][] = [
-    [driver.daemon, fleet.held.get(driver.workspace.machineId) ?? []],
-    [rig.secondDaemon as FakeDaemon, fleet.held.get(fleet.second.machineId) ?? []],
-  ]
+  const daemons: readonly [[FakeDaemon, readonly SessionId[]], [FakeDaemon, readonly SessionId[]]] =
+    [
+      [driver.daemon, fleet.held.get(driver.workspace.machineId) ?? []],
+      [rig.secondDaemon as FakeDaemon, fleet.held.get(fleet.second.machineId) ?? []],
+    ]
   // Ten renamed sessions, five on each machine.
   const renamed = [...daemons[0][1].slice(0, 5), ...daemons[1][1].slice(0, 5)]
   const lastState = new Map<string, number>()
@@ -698,18 +698,19 @@ async function mixedRows(rig: Rig, workspaceId: string, sessions: readonly strin
 
 /**
  * A stop or resume finishes on the daemon after its answer: the session's next request waits
- * until its wish is done (`desired` cleared), so both arms send it to the same state. Answers
+ * until its wish is acknowledged (`observed_revision >= revision`), so both arms send it to
+ * the same state. Answers
  * whether it settled within 3 s.
  */
 async function settleWish(rig: Rig, request: MixedRequest): Promise<boolean> {
   if (request.name !== 'sessions.stop' && request.name !== 'sessions.resume') return true
   return await waitUntil(
     async () => {
-      const [row] = await rig.query<{ desired: string | null }>(
-        'SELECT desired FROM sessions WHERE id = $1',
+      const [row] = await rig.query<{ revision: number; observed_revision: number }>(
+        'SELECT revision, observed_revision FROM sessions WHERE id = $1',
         [request.sessionId],
       )
-      return row?.desired === null || row?.desired === undefined
+      return row !== undefined && Number(row.observed_revision) >= Number(row.revision)
     },
     'the wish is done',
     3_000,
@@ -894,9 +895,7 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
   await second.connect()
   await driver.client.signIn()
   const pg = selfHosted ? undefined : connectPgTest(rig.copy, 2)
-  const sqlite = selfHosted
-    ? new (await import('bun:sqlite')).Database(location, { readonly: true })
-    : undefined
+  const sqlite = selfHosted ? openDatabase(location, { readOnly: true }) : undefined
   const replay: Rig = {
     engine: rig.engine,
     token,
@@ -914,7 +913,7 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
     apis: () => (selfHosted ? cluster.of('self-hosted') : cluster.of('api')),
     query: async <T>(text: string, params: unknown[] = []) => {
       if (pg) return await pg.unsafe<T>(text, params)
-      return (sqlite?.query(text.replace(/\$\d+/g, '?')).all(...(params as never[])) ?? []) as T[]
+      return (sqlite?.prepare(text.replace(/\$\d+/g, '?')).all(...(params as never[])) ?? []) as T[]
     },
   }
   ;(replay as { close?: () => Promise<void> }).close = async () => {
@@ -1037,7 +1036,9 @@ async function holderOf(rig: Rig, workspaceId: string): Promise<HarnessProcess |
 async function scenario4(rig: Rig): Promise<void> {
   const driver = rig.drivers[0] as WorkspaceDriver
   const fleet = rig.fleet as Fleet
-  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = true
+  // Hold redials until every offline assertion finished: otherwise the other process can
+  // acquire the workspace before the first supposed machine-down request is sent.
+  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = false
   const victim = await holderOf(rig, driver.workspace.id)
   if (!victim) {
     check('4', false, 'no machine process holds the workspace')
@@ -1111,7 +1112,22 @@ async function scenario4(rig: Rig): Promise<void> {
     ),
     'machine queries answered their refusal from the api pool',
   )
+  const pending = await sessionRows(rig, driver.workspace.id, stopped)
+  check(
+    '4',
+    stopped.every((id) => {
+      const row = pending.get(id)
+      return (
+        row?.desired === 'stopped' &&
+        row.status === 'live' &&
+        Number(row.revision) > Number(row.observed_revision)
+      )
+    }),
+    'every stop wish is saved and still pending while the machine is unreachable',
+  )
   // The daemons redial through the router to the other machine process, which loads the workspace.
+  await Promise.all([driver.daemon.connect(), (rig.secondDaemon as FakeDaemon).connect()])
+  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = true
   const reloadMs = await waitUntil(
     async () =>
       (await holderOf(rig, driver.workspace.id)) !== undefined &&
@@ -1199,14 +1215,28 @@ async function stateRows(rig: Rig, workspaceId: string) {
 async function scenario5(rig: Rig): Promise<void> {
   const driver = rig.drivers[0] as WorkspaceDriver
   const fleet = rig.fleet as Fleet
-  // Pending work: stops the daemons have not answered yet when everything stops.
+  // Disconnect the daemons before saving the stop wishes. They cannot acknowledge those
+  // wishes until after the restart, so this proves durable pending work across process death.
   const pendingSessions = fleet.sessions.slice(11, 16)
-  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = true
+  await Promise.all([driver.daemon.disconnect(), (rig.secondDaemon as FakeDaemon).disconnect()])
   const before = await stateRows(rig, driver.workspace.id)
   const commandsBefore = new Set([
     ...driver.daemon.commands.keys(),
     ...(rig.secondDaemon as FakeDaemon).commands.keys(),
   ])
+  const stops: CallOutcome[] = []
+  for (const sessionId of pendingSessions)
+    stops.push(await call(driver, 'sessions.stop', { sessionId }))
+  const pendingBefore = await sessionRows(rig, driver.workspace.id, pendingSessions)
+  check(
+    '5',
+    stops.every((answer) => answer.ok) &&
+      pendingSessions.every((id) => {
+        const row = pendingBefore.get(id)
+        return row?.desired === 'stopped' && Number(row.revision) > Number(row.observed_revision)
+      }),
+    `stop wishes are durable and pending before the kill: ${stops.filter((answer) => answer.ok).length}/${pendingSessions.length}`,
+  )
   // Everything at once: SIGKILL, as a host losing power does, to every process of the run (the
   // self-hosted server's children too).
   for (const process of rig.cluster.processes.filter((entry) => entry.running()))
@@ -1245,10 +1275,9 @@ async function scenario5(rig: Rig): Promise<void> {
     rig.useRouter(router)
   }
   number('5_restart_ms', { ms: round(performance.now() - started), processes: kinds.length })
-  // The pending work, written after the restart while the daemons redial.
-  const stops: CallOutcome[] = []
-  for (const sessionId of pendingSessions)
-    stops.push(await call(driver, 'sessions.stop', { sessionId }))
+  const readAfterRestart = await call(driver, 'sessions.list', undefined, 'query')
+  await Promise.all([driver.daemon.connect(), (rig.secondDaemon as FakeDaemon).connect()])
+  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = true
   await waitUntil(
     () => driver.daemon.linked && (rig.secondDaemon as FakeDaemon).linked,
     'both daemons linked again',
@@ -1277,8 +1306,8 @@ async function scenario5(rig: Rig): Promise<void> {
   )
   check(
     '5',
-    stops.every((answer) => answer.ok),
-    `the api pool answers again after the restart: ${stops.filter((answer) => answer.ok).length}/${stops.length} stops`,
+    readAfterRestart.ok,
+    `the api pool answers again after the restart: sessions.list ${readAfterRestart.status}`,
   )
   check(
     '5',
