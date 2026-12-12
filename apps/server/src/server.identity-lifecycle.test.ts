@@ -50,6 +50,15 @@ function identityConfig(database: IdentityConfig['database']): IdentityConfig {
   }
 }
 
+/**
+ * The platform's identity database, on a store of its own: an expiry it records is the notice's
+ * to schedule, never a job of the store's own workspace.
+ */
+function platformDatabase(store: SessionStore): IdentityConfig['database'] {
+  const { expiryCreated: _scheduledInTheStore, ...platform } = store.identityDatabase()
+  return platform as IdentityConfig['database']
+}
+
 /** Provision `ids` in the store at `path` and return its location, for the server's env. */
 async function seedWorkspaces(path: string, ids: readonly WorkspaceId[]): Promise<string> {
   const seed = await openTestStore(path, null)
@@ -387,7 +396,7 @@ describe.runIf(testStoreEngine() === 'pg')('hosted identity notices across proce
   it('a change by another process reaches the member rows a machine process holds live, without a reload; an invitation expires once', async () => {
     // PROCESS A: the control plane, writing to the identity database; its writes announce.
     const control = await buildIdentity({
-      ...identityConfig(identityStore.identityDatabase()),
+      ...identityConfig(platformDatabase(identityStore)),
       changeNotices: await realListen(),
     })
     const elsewhere = control.core.workspace(A, {
@@ -399,7 +408,7 @@ describe.runIf(testStoreEngine() === 'pg')('hosted identity notices across proce
     // THE POOL'S SEAMS, in every process: the same core, listening through one port.
     const listens: string[] = []
     const pool = await createIdentityCore({
-      ...identityConfig(identityStore.identityDatabase()),
+      ...identityConfig(platformDatabase(identityStore)),
       changeNotices: await realListen(listens),
     })
     const workspaces = {
