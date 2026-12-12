@@ -18,9 +18,10 @@
  *
  * THE WORKSPACE IS NOT IN THE TEXT. postgres.js prepares one statement per distinct text per
  * connection and keeps it for the connection's life, so a workspace id in the text multiplies
- * the prepared statements of every connection by the workspaces it serves. The measurement
- * of POD-8545 (docs/agents/server-data.md, "Statement tags") chose to name the workspace with
- * `SET LOCAL application_name` in each transaction instead ({@link workspaceApplicationName}).
+ * the prepared statements of every connection by the workspaces it serves: 4.6 times on a
+ * machine connection with 50 workspaces, and 16 % on its p95 (POD-8545; the table is in
+ * docs/agents/server-data.md, "Statement tags"). So each transaction names its workspace in
+ * `application_name` instead ({@link SET_APPLICATION_NAME}).
  * `PODIUM_DATABASE_QUERY_TAGS=text-workspace` puts it in the text, for a re-measurement only.
  *
  * The values are escaped as the SQLCommenter specification says: URL-encoded, a `'` escaped

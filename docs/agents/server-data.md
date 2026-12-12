@@ -680,8 +680,25 @@ With `PODIUM_DATABASE_QUERY_TAGS=1` (hosted; [configuration.md](../configuration
 - **`role`**: `api` (an HTTP request, entered at the workspace edge), `machine` (a socket's frames, `gateway/ws-server.ts`), `worker` (a job run, `modules/jobs/runner.ts`), or `sync` (the Sync process). Outside every entry it is the process's role list joined with `+` (`api+machine+worker` on a self-hosted server).
 - **`route`**: `trpc.<procedure>` (a tRPC call, `trpc.ts`), `http <entry path>` (another HTTP route, the edge's `WORKSPACE_ENTRY_POINTS` row), `socket <kind>`, `job.<kind>`, or `-` outside every entry. Routes come from code, never from data: no id, name or slug.
 - **The workspace is not in the text.** Each transaction names it in `application_name` (`podium:<workspace id>`), set by `SELECT set_config('application_name', $1, true)` in the pipeline of its `BEGIN`: one prepared statement whatever the workspace, no round trip of its own, and it ends with the transaction, so a pooled connection carries nothing to the next client. A single statement outside any transaction autocommits with no `application_name`. The workspace is the transaction's (its frame or root statement), else the log context's.
-- **Why not in the text.** postgres.js prepares a named statement for each distinct text on each connection and keeps it for the connection's life, so a workspace id in the text multiplies a connection's prepared statements by the workspaces it serves, and each first use of a text on a connection costs a Parse round trip. The measurement below decided it: MEASUREMENT_PENDING
-- A route in the text multiplies prepared statements too, by the routes that run a statement shape; that cost is in the `role+route` column.
+- **Why not in the text.** postgres.js prepares a named statement for each distinct text on each connection and keeps it for the connection's life, so a workspace id in the text multiplies a connection's prepared statements by the workspaces it serves, and each first use of a text on a connection costs a Parse round trip. The measurement decided it (POD-8545): the many-workspace harness with 50 workspaces on one 16-CPU VM, two runs per variant, each process's figures taken before the machine pool restarts (`MANY_WORKSPACES_STATEMENT_FIGURES=1`, `pg-statement-figures.ts`). Prepared statements are the distinct texts per pooled connection; latency is the wall time of each pipeline that carried a caller's statement, so it includes `BEGIN` and the lock; RSS is the server process's. Postgres's own backend memory was not measured.
+
+  | Variant | Process | Prepared per connection (mean / max) | p50 ms | p95 ms | RSS MB |
+  |---|---|---:|---:|---:|---:|
+  | off | machine | 142 / 147 | 2.54 | 9.91 | 382 |
+  | off | api | 58 / 64 | 1.84 | 11.47 | 351 |
+  | off | sync | 12 / 12 | 1.94 | 9.26 | 206 |
+  | off | worker | 40 / 42 | 1.39 | 5.87 | 209 |
+  | role + route, workspace in `application_name` (chosen) | machine | 181 / 187 | 2.78 | 10.07 | 391 |
+  | role + route, workspace in `application_name` (chosen) | api | 76 / 84 | 1.92 | 13.44 | 371 |
+  | role + route, workspace in `application_name` (chosen) | sync | 12 / 12 | 1.84 | 8.85 | 205 |
+  | role + route, workspace in `application_name` (chosen) | worker | 105 / 115 | 1.60 | 6.96 | 215 |
+  | role + route + workspace in the text | machine | 826 / 883 | 3.78 | 11.66 | 402 |
+  | role + route + workspace in the text | api | 223 / 348 | 2.61 | 13.30 | 395 |
+  | role + route + workspace in the text | sync | 186 / 239 | 2.62 | 9.93 | 207 |
+  | role + route + workspace in the text | worker | 423 / 486 | 2.00 | 6.98 | 225 |
+
+  Against role and route alone, the workspace in the text multiplied a machine connection's prepared statements by 4.6 (sync 15.5, worker 4.0, api 2.9) and raised the machine pool's p50 by 36 % and its p95 by 16 %. The rule was: more than 2× the prepared statements or more than 10 % on p95 keeps the workspace out of the text. It is out of the text.
+- **What role and route cost.** A route in the text multiplies prepared statements too, by the routes that run a statement shape: 1.3× on machine and api connections, 2.7× on a worker connection (every job kind prepares its shapes anew). In these three-minute runs the api and worker p95 rose 17 % and 19 % over no tags, machine and sync stayed within 2 %: each new text's first run on a connection costs a Parse and Describe round trip, a cost a long-running pool pays once. Measure again with `MANY_WORKSPACES_STATEMENT_FIGURES=1` before routes become finer than one per procedure or job kind.
 
 ## What a change must show
 
