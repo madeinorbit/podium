@@ -385,103 +385,6 @@ export const chatgptSignInAttempts = pgTable(
   ],
 )
 
-export const machineMoves = pgTable(
-  'machine_moves',
-  {
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineMoves'>['workspaceId']>(),
-    id: textC('id').notNull().$type<SqliteRow<'machineMoves'>['id']>(),
-    sessionId: textC('session_id').notNull().$type<SqliteRow<'machineMoves'>['sessionId']>(),
-    sourceMachineId: textC('source_machine_id')
-      .notNull()
-      .$type<SqliteRow<'machineMoves'>['sourceMachineId']>(),
-    targetMachineId: textC('target_machine_id')
-      .notNull()
-      .$type<SqliteRow<'machineMoves'>['targetMachineId']>(),
-    step: textC('step').notNull().$type<SqliteRow<'machineMoves'>['step']>(),
-    round: int8('round').notNull().$type<SqliteRow<'machineMoves'>['round']>(),
-    outcome: textC('outcome').$type<SqliteRow<'machineMoves'>['outcome']>(),
-    reason: textC('reason').$type<SqliteRow<'machineMoves'>['reason']>(),
-    requestedBy: textC('requested_by').notNull().$type<SqliteRow<'machineMoves'>['requestedBy']>(),
-    accountableMember: textC('accountable_member')
-      .notNull()
-      .$type<SqliteRow<'machineMoves'>['accountableMember']>(),
-    effectId: textC('effect_id').notNull().$type<SqliteRow<'machineMoves'>['effectId']>(),
-    sourceRepoPath: textC('source_repo_path')
-      .notNull()
-      .$type<SqliteRow<'machineMoves'>['sourceRepoPath']>(),
-    targetRepoPath: textC('target_repo_path').$type<SqliteRow<'machineMoves'>['targetRepoPath']>(),
-    targetCwd: textC('target_cwd').$type<SqliteRow<'machineMoves'>['targetCwd']>(),
-    sourceAbort: textC('source_abort').$type<SqliteRow<'machineMoves'>['sourceAbort']>(),
-    targetAbort: textC('target_abort').$type<SqliteRow<'machineMoves'>['targetAbort']>(),
-    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineMoves'>['createdAt']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineMoves'>['updatedAt']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'machine_moves_pk', columns: [table.workspaceId, table.id] }),
-    uniqueIndex('machine_moves_open_session')
-      .on(table.workspaceId, table.sessionId)
-      .where(sql`"outcome" IS NULL`),
-  ],
-)
-
-export const credentialSignInAttempts = pgTable(
-  'credential_sign_in_attempts',
-  {
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'credentialSignInAttempts'>['workspaceId']>(),
-    id: textC('id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['id']>(),
-    credentialId: textC('credential_id')
-      .notNull()
-      .$type<SqliteRow<'credentialSignInAttempts'>['credentialId']>(),
-    renews: boolean('renews').notNull().$type<SqliteRow<'credentialSignInAttempts'>['renews']>(),
-    userId: textC('user_id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['userId']>(),
-    machineId: textC('machine_id')
-      .notNull()
-      .$type<SqliteRow<'credentialSignInAttempts'>['machineId']>(),
-    credentialType: textC('credential_type')
-      .notNull()
-      .$type<SqliteRow<'credentialSignInAttempts'>['credentialType']>(),
-    harness: textC('harness').notNull().$type<SqliteRow<'credentialSignInAttempts'>['harness']>(),
-    label: textC('label').$type<SqliteRow<'credentialSignInAttempts'>['label']>(),
-    homeId: textC('home_id').$type<SqliteRow<'credentialSignInAttempts'>['homeId']>(),
-    homeCreated:
-      boolean('home_created').$type<SqliteRow<'credentialSignInAttempts'>['homeCreated']>(),
-    sessionId: textC('session_id').$type<SqliteRow<'credentialSignInAttempts'>['sessionId']>(),
-    exitCode: int8('exit_code').$type<SqliteRow<'credentialSignInAttempts'>['exitCode']>(),
-    state: textC('state').notNull().$type<SqliteRow<'credentialSignInAttempts'>['state']>(),
-    reason: textC('reason').$type<SqliteRow<'credentialSignInAttempts'>['reason']>(),
-    outcomeJson:
-      jsonText('outcome_json').$type<SqliteRow<'credentialSignInAttempts'>['outcomeJson']>(),
-    expiresAt: int8('expires_at')
-      .notNull()
-      .$type<SqliteRow<'credentialSignInAttempts'>['expiresAt']>(),
-    createdAt: int8('created_at')
-      .notNull()
-      .$type<SqliteRow<'credentialSignInAttempts'>['createdAt']>(),
-    updatedAt: int8('updated_at')
-      .notNull()
-      .$type<SqliteRow<'credentialSignInAttempts'>['updatedAt']>(),
-    endedAt: int8('ended_at').$type<SqliteRow<'credentialSignInAttempts'>['endedAt']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'credential_sign_in_attempts_pk', columns: [table.workspaceId, table.id] }),
-    uniqueIndex('credential_sign_in_attempts_open')
-      .on(table.workspaceId, table.credentialId)
-      .where(sql`"state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report')`),
-    index('idx_credential_sign_in_attempts_session').on(table.workspaceId, table.sessionId),
-    index('idx_credential_sign_in_attempts_home').on(
-      table.workspaceId,
-      table.machineId,
-      table.homeId,
-    ),
-    check(
-      'credential_sign_in_attempts_state',
-      sql`state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report', 'succeeded', 'failed', 'expired', 'cancelled')`,
-    ),
-  ],
-)
-
 export const checkoutLost = pgTable(
   'checkout_lost',
   {
@@ -885,6 +788,64 @@ export const credentialSecrets = pgTable(
       columns: [table.workspaceId, table.credentialId],
       foreignColumns: [credentials.workspaceId, credentials.id],
     }).onDelete('cascade'),
+  ],
+)
+
+export const credentialSignInAttempts = pgTable(
+  'credential_sign_in_attempts',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['id']>(),
+    credentialId: textC('credential_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['credentialId']>(),
+    renews: boolean('renews').notNull().$type<SqliteRow<'credentialSignInAttempts'>['renews']>(),
+    userId: textC('user_id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['userId']>(),
+    machineId: textC('machine_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['machineId']>(),
+    credentialType: textC('credential_type')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['credentialType']>(),
+    harness: textC('harness').notNull().$type<SqliteRow<'credentialSignInAttempts'>['harness']>(),
+    label: textC('label').$type<SqliteRow<'credentialSignInAttempts'>['label']>(),
+    homeId: textC('home_id').$type<SqliteRow<'credentialSignInAttempts'>['homeId']>(),
+    homeCreated:
+      boolean('home_created').$type<SqliteRow<'credentialSignInAttempts'>['homeCreated']>(),
+    sessionId: textC('session_id').$type<SqliteRow<'credentialSignInAttempts'>['sessionId']>(),
+    exitCode: int8('exit_code').$type<SqliteRow<'credentialSignInAttempts'>['exitCode']>(),
+    state: textC('state').notNull().$type<SqliteRow<'credentialSignInAttempts'>['state']>(),
+    reason: textC('reason').$type<SqliteRow<'credentialSignInAttempts'>['reason']>(),
+    outcomeJson:
+      jsonText('outcome_json').$type<SqliteRow<'credentialSignInAttempts'>['outcomeJson']>(),
+    expiresAt: int8('expires_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['expiresAt']>(),
+    createdAt: int8('created_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['createdAt']>(),
+    updatedAt: int8('updated_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['updatedAt']>(),
+    endedAt: int8('ended_at').$type<SqliteRow<'credentialSignInAttempts'>['endedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'credential_sign_in_attempts_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('credential_sign_in_attempts_open')
+      .on(table.workspaceId, table.credentialId)
+      .where(sql`"state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report')`),
+    index('idx_credential_sign_in_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_credential_sign_in_attempts_home').on(
+      table.workspaceId,
+      table.machineId,
+      table.homeId,
+    ),
+    check(
+      'credential_sign_in_attempts_state',
+      sql`state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report', 'succeeded', 'failed', 'expired', 'cancelled')`,
+    ),
   ],
 )
 
@@ -1854,6 +1815,45 @@ export const machineLinks = pgTable(
   },
   (table) => [
     primaryKey({ name: 'machine_links_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
+export const machineMoves = pgTable(
+  'machine_moves',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineMoves'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'machineMoves'>['id']>(),
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'machineMoves'>['sessionId']>(),
+    sourceMachineId: textC('source_machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['sourceMachineId']>(),
+    targetMachineId: textC('target_machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['targetMachineId']>(),
+    step: textC('step').notNull().$type<SqliteRow<'machineMoves'>['step']>(),
+    round: int8('round').notNull().$type<SqliteRow<'machineMoves'>['round']>(),
+    outcome: textC('outcome').$type<SqliteRow<'machineMoves'>['outcome']>(),
+    reason: textC('reason').$type<SqliteRow<'machineMoves'>['reason']>(),
+    requestedBy: textC('requested_by').notNull().$type<SqliteRow<'machineMoves'>['requestedBy']>(),
+    accountableMember: textC('accountable_member')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['accountableMember']>(),
+    effectId: textC('effect_id').notNull().$type<SqliteRow<'machineMoves'>['effectId']>(),
+    sourceRepoPath: textC('source_repo_path')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['sourceRepoPath']>(),
+    targetRepoPath: textC('target_repo_path').$type<SqliteRow<'machineMoves'>['targetRepoPath']>(),
+    targetCwd: textC('target_cwd').$type<SqliteRow<'machineMoves'>['targetCwd']>(),
+    sourceAbort: textC('source_abort').$type<SqliteRow<'machineMoves'>['sourceAbort']>(),
+    targetAbort: textC('target_abort').$type<SqliteRow<'machineMoves'>['targetAbort']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineMoves'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineMoves'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_moves_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('machine_moves_open_session')
+      .on(table.workspaceId, table.sessionId)
+      .where(sql`"outcome" IS NULL`),
   ],
 )
 
@@ -4083,5 +4083,34 @@ export const workspaceSuspensions = pgTable(
     primaryKey({ name: 'workspace_suspensions_pk', columns: [table.workspaceId, table.kind] }),
     check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
     check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
+  ],
+)
+
+export const workspaceUsage = pgTable(
+  'workspace_usage',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['workspaceId']>(),
+    storedBlobBytes: int8('stored_blob_bytes')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['storedBlobBytes']>(),
+    storedRowBytes: int8('stored_row_bytes')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['storedRowBytes']>(),
+    acceptedUploadBytes: int8('accepted_upload_bytes')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'workspaceUsage'>['acceptedUploadBytes']>(),
+    measuredAt: isoTimestamp('measured_at')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['measuredAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_usage_pk', columns: [table.workspaceId] }),
+    check(
+      'workspace_usage_nonnegative',
+      sql`stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0`,
+    ),
   ],
 )

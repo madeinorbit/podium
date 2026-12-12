@@ -385,9 +385,7 @@ export const PodiumConfig = z.object({
     })
     .optional(),
   /** Storage measurement cadence; independent of the hosted plan catalog. */
-  usage: z
-    .object({ measureEveryHours: z.number().positive().finite().default(6) })
-    .optional(),
+  usage: z.object({ measureEveryHours: z.number().positive().finite().default(6) }).optional(),
   /** How the reachable URL is exposed. Saved so Settings can restore the operator's choice. */
   networkOption: z
     .enum(['tailscale-funnel', 'tailscale-serve', 'cloudflare-tunnel', 'manual'])

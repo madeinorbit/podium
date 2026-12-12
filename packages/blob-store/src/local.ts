@@ -989,13 +989,18 @@ export class LocalBlobStorage implements BlobStorage {
 
   constructor(options: LocalBlobStorageOptions) {
     this.roots = options.roots ?? DEFAULT_LOCAL_BLOB_ROOTS
-    this.store = new LocalBlobStore(options.stateDir, options.fence, {
-      staleMs: options.lockStaleMs ?? LOCAL_LOCK_STALE_MS,
-      waitMs: options.lockWaitMs ?? LOCAL_LOCK_WAIT_MS,
-      tempMaxAgeMs: options.tempMaxAgeMs ?? LOCAL_TEMP_MAX_AGE_MS,
-      hardLinks: options.hardLinks,
-      onStep: options.onStep,
-    }, this.roots)
+    this.store = new LocalBlobStore(
+      options.stateDir,
+      options.fence,
+      {
+        staleMs: options.lockStaleMs ?? LOCAL_LOCK_STALE_MS,
+        waitMs: options.lockWaitMs ?? LOCAL_LOCK_WAIT_MS,
+        tempMaxAgeMs: options.tempMaxAgeMs ?? LOCAL_TEMP_MAX_AGE_MS,
+        hardLinks: options.hardLinks,
+        onStep: options.onStep,
+      },
+      this.roots,
+    )
   }
 
   /**

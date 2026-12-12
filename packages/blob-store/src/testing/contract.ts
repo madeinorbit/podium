@@ -109,7 +109,8 @@ export function describeBlobStoreContract(
         for await (const entry of store.list(undefined, { limit: 2 })) first.push(entry)
         expect(first.map((entry) => entry.key)).toEqual(keys.slice(0, 2))
         const last = []
-        for await (const entry of store.list(undefined, { after: first[1]!.key, limit: 2 })) last.push(entry)
+        for await (const entry of store.list(undefined, { after: first[1]!.key, limit: 2 }))
+          last.push(entry)
         expect(last.map((entry) => entry.key)).toEqual(keys.slice(2))
         expect([...first, ...last].reduce((n, entry) => n + entry.size, 0)).toBe(6)
       }),

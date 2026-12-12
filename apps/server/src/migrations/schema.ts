@@ -4856,12 +4856,6 @@ export const memoryFactEvidence = sqliteTable(
   ],
 )
 
-/**
- * WHAT THE SERVICE KNOWS OF EACH WORKSPACE (POD-8490): one row per workspace ever provisioned,
- * written by `WorkspaceLifecycle.provision` in the global context. An INSTALL table
- * (`store/workspace-manifest.ts`): it outlives the workspace's purge as its tombstone
- * (`deleted_at`), and nothing of it is synced to a client app. Times are epoch milliseconds.
- */
 /** Storage readings and upload reservations (POD-8505): install data, never synced. */
 export const workspaceUsage = sqliteTable(
   'workspace_usage',
@@ -4874,10 +4868,19 @@ export const workspaceUsage = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId], name: 'workspace_usage_pk' }),
-    check('workspace_usage_nonnegative', sql`stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0`),
+    check(
+      'workspace_usage_nonnegative',
+      sql`stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0`,
+    ),
   ],
 )
 
+/**
+ * WHAT THE SERVICE KNOWS OF EACH WORKSPACE (POD-8490): one row per workspace ever provisioned,
+ * written by `WorkspaceLifecycle.provision` in the global context. An INSTALL table
+ * (`store/workspace-manifest.ts`): it outlives the workspace's purge as its tombstone
+ * (`deleted_at`), and nothing of it is synced to a client app. Times are epoch milliseconds.
+ */
 export const workspaceState = sqliteTable(
   'workspace_state',
   {

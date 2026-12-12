@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { blobKey, type BlobStore } from '@podium/blob-store'
+import { type BlobStore, blobKey } from '@podium/blob-store'
 import { LocalBlobStorage } from '@podium/blob-store/local'
 import { asWorkspaceId } from '@podium/model'
 import { sql } from 'drizzle-orm'
@@ -51,27 +51,47 @@ async function fixture(maxItems = 1000, measureEveryHours = 6) {
   })
   const files: BlobStore = {
     conditionalWrites: raw.conditionalWrites,
-    put: raw.put.bind(raw), get: raw.get.bind(raw), head: raw.head.bind(raw),
-    delete: raw.delete.bind(raw), copy: raw.copy.bind(raw), list,
+    put: raw.put.bind(raw),
+    get: raw.get.bind(raw),
+    head: raw.head.bind(raw),
+    delete: raw.delete.bind(raw),
+    copy: raw.copy.bind(raw),
+    list,
   }
   bindFileJobStorage(store.database, { forWorkspace: () => files }, { runWriter: (fn) => fn() })
   const kinds = createJobKinds()
-  const kind = defineUsageMeasureJob(kinds, { maxItems, measureEveryHours, now: () => Date.parse(AT) })
+  const kind = defineUsageMeasureJob(kinds, {
+    maxItems,
+    measureEveryHours,
+    now: () => Date.parse(AT),
+  })
   const statements = new WorkspaceUsageStatements(store.database.queries.db)
   return {
-    store, files, kind, statements, list,
+    store,
+    files,
+    kind,
+    statements,
+    list,
     lifecycle: store.database.workspaceLifecycle,
-    duringList(fn: () => Promise<void>) { onList = fn },
-    put: async (key: string, bytes: number) => await raw.put(blobKey(key), new Uint8Array(bytes), { durable: false }),
+    duringList(fn: () => Promise<void>) {
+      onList = fn
+    },
+    put: async (key: string, bytes: number) =>
+      await raw.put(blobKey(key), new Uint8Array(bytes), { durable: false }),
     run: async () => {
-      const result = await runJobNow(store.database, kinds, { kind: kind.kind, workspace: WS, key: WS })
+      const result = await runJobNow(store.database, kinds, {
+        kind: kind.kind,
+        workspace: WS,
+        key: WS,
+      })
       expect(result?.error).toBeUndefined()
       expect(result?.outcome).toBe('again')
       return result
     },
-    reading: async (bytes: number) => await store.database.queries.createOrJoinTransaction(
-      () => statements.measured(WS, bytes, 0, 0, AT),
-    ),
+    reading: async (bytes: number) =>
+      await store.database.queries.createOrJoinTransaction(() =>
+        statements.measured(WS, bytes, 0, 0, AT),
+      ),
     saved: async () => await statements.read(WS),
     job: async () => await store.database.jobs.get(WS, kind.kind, WS),
   }
@@ -98,7 +118,11 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     let saved = await f.saved()
     expect(saved?.storedBlobBytes).toBe(71)
     expect(saved?.storedRowBytes).toBeGreaterThanOrEqual(0)
-    expect(await f.lifecycle.usageOf(WS)).toEqual({ machines: 0, storedBytes: 71 + saved!.storedRowBytes, measuredAt: AT })
+    expect(await f.lifecycle.usageOf(WS)).toEqual({
+      machines: 0,
+      storedBytes: 71 + saved!.storedRowBytes,
+      measuredAt: AT,
+    })
     await f.put('artifacts/d', 41)
     await f.run()
     saved = await f.saved()
@@ -112,7 +136,11 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     for (let n = 0; n < 5; n++) await f.put(`artifacts/${n}`, n + 1)
     await f.run()
     expect(await f.saved()).toBeUndefined()
-    expect(JSON.parse((await f.job())!.payloadJson!)).toEqual({ after: 'artifacts/1', blobBytes: 3, acceptedAtStart: 0 })
+    expect(JSON.parse((await f.job())!.payloadJson!)).toEqual({
+      after: 'artifacts/1',
+      blobBytes: 3,
+      acceptedAtStart: 0,
+    })
     await f.run()
     expect(await f.saved()).toBeUndefined()
     expect(JSON.parse((await f.job())!.payloadJson!).after).toBe('artifacts/3')
@@ -159,7 +187,9 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     await f.run()
     await f.run()
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 100, acceptedUploadBytes: 30 })
-    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(130 + (await f.saved())!.storedRowBytes)
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(
+      130 + (await f.saved())!.storedRowBytes,
+    )
     await f.run()
     await f.run()
     await f.run()
@@ -178,13 +208,18 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     const path = join(directory(), 'shared.db')
     const first = await openTestStore(path, undefined, undefined, { workspace: WS })
     opened.push(first)
-    const second = testStoreEngine() === 'pg'
-      ? await openTestStore(path, undefined, undefined, { workspace: WS }) : first
+    const second =
+      testStoreEngine() === 'pg'
+        ? await openTestStore(path, undefined, undefined, { workspace: WS })
+        : first
     if (second !== first) opened.push(second)
     const a = first.database.workspaceLifecycle
     const b = second.database.workspaceLifecycle
     await a.reserveUploadBytes(WS, 900, null)
-    const results = await Promise.all([a.reserveUploadBytes(WS, 60, 1000), b.reserveUploadBytes(WS, 60, 1000)])
+    const results = await Promise.all([
+      a.reserveUploadBytes(WS, 60, 1000),
+      b.reserveUploadBytes(WS, 60, 1000),
+    ])
     expect(results.filter((result) => result.ok)).toHaveLength(1)
     expect(results.filter((result) => !result.ok)).toEqual([{ ok: false, current: 960 }])
   })
@@ -206,8 +241,20 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
 
   it('counts live machines in both pairing modes, excluding revoked and superseded rows', async () => {
     const f = await fixture()
-    for (const [id, podiumManaged] of [['usage-managed', true], ['usage-manual', false], ['usage-revoked', false], ['usage-superseded', true]] as const) {
-      await f.store.machines.upsertMachine({ id, name: id, hostname: 'machine.example', tokenHash: 'test-hash', ownerUserId: null, podiumManaged })
+    for (const [id, podiumManaged] of [
+      ['usage-managed', true],
+      ['usage-manual', false],
+      ['usage-revoked', false],
+      ['usage-superseded', true],
+    ] as const) {
+      await f.store.machines.upsertMachine({
+        id,
+        name: id,
+        hostname: 'machine.example',
+        tokenHash: 'test-hash',
+        ownerUserId: null,
+        podiumManaged,
+      })
     }
     await f.store.database.queries.rootDb.run(sql`
       UPDATE machines SET revoked_at = ${AT} WHERE workspace_id = ${WS} AND id = 'usage-revoked'`)
@@ -221,13 +268,16 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     await f.reading(900)
     const app = new Hono()
     registerOperatorRoutes(app, {
-      token: 'usage-operator-test', holderId: 'usage-test',
+      token: 'usage-operator-test',
+      holderId: 'usage-test',
       hosts: { data: { figures: () => [], drain: async () => {} } },
       lifecycle: f.lifecycle,
     })
     const path = `/operator/workspaces/${WS}/usage`
     expect((await app.request(path)).status).toBe(401)
-    const response = await app.request(path, { headers: { authorization: 'Bearer usage-operator-test' } })
+    const response = await app.request(path, {
+      headers: { authorization: 'Bearer usage-operator-test' },
+    })
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ machines: 0, storedBytes: 900, measuredAt: AT })
   })

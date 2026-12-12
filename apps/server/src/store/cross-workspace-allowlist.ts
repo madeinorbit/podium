@@ -178,7 +178,8 @@ export const RESERVE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze(
   use: 'workspace-usage',
   file: 'apps/server/src/store/workspace-usage.ts',
   name: 'reserveUploadBytes',
-  reason: 'Adds an accepted upload reservation under the usage row lock in one short global transaction; no workspace write lock or file storage is needed.',
+  reason:
+    'Adds an accepted upload reservation under the usage row lock in one short global transaction; no workspace write lock or file storage is needed.',
   index: 'workspace_usage primary key (workspace_id)',
   issue: 'POD-8505',
 })
@@ -187,7 +188,8 @@ export const RELEASE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze(
   use: 'workspace-usage',
   file: 'apps/server/src/store/workspace-usage.ts',
   name: 'releaseUploadBytes',
-  reason: 'Releases bytes from a failed upload atomically, clamped at zero, using the explicitly bound workspace id in the global context.',
+  reason:
+    'Releases bytes from a failed upload atomically, clamped at zero, using the explicitly bound workspace id in the global context.',
   index: 'workspace_usage primary key (workspace_id)',
   issue: 'POD-8505',
 })

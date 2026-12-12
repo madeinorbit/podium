@@ -158,9 +158,7 @@ export async function startBackgroundWorker(
     )
   } else {
     // Same inherited configuration and state root as the serving process, for disk AND S3.
-    const { resolveFileStorage, resolveTranscriptLake } = await import(
-      '@podium/runtime/config'
-    )
+    const { resolveFileStorage, resolveTranscriptLake } = await import('@podium/runtime/config')
     const { stateDir } = await import('@podium/runtime/local-machine')
     const fence = new PortableStateFence()
     const files = createServerFileStorage(resolveFileStorage(config, process.env), {

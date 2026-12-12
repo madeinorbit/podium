@@ -1969,6 +1969,16 @@ CREATE TABLE "workspace_suspensions" (
 	CONSTRAINT "workspace_suspensions_level" CHECK (level IN ('read_only', 'suspended', 'deleting'))
 );
 --> statement-breakpoint
+CREATE TABLE "workspace_usage" (
+	"workspace_id" text COLLATE "C",
+	"stored_blob_bytes" bigint NOT NULL,
+	"stored_row_bytes" bigint NOT NULL,
+	"accepted_upload_bytes" bigint DEFAULT 0 NOT NULL,
+	"measured_at" timestamp(3) with time zone NOT NULL,
+	CONSTRAINT "workspace_usage_pk" PRIMARY KEY("workspace_id"),
+	CONSTRAINT "workspace_usage_nonnegative" CHECK (stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0)
+);
+--> statement-breakpoint
 CREATE UNIQUE INDEX "accounts_owner_account_key" ON "accounts" ("workspace_id","owner_user_id","account_key");--> statement-breakpoint
 CREATE INDEX "idx_accounts_account_key" ON "accounts" ("workspace_id","account_key");--> statement-breakpoint
 CREATE INDEX "idx_applied_mutations_applied_at" ON "applied_mutations" ("workspace_id","applied_at");--> statement-breakpoint

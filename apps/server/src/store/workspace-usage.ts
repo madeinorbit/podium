@@ -17,18 +17,31 @@ const nonnegative = (expression: ReturnType<typeof sql>) =>
   sql`CASE WHEN ${expression} < 0 THEN 0 ELSE ${expression} END`
 
 const readUsage = preparedGlobal((db, t) =>
-  db.select().from(t.workspaceUsage).where(eq(t.workspaceUsage.workspaceId, P('workspace'))).prepare(),
+  db
+    .select()
+    .from(t.workspaceUsage)
+    .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .prepare(),
 )
 
 const ensureUsage = preparedGlobal((db, t) =>
-  db.insert(t.workspaceUsage).values({
-    workspaceId: P('workspace'), storedBlobBytes: 0, storedRowBytes: 0,
-    acceptedUploadBytes: 0, measuredAt: P('at'),
-  }).onConflictDoNothing().prepare(),
+  db
+    .insert(t.workspaceUsage)
+    .values({
+      workspaceId: P('workspace'),
+      storedBlobBytes: 0,
+      storedRowBytes: 0,
+      acceptedUploadBytes: 0,
+      measuredAt: P('at'),
+    })
+    .onConflictDoNothing()
+    .prepare(),
 )
 
 const lockUsage = preparedGlobal((db, t) => {
-  const query = db.select().from(t.workspaceUsage)
+  const query = db
+    .select()
+    .from(t.workspaceUsage)
     .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
   // The binding types are SQLite's; this branch is built only by the Postgres builder.
   return dialectOf(db) === 'pg'
@@ -38,30 +51,49 @@ const lockUsage = preparedGlobal((db, t) => {
 
 /** Called only after ensureUsage + lockUsage in the same short global transaction. */
 const reserveUploadBytes = preparedGlobal((db, t) =>
-  db.update(t.workspaceUsage).set({
-    acceptedUploadBytes: sql`${t.workspaceUsage.acceptedUploadBytes} + ${P('bytes')}`,
-  }).where(eq(t.workspaceUsage.workspaceId, P('workspace'))).prepare(),
+  db
+    .update(t.workspaceUsage)
+    .set({
+      acceptedUploadBytes: sql`${t.workspaceUsage.acceptedUploadBytes} + ${P('bytes')}`,
+    })
+    .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .prepare(),
 )
 
 const releaseUploadBytes = preparedGlobal((db, t) =>
-  db.update(t.workspaceUsage).set({
-    acceptedUploadBytes: nonnegative(sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('bytes')}`),
-  }).where(eq(t.workspaceUsage.workspaceId, P('workspace'))).prepare(),
+  db
+    .update(t.workspaceUsage)
+    .set({
+      acceptedUploadBytes: nonnegative(
+        sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('bytes')}`,
+      ),
+    })
+    .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .prepare(),
 )
 
 const writeMeasurement = preparedGlobal((db, t) =>
-  db.insert(t.workspaceUsage).values({
-    workspaceId: P('workspace'), storedBlobBytes: P('blobs'), storedRowBytes: P('rows'),
-    acceptedUploadBytes: 0, measuredAt: P('at'),
-  }).onConflictDoUpdate({
-    target: t.workspaceUsage.workspaceId,
-    set: {
-      storedBlobBytes: sql`excluded.stored_blob_bytes`,
-      storedRowBytes: sql`excluded.stored_row_bytes`,
-      acceptedUploadBytes: nonnegative(sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('baseline')}`),
-      measuredAt: sql`excluded.measured_at`,
-    },
-  }).prepare(),
+  db
+    .insert(t.workspaceUsage)
+    .values({
+      workspaceId: P('workspace'),
+      storedBlobBytes: P('blobs'),
+      storedRowBytes: P('rows'),
+      acceptedUploadBytes: 0,
+      measuredAt: P('at'),
+    })
+    .onConflictDoUpdate({
+      target: t.workspaceUsage.workspaceId,
+      set: {
+        storedBlobBytes: sql`excluded.stored_blob_bytes`,
+        storedRowBytes: sql`excluded.stored_row_bytes`,
+        acceptedUploadBytes: nonnegative(
+          sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('baseline')}`,
+        ),
+        measuredAt: sql`excluded.measured_at`,
+      },
+    })
+    .prepare(),
 )
 
 /**
@@ -74,21 +106,29 @@ const writeMeasurement = preparedGlobal((db, t) =>
 const estimateRowBytes = prepared((db, t) => {
   if (dialectOf(db) !== 'pg') return db.select({ bytes: sql<number>`0` }).prepare()
   const values: unknown[] = Object.values(t)
-  const tables = new Map(values
-    .filter((value): value is Table => is(value, Table))
-    .filter((table) => classifyTable(getTableName(table))?.class === 'workspace')
-    .map((table) => [getTableName(table), table]))
-  const counts = [...tables].map(([name, table]) => sql`
+  const tables = new Map(
+    values
+      .filter((value): value is Table => is(value, Table))
+      .filter((table) => classifyTable(getTableName(table))?.class === 'workspace')
+      .map((table) => [getTableName(table), table]),
+  )
+  const counts = [...tables].map(
+    ([name, table]) => sql`
     SELECT ${name}::text AS name, count(*)::bigint AS n
-    FROM ${table} WHERE ${getTableColumns(table).workspaceId} = ${WORKSPACE}`)
-  return db.select({ bytes: sql<number>`(
+    FROM ${table} WHERE ${getTableColumns(table).workspaceId} = ${WORKSPACE}`,
+  )
+  return db
+    .select({
+      bytes: sql<number>`(
     SELECT COALESCE(sum(counts.n * COALESCE(widths.width + 24, 256)), 0)::bigint
     FROM (${sql.join(counts, sql` UNION ALL `)}) AS counts
     LEFT JOIN (
       SELECT tablename, sum(avg_width) AS width FROM pg_stats
       WHERE schemaname = current_schema() GROUP BY tablename
     ) AS widths ON widths.tablename = counts.name
-  )`.mapWith(Number) }).prepare()
+  )`.mapWith(Number),
+    })
+    .prepare()
 })
 
 export interface StoredWorkspaceUsage {
@@ -131,7 +171,13 @@ export class WorkspaceUsageStatements {
     return (await estimateRowBytes(db).get())?.bytes ?? 0
   }
 
-  async measured(workspace: WorkspaceId, blobs: number, rows: number, baseline: number, at: string): Promise<void> {
+  async measured(
+    workspace: WorkspaceId,
+    blobs: number,
+    rows: number,
+    baseline: number,
+    at: string,
+  ): Promise<void> {
     await writeMeasurement(this.db).run({ workspace, blobs, rows, baseline, at })
   }
 }

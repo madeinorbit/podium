@@ -58,6 +58,13 @@ import {
   saveConfig,
 } from './config'
 
+it('validates storage measurement cadence independently of the plan catalog', () => {
+  expect(PodiumConfig.parse({ usage: {} }).usage?.measureEveryHours).toBe(6)
+  expect(PodiumConfig.parse({ usage: { measureEveryHours: 2 } }).usage?.measureEveryHours).toBe(2)
+  for (const measureEveryHours of [0, -1, Infinity, NaN])
+    expect(PodiumConfig.safeParse({ usage: { measureEveryHours } }).success).toBe(false)
+})
+
 /** Every saved config carries the current version; spread it into expectations
  *  so a version bump does not have to be typed into a dozen assertions. */
 const V2 = { configVersion: CURRENT_CONFIG_VERSION }

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "4223dae0-80a7-4266-8550-69874c55a63c",
+  "id": "97f58433-737a-4996-8c85-acfc4af344f8",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -837,6 +837,12 @@
     {
       "isRlsEnabled": false,
       "name": "workspace_suspensions",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "workspace_usage",
       "entityType": "tables",
       "schema": "public"
     },
@@ -18696,6 +18702,71 @@
       "table": "workspace_suspensions"
     },
     {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_usage"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "stored_blob_bytes",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_usage"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "stored_row_bytes",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_usage"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "accepted_upload_bytes",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_usage"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "measured_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_usage"
+    },
+    {
       "nameExplicit": true,
       "columns": [
         {
@@ -27409,6 +27480,16 @@
     },
     {
       "columns": [
+        "workspace_id"
+      ],
+      "nameExplicit": true,
+      "name": "workspace_usage_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "workspace_usage"
+    },
+    {
+      "columns": [
         "id"
       ],
       "nameExplicit": false,
@@ -28162,6 +28243,13 @@
       "entityType": "checks",
       "schema": "public",
       "table": "workspace_suspensions"
+    },
+    {
+      "value": "stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0",
+      "name": "workspace_usage_nonnegative",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "workspace_usage"
     }
   ],
   "renames": []

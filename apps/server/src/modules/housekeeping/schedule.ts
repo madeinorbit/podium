@@ -115,8 +115,12 @@ export async function seedHousekeepingJobs(
   workspaceId: WorkspaceId,
 ): Promise<void> {
   // usage.measure has exactly one durable row per workspace, keyed by that workspace id.
-  if (await database.jobs.get(workspaceId, USAGE_MEASURE_JOB.kind, workspaceId) === undefined)
-    await scheduleJob(database, USAGE_MEASURE_JOB, { workspaceId, key: workspaceId, payload: undefined })
+  if ((await database.jobs.get(workspaceId, USAGE_MEASURE_JOB.kind, workspaceId)) === undefined)
+    await scheduleJob(database, USAGE_MEASURE_JOB, {
+      workspaceId,
+      key: workspaceId,
+      payload: undefined,
+    })
   for (const name of [
     'event-log-prune',
     'change-log-prune',

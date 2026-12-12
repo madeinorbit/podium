@@ -33,9 +33,13 @@ import { scheduleJob } from './modules/jobs/schedule'
 import type { StoreDatabase } from './store'
 import { provisionWorkspaceFeed } from './store/database'
 import { afterCommit } from './store/executor/executor'
-import { systemWriteQueries, workspaceQueries, type WorkspaceQueries } from './store/executor/sync-drizzle'
-import { MachinesRepository } from './store/machines'
+import {
+  systemWriteQueries,
+  type WorkspaceQueries,
+  workspaceQueries,
+} from './store/executor/sync-drizzle'
 import { mintSystemWrite, type SystemWrite } from './store/executor/transaction-context'
+import { MachinesRepository } from './store/machines'
 import {
   type LifecycleEvent,
   SUSPENSION_KINDS,
@@ -91,7 +95,9 @@ export interface WorkspaceUsage {
   readonly measuredAt: string | null
 }
 
-export type UploadReservation = { readonly ok: true } | { readonly ok: false; readonly current: number }
+export type UploadReservation =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly current: number }
 
 function byteCount(value: number): void {
   if (!Number.isSafeInteger(value) || value < 0)
@@ -287,13 +293,19 @@ export class WorkspaceLifecycle {
 
   /** Cheap reads only: machine count (POD-8439) and the latest saved usage row. */
   async usageOf(id: WorkspaceId): Promise<WorkspaceUsage> {
-    const machines = await new MachinesRepository(workspaceQueries(this.database.queries, id)).liveCount()
+    const machines = await new MachinesRepository(
+      workspaceQueries(this.database.queries, id),
+    ).liveCount()
     const row = await this.usage.read(id)
     return { machines, storedBytes: storedBytesOf(row), measuredAt: row?.measuredAt ?? null }
   }
 
   /** Reserve before accepting an upload. The check and increment share the row lock. */
-  async reserveUploadBytes(id: WorkspaceId, bytes: number, limit: number | null): Promise<UploadReservation> {
+  async reserveUploadBytes(
+    id: WorkspaceId,
+    bytes: number,
+    limit: number | null,
+  ): Promise<UploadReservation> {
     byteCount(bytes)
     if (limit !== null) byteCount(limit)
     return await this.database.queries.createOrJoinTransaction(async () => {
@@ -308,7 +320,9 @@ export class WorkspaceLifecycle {
   /** A failed write gives its reservation back; concurrent releases never go below zero. */
   async releaseUploadBytes(id: WorkspaceId, bytes: number): Promise<void> {
     byteCount(bytes)
-    await this.database.queries.createOrJoinTransaction(async () => await this.usage.release(id, bytes))
+    await this.database.queries.createOrJoinTransaction(
+      async () => await this.usage.release(id, bytes),
+    )
   }
 
   /** {@link stateOf} for each of `ids`, in one statement; every id has an entry. */
