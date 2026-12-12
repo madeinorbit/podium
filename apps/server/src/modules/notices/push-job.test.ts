@@ -379,7 +379,13 @@ describe('durable inbox notice pushes', () => {
       await runner.close(0)
     }
     await runNoticePush(
-      { store, attempt: 3, recordId: row!.key, signal: new AbortController().signal },
+      {
+        store,
+        database: store.database,
+        attempt: 3,
+        recordId: row!.key,
+        signal: new AbortController().signal,
+      },
       { ntfy },
     )
     expect(ntfy).toHaveBeenCalledTimes(2)
@@ -407,7 +413,13 @@ describe('durable inbox notice pushes', () => {
     try {
       const reads = await countStatements(store, async () => {
         await runNoticePush(
-          { store, attempt: 1, recordId: row!.key, signal: new AbortController().signal },
+          {
+            store,
+            database: store.database,
+            attempt: 1,
+            recordId: row!.key,
+            signal: new AbortController().signal,
+          },
           {
             ntfy: async () => {
               sending = true

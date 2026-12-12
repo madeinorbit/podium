@@ -3,8 +3,9 @@
  *
  * The api process saves the agent's ask; the worker's reaction on the ask's row raises the
  * person's `concertmaster-ask` notice and the notices push sends it to their phone; a client
- * whose saved-data socket is on the machine process receives the notice. Settling the ask
- * resolves the notice, and the client's row goes. On both database engines.
+ * served by the machine process (its request socket there, its saved-data socket on the Sync
+ * process, as a hosted client's) receives the notice. Settling the ask resolves the notice, and
+ * the client's row goes. On both database engines.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { once } from 'node:events'
@@ -24,8 +25,9 @@ import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
 const API = 0
 const WORKER = 1
-const MACHINE = 2
-const roles = { [API]: 'api', [WORKER]: 'worker', [MACHINE]: 'machine' }
+const SYNC = 2
+const MACHINE = 3
+const roles = { [API]: 'api', [WORKER]: 'worker', [SYNC]: 'sync', [MACHINE]: 'machine' }
 const REACTION = concertmasterAskAttention.jobKind.kind
 
 async function until(what: string, done: () => boolean | Promise<boolean>, timeoutMs = 20_000) {
@@ -36,21 +38,27 @@ async function until(what: string, done: () => boolean | Promise<boolean>, timeo
   }
 }
 
-/** A client's saved-data socket: every frame it received, in order. */
-async function openDevice(route: CoreTestRoute) {
-  const socket = new WebSocket(route.feedSocketUrl, { headers: route.clientHeaders })
+const HELLO = JSON.stringify({
+  type: 'hello',
+  clientId: '',
+  viewport: { cols: 80, rows: 24, dpr: 1 },
+  caps: [CAP_SYNC_HTTP_V1],
+  wireVersion: CLIENT_WIRE_VERSION,
+})
+
+/**
+ * A client: its request socket on `serving`, its saved-data socket on `feed`, and every saved-data
+ * frame it received, in order.
+ */
+async function openDevice(serving: CoreTestRoute, feed: CoreTestRoute) {
+  const request = new WebSocket(serving.clientSocketUrl, { headers: serving.clientHeaders })
+  await once(request, 'open')
+  request.send(HELLO)
+  const socket = new WebSocket(feed.feedSocketUrl, { headers: feed.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
-  socket.send(
-    JSON.stringify({
-      type: 'hello',
-      clientId: '',
-      viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: [CAP_SYNC_HTTP_V1],
-      wireVersion: CLIENT_WIRE_VERSION,
-    }),
-  )
+  socket.send(HELLO)
   await until('feedResume', () => frames.some((frame) => frame.type === 'feedResume'))
   return {
     /** The notice rows this client received, in order. */
@@ -59,10 +67,14 @@ async function openDevice(route: CoreTestRoute) {
         .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
         .flatMap((frame) => frame.changes.filter((change) => change.entity === 'inboxNotice')),
     async close() {
-      if (socket.readyState === WebSocket.CLOSED) return
-      const closed = once(socket, 'close')
-      socket.close()
-      await closed
+      await Promise.all(
+        [request, socket].map(async (link) => {
+          if (link.readyState === WebSocket.CLOSED) return
+          const closed = once(link, 'close')
+          link.close()
+          await closed
+        }),
+      )
     },
   }
 }
@@ -89,13 +101,15 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
     beforeAll(async () => {
       cluster = await startCoreTestCluster(engine, {
-        postgresProcesses: 3,
-        sqliteProcesses: 3,
+        postgresProcesses: 4,
+        sqliteProcesses: 4,
         roles,
-        syncChild: { [MACHINE]: true },
         jobPollMs: 200,
         env: Object.fromEntries(
-          [API, WORKER, MACHINE].map((index) => [index, { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' }]),
+          [API, WORKER, SYNC, MACHINE].map((index) => [
+            index,
+            { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+          ]),
         ),
       })
       const daemon = await enrollCoreTestMachine(cluster, MACHINE)
@@ -111,12 +125,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
     afterAll(async () => await cluster?.close(), 60_000)
 
     test('the ask saved on the api process is raised by the worker, received on the machine process, and resolved when settled', async () => {
-      const device = await openDevice(cluster.route(MACHINE))
+      const device = await openDevice(cluster.route(MACHINE), cluster.route(SYNC))
       try {
+        // The window is in the background: no window of the person is visible.
+        expect(await cluster.attentionPush(MACHINE, { action: 'expire' })).toBe(false)
         const title = `Ship the ${engine} build?`
         await asAgent('concertmaster.ask', { title })
 
-        await until('the notice reached the client on the machine process', () =>
+        await until('the notice reached the client', () =>
           device.notices().some((change) => change.op === 'upsert'),
         )
         const raised = device.notices().filter((change) => change.op === 'upsert')
@@ -130,10 +146,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
         })
         expect(notice.title).toEndWith(' needs you')
 
-        // The worker ran the reaction; the api and machine processes run no worker lane.
+        // The worker ran the reaction; no other process runs the worker lane.
         expect(await reactionRuns(WORKER)).toBeGreaterThan(0)
-        expect(await reactionRuns(API)).toBe(0)
-        expect(await reactionRuns(MACHINE)).toBe(0)
+        for (const other of [API, SYNC, MACHINE]) expect(await reactionRuns(other)).toBe(0)
 
         // No window of the person is visible: the notices push sent it to their phone, once.
         await until('the notice was pushed', async () =>
