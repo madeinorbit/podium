@@ -515,7 +515,17 @@ PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
 ```
 
 Options are `--machines=2`, `--apis=2`, `--commands=20` and `--idle-ms=<the servers' idle
-time>`. A failed run keeps its process logs and names their folder.
+time>`. A failed run keeps its process logs and names their folder. Run with
+`--workspaces=200`, the restart step is the thundering start (scenario i of POD-8096): the load
+gate, live loads per workspace and the event-loop stalls.
+
+`proof.ts <scenario>` (POD-8096) runs one isolation or failure scenario on the same shape:
+`c` cross use with ids the caller lacks, `d` the same ids in several workspaces, `f` a held
+write, `g` a deploy (SIGTERM) and a move back by drain, `h` kill -9, `j` 600 dials with a
+wrong machine key, `k` noisy neighbours on one process, `l` two machine processes on one
+workspace. Each starts its own deployment; `--workspaces=N` and `--out=<folder>` apply. The
+order of holder marks and link rows comes from a `harness.audit` table that the run installs with
+triggers in its own database.
 
 
 ## The `@podium/server` lane is generated — regenerate it when you add a test
