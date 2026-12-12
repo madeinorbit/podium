@@ -397,6 +397,7 @@ describe('hosted edge, two workspaces in one database', () => {
     const plugin: PodiumPlugin = {
       name: 'probe',
       entryPoints: [
+        { transport: 'socket', path: '/probe/dial', binding: 'signed-in', why: 'sign-in dial' },
         { transport: 'http', path: '/probe/data', binding: 'member', why: 'member data' },
         { transport: 'http', path: '/probe/status', binding: 'signed-in', why: 'sign-in status' },
       ],
@@ -420,6 +421,15 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(await denied.text()).toBe('{"error":"workspace_not_found"}')
       expect(await (await get(path, beaCookie)).text()).toBe('reached')
     }
+    const dial = new Request(ORIGIN + '/probe/dial', {
+      headers: { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_b', upgrade: 'websocket' },
+    })
+    expect(await hosted.bind(dial, true)).toMatchObject({
+      kind: 'refused',
+      entry: { binding: 'signed-in', transport: 'socket' },
+      refusal: { status: 404, body: { error: 'workspace_not_found' } },
+    })
+    hosted.release(dial, { linger: false })
     expect((await get('/probe/data')).status).toBe(401)
     expect(await (await get('/probe/status')).text()).toBe('reached')
   })

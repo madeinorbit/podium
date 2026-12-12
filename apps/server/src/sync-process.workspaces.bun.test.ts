@@ -40,7 +40,7 @@ import {
   testRecordWritingStores,
 } from './test-support/record-writing-stores'
 import { seedSessionRow } from './test-support/session-row-seed'
-import { cookieOf } from './test-support/test-identity'
+import { cookieOf, memberResolution, stubMemberOfRequest } from './test-support/test-identity'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine) => {
@@ -639,7 +639,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         return new SyncWorkspace(
           id,
           template.store,
-          template.memberOfRequest,
+          stubMemberOfRequest(() => memberResolution('owner', 'admin', 'test-device', id)),
           async () => true,
           template.feed,
           { admitted() {}, close: async () => {} } as unknown as MemberAccessFollower,

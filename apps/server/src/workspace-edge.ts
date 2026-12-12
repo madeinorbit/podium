@@ -398,7 +398,16 @@ export function entryPointOf(
     upgrade && (SOCKET_ENTRY_PATHS.has(pathname) || pathname.startsWith('/desktop-stream/'))
       ? 'socket'
       : 'http'
-  for (const entry of [...WORKSPACE_ENTRY_POINTS, ...pluginRows]) {
+  for (const entry of WORKSPACE_ENTRY_POINTS) {
+    if (entry.transport === transport && matches(entry, pathname)) return entry
+  }
+  if (upgrade) {
+    const socket = pluginRows.find(
+      (entry) => entry.transport === 'socket' && matches(entry, pathname),
+    )
+    if (socket) return socket
+  }
+  for (const entry of pluginRows) {
     if (entry.transport === transport && matches(entry, pathname)) return entry
   }
   return fallbackEntry(method, mode, pathname)
@@ -833,7 +842,10 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const bind = (request: Request, upgrade = false): Promise<EdgeAnswer> => {
     let answer = answers.get(request)
     if (!answer) {
-      answer = decide(request, upgrade)
+      answer = decide(request, upgrade).catch((error) => {
+        release(request, { linger: false })
+        throw error
+      })
       answers.set(request, answer)
     }
     return answer
@@ -856,13 +868,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
 
   const middleware: MiddlewareHandler = async (c: Context, next) => {
     const request = c.req.raw
-    let answer: EdgeAnswer
-    try {
-      answer = await bind(request)
-    } catch (error) {
-      release(request)
-      throw error
-    }
+    const answer = await bind(request)
     if (answer.kind === 'refused') {
       // Refused here: it admitted nobody, so its end starts no idle time (POD-8093).
       release(request, { linger: false })
