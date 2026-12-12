@@ -96,6 +96,7 @@
  * this server's migration chain creates them. The package holds no migrations.
  */
 export {
+  countedLimits,
   identityAccount,
   identityInvitation,
   identityMembership,
@@ -105,6 +106,7 @@ export {
   identityUser,
   identityVerification,
   identityWorkspaceRevision,
+  rateLimit as identityRateLimit,
 } from '@podium/identity/schema/sqlite'
 
 import type {

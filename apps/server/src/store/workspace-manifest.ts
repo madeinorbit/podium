@@ -77,6 +77,17 @@ const identity = <const G extends IdGeneration>(idgen: G, reason: string, hard?:
   ({ class: 'identity', origin: 'schema', idgen, reason, ...(hard ? { hard } : {}) }) as const
 
 export const TABLE_MANIFEST = {
+  counted_limits: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      'account and pairing budgets shared by every process (POD-7831); the global port avoids the workspace write lock, workspace pairing keys include their workspace, and deadline triggers schedule bounded expiry on the background worker',
+  },
+  rate_limit: identity(
+    'natural',
+    'better-auth request budgets shared by every process on both engines (POD-7831)',
+  ),
   chatgpt_sign_in_attempts: workspace(
     'random',
     'ChatGPT sign-in attempts with their secrets sealed, completed once in any process; private server state (POD-7999)',
@@ -576,6 +587,7 @@ export const INSTALL_TABLES: ReadonlySet<InstallTableName> = namesOf('install')
  * map to the schemas in both directions.
  */
 export const INSTALL_TABLE_EXPORTS = {
+  counted_limits: 'countedLimits',
   workspace_usage: 'workspaceUsage',
   meta: 'meta',
   server_secrets: 'serverSecrets',

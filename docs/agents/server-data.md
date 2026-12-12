@@ -382,6 +382,29 @@ links.
 
 ## One at a time across server processes
 
+### Rate limits
+
+A limit that protects an account counts in the database; a flood limit on an unauthenticated
+route stays per process, and the hosted front router (POD-8151) limits at the edge.
+
+Account sign-in lockouts and pairing budgets use the install-class `counted_limits` table
+(POD-7831), outside the workspace write lock. One atomic upsert counts an attempt and sets any
+lock, and one indexed read checks it. Pairing keys include their workspace. The primary key is
+`(scope, key)` and `window_start` moves in the upsert so the existing windows still start on the
+first attempt. Identifier failures have no expiry before success or lock; finite windows and
+locks have a `due` deadline. Deadline triggers on both engines schedule `limits.expire` in that
+same statement. The background worker removes at most 100 expired rows per run and reschedules
+at the next deadline. No timer owns a budget or its cleanup. Memory-capacity eviction is no
+longer needed and cannot lift a lock.
+
+better-auth uses its own `rate_limit` table on both engines, including SQLite. This retains the
+library's atomic consume and request-window semantics without translating its adapter to the
+account lockout table.
+
+`registerLocateProofRoute` (`locate-proof-route.ts`) keeps its unauthenticated flood window per
+process: a database write for every probe would turn a flood into database load. Its configured
+budget therefore applies to each process; the hosted front router provides the edge bound.
+
 A guard that lives in one process's memory does not hold when a workspace is served by several
 processes (api, machine, Sync, background worker). Decide inside the write transaction for
 database rows; for files, the file store is the guard.

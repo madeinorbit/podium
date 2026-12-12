@@ -20,6 +20,7 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../files/cleanup-jobs')
   await import('../files/upload-move-job')
   await import('../../identity/expiry-job')
+  await import('../limits/expiry-job')
   // Machine pairing codes (POD-7998).
   await import('../machines/pairing-code-expiry-job')
   // ChatGPT sign-in attempts (POD-7999).

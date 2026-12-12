@@ -5,6 +5,7 @@
 import { accountOperations } from './accounts'
 import { capabilitiesOf } from './capabilities'
 import { oneTimeCodeOperations } from './codes'
+import { createCountedLimits } from './counted-limits'
 import { credentialOperations } from './credentials'
 import { deviceSignInOperations } from './device-sign-ins'
 import { createMembershipEngine } from './membership/engine'
@@ -47,10 +48,12 @@ export async function buildIdentity(
   // Installs the sign-in gate of local accounts and the account hook.
   const memberships = createMembershipEngine(runtime)
 
+  const countedLimits = config.database.countedLimits ?? createCountedLimits(config.database)
   const core: IdentityCore = {
+    countedLimits,
     capabilities: () => capabilities,
     accounts,
-    signIn: signInOperations(runtime, credentials),
+    signIn: signInOperations(runtime, credentials, countedLimits),
     deviceSignIns,
     codes: oneTimeCodeOperations(runtime, deviceSignIns),
     credentials: { resolve: credentials.resolve, renew: credentials.renew },

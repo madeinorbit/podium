@@ -82,7 +82,8 @@ const sqliteSql = (fragment: SQL): string => fold(sqliteDialect.sqlToQuery(fragm
 const pgSql = (fragment: SQL): string => fold(pgDialect.sqlToQuery(fragment, 'indexes').sql)
 const sqlLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`
 
-const isIdentity = (sqlName: string): boolean => sqlName.startsWith('identity_')
+const isIdentity = (sqlName: string): boolean =>
+  sqlName.startsWith('identity_') || sqlName === 'counted_limits' || sqlName === 'rate_limit'
 
 function sqliteTablesOf(module: Module): Map<string, SQLiteTable> {
   const tables = new Map<string, SQLiteTable>()
@@ -442,17 +443,12 @@ const IDENTITY_KEYS = new Set(
     .filter(([, value]) => is(value, SQLiteTable) && isIdentity(getTableConfig(value).name))
     .map(([key]) => key),
 )
-// The identity package's Postgres-only table, re-exported with the rest of its schema.
-const PG_ONLY_IDENTITY_KEYS = new Set(['identityRateLimit'])
 
 // The server's Postgres-only tables (search's `transcript_text`), listed with their reasons.
 const PG_ONLY_TABLE_KEYS = new Set(Object.keys(PG_ONLY_TABLES))
 
 const SERVER_SQLITE = sqliteTablesOf(sqliteServer)
-const SERVER_PG = pgTablesOf(
-  pgServer,
-  new Set([...IDENTITY_KEYS, ...PG_ONLY_IDENTITY_KEYS, ...PG_ONLY_TABLE_KEYS]),
-)
+const SERVER_PG = pgTablesOf(pgServer, new Set([...IDENTITY_KEYS, ...PG_ONLY_TABLE_KEYS]))
 const PG_ONLY_SERVER_TABLES = [...PG_ONLY_TABLE_KEYS].map((key) => (pgServer as Module)[key])
 const SYNC_SQLITE = sqliteTablesOf(sqliteSync)
 const SYNC_PG = pgTablesOf(pgSync, new Set())
@@ -568,11 +564,7 @@ describe('the Postgres DDL', () => {
     const creates = statements.filter((statement) => statement.startsWith('CREATE TABLE'))
     // The twins, the identity package's ten Postgres tables, the server's Postgres-only ones.
     expect(creates).toHaveLength(
-      SERVER_PG.size +
-        SYNC_PG.size +
-        IDENTITY_KEYS.size +
-        PG_ONLY_IDENTITY_KEYS.size +
-        PG_ONLY_TABLE_KEYS.size,
+      SERVER_PG.size + SYNC_PG.size + IDENTITY_KEYS.size + PG_ONLY_TABLE_KEYS.size,
     )
     const generatedNames = new Set(allPgTables().map((table) => getPgTableConfig(table).name))
     const plainText: string[] = []

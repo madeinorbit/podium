@@ -179,7 +179,7 @@ export async function openServerIdentity(
       verify: ({ password, hash }) => verifyPasswordHash(password, hash),
       isHash: isPasswordHash,
     },
-    rateLimit: { storage: 'memory' },
+    rateLimit: { storage: 'database' },
     newMemberId: opts.newMemberId ?? newMemberId,
     memberExists: async (id, memberId) =>
       id === workspaceId && (await store.database.memberExists(workspaceId, memberId)),

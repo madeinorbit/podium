@@ -121,6 +121,23 @@ export const rateLimit = pgTable('rate_limit', {
   lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
 })
 
+/** Durable account and pairing budgets. A window starts at the first counted attempt. */
+export const countedLimits = pgTable(
+  'counted_limits',
+  {
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    windowStart: bigint('window_start', { mode: 'number' }).notNull(),
+    count: bigint('count', { mode: 'number' }).notNull(),
+    lockedUntil: bigint('locked_until', { mode: 'number' }).notNull(),
+    due: bigint('due', { mode: 'number' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.key] }),
+    index('counted_limits_due_idx').on(table.due),
+  ],
+)
+
 /** A short-lived, single-use secret that becomes a device sign-in or a new password. */
 export const identityOneTimeCode = pgTable(
   'identity_one_time_code',
@@ -239,6 +256,7 @@ export const identityInvitation = pgTable(
 
 /** The tables this package reads and writes, by one name in both dialects. */
 export const pgIdentityTables = {
+  countedLimits,
   user,
   account,
   session,

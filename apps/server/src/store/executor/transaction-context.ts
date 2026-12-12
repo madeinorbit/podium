@@ -13,6 +13,7 @@ import type { WorkspaceId } from '@podium/model'
  *
  * A global context may write only `meta`, `server_secrets`,
  * the job queue `jobs` (POD-7291), operational `member_window_presence` leases (POD-7342),
+ * account and pairing budgets `counted_limits` (POD-7831),
  * and the provisioning insert of a workspace's
  * `sync_feed` row (C3).
  */

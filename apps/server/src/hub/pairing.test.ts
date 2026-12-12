@@ -1,7 +1,7 @@
 /**
  * Machine pairing codes over a real store, on both engines (POD-7998): the code is a row, saved
  * as its SHA-256, redeemed once, refused after its ten minutes, and its mint schedules the
- * expiry job in the same transaction. The rate limits still count per process (POD-7831).
+ * expiry job in the same transaction. Its limits count in the database (POD-7831).
  */
 
 import { asMachineId, asUserId } from '@podium/model'
@@ -134,10 +134,10 @@ describe('two redeems of one code at the same moment', () => {
 })
 
 describe('statement counts', () => {
-  it('mint is one insert plus the job upsert; peek is one read; redeem is one statement', async () => {
+  it('mint adds one counter statement; peek stays one read; redeem adds one counter statement', async () => {
     const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
     const mint = await countStatements(store, () => p.mint({}, 0))
-    expect(mint.statements).toBe(2)
+    expect(mint.statements).toBe(3)
     const mintQueries = [...mint.byQuery.keys()]
     expect(mintQueries.filter((q) => /insert into "?machine_pairing_codes/i.test(q))).toHaveLength(
       1,
@@ -150,8 +150,10 @@ describe('statement counts', () => {
 
     const redeem = await countStatements(store, () => p.redeem('ABCD-EFGH', 1))
     expect(redeem.result).toEqual({})
-    expect(redeem.statements).toBe(1)
-    expect([...redeem.byQuery.keys()][0]).toMatch(/^delete from "?machine_pairing_codes/i)
+    expect(redeem.statements).toBe(2)
+    expect(
+      [...redeem.byQuery.keys()].filter((q) => /^delete from "?machine_pairing_codes/i.test(q)),
+    ).toHaveLength(1)
   })
 })
 
@@ -174,10 +176,10 @@ describe('pairing boundaries', () => {
     const p = new PairingManager({ store })
     const code = await p.mint({}, 0)
     for (let i = 0; i < 120; i++) expect(await p.redeem(`wrong-${i}`, 1)).toBeUndefined()
-    // Over the limit, the attempt issues no statement and so does not burn the code.
+    // Over the limit, only the counter statement runs; the code is not burnt.
     const refused = await countStatements(store, () => p.redeem(code, 1))
     expect(refused.result).toBeUndefined()
-    expect(refused.statements).toBe(0)
+    expect(refused.statements).toBe(1)
     expect(await p.redeem(code, 60_001)).toEqual({})
   })
 })

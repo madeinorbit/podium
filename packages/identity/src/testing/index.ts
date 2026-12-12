@@ -232,8 +232,7 @@ function editionConfig(
       cookieDomain: 'podium.test',
     },
     sameMachine: null,
-    // The rate limit table exists only on Postgres.
-    rateLimit: { storage: harness.name === 'postgres' ? 'database' : 'memory' },
+    rateLimit: { storage: 'database' },
     libraryRoutes: {
       basePath: '/platform/auth',
       // The capability list reads the organisation extension by its id. The

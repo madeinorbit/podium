@@ -13,6 +13,32 @@ import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'driz
 
 const time = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
+/** Durable account and pairing budgets. A window starts at the first counted attempt. */
+export const countedLimits = sqliteTable(
+  'counted_limits',
+  {
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    windowStart: integer('window_start').notNull(),
+    count: integer('count').notNull(),
+    lockedUntil: integer('locked_until').notNull(),
+    // NULL: failures count until a success or a lock (the identifier budget).
+    due: integer('due'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.key] }),
+    index('counted_limits_due_idx').on(table.due),
+  ],
+)
+
+/** better-auth's atomic database limiter, on both engines. */
+export const rateLimit = sqliteTable('rate_limit', {
+  id: text('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  count: integer('count').notNull(),
+  lastRequest: integer('last_request').notNull(),
+})
+
 /** An account: a person who can sign in. `email` holds the account identifier. */
 export const identityUser = sqliteTable('identity_user', {
   id: text('id').primaryKey(),
@@ -211,6 +237,8 @@ export const identityInvitation = sqliteTable(
 
 /** The tables this package reads and writes, by one name in both dialects. */
 export const sqliteIdentityTables = {
+  countedLimits,
+  rateLimit,
   user: identityUser,
   account: identityAccount,
   session: identitySession,

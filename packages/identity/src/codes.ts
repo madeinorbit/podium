@@ -336,7 +336,7 @@ export function oneTimeCodeOperations(
         // counted in a transaction of its own; the fifth denies the attempt.
         if (error.wrongVerifierOf) {
           await recordWrongVerifier(runtime.db()).run({ id: error.wrongVerifierOf })
-          if ('claimId' in input) input.onWrongVerifier?.()
+          if ('claimId' in input) await input.onWrongVerifier?.()
         }
         return undefined
       }

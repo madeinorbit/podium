@@ -77,7 +77,8 @@ export const TARGETS: readonly Target[] = [
 ]
 
 /** The identity package's SQLite tables: the server schema re-exports them, and so does its twin. */
-export const isIdentityTable = (sqlName: string): boolean => sqlName.startsWith('identity_')
+export const isIdentityTable = (sqlName: string): boolean =>
+  sqlName.startsWith('identity_') || sqlName === 'counted_limits' || sqlName === 'rate_limit'
 
 /** The SQLite tables of a module that get a generated twin, sorted by export name. */
 export function generatedTables(
@@ -489,7 +490,7 @@ export function generate(target: Target): string {
     ` * exported here under the server schema's names.\n */\n` +
     `export {\n  account as identityAccount,\n  identityInvitation,\n  identityMembership,\n` +
     `  identityMembershipEvent,\n  identityOneTimeCode,\n  identityWorkspaceRevision,\n` +
-    `  rateLimit as identityRateLimit,\n  session as identitySession,\n  user as identityUser,\n` +
+    `  countedLimits,\n  rateLimit as identityRateLimit,\n  session as identitySession,\n  user as identityUser,\n` +
     `  verification as identityVerification,\n} from '@podium/identity/schema/pg'\n\n` +
     pgOnlyTablesExport() +
     sql +

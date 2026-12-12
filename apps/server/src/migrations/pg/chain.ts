@@ -41,6 +41,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api-postgres'
 import * as pgSync from '../../../../../packages/sync/src/adapters/pg/schema'
+import { countedLimitExpirySql } from '../counted-limit-expiry'
 import { CLEARED_ON_DELETE } from '../schema'
 import * as pgServer from './schema'
 
@@ -196,6 +197,9 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
   const empty = await generateDrizzleJson({})
   const snapshot = await pgTwinSnapshot()
   const statements = patched(await generateMigration(empty, snapshot))
+  if (sqliteNames.some((name) => name.endsWith('_counted-limits'))) {
+    statements.push(...countedLimitExpirySql('pg'))
+  }
   // The portable data backfill is also part of a fresh Postgres chain. Before the
   // baseline freezes there is no deployed older Postgres schema to upgrade.
   const housekeepingName = sqliteNames.find((name) => name.endsWith('_housekeeping-jobs'))

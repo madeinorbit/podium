@@ -1,4 +1,6 @@
 /** Password sign-in and sign-out (specification, sections 2.4, 7.2 and 13.4). */
+
+import type { CountedAttempt, CountedLimits, LimitKey } from './counted-limits'
 import type { Credentials } from './credentials'
 import type { Configuration, Runtime } from './runtime'
 import { inGeneratedDomain, normaliseEmail, sha256Hex } from './secrets'
@@ -13,147 +15,9 @@ import type { ConnectionFacts, IssuedSignIn, SignInOperations, SignInRefusal } f
 /** The key of a sign-in that sent no email. No address's key can equal it. */
 const NO_EMAIL_KEY = '\u0000no-email'
 
-/** What one lockout layer allows before it locks a key, and how much it keeps. */
-export interface LockoutLimits {
-  /** Failures that lock the key. */
-  maxFailures: number
-  /** How long a lock lasts. */
-  lockMs: number
-  /** Failures older than this no longer count; Infinity: they count until cleared. */
-  windowMs: number
-  /** Keys with failures but no lock. The oldest makes room for a new one. */
-  maxCounts: number
-  /** Live locks. A live lock is never evicted. */
-  maxLocks: number
-}
-
-/**
- * Eight failures lock an identifier for five minutes. Every typed address
- * counts the same way, whether or not it belongs to anybody, so the throttle
- * says nothing about who is a member.
- *
- * This layer must hold alone: a source can be unknown, or shared by every
- * client behind a proxy. Each failure it counts has cost one password
- * verification (finding F4), so filling 100,000 locks and then 20,000 holds
- * takes nearly a million verifications inside five minutes, far beyond what a
- * server's hashing can do. Only past that is a new identifier left uncounted
- * until a lock ends; no other identifier is ever refused for it.
- */
-export const IDENTIFIER_LIMITS: LockoutLimits = {
-  maxFailures: 8,
-  lockMs: 5 * 60_000,
-  windowMs: Number.POSITIVE_INFINITY,
-  maxCounts: 20_000,
-  maxLocks: 100_000,
-}
-
-/**
- * Thirty failures in five minutes lock a known source address for five
- * minutes, so one source can lock at most three identifiers per window and
- * cannot spend the server's hashing on thousands of addresses. It needs a
- * source that is one client: an unknown source (null) is not budgeted.
- */
-export const SOURCE_LIMITS: LockoutLimits = {
-  maxFailures: 30,
-  lockMs: 5 * 60_000,
-  windowMs: 5 * 60_000,
-  maxCounts: 10_000,
-  maxLocks: 50_000,
-}
-
-interface Count {
-  failures: number
-  since: number
-  /** A lock kept in the count while the lock table is full; 0: none. */
-  heldUntil: number
-}
-
-/**
- * One in-memory lockout layer: failures per key, and locks that end on their
- * own. Locks are kept apart from the failure counts.
- *
- * - A live lock is never evicted, so churn through other keys cannot lift it
- *   (POD-6754 finding F1). Only failure counts make room for new keys.
- * - A full layer never refuses a key it has not locked, so filling it denies
- *   nobody else. When the lock table is full, a key that reaches its limit is
- *   held in its count instead: refused itself, and not evicted while held.
- * - Memory is bounded by `maxCounts` and `maxLocks`. When every count is a live
- *   hold too, a new key is not counted until one ends.
- */
-export class Lockouts {
-  /** Failures of keys without a lock, oldest first. */
-  private readonly counts = new Map<string, Count>()
-  /** When each locked key may try again. */
-  private readonly locks = new Map<string, number>()
-
-  constructor(private readonly limits: LockoutLimits) {}
-
-  /** Seconds until the key may try again, or 0. */
-  lockedFor(key: string, now: number): number {
-    const lockedUntil = this.locks.get(key)
-    if (lockedUntil !== undefined) {
-      if (lockedUntil > now) return secondsUntil(lockedUntil, now)
-      this.locks.delete(key)
-      return 0
-    }
-    const heldUntil = this.counts.get(key)?.heldUntil ?? 0
-    return heldUntil > now ? secondsUntil(heldUntil, now) : 0
-  }
-
-  failed(key: string, now: number): void {
-    if (this.lockedFor(key, now) > 0) return
-    const current = this.counts.get(key)
-    // A hold that ended, like an ended lock, leaves a fresh budget.
-    const counted =
-      current && current.heldUntil === 0 && now - current.since < this.limits.windowMs
-        ? current
-        : undefined
-    const failures = (counted?.failures ?? 0) + 1
-    let heldUntil = 0
-    if (failures >= this.limits.maxFailures) {
-      this.endLocks(now)
-      if (this.locks.size < this.limits.maxLocks) {
-        this.counts.delete(key)
-        this.locks.set(key, now + this.limits.lockMs)
-        return
-      }
-      heldUntil = now + this.limits.lockMs
-    }
-    if (!current && this.counts.size >= this.limits.maxCounts && !this.makeRoom(now)) return
-    this.counts.set(key, { failures, since: counted?.since ?? now, heldUntil })
-  }
-
-  cleared(key: string): void {
-    this.counts.delete(key)
-    this.locks.delete(key)
-  }
-
-  get size(): { counts: number; locks: number } {
-    return { counts: this.counts.size, locks: this.locks.size }
-  }
-
-  /** Drops the oldest count that is not a live hold. False when every count is one. */
-  private makeRoom(now: number): boolean {
-    for (const [key, count] of this.counts) {
-      if (count.heldUntil > now) continue
-      this.counts.delete(key)
-      return true
-    }
-    return false
-  }
-
-  /** Drops the locks that ended. Locks are set in time order, so the scan stops at a live one. */
-  private endLocks(now: number): void {
-    for (const [key, lockedUntil] of this.locks) {
-      if (lockedUntil > now) return
-      this.locks.delete(key)
-    }
-  }
-}
-
-function secondsUntil(until: number, now: number): number {
-  return Math.ceil((until - now) / 1000)
-}
+/** The existing sign-in budgets: eight identifier failures, thirty source failures. */
+export const IDENTIFIER_LIMITS = { max: 8, lockMs: 5 * 60_000, windowMs: null } as const
+export const SOURCE_LIMITS = { max: 30, lockMs: 5 * 60_000, windowMs: 5 * 60_000 } as const
 
 /**
  * The key of a source address. An IPv6 client is free to use any address in
@@ -180,47 +44,27 @@ export function sourceKeyOf(address: string): string {
     .join(':')}::/64`
 }
 
-/**
- * The sign-in budget, two layers deep. Each identifier has eight failures,
- * then five minutes' lock. Each known source address has thirty failures in
- * five minutes, which caps how many identifier locks one source can make. A
- * refusal for either layer names only the identifier or source that earned it.
- * In memory, per process.
- */
-export class SignInThrottle {
-  private readonly identifiers: Lockouts
-  private readonly sources: Lockouts
-
-  constructor(
-    limits: { identifier?: Partial<LockoutLimits>; source?: Partial<LockoutLimits> } = {},
-  ) {
-    this.identifiers = new Lockouts({ ...IDENTIFIER_LIMITS, ...limits.identifier })
-    this.sources = new Lockouts({ ...SOURCE_LIMITS, ...limits.source })
-  }
-
-  /** Seconds until this identifier from this source may try again, or 0. */
-  lockedFor(identifier: string, source: string | null, now: number): number {
+/** Both layers are read and counted in one statement each, across all processes. */
+export function signInBudget(limits: CountedLimits) {
+  const keysOf = (identifier: string, source: string | null): LimitKey[] => {
+    const keys: LimitKey[] = [{ scope: 'sign-in.identifier', key: identifierKeyOf(identifier) }]
     const sourceKey = budgetedSource(source)
-    const fromSource = sourceKey === undefined ? 0 : this.sources.lockedFor(sourceKey, now)
-    return Math.max(fromSource, this.identifiers.lockedFor(identifierKeyOf(identifier), now))
+    if (sourceKey !== undefined) keys.push({ scope: 'sign-in.source', key: sourceKey })
+    return keys
   }
-
-  failed(identifier: string, source: string | null, now: number): void {
-    const sourceKey = budgetedSource(source)
-    if (sourceKey !== undefined) this.sources.failed(sourceKey, now)
-    this.identifiers.failed(identifierKeyOf(identifier), now)
-  }
-
-  /** A success clears the identifier, never the source: one good sign-in buys no guesses. */
-  succeeded(identifier: string): void {
-    this.identifiers.cleared(identifierKeyOf(identifier))
-  }
-
-  get size(): {
-    identifiers: { counts: number; locks: number }
-    sources: { counts: number; locks: number }
-  } {
-    return { identifiers: this.identifiers.size, sources: this.sources.size }
+  return {
+    lockedFor: async (identifier: string, source: string | null, now: number) =>
+      await limits.lockedFor(keysOf(identifier, source), now),
+    failed: async (identifier: string, source: string | null, now: number) => {
+      const attempts: CountedAttempt[] = keysOf(identifier, source).map((key) => ({
+        ...key,
+        ...(key.scope === 'sign-in.identifier' ? IDENTIFIER_LIMITS : SOURCE_LIMITS),
+      }))
+      await limits.count(attempts, now)
+    },
+    // One good sign-in buys no source-address guesses.
+    succeeded: async (identifier: string) =>
+      await limits.clear({ scope: 'sign-in.identifier', key: identifierKeyOf(identifier) }),
   }
 }
 
@@ -246,7 +90,7 @@ function budgetedSource(source: string | null): string | undefined {
 
 /** A fixed-size key (128 bits of a hash), so a long typed address costs no more memory than a short one. */
 function identifierKeyOf(identifier: string): string {
-  return identifier === NO_EMAIL_KEY ? identifier : sha256Hex(identifier).slice(0, 32)
+  return sha256Hex(identifier).slice(0, 32)
 }
 
 /** The session cookie the library set on a response, as the signed value. */
@@ -261,8 +105,12 @@ function signedValueOf(response: Response, configuration: Configuration): string
   return undefined
 }
 
-export function signInOperations(runtime: Runtime, credentials: Credentials): SignInOperations {
-  const throttle = new SignInThrottle()
+export function signInOperations(
+  runtime: Runtime,
+  credentials: Credentials,
+  limits: CountedLimits,
+): SignInOperations {
+  const throttle = signInBudget(limits)
 
   /**
    * A refusal made before the library is asked costs one password
@@ -316,10 +164,10 @@ export function signInOperations(runtime: Runtime, credentials: Credentials): Si
       const key = legacyEmail === undefined ? (typed ?? NO_EMAIL_KEY) : NO_EMAIL_KEY
       const now = runtime.now().getTime()
       const source = facts.clientAddress
-      const locked = throttle.lockedFor(key, source, now)
+      const locked = await throttle.lockedFor(key, source, now)
       if (locked > 0) return { refused: 'throttled', retryAfterSeconds: locked }
-      const refuse = (): SignInRefusal => {
-        throttle.failed(key, source, now)
+      const refuse = async (): Promise<SignInRefusal> => {
+        await throttle.failed(key, source, now)
         return { refused: 'invalid' }
       }
       /** A refusal before the library, after the same work as a wrong password. */
@@ -362,7 +210,7 @@ export function signInOperations(runtime: Runtime, credentials: Credentials): Si
         }
         return refuse()
       }
-      throttle.succeeded(key)
+      await throttle.succeeded(key)
       if (input.device.deviceId) {
         await deleteEarlierSignInsOfDevice(runtime.db()).run({
           accountId: created.accountId,

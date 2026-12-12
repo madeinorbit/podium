@@ -11,6 +11,7 @@
 import type { BetterAuthPlugin } from 'better-auth'
 import type { PgAsyncDatabase } from 'drizzle-orm/pg-core'
 import type { SQLiteAsyncDatabase } from 'drizzle-orm/sqlite-core'
+import type { CountedLimits } from './counted-limits'
 
 // ---------------------------------------------------------------------------
 // Edition configuration (section 2.1)
@@ -174,6 +175,8 @@ export type IdentityDatabase = (
   | { dialect: 'sqlite'; db: SqliteDb; transaction: TransactionPort<SqliteDb> }
   | { dialect: 'pg'; db: PgDb; transaction: TransactionPort<PgDb> }
 ) & {
+  /** The server supplies its install/global port, outside the workspace write lock. */
+  countedLimits?: CountedLimits
   /** Save a background cleanup deadline in the SAME transaction as its reason. */
   expiryCreated?(expiry: { workspaceId?: string; expiresAt: Date }): Promise<void>
 }
@@ -186,6 +189,7 @@ export type TransactionPort<Db> = <T>(fn: (db: Db) => Promise<T>) => Promise<T>
 // ---------------------------------------------------------------------------
 
 export interface IdentityCore {
+  readonly countedLimits: CountedLimits
   capabilities(): Capabilities
   accounts: AccountOperations
   signIn: SignInOperations
@@ -659,7 +663,11 @@ export interface OneTimeCodeOperations {
           /** Workspace-specific check, inside the redemption transaction. */
           accountAllowed?: (accountId: string) => Promise<boolean>
         }
-      | { claimId: string; verifier: string | Uint8Array; onWrongVerifier?: () => void },
+      | {
+          claimId: string
+          verifier: string | Uint8Array
+          onWrongVerifier?: () => void | Promise<void>
+        },
     device: DeviceDescription,
     delivery: 'cookie' | 'bearer',
     facts: ConnectionFacts,

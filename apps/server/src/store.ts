@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
+import { type CountedLimits, createCountedLimits } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import { runOutsideLogContext } from '@podium/logger/node'
 import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
@@ -603,6 +604,7 @@ export class StoreDatabase {
       transport = this.localWakeUps
     }
     this.jobs = new JobsRepository(this.queries)
+    this.countedLimits = createCountedLimits(this.identityCodesDatabase())
     this.memberWindowPresence = new MemberWindowPresenceRepository(this.queries)
     this.wakeUps = new WakeUpHub({
       transport,
@@ -628,6 +630,8 @@ export class StoreDatabase {
    * `modules/jobs` (`scheduleJob`), which also wakes the runners after the commit.
    */
   readonly jobs: JobsRepository
+  /** Install-class budgets, outside the workspace write lock. */
+  readonly countedLimits: CountedLimits
   readonly memberWindowPresence: MemberWindowPresenceRepository
 
   /**
@@ -1937,6 +1941,7 @@ export class SessionStore {
       const db = drizzle as unknown as PgDb
       return {
         dialect: 'pg',
+        countedLimits: this.database.countedLimits,
         expiryCreated,
         db,
         transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
@@ -1945,6 +1950,7 @@ export class SessionStore {
     const db = drizzle as unknown as SqliteDb
     return {
       dialect: 'sqlite',
+      countedLimits: this.database.countedLimits,
       expiryCreated,
       db,
       transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),

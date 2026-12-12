@@ -16,95 +16,28 @@ import { type MemberOfRequest, refusalAnswer } from './identity/member-of-reques
 
 const PAIRING_UNAVAILABLE = { error: 'pairing unavailable' } as const
 
-interface FailureBucket {
-  failures: number
-  lockedUntil: number
-  expiresAt: number
-}
-
-export class PairingFailureThrottle {
-  private readonly buckets = new Map<string, FailureBucket>()
-  private operations = 0
-
-  constructor(
-    private readonly opts: {
-      maxFailures: number
-      lockoutMs: number
-      retentionMs: number
-      maxEntries: number
+/** Pairing failures are independent of sign-in failures and are shared by every API process. */
+function pairingFailureBudget(opts: MobilePairingRouteOptions) {
+  const limits = opts.identity.core.countedLimits
+  const max = opts.throttle?.maxFailures ?? 12
+  const lockMs = opts.throttle?.lockoutMs ?? 60_000
+  const windowMs = opts.throttle?.retentionMs ?? Math.max(lockMs, 60_000)
+  const keyOf = (source: string) => ({
+    scope: 'pairing.failure',
+    key: JSON.stringify([opts.identity.workspaceId, source]),
+  })
+  return {
+    async retryAfter(source: string | null, now: number): Promise<number | undefined> {
+      if (source === null) return undefined
+      return (await limits.lockedFor([keyOf(source)], now)) || undefined
     },
-  ) {
-    if (
-      !Number.isSafeInteger(opts.maxFailures) ||
-      opts.maxFailures < 1 ||
-      !Number.isSafeInteger(opts.lockoutMs) ||
-      opts.lockoutMs < 1 ||
-      !Number.isSafeInteger(opts.retentionMs) ||
-      opts.retentionMs < 1 ||
-      !Number.isSafeInteger(opts.maxEntries) ||
-      opts.maxEntries < 1
-    ) {
-      throw new Error('pairing throttle limits must be positive integers')
-    }
-  }
-
-  get size(): number {
-    return this.buckets.size
-  }
-
-  retryAfter(key: string | null, nowMs: number): number | undefined {
-    if (key === null) return undefined
-    this.maybeSweep(nowMs)
-    const bucket = this.buckets.get(key)
-    if (!bucket) return undefined
-    if (nowMs >= bucket.expiresAt) {
-      this.buckets.delete(key)
-      return undefined
-    }
-    if (nowMs >= bucket.lockedUntil) return undefined
-    return Math.ceil((bucket.lockedUntil - nowMs) / 1000)
-  }
-
-  fail(key: string | null, nowMs: number): void {
-    if (key === null) return
-    this.maybeSweep(nowMs)
-    const current = this.buckets.get(key)
-    const failures = (current && nowMs < current.expiresAt ? current.failures : 0) + 1
-    const lockedUntil = failures >= this.opts.maxFailures ? nowMs + this.opts.lockoutMs : 0
-    if (!current && this.buckets.size >= this.opts.maxEntries && !this.makeRoom(nowMs)) return
-    this.buckets.set(key, {
-      failures: lockedUntil ? 0 : failures,
-      lockedUntil,
-      expiresAt: lockedUntil || nowMs + this.opts.retentionMs,
-    })
-  }
-
-  clear(key: string | null): void {
-    if (key !== null) this.buckets.delete(key)
-  }
-
-  private maybeSweep(nowMs: number): void {
-    this.operations += 1
-    if (this.operations % 64 !== 0) return
-    for (const [key, bucket] of this.buckets) {
-      if (nowMs >= bucket.expiresAt) this.buckets.delete(key)
-    }
-  }
-
-  /**
-   * Drops the oldest bucket that is not a live lockout. A live lockout is never
-   * evicted, or failures from enough other peers would lift it early. When
-   * every bucket is a live lockout, a new peer is not tracked until one ends:
-   * it is never refused for that, so filling the table denies nobody else.
-   */
-  private makeRoom(nowMs: number): boolean {
-    for (const [key, bucket] of this.buckets) {
-      if (nowMs >= bucket.expiresAt || nowMs >= bucket.lockedUntil) {
-        this.buckets.delete(key)
-        return true
-      }
-    }
-    return false
+    async fail(source: string | null, now: number): Promise<void> {
+      if (source !== null)
+        await limits.count([{ ...keyOf(source), max, lockMs, windowMs, sliding: true }], now)
+    },
+    async clear(source: string | null): Promise<void> {
+      if (source !== null) await limits.clear(keyOf(source))
+    },
   }
 }
 
@@ -151,7 +84,6 @@ export interface MobilePairingRouteOptions {
     maxFailures?: number
     lockoutMs?: number
     retentionMs?: number
-    maxEntries?: number
   }
 }
 
@@ -182,24 +114,6 @@ export function registerMobilePairingRoutes(
   app: Hono,
   deps: (request: Request) => MobilePairingRouteOptions,
 ): void {
-  // A workspace's budget is collected with its identity when its data composition drops.
-  const failures = new WeakMap<WorkspaceIdentity, PairingFailureThrottle>()
-  const failuresOf = (opts: MobilePairingRouteOptions): PairingFailureThrottle => {
-    const known = failures.get(opts.identity)
-    if (known) return known
-    const maxFailures = opts.throttle?.maxFailures ?? 12
-    const lockoutMs = opts.throttle?.lockoutMs ?? 60_000
-    // This bounded, expiring bucket is intentionally independent of password-login throttling.
-    const pairingFailures = new PairingFailureThrottle({
-      maxFailures,
-      lockoutMs,
-      retentionMs: opts.throttle?.retentionMs ?? Math.max(lockoutMs, 60_000),
-      // Buckets are small; room for many lockouts keeps the untracked case rare.
-      maxEntries: opts.throttle?.maxEntries ?? 16_384,
-    })
-    failures.set(opts.identity, pairingFailures)
-    return pairingFailures
-  }
   const factsOf = (c: Context) => deps(c.req.raw).memberOfRequest.factsOf(c.req.raw)
   const secure = (c: Context) => factsOf(c).scheme === 'https'
   const controlTransportAllowed = (c: Context) => secure(c) || factsOf(c).sameMachine
@@ -290,13 +204,13 @@ export function registerMobilePairingRoutes(
   app.post('/auth/mobile-pair/claim', async (c) => {
     const opts = deps(c.req.raw)
     const codes = opts.identity.core.codes.forWorkspace(opts.identity.workspaceId)
-    const pairingFailures = failuresOf(opts)
+    const pairingFailures = pairingFailureBudget(opts)
     if (!secure(c)) return c.json({ error: 'secure HTTPS is required' }, 400)
     const at = opts.now?.() ?? Date.now()
     // No known client (a nearby proxy no hop is trusted for): no per-peer budget,
     // since that one address would be every client's. The codes carry 256 bits.
     const key = factsOf(c).clientAddress
-    const retryAfter = pairingFailures.retryAfter(key, at)
+    const retryAfter = await pairingFailures.retryAfter(key, at)
     if (retryAfter !== undefined) {
       return c.json({ error: 'too many attempts' }, 429, {
         'retry-after': String(retryAfter),
@@ -318,10 +232,10 @@ export function registerMobilePairingRoutes(
         })
       : undefined
     if (!claimed) {
-      pairingFailures.fail(key, at)
+      await pairingFailures.fail(key, at)
       return c.json(PAIRING_UNAVAILABLE, 400)
     }
-    pairingFailures.clear(key)
+    await pairingFailures.clear(key)
     return c.json({ ...claimed, expiresAt: claimed.expiresAt.toISOString() })
   })
 
@@ -367,13 +281,13 @@ export function registerMobilePairingRoutes(
     const opts = deps(c.req.raw)
     const { deviceSignIns } = opts.identity.core
     const codes = opts.identity.core.codes.forWorkspace(opts.identity.workspaceId)
-    const pairingFailures = failuresOf(opts)
+    const pairingFailures = pairingFailureBudget(opts)
     if (!secure(c)) return c.json({ error: 'secure HTTPS is required' }, 400)
     const at = opts.now?.() ?? Date.now()
     // No known client (a nearby proxy no hop is trusted for): no per-peer budget,
     // since that one address would be every client's. The codes carry 256 bits.
     const key = factsOf(c).clientAddress
-    const retryAfter = pairingFailures.retryAfter(key, at)
+    const retryAfter = await pairingFailures.retryAfter(key, at)
     if (retryAfter !== undefined) {
       return c.json({ error: 'too many attempts' }, 429, {
         'retry-after': String(retryAfter),
@@ -381,7 +295,7 @@ export function registerMobilePairingRoutes(
     }
     const parsed = MobilePairCompleteRequest.safeParse(await c.req.json().catch(() => undefined))
     if (!parsed.success) {
-      pairingFailures.fail(key, at)
+      await pairingFailures.fail(key, at)
       return c.json(PAIRING_UNAVAILABLE, 400)
     }
     const completed = await codes.redeem(
@@ -402,7 +316,7 @@ export function registerMobilePairingRoutes(
       await deviceSignIns.revoke(completed.deviceSignInId)
       return c.json(PAIRING_UNAVAILABLE, 400)
     }
-    pairingFailures.clear(key)
+    await pairingFailures.clear(key)
     const result = {
       status: 'complete' as const,
       userId: member.id,

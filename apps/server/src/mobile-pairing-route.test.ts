@@ -5,7 +5,7 @@ import { decodePairingEnvelope, mobilePairingPhraseFromDigest } from '@podium/pr
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemberOfRequest } from './identity/member-of-request'
-import { PairingFailureThrottle, registerMobilePairingRoutes } from './mobile-pairing-route'
+import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { clientAddressForRequest } from './request-scheme'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { registerSignInRoutes } from './sign-in-routes'
@@ -266,9 +266,10 @@ describe('mobile pairing routes', () => {
     expect(await unknown.json()).toEqual({ error: 'pairing unavailable' })
   })
 
-  it('throttles pairing failures in its own bucket', async () => {
+  it('keeps pairing failures in the database across route mounts', async () => {
     mount({ maxFailures: 1 })
     expect((await post('/auth/mobile-pair/claim', {})).status).toBe(400)
+    mount({ maxFailures: 1 })
     const locked = await post('/auth/mobile-pair/claim', {})
     expect(locked.status).toBe(429)
     expect(locked.headers.get('retry-after')).toBeTruthy()
@@ -476,46 +477,5 @@ describe('pairing throttle primitives', () => {
     expect(clientAddressForRequest(request, '127.0.0.1', 0)).toBe('127.0.0.1')
     expect(clientAddressForRequest(request, '127.0.0.1', 1)).toBe('198.51.100.20')
     expect(clientAddressForRequest(request, '127.0.0.1', 2)).toBe('spoofed')
-  })
-
-  it('bounds and expires peer buckets', () => {
-    const throttle = new PairingFailureThrottle({
-      maxFailures: 2,
-      lockoutMs: 50,
-      retentionMs: 50,
-      maxEntries: 2,
-    })
-    throttle.fail('one', 0)
-    throttle.fail('two', 1)
-    throttle.fail('three', 2)
-    expect(throttle.size).toBe(2)
-    for (let operation = 0; operation < 61; operation += 1) {
-      throttle.retryAfter('missing', 100)
-    }
-    expect(throttle.size).toBe(0)
-    throttle.fail('fresh', 100)
-    expect(throttle.size).toBe(1)
-  })
-
-  it('never evicts a live lockout, and a full table denies no other peer', () => {
-    const throttle = new PairingFailureThrottle({
-      maxFailures: 1,
-      lockoutMs: 60_000,
-      retentionMs: 60_000,
-      maxEntries: 2,
-    })
-    throttle.fail('victim', 0)
-    expect(throttle.retryAfter('victim', 0)).toBe(60)
-    throttle.fail('peer-1', 1_000)
-    // Every bucket is a live lockout. Another peer is not refused for that...
-    expect(throttle.retryAfter('peer-2', 1_000)).toBeUndefined()
-    // ...and its failure cannot evict a lockout to make room.
-    throttle.fail('peer-2', 1_000)
-    expect(throttle.retryAfter('victim', 1_000)).toBe(59)
-    expect(throttle.retryAfter('peer-1', 1_000)).toBe(60)
-    expect(throttle.size).toBe(2)
-    // When the first lockout ends, its slot takes the next failure.
-    throttle.fail('peer-2', 60_000)
-    expect(throttle.retryAfter('peer-2', 60_000)).toBe(60)
   })
 })
