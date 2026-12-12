@@ -35,7 +35,7 @@ if (import.meta.main) {
     router.setPools({
       apis: [],
       machines: [{ name: machine.name, url: machine.url, holderId: 'transport-fixture' }],
-      sync: undefined,
+      syncs: [],
     })
     router.listen()
     client = rawClient(

@@ -50,6 +50,7 @@ import { machinePublicKeyWire } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { composeWorkspaceLedger } from '../../ledger-composition'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../../live/live-census'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
@@ -156,6 +157,8 @@ async function seedFleet(
   })
   try {
     const store = await database.workspace(workspace.id)
+    await store.attachChangeLog()
+    composeWorkspaceLedger(store, { now: Date.now })
     // The member the driver signs in as owns them, as it owns the workspace's first session.
     const owner = await store.users.byEmail(workspace.email)
     if (!owner) throw new Error(`no member ${workspace.email}`)
@@ -231,6 +234,7 @@ async function seedCorpus(
   try {
     const store = await database.workspace(workspace.id)
     await store.attachChangeLog()
+    composeWorkspaceLedger(store, { now: Date.now })
     // The corpus names the store's host machine; a hosted workspace has none, so its machine is
     // the provisioned one.
     const withMachine = new Proxy(store, {
@@ -361,7 +365,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
         })),
       ),
       apis: cluster.of('api').map((api) => ({ name: api.name, url: api.url })),
-      sync: cluster.of('sync')[0],
+      syncs: cluster.of('sync').map((process) => ({ name: process.name, url: process.url })),
     })
     if (!selfHosted) theRouter.setPools(await pools())
     theRouter.listen()
@@ -920,7 +924,7 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
         },
       ],
       apis: cluster.of('api').map((api) => ({ name: api.name, url: api.url })),
-      sync: undefined,
+      syncs: [],
     })
   }
   router.listen()

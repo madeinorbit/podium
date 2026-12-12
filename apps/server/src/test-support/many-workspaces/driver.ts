@@ -524,7 +524,8 @@ export class FakeDaemon {
         (frame): frame is Extract<ControlMessage, { type: 'sessionStartMaterial' }> =>
           frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
       )
-      if (!material.ok) return { state: 'failed', reason: material.reason }
+      if (!material.ok)
+        return { state: 'failed', reason: material.reason ?? 'start material refused' }
       this.parkedSessions.delete(body.sessionId)
       this.send({
         type: 'bind',

@@ -1313,7 +1313,7 @@ export async function startApiAlone(
           holderId: await holderIdOf(world.route(M)),
         },
       ],
-      sync: undefined,
+      syncs: [],
     })
     if (opts.router) {
       router = new TestRouter()
