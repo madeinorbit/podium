@@ -33,8 +33,10 @@
  * prove an entry's `why`: the reviewer of the entry does.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { dirname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import ts from 'typescript'
 import { MUTATING_METHODS, SKIPPED } from './check-workspace-scope'
 
@@ -968,7 +970,15 @@ export function serverReach(
     return shape
   }
   const byName = new Map(packages.map((pkg) => [pkg.name, pkg]))
+  const resolved = new Map<string, string | undefined>()
   const resolve = (from: string, spec: string): string | undefined => {
+    const key = spec.startsWith('.') ? `${dirname(from)}\0${spec}` : spec
+    if (resolved.has(key)) return resolved.get(key)
+    const found = resolveUncached(from, spec)
+    resolved.set(key, found)
+    return found
+  }
+  const resolveUncached = (from: string, spec: string): string | undefined => {
     let base: string
     if (spec.startsWith('.')) base = normalize(join(dirname(from), spec))
     else if (spec.startsWith('@podium/')) {
@@ -1051,6 +1061,8 @@ export interface GuardCheckInput {
   readonly sources: readonly { file: string; source: string }[]
   readonly entries: readonly GuardEntry[]
   readonly helpers: readonly GuardHelper[]
+  /** The sites of `sources`, when already scanned ({@link scanInWorkers}). */
+  readonly sites?: readonly GuardSite[]
 }
 
 const POD = /POD-\d+/
@@ -1086,7 +1098,9 @@ export function entryProblem(entry: GuardEntry): string | undefined {
 export function checkProcessGuardsInput(input: GuardCheckInput): string[] {
   const errors: string[] = []
   const helperNames = new Set(input.helpers.map((h) => h.name))
-  const sites = input.sources.flatMap(({ file, source }) => scanGuards(file, source, helperNames))
+  const sites =
+    input.sites ??
+    input.sources.flatMap(({ file, source }) => scanGuards(file, source, helperNames))
   const key = (e: { file: string; name: string }) => `${e.file} ${e.name}`
   const listed = new Set<string>()
   for (const entry of input.entries) {
@@ -1121,6 +1135,53 @@ export function checkProcessGuardsInput(input: GuardCheckInput): string[] {
   return errors
 }
 
+/** The message a scan worker receives. */
+interface ScanJob {
+  readonly processGuardScan: true
+  readonly sources: readonly { file: string; source: string }[]
+  readonly helpers: readonly string[]
+}
+
+/**
+ * {@link scanGuards} over every source, split by size across worker threads: parsing is most
+ * of the check's time, and the files are independent. Up to four threads, fewer on a small host.
+ */
+export async function scanInWorkers(
+  sources: readonly { file: string; source: string }[],
+  helpers: readonly string[],
+): Promise<GuardSite[]> {
+  const threads = Math.min(4, availableParallelism() - 1)
+  if (threads < 2) return sources.flatMap((f) => scanGuards(f.file, f.source, new Set(helpers)))
+  const chunks: { file: string; source: string }[][] = Array.from({ length: threads }, () => [])
+  const sizes = new Array<number>(threads).fill(0)
+  for (const f of [...sources].sort((a, b) => b.source.length - a.source.length)) {
+    const lightest = sizes.indexOf(Math.min(...sizes))
+    chunks[lightest]?.push(f)
+    sizes[lightest] = (sizes[lightest] ?? 0) + f.source.length
+  }
+  const scanned = await Promise.all(
+    chunks.map(
+      (chunk) =>
+        new Promise<GuardSite[]>((resolve, reject) => {
+          const job: ScanJob = { processGuardScan: true, sources: chunk, helpers }
+          const worker = new Worker(fileURLToPath(import.meta.url), { workerData: job })
+          worker.once('message', (sites: GuardSite[]) => {
+            resolve(sites)
+            void worker.terminate()
+          })
+          worker.once('error', reject)
+        }),
+    ),
+  )
+  return scanned.flat()
+}
+
+if (!isMainThread && (workerData as ScanJob | undefined)?.processGuardScan) {
+  const job = workerData as ScanJob
+  const helpers = new Set(job.helpers)
+  parentPort?.postMessage(job.sources.flatMap((f) => scanGuards(f.file, f.source, helpers)))
+}
+
 /** The check over the repository at `root`. */
 export async function checkProcessGuards(root: string): Promise<string[]> {
   const list = (await import(join(root, LIST_FILE))) as {
@@ -1129,19 +1190,24 @@ export async function checkProcessGuards(root: string): Promise<string[]> {
   }
   const packages = serverPackages(root)
   const files = serverFiles(root, packages)
+  const sources = scannedSources(files)
+  const sites = await scanInWorkers(
+    sources,
+    list.GUARD_HELPERS.map((h) => h.name),
+  )
   return [
     ...checkProcessGuardsInput({
-      sources: scannedSources(files),
+      sources,
       entries: list.PROCESS_GUARD_ALLOWLIST,
       helpers: list.GUARD_HELPERS,
+      sites,
     }),
     ...notServerReached(files, packages),
   ]
 }
 
-if (import.meta.main) {
+if (import.meta.main && isMainThread) {
   const root = dirname(dirname(fileURLToPath(import.meta.url)))
-  const started = performance.now()
   if (process.argv.includes('--candidates')) {
     const list = (await import(join(root, LIST_FILE)).catch(() => ({ GUARD_HELPERS: [] }))) as {
       GUARD_HELPERS: readonly GuardHelper[]
@@ -1153,8 +1219,10 @@ if (import.meta.main) {
   } else {
     const errors = await checkProcessGuards(root)
     for (const error of errors) console.error(error)
-    const ms = Math.round(performance.now() - started)
+    // Since the process started, loading the compiler included.
+    const ms = Math.round(performance.now())
     console.log(`Process guard check: ${errors.length} errors (${ms} ms)`)
-    process.exitCode = errors.length ? 1 : 0
+    // Exit now: waiting for the scan workers to wind down adds a second and decides nothing.
+    process.exit(errors.length ? 1 : 0)
   }
 }
