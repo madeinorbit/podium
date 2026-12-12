@@ -381,7 +381,15 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         roles: ['sync'],
         mode: 'hosted',
         workspaces,
-        plugins: [{ name: 'test', register: () => undefined, jobKinds: () => { declarations++ } }],
+        plugins: [
+          {
+            name: 'test',
+            register: () => undefined,
+            jobKinds: () => {
+              declarations++
+            },
+          },
+        ],
         ...{
           composeForTests: () => {
             throw new Error('fixture reached production config')

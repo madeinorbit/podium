@@ -2279,11 +2279,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     // ONE supervised child.
     jobsStarting = (async () => {
       if (rehearsal || recoveryOnly || (!runs.worker && !runs.machine) || jobsClosing) return
-      const {
-        JobRunner,
-        jobHeldConcurrencyFromEnvironment,
-        jobPollMsFromEnvironment,
-      } = await import('./modules/jobs')
+      const { JobRunner, jobHeldConcurrencyFromEnvironment, jobPollMsFromEnvironment } =
+        await import('./modules/jobs')
       const pollMs = jobPollMsFromEnvironment(process.env)
       const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
       const jobPoll = {

@@ -148,13 +148,19 @@ describe('startServer plugin seam', () => {
     await expect(
       startServer({
         port: 0,
-        plugins: [{
-          name: 'test',
-          register: () => undefined,
-          jobKinds: (kinds) => void kinds.define({
-            kind: 'other.ping', payload: NO_PAYLOAD, maxItems: 1, run: async () => 'done',
-          }),
-        }],
+        plugins: [
+          {
+            name: 'test',
+            register: () => undefined,
+            jobKinds: (kinds) =>
+              void kinds.define({
+                kind: 'other.ping',
+                payload: NO_PAYLOAD,
+                maxItems: 1,
+                run: async () => 'done',
+              }),
+          },
+        ],
       }),
     ).rejects.toThrow("plugin 'test': job kind 'other.ping' must start with 'test.'")
   })
@@ -163,9 +169,13 @@ describe('startServer plugin seam', () => {
     const plugin = {
       name: 'test',
       register: () => undefined,
-      jobKinds: (kinds: import('./plugins').PluginJobKinds) => void kinds.define({
-        kind: 'test.ping', payload: NO_PAYLOAD, maxItems: 1, run: async () => 'done',
-      }),
+      jobKinds: (kinds: import('./plugins').PluginJobKinds) =>
+        void kinds.define({
+          kind: 'test.ping',
+          payload: NO_PAYLOAD,
+          maxItems: 1,
+          run: async () => 'done',
+        }),
     }
     await expect(startServer({ port: 0, plugins: [plugin, plugin] })).rejects.toThrow(
       "job kind 'test.ping' is defined twice",

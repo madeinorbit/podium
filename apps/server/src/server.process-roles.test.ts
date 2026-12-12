@@ -130,22 +130,30 @@ describe('server process roles', () => {
     let ping: import('./modules/jobs/kinds').JobKindRef<undefined>
     const server = await boot([role], {
       backgroundWorker: 'off',
-      plugins: [{
-        name: 'test',
-        jobKinds: (kinds) => {
-          calls.push('jobKinds')
-          ping = kinds.define({
-            kind: 'test.ping', payload: NO_PAYLOAD, maxItems: 1, run: async () => 'done',
-          })
+      plugins: [
+        {
+          name: 'test',
+          jobKinds: (kinds) => {
+            calls.push('jobKinds')
+            ping = kinds.define({
+              kind: 'test.ping',
+              payload: NO_PAYLOAD,
+              maxItems: 1,
+              run: async () => 'done',
+            })
+          },
+          register: async ({ jobs }) => {
+            calls.push('register')
+            await jobs.schedule(ping, { key: 'boot', payload: undefined, dueAt: 4_000_000_000_000 })
+          },
         },
-        register: async ({ jobs }) => {
-          calls.push('register')
-          await jobs.schedule(ping, { key: 'boot', payload: undefined, dueAt: 4_000_000_000_000 })
-        },
-      }],
+      ],
     })
+    await settled(server, role === 'machine' ? 'machine.linkJobs' : undefined)
     expect(calls).toEqual(['jobKinds', 'register'])
-    expect(await server.database.jobs.get('', 'test.ping', 'boot')).toMatchObject({ lane: 'worker' })
+    expect(await server.database.jobs.get('', 'test.ping', 'boot')).toMatchObject({
+      lane: 'worker',
+    })
   })
 
   it('runs every role when none is named: the self-hosted default, its background jobs in one child', async () => {

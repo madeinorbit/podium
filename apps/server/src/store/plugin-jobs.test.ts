@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type WorkspaceId } from '@podium/model'
+import type { WorkspaceId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { type BackgroundWorker, startBackgroundWorker } from '../background-worker'
@@ -86,7 +86,8 @@ describe('plugin jobs on the background worker', () => {
     directory = mkdtempSync(join(tmpdir(), 'plugin-jobs-'))
     path = join(directory, 'store.db')
     store = await openTestStore(path)
-    await store.database.localWakeUps?.start()
+    // A real second writer waits until its primary has installed change capture.
+    await store.database.attachChangeLog()
   })
 
   afterEach(async () => {
@@ -157,7 +158,11 @@ describe('plugin jobs on the background worker', () => {
       dueAt,
     })
     await vi.waitFor(
-      () => expect(background.runner.diagnostics().kinds['test.ping']).toMatchObject({ runs: 2, done: 2 }),
+      () =>
+        expect(background.runner.diagnostics().kinds['test.ping']).toMatchObject({
+          runs: 2,
+          done: 2,
+        }),
       { timeout: 10_000 },
     )
     expect(runs).toEqual(
@@ -195,7 +200,8 @@ describe('plugin jobs on the background worker', () => {
     const jobs = pluginJobs(store.database, loadPluginJobKinds([test], createJobKinds()))
     await jobs.schedule(retry, { key: 'retry', payload: undefined })
     await vi.waitFor(
-      () => expect(background.runner.diagnostics().kinds['test.retry']).toMatchObject({ failed: 1 }),
+      () =>
+        expect(background.runner.diagnostics().kinds['test.retry']).toMatchObject({ failed: 1 }),
       { timeout: 10_000 },
     )
     const row = await store.database.jobs.get('', retry.kind, 'retry')
@@ -208,36 +214,57 @@ describe('plugin jobs on the background worker', () => {
     expect(attempts).toEqual([1])
     await jobs.schedule(retry, { key: 'retry', payload: undefined, dueAt: 0 })
     await vi.waitFor(
-      () => expect(background.runner.diagnostics().kinds['test.retry']).toMatchObject({ runs: 2, done: 1, failed: 1 }),
+      () =>
+        expect(background.runner.diagnostics().kinds['test.retry']).toMatchObject({
+          runs: 2,
+          done: 1,
+          failed: 1,
+        }),
       { timeout: 10_000 },
     )
     expect(attempts).toEqual([1, 2])
   })
 
   it('keeps payload validation, recurring cadence and parked diagnostics', async () => {
-    const kinds = loadPluginJobKinds([
-      {
-        ...plugin(),
-        jobKinds: (registry) => {
-          registry.define({
-            ...definition(),
-            payload: z.object({ n: z.number() }),
-            retry: { limit: 1 },
-            run: async () => { throw new Error('parked plugin') },
-          })
-          registry.define({ ...definition('test.recurring'), recurring: { everyMs: 60_000 } })
+    const kinds = loadPluginJobKinds(
+      [
+        {
+          ...plugin(),
+          jobKinds: (registry) => {
+            registry.define({
+              ...definition(),
+              payload: z.object({ n: z.number() }),
+              retry: { limit: 1 },
+              run: async () => {
+                throw new Error('parked plugin')
+              },
+            })
+            registry.define({ ...definition('test.recurring'), recurring: { everyMs: 60_000 } })
+          },
         },
-      },
-    ], createJobKinds())
+      ],
+      createJobKinds(),
+    )
     const jobs = pluginJobs(store.database, kinds)
-    await expect(jobs.schedule(kinds.get('test.ping')!, { key: 'invalid', payload: { n: 'bad' } })).rejects.toThrow(/schema/)
-    await jobs.schedule(kinds.get('test.ping')!, { key: 'park', payload: { n: 1 } })
-    await jobs.schedule(kinds.get('test.recurring')!, { key: 'recurring', payload: undefined })
+    const ping = kinds.get('test.ping')
+    const recurring = kinds.get('test.recurring')
+    if (!ping || !recurring) throw new Error('plugin kinds were not declared')
+    await expect(
+      jobs.schedule(ping, { key: 'invalid', payload: { n: 'bad' } }),
+    ).rejects.toThrow(/schema/)
+    await jobs.schedule(ping, { key: 'park', payload: { n: 1 } })
+    await jobs.schedule(recurring, { key: 'recurring', payload: undefined })
     const runner = new JobRunner({ database: store.database, kinds, lane: 'worker' })
     try {
       expect(await runner.runNow('test.ping', '', 'park')).toMatchObject({ outcome: 'parked' })
-      expect(await runner.parked()).toContainEqual({ kind: 'test.ping', parked: 1, lastError: 'parked plugin' })
-      expect(await runner.runNow('test.recurring', '', 'recurring')).toMatchObject({ outcome: 'done' })
+      expect(await runner.parked()).toContainEqual({
+        kind: 'test.ping',
+        parked: 1,
+        lastError: 'parked plugin',
+      })
+      expect(await runner.runNow('test.recurring', '', 'recurring')).toMatchObject({
+        outcome: 'again',
+      })
       const row = await store.database.jobs.get('', 'test.recurring', 'recurring')
       expect((row?.dueAt ?? 0) - (row?.updatedAt ?? 0)).toBe(60_000)
     } finally {
