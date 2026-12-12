@@ -321,6 +321,8 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    * store opens a small one: a test file may hold many stores at once.
    */
   poolSize?: number
+  /** Apply the hosted Postgres transaction deadline and writer reservation. */
+  hostedWrites?: boolean
   /**
    * POSTGRES ONLY: a statement probe attached before the boot's first statement, so a test
    * counts what the boot itself runs (POD-8089).
@@ -486,6 +488,7 @@ export class StoreDatabase {
       snapshotVerifier: options,
       ...(options.migrateAtBoot === undefined ? {} : { migrateAtBoot: options.migrateAtBoot }),
       ...(options.poolSize === undefined ? {} : { poolSize: options.poolSize }),
+      ...(options.hostedWrites ? { hostedWrites: true } : {}),
       ...(options.bootStatementProbe === undefined
         ? {}
         : { bootStatementProbe: options.bootStatementProbe }),

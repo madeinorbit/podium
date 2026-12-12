@@ -17,7 +17,7 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { sql } from 'drizzle-orm'
 import { pgTable, text as pgText } from 'drizzle-orm/pg-core'
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   openPgStoreDriver,
   openStoreDatabase,
@@ -31,19 +31,23 @@ import {
   testStoreEngine,
 } from '../../test-support/pg-test-database'
 import { createBunStoreExecutor } from './bun-driver'
+import { runRootStatementIn } from './context'
 import type { DriverSession, QueryClient, StoreDriver } from './driver'
 import { createStoreExecutor, type RootStoreExecutor, workspaceContext } from './executor'
 import { barrier, settle } from './harness'
+import { captureDetachedDriver } from './pg-capture-detached'
 import {
   createPgStoreDriver,
   createPgStoreExecutor,
   type PgDriverOptions,
   PgPoolTimeoutError,
   PgTransactionAbortedError,
+  PgWriteTimeoutError,
   WorkspaceFeedRowMissingError,
 } from './pg-driver'
 import { buildPgStoreDrizzle, type StorePgPreparedQuery } from './pg-drizzle'
 import { QUERY_TAGS_ENV, runWithQueryRoute } from './query-tags'
+import { instrumentDriver, statementProbeHubFor } from './statement-probe'
 import { executeRaw, prepared, preparedGlobal, workspaceQueries } from './sync-drizzle'
 import { type WorkspaceWriteObservation, workspaceWriteMetrics } from './workspace-write-metrics'
 
@@ -193,6 +197,33 @@ describe('Postgres store driver, without a database', () => {
       expect(() => createPgStoreDriver({ url: nowhere, writeBudgetMs })).toThrow(
         /writeBudgetMs must be a whole number of milliseconds/,
       )
+    }
+  })
+
+  it('only a hosted pool reserves a sixth slot and takes its budget from the environment', async () => {
+    try {
+      vi.stubEnv('PODIUM_WRITE_BUDGET_MS', undefined)
+      const hosted = createPgStoreDriver({ url: nowhere, hostedWrites: true })
+      expect(hosted.limits.writeBudgetMs).toBe(10_000)
+      expect(hosted.lanes).toEqual({
+        workspaceWrites: 6,
+        reserveWriteAfterMs: 1_000,
+        readConcurrency: 4,
+      })
+      await hosted.close()
+      vi.stubEnv('PODIUM_WRITE_BUDGET_MS', '500')
+      const self = createPgStoreDriver({ url: nowhere })
+      expect(self.limits.writeBudgetMs).toBe(60_000)
+      expect(self.lanes).toEqual({ workspaceWrites: 5, readConcurrency: 5 })
+      await self.close()
+      for (const bad of ['0', '1.2', '-1', '2s', '2147483648']) {
+        vi.stubEnv('PODIUM_WRITE_BUDGET_MS', bad)
+        expect(() => createPgStoreDriver({ url: nowhere, hostedWrites: true })).toThrow(
+          /PODIUM_WRITE_BUDGET_MS/,
+        )
+      }
+    } finally {
+      vi.unstubAllEnvs()
     }
   })
 
@@ -794,6 +825,140 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres store driver', () => {
       const refused = await driver.open('write').catch((error: unknown) => error)
       expect(refused).toMatchObject({ code: 'ECONNREFUSED' })
       expect(driver.classify(refused)).toBe('busy')
+    })
+  })
+
+  describe('hosted write isolation', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('commits a sixth workspace in under 2s while five 30s writes are running', async () => {
+      vi.stubEnv('PODIUM_WRITE_BUDGET_MS', undefined)
+      const store = openStore({ hostedWrites: true })
+      await admin.unsafe(
+        "INSERT INTO sync_feed (workspace_id) VALUES ('ws_c'), ('ws_d'), ('ws_e'), ('ws_f')",
+      )
+      const holders = ['ws_a', 'ws_b', 'ws_c', 'ws_d', 'ws_e']
+      const writes = Promise.allSettled(
+        holders.map((id) =>
+          runWithQueryRoute('machine', 'socket slow', () =>
+            store.transact(
+              async (tx) => {
+                await tx.drizzle.run('INSERT INTO notes (id) VALUES ($1)', id)
+                await tx.drizzle.all('SELECT pg_sleep(30)')
+              },
+              workspaceContext(asWorkspaceId(id)),
+            ),
+          ),
+        ),
+      )
+      const sleeping = async () => {
+        const [row] = await admin.unsafe<{ count: number }>(
+          "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'",
+        )
+        return row?.count
+      }
+      const until = performance.now() + 3_000
+      while ((await sleeping()) !== 5 && performance.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(await sleeping()).toBe(5)
+      const started = performance.now()
+      await store.transact(
+        async (tx) => {
+          await tx.drizzle.run("INSERT INTO notes (id) VALUES ('short')")
+        },
+        workspaceContext(asWorkspaceId('ws_f')),
+      )
+      const shortMs = performance.now() - started
+      expect(shortMs).toBeLessThan(2_000)
+      expect(await sleeping()).toBe(5)
+      expect(await bodies()).toEqual(['short'])
+      const ended = await writes
+      for (const [index, result] of ended.entries()) {
+        expect(result).toMatchObject({
+          status: 'rejected',
+          reason: {
+            name: 'PgWriteTimeoutError',
+            operation: 'socket slow',
+            workspaceId: holders[index],
+            budgetMs: 10_000,
+          },
+        })
+      }
+      expect(await bodies()).toEqual(['short'])
+    })
+
+    it('charges multiple statements to one budget, names the operation and workspace, and releases the lock', async () => {
+      vi.stubEnv('PODIUM_WRITE_BUDGET_MS', '300')
+      const store = openStore({ hostedWrites: true, poolSize: 1 })
+      const writing = runWithQueryRoute('api', 'trpc.notes.create', () =>
+        store.transact(async (tx) => {
+          await tx.drizzle.run("INSERT INTO notes (id) VALUES ('late')")
+          await tx.drizzle.all('SELECT pg_sleep(0.2)')
+          await tx.drizzle.all('SELECT pg_sleep(0.2)')
+        }, WS_A),
+      )
+      await expect(writing).rejects.toThrow(/trpc.notes.create.*ws_a.*300ms/)
+      await store.transact(async (tx) => {
+        await tx.drizzle.run("INSERT INTO notes (id) VALUES ('next')")
+      }, WS_A)
+      expect(await bodies()).toEqual(['next'])
+    })
+
+    it('frees a parked writer before it resumes and fences its old handle', async () => {
+      const store = openStore({ hostedWrites: true, poolSize: 1, writeBudgetMs: 300 }, (driver) => {
+        const capture = captureDetachedDriver(driver)
+        capture.attach()
+        return instrumentDriver(capture.driver, statementProbeHubFor({}))
+      })
+      const parked = barrier()
+      const resumed = barrier()
+      let stale: unknown
+      const writing = store.transact(async (tx) => {
+        await tx.drizzle.run("INSERT INTO notes (id) VALUES ('parked')")
+        await parked.wait()
+        try {
+          await tx.drizzle.run("INSERT INTO notes (id) VALUES ('stale')")
+        } catch (error) {
+          stale = error
+        } finally {
+          resumed.release()
+        }
+      }, WS_A)
+      await expect(writing).rejects.toBeInstanceOf(PgWriteTimeoutError)
+      await store.transact(async (tx) => {
+        await tx.drizzle.run("INSERT INTO notes (id) VALUES ('fresh')")
+      }, WS_A)
+      parked.release()
+      await resumed.wait()
+      expect(stale).toBeInstanceOf(Error)
+      expect(await bodies()).toEqual(['fresh'])
+    }, 5_000)
+
+    it('bounds a pipelined root batch and a global write without cutting reads', async () => {
+      const store = openStore({ hostedWrites: true, poolSize: 1, writeBudgetMs: 300 })
+      const insert = {
+        sql: 'INSERT INTO notes (id) SELECT $1 FROM pg_sleep(0.2)',
+        method: 'run' as const,
+        intent: 'write' as const,
+      }
+      await expect(
+        runRootStatementIn(WS_B, () =>
+          store.drizzle.batch([
+            { ...insert, params: ['first'] },
+            { ...insert, params: ['second'] },
+          ]),
+        ),
+      ).rejects.toThrow(/ws_b.*300ms/)
+      await expect(
+        store.drizzle.run("INSERT INTO notes (id) SELECT 'global' FROM pg_sleep(3)"),
+      ).rejects.toThrow(/global.*300ms/)
+      await store.read(async (tx) => {
+        await tx.drizzle.all('SELECT pg_sleep(0.4)')
+      })
+      expect(await bodies()).toEqual([])
     })
   })
 

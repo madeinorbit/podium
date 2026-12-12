@@ -9,7 +9,7 @@
  */
 
 import postgres from 'postgres'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../../test-support/capture-logs'
 import { emptyPgTestDatabase, testStoreEngine } from '../../test-support/pg-test-database'
 import type { DrizzleMigration } from '../index'
@@ -321,6 +321,32 @@ describe.skipIf(testStoreEngine() !== 'pg')('the runner on Postgres', () => {
       // With the lock gone it applies.
       expect(await migratePg(sql, [A, alter])).toEqual([alter.name])
     })
+  })
+
+  it('uses the migration statement timeout even when the hosted write budget is shorter', async () => {
+    const { url, sql } = await fresh()
+    const longer = migration(
+      '20270104000000_long',
+      "CREATE TABLE settings_seen AS SELECT current_setting('statement_timeout') AS value FROM pg_sleep(0.1)",
+    )
+    const lines: string[] = []
+    const record = (line: string) => lines.push(line)
+    vi.stubEnv('PODIUM_WRITE_BUDGET_MS', '20')
+    try {
+      const code = await pgMigrateCommand(
+        ['--database', url, '--statement-timeout', '2s'],
+        {
+          out: record,
+          err: record,
+        },
+        [longer],
+      )
+      expect(code, lines.join('\n')).toBe(0)
+      const [seen] = await sql.unsafe('SELECT value FROM settings_seen')
+      expect(seen?.value).toBe('2s')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('serialises two migrators on one fresh database without an error', async () => {

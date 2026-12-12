@@ -209,6 +209,8 @@ export interface LanePolicy {
    * (bun:sqlite) or a database-wide writer (libsql) needs.
    */
   readonly workspaceWrites?: number
+  /** Reserve the last write slot for a workspace that has waited this long. */
+  readonly reserveWriteAfterMs?: number
 }
 
 /**
@@ -216,6 +218,8 @@ export interface LanePolicy {
  * body, drives the transaction boundary on it, and closes it in a `finally`.
  */
 export interface DriverSession {
+  /** A database timeout can end a parked transaction while its body awaits unrelated work. */
+  onWriteTimeout?(expire: (error: Error) => void): void
   execute(statement: Statement): Promise<StatementResult>
   /**
    * Run every statement as ONE driver call, atomically. See {@link BatchRouter}

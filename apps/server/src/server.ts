@@ -851,9 +851,11 @@ async function bootServer(
     migrateAtBoot: storeMigratesAtBoot(),
     wakeUp: storeWakeUpOptions(),
     ...(storeIsSecondWriter(databaseLocation) ? { secondWriter: true } : {}),
-    // READ LEASES PER WORKSPACE (POD-8093): hosted, Postgres; not a workspace held permanently.
+    // Hosted Postgres limits write duration and reserves a slot for a waiting workspace.
+    // Permanently held workspaces are exempt only from the read leases (POD-8093).
     ...(hosted
       ? {
+          hostedWrites: true,
           workspaceReadLeases: { exempt: (id: string) => permanentIds.some((held) => held === id) },
         }
       : {}),

@@ -188,6 +188,7 @@ export async function openPgStoreLifecycle(
     createPgStoreDriver({
       url,
       ...(options.poolSize === undefined ? {} : { poolSize: options.poolSize }),
+      ...(options.hostedWrites ? { hostedWrites: true } : {}),
       ...(options.replanRowsWritten === undefined
         ? {}
         : { replanRowsWritten: options.replanRowsWritten }),

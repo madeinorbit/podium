@@ -31,8 +31,8 @@
  * workspace (`rootStatementContext()`, set by the handle's bound view on Postgres), so
  * it runs `BEGIN; SET LOCAL lock_timeout; lock; statements; COMMIT` as one pipeline:
  * one round trip, atomic, and under the workspace's lock. A root write through the
- * global handle carries none: a single statement autocommits, a batch is wrapped
- * `BEGIN; statements; COMMIT`.
+ * global handle carries none. Batches and hosted writes are wrapped in a transaction.
+ * A single self-hosted global statement autocommits.
  *
  * BATCHES INSIDE A TRANSACTION take a savepoint of their own, pipelined with the
  * statements, so a failed batch leaves the transaction as it found it
@@ -71,10 +71,15 @@
  * with it. SET LOCAL, not a startup parameter or a session SET: it costs no round trip, it
  * ends with the transaction, and it works through a transaction-mode pooler, which refuses
  * unknown startup parameters and hands a session SET to other clients. The budget bounds
- * the GAP between statements, not the transaction's length (driver.ts, `DriverLimits`): a
- * long migration or backfill that keeps issuing statements is never cut. Migrations run on
- * a connection of their own (`migrations/pg/index.ts`) and set nothing; the sync worker's
+ * the gap between statements (driver.ts, `DriverLimits`). Migrations run on
+ * a connection of their own with separate timeouts (`migrations/pg/index.ts`). The sync worker's
  * read session sets its own budget after this one (`sync-worker/pg-read-session.ts`).
+ *
+ * HOSTED WRITES (POD-8461) have a total budget too. Postgres 17+ enforces it with
+ * transaction_timeout. Earlier versions get a statement timeout reduced by time already
+ * spent in the transaction, including time waiting for the workspace lock. All settings
+ * are transaction-local and pipelined. A database disconnect can also end a parked
+ * writer's lease, so its slot is freed even if the body never resumes.
  *
  * When Postgres ends the session it closes the socket while no query is in flight, and
  * postgres.js reports that to no one: a pooled connection that closes is reconnected for
@@ -134,6 +139,7 @@ import {
 } from './pg-types'
 import {
   currentQueryComment,
+  currentQueryRoute,
   type QueryTagMode,
   queryTagModeFrom,
   SET_APPLICATION_NAME,
@@ -149,9 +155,12 @@ export interface PgDriverOptions {
   readonly url: string
   /** Connections in the pool, shared by the write slots and the reads. Default 10. */
   readonly poolSize?: number
+  /** Hosted serving pool: bound whole writes and reserve a slot for a waiting workspace. */
+  readonly hostedWrites?: boolean
   /**
    * Workspaces whose write bodies may run at once (POD-6996): the scheduler's write
-   * slots, one per workspace. Default half the pool, at least one.
+   * slots, one per workspace. Default half the pool, at least one, plus the hosted
+   * reserve where there is room. An explicit count includes the reserve.
    */
   readonly writeSlots?: number
   /**
@@ -169,9 +178,9 @@ export interface PgDriverOptions {
   /**
    * The gap an open transaction may leave between statements before Postgres ends its
    * session: the `idle_in_transaction_session_timeout` the driver sets on every transaction
-   * it opens (POD-7899), and declares (driver.ts, {@link DriverLimits}). Default 60 s,
-   * over 1,000 times the longest gap measured between two statements under load (49 ms,
-   * POD-7899).
+   * it opens (POD-7899), and declares (driver.ts, {@link DriverLimits}). Default 60 s.
+   * On hosted writes this also limits the entire transaction and defaults to
+   * PODIUM_WRITE_BUDGET_MS or 10 s. Reads keep their original idle budget.
    */
   readonly writeBudgetMs?: number
   /** Bounded retry of a busy acquisition. */
@@ -223,6 +232,8 @@ const DEFAULT_LOCK_TIMEOUT_MS = 5_000
 const DEFAULT_ACQUIRE_TIMEOUT_MS = 5_000
 const DEFAULT_CONNECT_TIMEOUT_SECONDS = 10
 const DEFAULT_WRITE_BUDGET_MS = 60_000
+const HOSTED_WRITE_BUDGET_MS = 10_000
+const RESERVE_WRITE_AFTER_MS = 1_000
 /** See {@link PgDriverOptions.replanRowsWritten}. */
 export const DEFAULT_REPLAN_ROWS_WRITTEN = 128
 /** Drops this connection's cached plans; its prepared statements stay. */
@@ -304,6 +315,16 @@ function ownerLost(error: unknown): boolean {
 /** `idle_in_transaction_session_timeout` takes an int of milliseconds. */
 const MAX_TIMEOUT_MS = 2_147_483_647
 
+function hostedWriteBudget(): number {
+  const raw = process.env.PODIUM_WRITE_BUDGET_MS?.trim()
+  if (!raw) return HOSTED_WRITE_BUDGET_MS
+  const ms = Number(raw)
+  if (!/^\d+$/.test(raw) || ms < 1 || ms > MAX_TIMEOUT_MS) {
+    throw new Error(`PODIUM_WRITE_BUDGET_MS must be a whole number from 1 to ${MAX_TIMEOUT_MS}`)
+  }
+  return ms
+}
+
 /** The read leases one workspace holds at most (POD-8093, scheduler.ts). */
 export const WORKSPACE_READ_LEASES = 3
 
@@ -333,6 +354,22 @@ export class PgPoolTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {
     super(`no Postgres connection became free within ${timeoutMs}ms`)
     this.name = 'PgPoolTimeoutError'
+  }
+}
+
+/** The operation is the bounded route or job name, even when SQL tags are off. */
+export class PgWriteTimeoutError extends Error {
+  constructor(
+    readonly operation: string,
+    readonly workspaceId: string | undefined,
+    readonly budgetMs: number,
+    cause: unknown,
+  ) {
+    super(
+      `Postgres write ${operation} for workspace ${workspaceId ?? 'global'} exceeded ${budgetMs}ms`,
+      { cause },
+    )
+    this.name = 'PgWriteTimeoutError'
   }
 }
 
@@ -430,6 +467,8 @@ interface WatchedConnection {
 interface Step {
   readonly sql: string
   readonly params?: readonly unknown[]
+  /** Refresh the remaining time before a body statement or COMMIT on Postgres <17. */
+  readonly budgeted?: boolean
   /** Called with the connection when the step is sent (postgres.js `onexecute`). */
   readonly onexecute?: (connection: WatchedConnection) => boolean
 }
@@ -534,6 +573,7 @@ interface SessionConfig {
   readonly lockTimeoutMs: number
   /** `idle_in_transaction_session_timeout` of every transaction, ms (POD-7899). */
   readonly idleInTransactionMs: number
+  readonly writeTimeoutMs: number | undefined
   readonly baseline: PlainRoundTripBaseline
   readonly replanRowsWritten: number | null
   readonly queryTags: QueryTagMode
@@ -545,16 +585,47 @@ function rowsWritten(statement: Statement, result: PromiseSettledResult<Rows> | 
   return result.value.count ?? result.value.length
 }
 
+// Before Postgres 17, statement_timeout alone restarts for every statement. Compute
+// the remaining milliseconds on the database clock, including within a pipelined batch.
+// Zero would turn off the limit. An expired transaction must instead fail before the
+// next statement (including COMMIT), as the workspace lock fails a root write.
+const EXPIRED = 'podium_write_budget_exceeded'
+function remainingWriteTime(ms: number): Step {
+  return {
+    sql: `SELECT set_config('statement_timeout', remaining, true),
+                 set_config('idle_in_transaction_session_timeout', remaining, true)
+          FROM (SELECT CASE WHEN ms > 0 THEN ms::text ELSE '${EXPIRED}' END AS remaining
+                FROM (SELECT ${ms} - floor(extract(epoch FROM clock_timestamp() - transaction_timestamp()) * 1000)::bigint AS ms) elapsed) budget`,
+  }
+}
+
 function createSession(
   connection: Reserved,
   role: SessionRole,
   config: SessionConfig,
+  supportsTransactionTimeout = false,
 ): DriverSession {
   let closed = false
   let state: TransactionState = NONE
   let nextBatchBoundary = 1
   const setLockTimeout = `SET LOCAL lock_timeout = '${config.lockTimeoutMs}ms'`
   const setIdleTimeout = `SET LOCAL idle_in_transaction_session_timeout = '${config.idleInTransactionMs}ms'`
+  const budgetMs = role === 'writer' || role === 'exclusive' ? config.writeTimeoutMs : undefined
+  const remaining =
+    budgetMs !== undefined && !supportsTransactionTimeout ? remainingWriteTime(budgetMs) : undefined
+  const writeTimeouts: Step[] =
+    budgetMs === undefined
+      ? [{ sql: setIdleTimeout }]
+      : [
+          { sql: `SET LOCAL idle_in_transaction_session_timeout = '${budgetMs}ms'` },
+          {
+            sql: `SET LOCAL ${supportsTransactionTimeout ? 'transaction_timeout' : 'statement_timeout'} = '${budgetMs}ms'`,
+          },
+        ]
+  let write: { operation: string; workspaceId: string | undefined; deadline: number } | undefined
+  const closeListeners = new Set<(error: Error) => void>()
+  let timedOut: PgWriteTimeoutError | undefined
+  let expire: ((error: Error) => void) | undefined
   /**
    * THE STATEMENT TAGS (POD-8545, query-tags.ts): the comment of the call, read when its
    * pipeline is built, so a pipeline's statements carry one comment.
@@ -568,7 +639,11 @@ function createSession(
   }
   const stepsOf = (statements: readonly Statement[]): Step[] => {
     const tag = tagged()
-    return statements.map((statement) => ({ sql: tag(statement.sql), params: statement.params }))
+    return statements.map((statement) => ({
+      sql: tag(statement.sql),
+      params: statement.params,
+      budgeted: true,
+    }))
   }
   /** The transaction names its workspace in `application_name` (mode `role-route`). */
   const applicationNameSteps = (): Step[] => {
@@ -579,10 +654,33 @@ function createSession(
       : [{ sql: SET_APPLICATION_NAME, params: [workspaceApplicationName(workspace)] }]
   }
   /** Set once the connection closed while this session held it (see the module comment). */
-  let lost: PgConnectionLostError | undefined
+  let lost: PgConnectionLostError | PgWriteTimeoutError | undefined
   let watched: WatchedConnection | undefined
+  // A fatal transaction/idle timeout closes the connection. When the client was
+  // idle postgres.js only reports CONNECTION_CLOSED, without the server's SQLSTATE.
+  const writeFailure = (error: unknown): unknown => {
+    if (!write || budgetMs === undefined) return error
+    const code = errorCode(error)
+    const ended =
+      code === '25P04' ||
+      code === '25P03' ||
+      (code === 'CONNECTION_CLOSED' && performance.now() >= write.deadline)
+    const expiredStatement =
+      remaining &&
+      error instanceof Error &&
+      ((code === '57014' && error.message.includes('statement timeout')) ||
+        (code === '22023' && error.message.includes(EXPIRED)))
+    if (!ended && !expiredStatement) return error
+    timedOut ??= new PgWriteTimeoutError(write.operation, write.workspaceId, budgetMs, error)
+    if (ended) lost = timedOut
+    return timedOut
+  }
   const onConnectionClose = (error: unknown): void => {
+    writeFailure(error)
     lost ??= new PgConnectionLostError(error)
+    for (const notify of closeListeners) notify(lost)
+    closeListeners.clear()
+    if (timedOut && state.kind === 'open') expire?.(timedOut)
   }
   /** Sent with every BEGIN: from here on a close of the connection fences the session. */
   const watch = (watching: WatchedConnection): boolean => {
@@ -591,12 +689,22 @@ function createSession(
     // postgres.js reads the result as "the connection may take more of the pipeline".
     return true
   }
-  /** A BEGIN, watching the connection, and the transaction's idle timeout. */
-  const beginSteps = (begin: string): Step[] => [
-    { sql: begin, onexecute: watch },
-    { sql: setIdleTimeout },
-    ...applicationNameSteps(),
-  ]
+  /** Capture the caller before any driver await, including for a pipelined root write. */
+  const beginSteps = (begin: string): Step[] => {
+    if (begin === BEGIN_WRITE && budgetMs !== undefined) {
+      const { role, route } = currentQueryRoute()
+      write = {
+        workspaceId: callWorkspace(),
+        operation: route === '-' ? `${role} transaction` : route,
+        deadline: performance.now() + budgetMs,
+      }
+    }
+    return [
+      { sql: begin, onexecute: watch },
+      ...(begin === BEGIN_WRITE ? writeTimeouts : [{ sql: setIdleTimeout }]),
+      ...applicationNameSteps(),
+    ]
+  }
   const timing = new WorkspaceWriteTiming(config.baseline)
   // The open transaction's rows written, and the count at which it next re-plans.
   let written = 0
@@ -620,11 +728,54 @@ function createSession(
       written += rowsWritten(statement, results[offset + index])
     })
   }
-  const pipeline = (connection: Reserved, steps: readonly Step[], statements = 0, lockAt = -1) =>
-    sendPipeline(connection, steps, timing, statements, lockAt)
+  const pipeline = async (
+    connection: Reserved,
+    steps: readonly Step[],
+    statements = 0,
+    lockAt = -1,
+  ) => {
+    if (!write) return await sendPipeline(connection, steps, timing, statements, lockAt)
+    // The lock precedes every budgeted step, so its pipeline index stays fixed.
+    let wire = steps
+    if (remaining) {
+      const adjusted = steps.flatMap((step) => (step.budgeted ? [remaining, step] : [step]))
+      // Re-arm the idle limit after a slow lock or statement. Otherwise a parked
+      // body gets the full time the preceding statement had to run.
+      if (state.kind === 'open' || lockAt === steps.length - 1) adjusted.push(remaining)
+      wire = adjusted
+    }
+    // On a fatal timeout postgres.js rejects the queries already sent, but a
+    // reserved connection's private queue (e.g. behind a first Prepare) will
+    // never run. Settle that pipeline from onclose as well.
+    const sent = sendPipeline(connection, wire, timing, statements, lockAt)
+    const results =
+      wire.length === 1
+        ? await sent
+        : await new Promise<PromiseSettledResult<Rows>[]>((resolve, reject) => {
+            closeListeners.add(reject)
+            void sent.then(resolve, reject).finally(() => closeListeners.delete(reject))
+          })
+    // Keep the result indices of the original steps. Charge a failed timeout
+    // adjustment to the query it prevented, ahead of the ensuing 25P02.
+    let index = 0
+    const mapped = steps.map((step) => {
+      const check = remaining && step.budgeted ? results[index++] : undefined
+      const result = results[index++] as PromiseSettledResult<Rows>
+      if (check?.status === 'rejected' && errorCode(check.reason) === '25P02') return result
+      const failure = check?.status === 'rejected' ? check : result
+      if (failure.status === 'fulfilled') return failure
+      return { status: 'rejected' as const, reason: writeFailure(failure.reason) }
+    })
+    const idle = results[index]
+    if (idle?.status === 'rejected' && errorCode(idle.reason) !== '25P02') {
+      mapped[mapped.length - 1] = { status: 'rejected', reason: writeFailure(idle.reason) }
+    }
+    return mapped
+  }
 
   const live = (): void => {
     if (closed) throw new Error('driver session is closed')
+    if (timedOut) throw timedOut
     if (lost !== undefined) throw lost
   }
   /** Only the write lane's session writes; a reader's write would autocommit outside the lane. */
@@ -692,6 +843,7 @@ function createSession(
     return undefined
   }
   const rollbackQuietly = async (): Promise<void> => {
+    if (lost) return
     try {
       await pipeline(connection, [{ sql: 'ROLLBACK' }])
     } catch {
@@ -701,7 +853,7 @@ function createSession(
 
   /**
    * A root unit: one statement or a batch outside any transaction. Reads and a single
-   * global write autocommit; anything else is wrapped `BEGIN; [lock;] …; COMMIT` and
+   * self-hosted global write autocommit; anything else is wrapped `BEGIN; [lock;] …; COMMIT` and
    * pipelined, so it is atomic and costs one round trip.
    */
   const runAtRoot = async (statements: readonly Statement[]): Promise<StatementResult[]> => {
@@ -710,7 +862,7 @@ function createSession(
     // `runRootStatementIn`); a global one names none and takes no lock.
     const context = writes ? (currentStoreContext() ?? rootStatementContext()) : undefined
     const locked = context?.kind === 'workspace'
-    if (statements.length === 1 && !locked) {
+    if (statements.length === 1 && !locked && !(writes && budgetMs !== undefined)) {
       const [statement] = statements as [Statement]
       const [result] = await pipeline(connection, stepsOf([statement]), 1)
       if (result?.status === 'rejected') throw result.reason
@@ -720,10 +872,11 @@ function createSession(
     if (locked) timing.begin(context.workspaceId)
     const results = await pipeline(
       connection,
-      [...head, ...stepsOf(statements), { sql: 'COMMIT' }],
+      [...head, ...stepsOf(statements), { sql: 'COMMIT', budgeted: true }],
       statements.length,
       locked ? head.length - 1 : -1,
     )
+    write = undefined
     // A failed lock aborted the transaction: the statements behind it failed with
     // 25P02 and the COMMIT rolled back, so nothing applied.
     const locking = lockFailure(results, head.length - 1, context)
@@ -750,6 +903,9 @@ function createSession(
   }
 
   return {
+    onWriteTimeout(notify) {
+      expire = notify
+    },
     async execute(statement) {
       live()
       assertMayWrite([statement])
@@ -778,6 +934,7 @@ function createSession(
       )
       const failure = firstFailure(results)
       if (failure !== undefined) {
+        if (timedOut) throw timedOut
         const undo = await pipeline(connection, [
           { sql: `ROLLBACK TO SAVEPOINT ${boundary}` },
           { sql: `RELEASE SAVEPOINT ${boundary}` },
@@ -815,6 +972,7 @@ function createSession(
       if (failure !== undefined) {
         timing.end('acquisition-failed')
         if (results[0]?.status === 'fulfilled') await rollbackQuietly()
+        write = undefined
         throw failure
       }
       state = OPEN
@@ -828,7 +986,8 @@ function createSession(
         return
       }
       state = NONE
-      const [result] = await pipeline(connection, [{ sql: 'COMMIT' }])
+      const [result] = await pipeline(connection, [{ sql: 'COMMIT', budgeted: true }])
+      write = undefined
       if (result?.status === 'rejected') {
         timing.end('failed')
         throw result.reason
@@ -840,6 +999,7 @@ function createSession(
 
     async rollback() {
       if (closed) throw new Error('driver session is closed')
+      write = undefined
       growthEnds()
       if (state.kind !== 'open') {
         state = NONE
@@ -883,6 +1043,12 @@ function createSession(
       if (closed) return
       closed = true
       if (lost !== undefined) {
+        // A FATAL response arrives just before the socket closes. Wait for
+        // postgres.js to put the connection in its closed queue before the next
+        // reserve: a reservation queued during that transition can be lost.
+        if (watched?.onclose === onConnectionClose) {
+          await new Promise<void>((resolve) => closeListeners.add(() => resolve()))
+        }
         // postgres.js has already taken the closed connection back, and may have
         // reconnected it for another lease: releasing it here would free that lease's.
         if (state.kind === 'open') timing.end('failed')
@@ -913,7 +1079,11 @@ function createSession(
  * the per-workspace lock is for) and the rest to reads.
  */
 function pgLanes(poolSize: number, options: PgDriverOptions): LanePolicy {
-  const writeSlots = Math.floor(options.writeSlots ?? Math.max(1, Math.floor(poolSize / 2)))
+  const ordinary = Math.max(1, Math.floor(poolSize / 2))
+  // Keep the five normal writers in a ten-connection pool. Fund the reserve
+  // from the read side only when it leaves at least one dedicated reader.
+  const spare = options.hostedWrites && ordinary + (options.readConcurrency ?? 1) < poolSize ? 1 : 0
+  const writeSlots = Math.floor(options.writeSlots ?? ordinary + spare)
   if (!Number.isInteger(writeSlots) || writeSlots < 1) {
     throw new Error(`pg driver: writeSlots must be a positive integer, got ${options.writeSlots}`)
   }
@@ -924,7 +1094,13 @@ function pgLanes(poolSize: number, options: PgDriverOptions): LanePolicy {
         `${writeSlots + readConcurrency} connections, more than the pool of ${poolSize}`,
     )
   }
-  return { readConcurrency, workspaceWrites: writeSlots }
+  return {
+    readConcurrency,
+    workspaceWrites: writeSlots,
+    ...(options.hostedWrites && writeSlots > 1
+      ? { reserveWriteAfterMs: RESERVE_WRITE_AFTER_MS }
+      : {}),
+  }
 }
 
 function replanThreshold(value: number | null | undefined): number | null {
@@ -942,14 +1118,16 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
   // Before the pool exists, so a refused split leaves nothing to end.
   const lanes = pgLanes(poolSize, options)
   const acquireTimeoutMs = options.acquireTimeoutMs ?? DEFAULT_ACQUIRE_TIMEOUT_MS
-  const writeBudgetMs = options.writeBudgetMs ?? DEFAULT_WRITE_BUDGET_MS
+  const writeBudgetMs =
+    options.writeBudgetMs ?? (options.hostedWrites ? hostedWriteBudget() : DEFAULT_WRITE_BUDGET_MS)
   if (!Number.isInteger(writeBudgetMs) || writeBudgetMs < 1 || writeBudgetMs > MAX_TIMEOUT_MS) {
     throw new Error(
       `pg driver: writeBudgetMs must be a whole number of milliseconds from 1 to ${MAX_TIMEOUT_MS}, got ${options.writeBudgetMs}`,
     )
   }
   const config: SessionConfig = {
-    idleInTransactionMs: writeBudgetMs,
+    idleInTransactionMs: options.writeBudgetMs ?? DEFAULT_WRITE_BUDGET_MS,
+    writeTimeoutMs: options.hostedWrites ? writeBudgetMs : undefined,
     lockTimeoutMs: Math.max(1, Math.floor(options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS)),
     baseline: new PlainRoundTripBaseline(),
     replanRowsWritten: replanThreshold(options.replanRowsWritten),
@@ -1023,7 +1201,10 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
       const connection = await reserve()
       const role: SessionRole =
         lane === 'read' ? 'reader' : lane === 'exclusive' ? 'exclusive' : 'writer'
-      return createSession(connection, role, config)
+      // The server reports its version at connection startup, before reserve resolves.
+      const nativeTimeout =
+        options.hostedWrites && Number.parseInt(String(sql.parameters.server_version), 10) >= 17
+      return createSession(connection, role, config, nativeTimeout)
     },
     async openReader() {
       return createSession(await reserve(), 'detached-reader', config)
@@ -1056,6 +1237,7 @@ export function createPgStoreExecutor(
 ): RootStoreExecutor<QueryClient> {
   const {
     url,
+    hostedWrites,
     poolSize,
     writeSlots,
     readConcurrency,
@@ -1073,6 +1255,7 @@ export function createPgStoreExecutor(
   } = options
   const driverOptions: PgDriverOptions = {
     url,
+    ...(hostedWrites !== undefined ? { hostedWrites } : {}),
     ...(poolSize !== undefined ? { poolSize } : {}),
     ...(writeSlots !== undefined ? { writeSlots } : {}),
     ...(readConcurrency !== undefined ? { readConcurrency } : {}),

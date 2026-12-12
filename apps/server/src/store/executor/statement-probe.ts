@@ -594,6 +594,7 @@ class RoundTripLedger {
 function observeSession(session: DriverSession, hub: StatementProbeHub): DriverSession {
   const trips = new RoundTripLedger(hub)
   return {
+    ...(session.onWriteTimeout ? { onWriteTimeout: session.onWriteTimeout } : {}),
     async execute(statement) {
       // BEFORE any await, and only when the statement did not already arrive
       // with a nearer one: see StatementObservation.issueStack.

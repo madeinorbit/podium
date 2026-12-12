@@ -23,6 +23,12 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: monitor and restart this process’s sync worker child.',
   },
   {
+    file: 'store/executor/scheduler.ts',
+    name: 'createScheduler.pump:reserveTimer',
+    reason:
+      'stays: wake this process’s write queue when a workspace qualifies for the reserved slot.',
+  },
+  {
     file: 'store/legacy-plaintext-jobs.ts',
     name: 'withProgressHeartbeat:timer',
     reason: 'stays: progress heartbeat of this process’s legacy snapshot conversion.',

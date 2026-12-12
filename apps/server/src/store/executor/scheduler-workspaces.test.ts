@@ -13,7 +13,7 @@
  */
 
 import { asWorkspaceId } from '@podium/model'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   connectPgTest,
   emptyPgTestDatabase,
@@ -181,6 +181,34 @@ describe('per-workspace write slots', () => {
     c1.release()
     a2.release()
     await Promise.all([c1.done, a2.done])
+  })
+
+  it('reserves the last slot for a waiting workspace ahead of a repeat writer', async () => {
+    vi.useFakeTimers()
+    const s = scheduler({ readConcurrency: 1, workspaceWrites: 2, reserveWriteAfterMs: 1_000 })
+    const order: string[] = []
+    const a = parkedWrite(s, order, 'a', A)
+    const b = parkedWrite(s, order, 'b', B)
+    const again = parkedWrite(s, order, 'again', A)
+    const c = parkedWrite(s, order, 'c', C)
+    try {
+      await vi.advanceTimersByTimeAsync(999)
+      expect(order).toEqual(['a:start'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(order).toEqual(['a:start', 'b:start'])
+      a.release()
+      await a.done
+      await settle()
+      expect(order).toEqual(['a:start', 'b:start', 'a:end', 'c:start'])
+      c.release()
+      await c.done
+      await settle()
+      expect(order.at(-1)).toBe('again:start')
+    } finally {
+      for (const work of [a, b, again, c]) work.release()
+      vi.useRealTimers()
+    }
+    await Promise.all([a.done, b.done, again.done, c.done])
   })
 
   it('makes exclusive wait for every workspace, then run alone', async () => {

@@ -96,6 +96,8 @@ export interface StoreLifecycleOptions {
   readonly migrateAtBoot?: boolean
   /** Postgres only: the connection pool's size. */
   readonly poolSize?: number
+  /** Hosted write policy on the serving Postgres pool only. */
+  readonly hostedWrites?: boolean
   /**
    * Postgres only: a statement probe attached before the store's first statement, so a
    * count covers the boot itself (a test's; POD-8089). A probe attached after the open

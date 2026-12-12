@@ -205,6 +205,8 @@ type LeaseOutcome<T> =
 
 interface Waiter {
   readonly lane: Lane
+  /** When this workspace may use the hosted pool's last slot. */
+  readonly reserveAt?: number
   /** The write slot it needs; undefined for a read on its own lane and for `exclusive`. */
   readonly slot: string | undefined
   /** A read that takes one of its workspace's read leases (POD-8093). */
@@ -367,7 +369,9 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const sleep = options.sleep ?? defaultSleep
   const limits = driver.limits
   const watchdog = options.watchdog
-  const budgetMs = watchdog?.budgetMs ?? DEFAULT_WATCHDOG_BUDGET_MS
+  // Keep the default diagnostic ahead of even a short operator-set write timeout.
+  const budgetMs =
+    watchdog?.budgetMs ?? Math.min(DEFAULT_WATCHDOG_BUDGET_MS, limits.writeBudgetMs / 2)
   if (watchdog && (!Number.isFinite(budgetMs) || budgetMs <= 0 || budgetMs > 2_147_483_647)) {
     throw new Error('watchdog budget must be a positive finite timer duration at most 2147483647ms')
   }
@@ -433,6 +437,9 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const perWorkspace = declaredWorkspaceWrites !== undefined
   /** Write slots that may be held at once. */
   const writeSlots = declaredWorkspaceWrites ?? 1
+  const reserveAfter = writeSlots > 1 ? driver.lanes.reserveWriteAfterMs : undefined
+  const ordinarySlots = reserveAfter === undefined ? writeSlots : writeSlots - 1
+  let reserveTimer: ReturnType<typeof setTimeout> | undefined
 
   /** The sink is itself a caller's adapter, so it gets the same isolation it provides. */
   function reportIdleFailure(error: unknown): void {
@@ -503,7 +510,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     )
       return false
     if (slot === undefined) return readsInFlight < readConcurrency
-    return !heldSlots.has(slot) && heldSlots.size < writeSlots
+    return !heldSlots.has(slot) && heldSlots.size < ordinarySlots
   }
 
   function take(lane: Lane, slot: string | undefined, leaseOf?: string): void {
@@ -526,18 +533,47 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     }
   }
 
-  function pump(): void {
+  function start(waiter: Waiter, index: number): void {
+    pending.splice(index, 1)
+    if (waiter.lane === 'exclusive') pendingExclusive--
+    take(waiter.lane, waiter.slot, waiter.leaseOf)
+    waiter.start()
+  }
+
+  function pump(releasedSlot?: string): void {
+    let reserve: Waiter | undefined
     for (let i = 0; i < pending.length; ) {
       const waiter = pending[i] as Waiter
       if (canStart(waiter.lane, waiter.slot, waiter.leaseOf)) {
-        pending.splice(i, 1)
-        if (waiter.lane === 'exclusive') pendingExclusive--
-        take(waiter.lane, waiter.slot, waiter.leaseOf)
-        waiter.start()
+        start(waiter, i)
         continue
       }
       if (waiter.lane === 'exclusive') break
+      // Scan only up to the barrier. A workspace already holding a slot cannot take
+      // another, and a repeat writer yields the last slot to an overdue neighbour.
+      if (
+        waiter.reserveAt !== undefined &&
+        waiter.slot !== undefined &&
+        heldSlots.size === ordinarySlots &&
+        !heldSlots.has(waiter.slot) &&
+        (!reserve ||
+          (reserve.slot === releasedSlot &&
+            waiter.slot !== releasedSlot &&
+            waiter.reserveAt <= now()))
+      )
+        reserve = waiter
       i++
+    }
+    if (reserveTimer !== undefined) {
+      clearTimeout(reserveTimer)
+      reserveTimer = undefined
+    }
+    if (reserve?.reserveAt !== undefined) {
+      // All ordinary holders may still be running at the threshold. Wake the FIFO
+      // once for its first candidate, without a timer per waiter.
+      const delay = reserve.reserveAt - now()
+      if (delay <= 0) start(reserve, pending.indexOf(reserve))
+      else reserveTimer = setTimeout(pump, delay)
     }
     if (inFlight === 0 && pending.length === 0) {
       // ONE CATCH PER LISTENER: a throwing subscriber must not take out the
@@ -585,12 +621,24 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         lane,
         slot,
         leaseOf,
+        ...(reserveAfter !== undefined && lane === 'write' && slot !== GLOBAL_SLOT
+          ? { reserveAt: now() + reserveAfter }
+          : {}),
         start: () => {
           if (timer !== undefined) clearTimeout(timer)
           resolve()
         },
       }
       pending.push(waiter)
+      if (
+        waiter.reserveAt !== undefined &&
+        slot !== undefined &&
+        !heldSlots.has(slot) &&
+        !reserveTimer &&
+        heldSlots.size === ordinarySlots &&
+        pendingExclusive === 0
+      )
+        pump()
       if (leaseOf !== undefined && workspaceReads !== undefined) {
         timer = setTimeout(() => {
           const at = pending.indexOf(waiter)
@@ -691,14 +739,16 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         const revoked = new Promise<never>((_, reject) => {
           rejectDrain = reject
         })
+        const revoke = (error: Error): void => {
+          if (revoking) return
+          revoking = activity.revoke()
+          void revoking.then(() => rejectDrain(error), rejectDrain)
+        }
+        session.onWriteTimeout?.(revoke)
         const drain = (): void => {
           if (drainTimer !== undefined || lane === 'exclusive') return
           drainTimer = setTimeout(() => {
-            revoking = activity.revoke()
-            void revoking.then(
-              () => rejectDrain(new StaleTransactionError('lease revoked during scheduler drain')),
-              rejectDrain,
-            )
+            revoke(new StaleTransactionError('lease revoked during scheduler drain'))
           }, options.drainGraceMs ?? 1_000)
         }
         drainers.add(drain)
@@ -731,7 +781,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
       outcome = closeOutcome(outcome, closeError)
     } finally {
       give(lane, slot, leaseOf)
-      pump()
+      pump(slot)
     }
     if (outcome.ok) return outcome.value
     throw outcome.error

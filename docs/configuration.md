@@ -787,6 +787,19 @@ namespace `server:workspace-activity`, 60 seconds): written by the workspace's f
 frame or job run after its interval ran out, and when it leaves the process, so no timer runs and
 an idle workspace writes nothing. They are not in the perf feed and not on `/version`.
 
+## `PODIUM_WRITE_BUDGET_MS` — hosted Postgres writes
+
+The hosted server allows a write transaction 10,000 ms by default. Set this environment
+variable to a whole number of milliseconds from 1 to 2,147,483,647 before opening the pool.
+The budget starts at `BEGIN`, includes the workspace lock and covers all statements in the
+transaction. When a write times out, the error names its operation and workspace. Background
+jobs should limit each transaction with `maxItems`.
+
+The default ten-connection pool gives five slots to ordinary writers, one to a workspace
+waiting at least one second, and four to readers. Each workspace can hold one write slot.
+Migration connections have their own settings. Self-hosted Postgres keeps its 60-second
+idle timeout and five writer slots. SQLite ignores this setting.
+
 ## `PODIUM_DATABASE_QUERY_TAGS` — which workspace and route a statement is for
 
 Environment only, read once when a Postgres pool opens; SQLite never tags. Unset or `0`: no
