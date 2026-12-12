@@ -9,6 +9,7 @@ import type { SessionStore } from '../../store'
 import { type CredentialRecord, newCredentialId } from '../../store/credentials'
 import { credentialStorageRows } from '../../test-support/credential-storage-rows'
 import { openTestStore } from '../../test-support/open-test-store'
+import { countStatements } from '../../test-support/statement-count'
 import {
   insertCredentialWithSecret,
   sealCredentialSecret,
@@ -63,7 +64,8 @@ describe('Vault', () => {
     expect(await sealCredentialSecret(deps, credential, CANARY, 0)).toBe(1)
     expect(vault.state()).toBe('ready')
     // The stored key id names the key file the first seal created.
-    const status = await vault.status()
+    const { statements, result: status } = await countStatements(s, () => vault.status())
+    expect(statements).toBe(1)
     expect(status.keyId).toMatch(/^file:[0-9a-f]{16}$/)
     expect(JSON.stringify(await credentialStorageRows(s, 'vaultKey'))).toContain(status.keyId)
 
@@ -168,7 +170,9 @@ describe('Vault', () => {
     await peer.reset()
     const fresh = await peer.seal(bound, Buffer.from('fake'))
     expect(vault.canOpen(stale.keyId)).toBe(true)
-    expect(await s.credentials.putSecret(credential.id, stale, 0)).toBe('stale-key')
+    const write = await countStatements(s, () => s.credentials.putSecret(credential.id, stale, 0))
+    expect(write.result).toBe('stale-key')
+    expect(write.statements).toBe(2) // Version read and guarded insert. No separate key read.
     expect(await s.credentials.latestSecret(credential.id)).toBeNull()
     const put = vi.spyOn(s.credentials, 'putSecret')
     try {
