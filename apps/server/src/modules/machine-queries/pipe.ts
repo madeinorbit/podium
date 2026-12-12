@@ -66,6 +66,7 @@ import {
   MachineQueryReason,
 } from '@podium/protocol'
 import { z } from 'zod'
+import { runtimeCounters } from '../../runtime-health'
 import { recordPipeCall } from '../../workspace-activity'
 
 const log = createLogger('server:machine-query-pipe')
@@ -354,6 +355,36 @@ async function postTo<T>(
   // Input `unknown`: a shape may read a value of the next build into one of its own (`.catch`).
   shape: z.ZodType<T, z.ZodTypeDef, unknown>,
   options: { readonly fresh?: boolean } = {},
+): Promise<T> {
+  const startedAt = performance.now()
+  let outcome: 'answer' | 'busy' | 'timeout' | 'error' = 'error'
+  try {
+    const result = await postRequest(address, path, body, signal, secret, shape, options)
+    const reason = pipeAnswerReason(result)
+    outcome = reason === 'busy' || reason === 'timeout' ? reason : 'answer'
+    return result
+  } catch (error) {
+    const reason = pipeAnswerReason(error)
+    if (reason === 'timeout' || (error instanceof Error && error.name === 'TimeoutError'))
+      outcome = 'timeout'
+    throw error
+  } finally {
+    runtimeCounters.pipeCall(performance.now() - startedAt, outcome)
+  }
+}
+
+function pipeAnswerReason(value: unknown): unknown {
+  return value !== null && typeof value === 'object' && 'reason' in value ? value.reason : undefined
+}
+
+async function postRequest<T>(
+  address: string,
+  path: string,
+  body: RelayCall | HoldsCall,
+  signal: AbortSignal,
+  secret: string | undefined,
+  shape: z.ZodType<T>,
+  options: { readonly fresh?: boolean },
 ): Promise<T> {
   let url: string
   const init: RequestInit & { unix?: string } = {

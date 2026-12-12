@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
+import { runtimeCounters } from '../../runtime-health'
 import { resetWorkspaceActivity, workspaceActivityFigures } from '../../workspace-activity'
 import {
   HOLDS_PIPE_PATH,
@@ -67,6 +68,47 @@ function closing<T extends LinkHolderPipe>(pipe: T): T {
 }
 
 describe('the local adapter', () => {
+  it('counts round-trip latency, busy answers, typed timeouts and aborted timeouts once', async () => {
+    const dir = stateDir()
+    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'health-holder' }))
+    await holder.listen(async (call) => {
+      const request = call.request as { outcome: string }
+      if (request.outcome === 'slow') await new Promise((resolve) => setTimeout(resolve, 100))
+      return request.outcome === 'busy'
+        ? { ok: false, reason: 'busy' }
+        : { ok: false, reason: 'timeout' }
+    }, notHeld('health-holder'))
+    const caller = closing(localLinkHolderPipe({ stateDir: dir, holder: 'health-caller' }))
+    const before = runtimeCounters.figures().pipe
+    await caller.call(
+      holder.address as string,
+      { ...CALL, request: { outcome: 'busy' } },
+      { signal: new AbortController().signal },
+    )
+    await caller.call(
+      holder.address as string,
+      { ...CALL, request: { outcome: 'timeout' } },
+      { signal: new AbortController().signal },
+    )
+    await expect(
+      caller.call(
+        holder.address as string,
+        { ...CALL, request: { outcome: 'slow' } },
+        { signal: AbortSignal.timeout(20) },
+      ),
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
+    await caller.holds(
+      holder.address as string,
+      { workspaceId: CALL.workspaceId as never, holder: 'health-holder' },
+      { signal: new AbortController().signal },
+    )
+    const after = runtimeCounters.figures().pipe
+    expect(after.latencyMs.count).toBe(before.latencyMs.count + 4)
+    expect(after.busy).toBe(before.busy + 1)
+    expect(after.timeouts).toBe(before.timeouts + 2)
+    expect(after.latencyMs.totalMs).toBeGreaterThan(before.latencyMs.totalMs)
+  })
+
   it('passes one call over a Unix socket that only its user may open, and the answer back', async () => {
     const dir = stateDir()
     const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'a' }))
