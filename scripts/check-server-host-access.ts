@@ -93,10 +93,6 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Builds the server move on the installation machine and checks it is capable.',
   },
   {
-    path: 'live/live-composition.ts',
-    reason: "Hands the installation machine to the workspace's repository registry.",
-  },
-  {
     path: 'workspace-composition.ts',
     reason: "Hands the installation machine to the workspace's same-machine sign-in rule.",
   },
