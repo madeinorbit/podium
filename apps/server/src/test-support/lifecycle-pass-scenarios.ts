@@ -3,7 +3,7 @@
  * can leave, the old and the new machine process each running a pass of one session. Run by real
  * Core processes (`lifecycle-pass.core-process.bun.test.ts`).
  */
-import { asSessionId, asUserId, type MachineId, type UserId } from '@podium/model'
+import { asSessionId, asUserId, type MachineId, type SessionId, type UserId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
 import type { SessionRow } from '../store'
@@ -52,25 +52,27 @@ const runs = async (registry: SessionRegistry): Promise<number> =>
     )
   ).length
 
-function liveRow(
+/** A live session row on `machineId`, with a resume reference and the lifecycle given. */
+export function liveSessionRow(
+  id: SessionId,
   machineId: MachineId,
   owner: UserId,
   lifecycle: NonNullable<SessionRow['lifecycle']>,
 ): SessionRow {
   return {
-    id: LIFECYCLE_PASS_SESSION,
+    id,
     ownerUserId: owner,
     agentKind: 'claude-code',
     cwd: '/core-test',
-    title: 'Lifecycle pass',
+    title: 'Core test session',
     name: null,
     originKind: 'spawn',
     conversationId: null,
     resumeKind: 'claude-session',
-    resumeValue: 'lifecycle-pass-resume',
+    resumeValue: `${id}-resume`,
     status: 'live',
     exitCode: null,
-    durableLabel: `podium-${LIFECYCLE_PASS_SESSION}`,
+    durableLabel: `podium-${id}`,
     createdAt: '2026-12-01T00:00:00.000Z',
     lastActiveAt: '2026-12-01T00:00:00.000Z',
     lastResumedAt: null,
@@ -94,7 +96,7 @@ export const LIFECYCLE_PASS_SCENARIOS: Readonly<Record<string, EffectOnceScenari
           await seedSessionRow(
             registry.sessionStore,
             scope,
-            liveRow(machineId, owner, {
+            liveSessionRow(LIFECYCLE_PASS_SESSION, machineId, owner, {
               desired: 'stopped',
               force: false,
               revision: 2,
@@ -127,7 +129,7 @@ export const LIFECYCLE_PASS_SCENARIOS: Readonly<Record<string, EffectOnceScenari
           await seedSessionRow(
             store,
             scope,
-            liveRow(row.machineId as MachineId, owner, {
+            liveSessionRow(LIFECYCLE_PASS_SESSION, row.machineId as MachineId, owner, {
               desired: 'running',
               force: false,
               revision: 3,

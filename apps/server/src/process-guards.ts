@@ -144,9 +144,8 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   {
     file: 'apps/server/src/client-relocation.ts',
     name: 'clientRelocations:operations',
-    reason: 'owned',
-    why: 'Self-hosted server move claims kept in memory for one move (POD-8160 refuses moves on hosted); a finding for POD-7832, which converts them.',
-    until: 'POD-7832',
+    reason: 'own-links',
+    why: "The plaintext move claims for this server's own client sockets, kept until it tells them where to go; the code hashes are rows, and moves are self-hosted only (POD-8160 refuses them on hosted; POD-7832 keeps it).",
   },
   {
     file: 'apps/server/src/identity/identity-changes.ts',
@@ -773,24 +772,15 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/modules/credentials/health.ts',
-    name: 'CredentialHealth.restarts',
-    reason: 'owned',
-    why: 'Sessions waiting in this process for a restart after a credential change: a finding for POD-7832, which converts it.',
-    until: 'POD-7832',
-  },
-  {
-    file: 'apps/server/src/modules/credentials/health.ts',
     name: 'CredentialHealth.holding',
-    reason: 'owned',
-    why: 'Stop holds of sessions kept in this process beside the durable holds: a finding for POD-7832, which converts it.',
-    until: 'POD-7832',
+    reason: 'own-transactions',
+    why: "The machine process's input hold on a session it judges or whose stop it saves, until the saved stop's own hold (rows, AccessStopHolds) takes over; a machine process that takes the links over judges each session again at reattach (session-wiring.ts, accessRefused).",
   },
   {
     file: 'apps/server/src/modules/credentials/health.ts',
     name: 'CredentialHealth.unsaved',
-    reason: 'owned',
-    why: 'Credential renewals not yet saved, kept per session in this process: a finding for POD-7832, which converts it.',
-    until: 'POD-7832',
+    reason: 'own-transactions',
+    why: "Stops the machine process's own save could not hand to their machine, saved again by it at the session's next turn boundary with the hold kept; a machine process that takes the links over judges each session again at reattach (session-wiring.ts, accessRefused).",
   },
   {
     file: 'apps/server/src/modules/connect/publisher.ts',

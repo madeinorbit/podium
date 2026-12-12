@@ -14,6 +14,7 @@ import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
 import { CHATGPT_RENEW_SCENARIOS } from './chatgpt-renew-scenarios'
 import { CREDENTIAL_IDENTITY_SCENARIOS } from './credential-identity-scenarios'
+import { CREDENTIAL_RESTART_SCENARIOS } from './credential-restart-scenarios'
 import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
 import { ISSUE_CLOSE_SCENARIOS } from './issue-close-scenarios'
 import { ISSUE_START_SCENARIOS } from './issue-start-scenarios'
@@ -217,4 +218,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   ...LIFECYCLE_PASS_SCENARIOS,
   // One issue start under one mutation id on two api processes (POD-7832).
   ...ISSUE_START_SCENARIOS,
+  // A credential restart owed at a turn boundary two machine processes hear (POD-7832).
+  ...CREDENTIAL_RESTART_SCENARIOS,
 }

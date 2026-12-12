@@ -4,8 +4,8 @@
  * `composeCredentialRenewal` over a real store, with no session runtime and no machine link, as an
  * api process runs it: the credential's limit and notices, and one `session.run` restart command
  * per running session on it. The hand-over, the daemon and the restart's end in another process
- * are `credential-renewal.core-process.bun.test.ts`; the wait of a restart the daemon found in a
- * turn is `health.test.ts` (`restartAtTurnBoundary`).
+ * are `credential-renewal.core-process.bun.test.ts`; a restart the daemon found in a turn, owed
+ * at its end, is `health.test.ts` (`onTurnBoundary`).
  */
 import {
   asCredentialId,

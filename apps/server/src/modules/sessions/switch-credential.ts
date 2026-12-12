@@ -302,9 +302,9 @@ export interface CredentialSwitchSessionPort {
 
 export interface CredentialSwitchDeps extends SwitchRequestDeps {
   sessions: CredentialSwitchSessionPort
-  /** Credential health's scheduler (`CredentialHealth.restartAtTurnBoundary`): it calls
-   *  {@link CredentialSwitcher.restartWithResume} now, or at the turn's end. */
-  restarts: { restartAtTurnBoundary(sessionId: SessionId): Promise<RestartAnswer | undefined> }
+  /** Credential health (`CredentialHealth.restartIfOwed`): a restart its daemon ended `in-turn`
+   *  is owed by that row and runs at the turn's end, or now when the turn already ended. */
+  restarts: { restartIfOwed(sessionId: SessionId): Promise<void> }
 }
 
 export class CredentialSwitcher {
@@ -344,7 +344,9 @@ export class CredentialSwitcher {
    * process that heard the end, from the stored command alone:
    *
    * - succeeded: nothing; the `switch` event was written when the switch was asked.
-   * - `in-turn` (nothing touched): asked again at that turn's end; a switch stays on the row.
+   * - `in-turn` (nothing touched): owed by this ended command (POD-7832), asked again at that
+   *   turn's end by whichever machine process hears it, or now when it has already ended; a
+   *   switch stays on the row.
    * - a renewal's failure: logged, as before; no hand-off.
    * - a switch's failure: a hand-off with the daemon's reason, unless a newer wish cancelled the
    *   restart (that wish decides; the row names the new credential for the next start) or the
@@ -354,7 +356,7 @@ export class CredentialSwitcher {
     const { sessionId } = ended
     if (ended.failure === undefined) return
     if (ended.inTurn) {
-      await this.deps.restarts.restartAtTurnBoundary(sessionId)
+      await this.deps.restarts.restartIfOwed(sessionId)
       return
     }
     // The plan the run carried, or (a restart refused before its plan was made) the switch the

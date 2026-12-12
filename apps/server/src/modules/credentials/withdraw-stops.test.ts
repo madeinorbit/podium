@@ -78,6 +78,7 @@ function stateOf(callerUserId: UserId): CredentialsState {
         return row && !row.deletedAt ? standingOf(row) : 'not-running'
       },
       restartWithResume: async () => ({ ok: true }),
+      restartOwed: async () => false,
       conversationMovePending: async () => false,
       inputReleased: () => {},
     },

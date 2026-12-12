@@ -10,6 +10,7 @@
 import type { MachineId, SessionId, UserId } from '@podium/model'
 import {
   handoffTransitionId,
+  SESSION_RUN_IN_TURN,
   SessionRunCommandBody,
   type SessionRunWish,
 } from '@podium/protocol/daemon'
@@ -29,6 +30,22 @@ export const HANDOFF_OPEN_TEXT =
 export const isRestartBody = (body: unknown): boolean => {
   const parsed = SessionRunCommandBody.safeParse(body)
   return parsed.success && parsed.data.wish.replace === true
+}
+
+/**
+ * Whether a restart is owed at the session's turn boundary (POD-7832): its newest run is a
+ * restart its daemon ended `in-turn`, touching nothing. Read from the rows, so any machine
+ * process that hears the boundary may run it; the session's next run command is its newest,
+ * so asking for the restart pays the debt in that command's own transaction.
+ */
+export async function restartOwed(store: SessionStore, sessionId: SessionId): Promise<boolean> {
+  const newest = await store.machineCommands.newestOfKindInPartition(
+    sessionPartition(sessionId),
+    SESSION_RUN_KIND,
+  )
+  if (!newest) return false
+  const view = viewOfRow(newest)
+  return view.state === 'failed' && view.reason === SESSION_RUN_IN_TURN && isRestartBody(view.body)
 }
 
 export interface RunCommandInput {

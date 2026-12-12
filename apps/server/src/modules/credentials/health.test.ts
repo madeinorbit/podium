@@ -82,14 +82,22 @@ function fakeSessions(on: Record<string, SessionId[]> = {}) {
   const standing = new Map<SessionId, SessionStanding>()
   const restarted: SessionId[] = []
   const released: SessionId[] = []
+  /** Restarts the daemon ended `in-turn`: each session's newest run, as the rows say (POD-7832). */
+  const owed = new Set<SessionId>()
   const port: CredentialSessionPort = {
     liveSessionIds: async (id) => on[id] ?? [],
     standing: async (id) => standing.get(id) ?? 'not-running',
+    // As the daemon runs the restart command: a turn running ends it `in-turn`, touching nothing.
     restartWithResume: async (id) => {
-      if (standing.get(id) === 'in-turn') return { ok: false, reason: 'agent is working' }
+      if (standing.get(id) === 'in-turn') {
+        owed.add(id)
+        return { ok: true }
+      }
+      owed.delete(id)
       restarted.push(id)
       return { ok: true }
     },
+    restartOwed: async (id) => owed.has(id),
     conversationMovePending: async () => false,
     inputReleased: (sessionId) => {
       released.push(sessionId)
@@ -100,6 +108,7 @@ function fakeSessions(on: Record<string, SessionId[]> = {}) {
     standing,
     restarted,
     released,
+    owed,
     on,
   }
 }
@@ -459,20 +468,45 @@ describe('restartAtTurnBoundary: one session, before its token runs out (epic Ta
     f.sessions.standing.set(idle, 'between-turns')
     await f.health.restartAtTurnBoundary(idle)
     expect(f.sessions.restarted).toEqual([idle])
-    expect(f.health.waitingFor(idle)).toBeUndefined()
+    expect(f.sessions.owed.has(idle)).toBe(false)
   })
 
-  it('in a turn: waits for the boundary, then restarts once', async () => {
+  it('in a turn: the daemon ends it in-turn, and the boundary restarts once', async () => {
     const f = await setup()
     const busy = asSessionId('ses_plan_busy')
     f.sessions.standing.set(busy, 'in-turn')
     await f.health.restartAtTurnBoundary(busy)
     expect(f.sessions.restarted).toEqual([])
-    expect(f.health.waitingFor(busy)).toBe('restart')
+    // The debt is the ended command, not this process's memory (POD-7832).
+    expect(f.sessions.owed.has(busy)).toBe(true)
     f.sessions.standing.set(busy, 'between-turns')
     await f.health.onTurnBoundary(busy, null)
     await f.health.onTurnBoundary(busy, null)
     expect(f.sessions.restarted).toEqual([busy])
+  })
+
+  it('a new process restarts at the boundary what another process asked for (POD-7832)', async () => {
+    const f = await setup()
+    const busy = asSessionId('ses_plan_handed_over')
+    f.sessions.standing.set(busy, 'in-turn')
+    await f.health.restartAtTurnBoundary(busy)
+    // The links move to another machine process: nothing in memory but its store and ports.
+    const next = new CredentialHealth({ store: f.store, sessions: f.sessions.port })
+    f.sessions.standing.set(busy, 'between-turns')
+    await next.onTurnBoundary(busy, null)
+    expect(f.sessions.restarted).toEqual([busy])
+  })
+
+  it('a restart ended in-turn after its turn already ended runs now, once', async () => {
+    const f = await setup()
+    const late = asSessionId('ses_plan_late_end')
+    f.sessions.standing.set(late, 'in-turn')
+    await f.health.restartAtTurnBoundary(late)
+    // The boundary came before the in-turn end was read: the end's own follow-up runs it.
+    f.sessions.standing.set(late, 'between-turns')
+    await f.health.restartIfOwed(late)
+    await f.health.onTurnBoundary(late, null)
+    expect(f.sessions.restarted).toEqual([late])
   })
 
   it('a stop already waiting wins', async () => {
@@ -496,7 +530,7 @@ describe('restartAtTurnBoundary: one session, before its token runs out (epic Ta
     f.sessions.standing.set(parked, 'not-running')
     await f.health.restartAtTurnBoundary(parked)
     expect(f.sessions.restarted).toEqual([])
-    expect(f.health.waitingFor(parked)).toBeUndefined()
+    expect(f.sessions.owed.has(parked)).toBe(false)
   })
 })
 

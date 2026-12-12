@@ -28,6 +28,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
           scenario: LIFECYCLE_STALE_SCENARIO,
         })) as StalePassAnswer
       },
+      // Two machine processes beside the one the test daemon is enrolled on (POD-8111's shape).
+      {
+        roles: { 0: 'machine', 1: 'machine', 2: 'machine,worker' },
+        triggerAt: [0, 1],
+        machineAt: 2,
+      },
     )
     expect(seen.triggers).toEqual(['ok', 'ok'])
     expect(seen.counts).toEqual([1, 1])

@@ -317,6 +317,7 @@ describe('the switch (api role, rows only)', () => {
         restarts.push(sessionId)
         return { ok: true }
       },
+      restartOwed: async () => false,
       conversationMovePending: async (sessionId) =>
         (await h.store.sessions.getSession(sessionId))?.pendingConversationMoveJson !== undefined,
       inputReleased: () => {},

@@ -255,6 +255,7 @@ import type { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerSessionRunHandlers } from './modules/sessions/run-command'
 import { registerSessionRunFollowUps } from './modules/sessions/run-end'
+import { restartOwed } from './modules/sessions/run-request'
 import type { Session } from './modules/sessions/session'
 import { SESSION_LIFECYCLE_NUDGE } from './modules/sessions/session-rows'
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
@@ -2668,6 +2669,8 @@ export class SessionRegistry {
         // server's (`asSystemWrite`, below).
         restartWithResume: async (sessionId) =>
           await credentialRestarts.read().restartWithResume(sessionId),
+        // A restart its daemon ended `in-turn`, read from the rows (POD-7832).
+        restartOwed: async (sessionId) => await restartOwed(this.store, sessionId),
         // A login switch saved on the row by any process (POD-8118): read from the row.
         conversationMovePending: async (sessionId) => {
           const row = await this.store.sessions.getSession(sessionId)

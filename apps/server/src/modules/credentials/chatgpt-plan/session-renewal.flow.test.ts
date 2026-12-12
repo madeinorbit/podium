@@ -88,6 +88,8 @@ async function world() {
   const sessions = new Map<SessionId, SimSession>()
   const timers: { at: number; fn: () => void; live: boolean }[] = []
   const restarts = new Set<Promise<unknown>>()
+  /** Restarts a daemon ended `in-turn`: the newest run, as the rows say it (POD-7832). */
+  const owed = new Set<SessionId>()
 
   // The renewal is a background job (POD-8106): the keeper's wait bound runs its row, as a worker
   // would, and lets the saved set's `credential` wake-up reach the keeper.
@@ -164,11 +166,18 @@ async function world() {
     sessions: {
       liveSessionIds: async () => [...sessions.keys()],
       standing: async (id) => sessions.get(id)?.standing ?? 'not-running',
+      // As the daemon runs the restart command: a turn running ends it `in-turn`, touching
+      // nothing; otherwise it starts the session again. Either way it is the newest run.
       restartWithResume: async (id) => {
-        if (sessions.get(id)?.standing === 'in-turn') return { ok: false, reason: 'in a turn' }
+        if (sessions.get(id)?.standing === 'in-turn') {
+          owed.add(id)
+          return { ok: true }
+        }
+        owed.delete(id)
         await start(id)
         return { ok: true }
       },
+      restartOwed: async (id) => owed.has(id),
       conversationMovePending: async () => false,
       inputReleased: () => {},
     },
