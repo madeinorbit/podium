@@ -95,9 +95,10 @@ export type CoreJobOp =
         | 'seed-automation'
         | 'seed-automation-machine'
         | 'steward-event'
-        | 'hold-automation-finish'
+        | 'hold-job-finish'
         | 'automation-runs'
       rows?: number
+      kind?: string
       key?: string
       sessionId?: string
       due?: number

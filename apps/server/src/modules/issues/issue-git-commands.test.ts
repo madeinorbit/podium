@@ -156,7 +156,7 @@ const runCloseJob = async (s: { store: SessionStore; reg: SessionRegistry }, iss
     kind: ISSUE_FINISH_LANDING.kind,
     workspace: s.store.workspaceId,
     key: issueId,
-    machine: s.reg,
+    services: async () => s.reg.services,
   })
 
 const merged = {
@@ -180,7 +180,7 @@ describe('the kinds', () => {
     expect(machineCommandKinds.endedHandlers(ISSUE_GIT_KIND.merge)).toContain(endIssueMerge)
     expect(machineCommandKinds.endedHandlers(ISSUE_GIT_KIND.pr)).toContain(endIssuePr)
     expect(jobKinds.get(ISSUE_FINISH_LANDING.kind)).toBe(FINISH_LANDING_JOB)
-    expect(FINISH_LANDING_JOB.lane).toBe('machine-link')
+    expect(FINISH_LANDING_JOB.lane).toBe('worker')
   })
 
   it('publish only the issue: never a path or a branch', () => {
@@ -403,7 +403,7 @@ describe('the close job', () => {
       kind: ISSUE_FINISH_LANDING.kind,
       workspace: s.store.workspaceId,
       key: s.id,
-      machine: s.reg,
+      services: async () => s.reg.services,
     })
     expect(first?.outcome).toBe('done')
     expect(second?.outcome).toBe('done')
@@ -428,7 +428,7 @@ describe('the close job', () => {
   })
 })
 
-describe('4 (A): asked in an api process, reported to the machine process, closed there', () => {
+describe('4 (A): asked in an api process, reported to the machine process, closed through the API services', () => {
   it('the report stamps in the machine process; its close job closes; nothing parked', async () => {
     const file = join(mkdtempSync(join(tmpdir(), 'issue-git-processes-')), 'podium.db')
     // THE MACHINE PROCESS: the live composition; the issue's rows are written here.

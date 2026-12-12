@@ -1150,13 +1150,13 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.action === 'seed-automation-machine') return await seedAutomationMachine(store)
       if (command.action === 'steward-event')
         return await seedStewardEvent(store, command.sessionId!)
-      if (command.action === 'hold-automation-finish') {
-        // Leave this process sitting at the finish until the test kills it. Its occurrence
-        // must already be visible to the other process, while the job is still held.
+      if (command.action === 'hold-job-finish') {
+        // Keep this claim visible until the test kills the worker. A ctx.commit
+        // transaction rolls back on the kill, while earlier commits survive.
         const jobs = store.database.jobs
         const finish = jobs.finish.bind(jobs)
         jobs.finish = async (hold, how) => {
-          if (hold.kind === 'housekeeping.automation-fires' && hold.key === command.key)
+          if (hold.kind === command.kind && hold.key === command.key)
             await new Promise<never>(() => {})
           return await finish(hold, how)
         }

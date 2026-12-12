@@ -216,7 +216,11 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
       .filter(Boolean),
   )
   // The housekeeping backfill put these jobs on the machine-link lane.
-  for (const suffix of ['_automation-fires-on-worker', '_scans-steward-on-worker']) {
+  for (const suffix of [
+    '_automation-fires-on-worker',
+    '_scans-steward-on-worker',
+    '_archive-landing-on-worker',
+  ]) {
     const move = sqliteNames.find((name) => name.endsWith(suffix))
     if (move)
       statements.push(readFileSync(join(SQLITE_DRIZZLE_DIR, move, 'migration.sql'), 'utf8').trim())

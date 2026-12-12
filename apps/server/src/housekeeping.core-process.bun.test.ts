@@ -168,6 +168,174 @@ test('hosted worker expires a message with no worker call to the serving process
 const FIRE = 'housekeeping.automation-fires'
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
+const issueArchive = housekeepingJob('issue-auto-archive').kind
+const sessionArchive = housekeepingJob('session-auto-archive').kind
+const landing = 'issues.finish-landing'
+
+async function createIssue(cluster: Cluster, machineId: string) {
+  return (await cluster.apiAlone(0, {
+    op: 'issue',
+    machineId,
+    repoPath: '/core-test',
+    title: 'Worker archive',
+  })) as string
+}
+
+async function runToCompletion(cluster: Cluster, kind: string, key: string) {
+  // Only process 1 loads the job definitions. Read back through the independent API process.
+  await cluster.scheduleTestJob(1, { kind, key, noPayload: true })
+  await until(async () => {
+    const row = await cluster.jobRow(0, kind, key)
+    if (!row) return true
+    if (!row.holder && row.attempt > 0) {
+      const stats = (await cluster.jobDiagnostics(1)).runners[0]?.kinds[kind]
+      if (stats?.lastError) throw new Error(stats.lastError)
+    }
+    return false
+  })
+  const worker = (await cluster.jobDiagnostics(1)).runners.find(
+    (runner) => runner.lane === 'worker',
+  )
+  expect(worker?.kinds[kind]?.failed ?? 0, worker?.kinds[kind]?.lastError).toBe(0)
+}
+
+// Interrupt a second run before it can finish. Recover the dead worker's claim
+// immediately and check that its replacement honors the first run's commit.
+async function replayAfterKill(cluster: Cluster, sql: postgres.Sql, kind: string, key: string) {
+  await cluster.housekeeping(1, { action: 'hold-job-finish', kind, key })
+  await cluster.scheduleTestJob(1, { kind, key, noPayload: true })
+  await until(async () => !!(await cluster.jobRow(0, kind, key))?.holder)
+  const held = await cluster.jobRow(0, kind, key)
+  if (!held?.holder) throw new Error(`lost ${kind} claim before the kill`)
+  await cluster.kill(1)
+  await sql`UPDATE jobs SET hold_until = 0, due_at = 0
+    WHERE kind = ${kind} AND job_key = ${key} AND holder = ${held.holder}`
+  await cluster.start(1)
+  await until(async () => (await cluster.jobRow(0, kind, key)) === null)
+}
+
+test('the worker archives a read done issue once with no machine process', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    roles: { 0: 'api', 1: 'worker' },
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  try {
+    const machine = (await cluster.housekeeping(0, { action: 'seed-automation-machine' })) as string
+    const id = await createIssue(cluster, machine)
+    await sql`UPDATE issues SET stage = 'done', closed_reason = 'done',
+      closed_at = now() - interval '10 days', updated_at = now() - interval '10 days'
+      WHERE id = ${id}`
+    await sql`INSERT INTO issue_user_state (workspace_id, user_id, issue_id, read_at)
+      SELECT workspace_id, owner_user_id, id, now() - interval '9 days' FROM issues WHERE id = ${id}
+      ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE SET read_at = excluded.read_at`
+    await runToCompletion(cluster, issueArchive, id)
+    const issue = async () => (await sql`SELECT archived, revision FROM issues WHERE id = ${id}`)[0]
+    const before = await issue()
+    expect(before?.archived).toBe(true)
+    await replayAfterKill(cluster, sql, issueArchive, id)
+    expect(await issue()).toEqual(before)
+    expect(
+      await sql`SELECT id FROM podium_events WHERE kind = 'issue.auto_archived' AND subject = ${id}`,
+    ).toHaveLength(1)
+  } finally {
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
+
+test('the worker archives a read stopped session once with no machine process', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    roles: { 0: 'api', 1: 'worker' },
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  try {
+    const machineId = (await cluster.housekeeping(0, {
+      action: 'seed-automation-machine',
+    })) as string
+    const sessionId = 'quiet-session'
+    await cluster.sessionRow(0, { op: 'seed', row: { sessionId, machineId, status: 'exited' } })
+    await sql`UPDATE sessions SET stopped_at = now() - interval '10 days' WHERE id = ${sessionId}`
+    await sql`INSERT INTO session_user_state (workspace_id, user_id, session_id, read_at)
+      SELECT workspace_id, owner_user_id, id, now() - interval '9 days' FROM sessions WHERE id = ${sessionId}`
+    await runToCompletion(cluster, sessionArchive, sessionId)
+    // The row version detects even a second write of the same archive flag.
+    const session = async () =>
+      (await sql`SELECT archived, xmin::text AS version FROM sessions WHERE id = ${sessionId}`)[0]
+    const before = await session()
+    expect(before?.archived).toBe(true)
+    await replayAfterKill(cluster, sql, sessionArchive, sessionId)
+    expect(await session()).toEqual(before)
+    expect(await sql`SELECT id FROM machine_commands WHERE kind = 'session.park'`).toHaveLength(0)
+  } finally {
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
+
+test('the worker closes a landing without a machine process and the offline machine receives one park after a worker kill', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api', 1: 'worker', 2: 'machine' },
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  let socket: WebSocket | undefined
+  try {
+    const daemon = await enrollCoreTestMachine(cluster, 2)
+    await cluster.stop(2)
+    const issueId = await createIssue(cluster, daemon.machineId)
+    const sessionId = 'landing-session'
+    await cluster.sessionRow(0, {
+      op: 'seed',
+      row: { sessionId, machineId: daemon.machineId, issueId, status: 'live' },
+    })
+    await sql`UPDATE issues SET landed_at = now(), landed_sha = 'abc123def' WHERE id = ${issueId}`
+    await runToCompletion(cluster, landing, issueId)
+    const [closed] =
+      await sql`SELECT stage, closed_reason, closed_at FROM issues WHERE id = ${issueId}`
+    expect(closed).toMatchObject({ stage: 'done', closed_reason: 'done' })
+    expect(closed?.closed_at).toBeTruthy()
+    expect(await cluster.sessionRow(0, { op: 'read', sessionId })).toMatchObject({
+      status: 'exited',
+    })
+    const parks = () =>
+      sql`SELECT id, state, machine_id, body_json FROM machine_commands WHERE kind = 'session.park'`
+    const saved = await parks()
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({
+      state: 'waiting',
+      machine_id: daemon.machineId,
+      body_json: { sessionId },
+    })
+    await replayAfterKill(cluster, sql, landing, issueId)
+    expect([...(await parks())]).toEqual([...saved])
+    expect(
+      await sql`SELECT id FROM podium_events WHERE kind = 'issue.closed' AND subject = ${issueId}`,
+    ).toHaveLength(1)
+
+    await cluster.start(2)
+    socket = await cluster.connectDaemon(2, daemon, [
+      CAP_MACHINE_COMMANDS_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ])
+    const received: string[] = []
+    socket.on('message', (raw, binary) => {
+      if (binary) return
+      const frame = JSON.parse(raw.toString()) as ControlMessage
+      if (frame.type === 'machineCommand' && frame.kind === 'session.park') received.push(frame.id)
+    })
+    await apiAloneDaemon().attach(socket)
+    await until(async () => (await parks())[0]?.state === 'received')
+    expect(received).toEqual([saved[0]?.id])
+  } finally {
+    socket?.terminate()
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
+
 async function fire(cluster: Cluster, key: string) {
   const due = Date.now() - 1000
   await cluster.housekeeping(0, { action: 'seed-automation', key, due })
@@ -326,7 +494,7 @@ test('no double occurrence after a worker kill', async () => {
   try {
     const key = 'interrupted'
     await cluster.housekeeping(0, { action: 'seed-automation-machine' })
-    await cluster.housekeeping(1, { action: 'hold-automation-finish', key })
+    await cluster.housekeeping(1, { action: 'hold-job-finish', kind: FIRE, key })
     const sessionId = await fire(cluster, key)
     const before = await savedStart(sql, key, sessionId)
     const held = await cluster.jobRow(0, FIRE, key)

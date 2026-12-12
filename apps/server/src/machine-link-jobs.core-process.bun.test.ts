@@ -15,8 +15,8 @@
  *   poll set far beyond the test;
  * - acceptance 5: a workspace drained while its job runs: the drain waits for the run; a job of
  *   the drained workspace waits and runs at its next first link;
- * - acceptance 9: a process that holds its workspace permanently (the self-hosted path) runs an
- *   auto-archive job and the steward poll with no daemon connected.
+ * - acceptance 9: a process that holds its workspace permanently (the self-hosted path) runs a
+ *   flagged job with no daemon connected.
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -35,7 +35,6 @@ import {
   type DaemonMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
-import { housekeepingJob } from './modules/housekeeping/schedule'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import { TEST_FLAGGED_JOB } from './test-support/core-test-job-kinds'
 import {
@@ -411,19 +410,19 @@ test('pg: a workspace drained while its job runs: the drain waits for the run; a
   }
 }, 180_000)
 
-test('sqlite: a permanently held workspace runs an auto-archive job with no daemon connected (acceptance 9)', async () => {
+test('sqlite: a permanently held workspace runs a flagged job with no daemon connected (acceptance 9)', async () => {
   const c = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 2,
     roles: { [P]: 'api', [M]: 'machine' },
     jobPollMs: 200,
   })
   try {
-    const kind = housekeepingJob('session-auto-archive').kind
+    const kind = TEST_FLAGGED_JOB
     const before = await until('the machine-link job runner is ready', () =>
       machineLinkRunner(c, M),
     )
     await c.scheduleTestJob(M, { kind, key: 'no-daemon' })
-    await until('auto-archive ran', async () => {
+    await until('flagged job ran', async () => {
       const runner = await machineLinkRunner(c, M)
       return (runner?.kinds[kind]?.runs ?? 0) > (before?.kinds[kind]?.runs ?? 0)
     })

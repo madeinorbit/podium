@@ -386,6 +386,10 @@ registry, scheduling and the runner.
   a retry. The next connection schedules it again. A successful scan saves its listing with
   its run key. The steward reads running sessions from the database and sends notices through
   the workspace's message service, even with no machine process running.
+- **Auto-archive and landing** run on lane `worker` (POD-8475). The worker checks the
+  owner's read and the current issue or stopped session before archiving. A landed
+  issue closes with the closer's park commands and the job finish in one transaction.
+  A disconnected machine receives its commands when it connects.
 - **Asking a machine.** The worker never hands a job to another process, but may reach a
   machine through the link holder: a run's `ctx.machineQueries.ask` passes the question to the
   process that holds the machine's link (`machine_links`, POD-8030) and only the answer comes back.

@@ -9,326 +9,326 @@
 
 The top-level composition root.
 
-Verified constructor declarations: 138. Forward dependencies: 0. Deferred service closures: 0. Non-null late bindings: 0.
+Verified constructor declarations: 137. Forward dependencies: 0. Deferred service closures: 0. Non-null late bindings: 0.
 
 | Order | Declaration | Earlier dependencies read at wiring time | Source line |
 |---:|---|---|---:|
-| 1 | `reactions` | — | 975 |
-| 2 | `recoveryOnly` | — | 979 |
-| 3 | `portableStateFence` | — | 987 |
-| 4 | `featureEnabled` | — | 988 |
-| 5 | `principalForCapability` | — | 992 |
-| 6 | `workflowCallerForCapability` | `principalForCapability` | 997 |
-| 7 | `mutations` | — | 1029 |
-| 8 | `logWriters` | — | 1034 |
-| 9 | `channelTargets` | — | 1036 |
-| 10 | `logs` | — | 1040 |
-| 11 | `sessionInstructions` | — | 1041 |
-| 12 | `sessionToolTokens` | — | 1043 |
-| 13 | `sessionToolMounts` | `sessionToolTokens` | 1047 |
-| 14 | `liveSessions` | — | 1054 |
-| 15 | `clientRegistry` | — | 1058 |
-| 16 | `clientLogLevels` | `clientRegistry` | 1061 |
-| 17 | `fleetLogs` | `logWriters` | 1064 |
-| 18 | `issueAccess` | — | 1066 |
-| 19 | `targetChanged` | — | 1079 |
-| 20 | `machineConditionChanged` | — | 1081 |
-| 21 | `machineLinkClosed` | — | 1083 |
-| 22 | `appliedNetworks` | — | 1094 |
-| 23 | `operations` | — | 1114 |
-| 24 | `machineNotices` | — | 1117 |
-| 25 | `machineCommandLifecycle` | — | 1121 |
-| 26 | `machines` | `channelTargets`, `machineCommandLifecycle`, `machineConditionChanged`, `machineLinkClosed`, `machineNotices`, `recoveryOnly` | 1124 |
-| 27 | `agentProfiles` | — | 1207 |
-| 28 | `machineSettingsChanges` | — | 1211 |
-| 29 | `buildInstallation` | — | 1216 |
-| 30 | `updatesService` | `buildInstallation`, `channelTargets`, `machines`, `operations`, `recoveryOnly`, `targetChanged` | 1222 |
-| 31 | `serverMoveLegs` | `machines` | 1320 |
-| 32 | `settings` | — | 1354 |
-| 33 | `subscriptions` | — | 1358 |
-| 34 | `prepareRoomVisibility` | — | 1369 |
-| 35 | `presence` | `clientRegistry`, `prepareRoomVisibility`, `subscriptions` | 1384 |
-| 36 | `topicLate` | — | 1402 |
-| 37 | `sessionLiveProducer` | `topicLate` | 1412 |
-| 38 | `machineConditions` | `machines` | 1417 |
-| 39 | `processTopic` | `machines` | 1425 |
-| 40 | `topicPublish` | — | 1432 |
-| 41 | `savedReadings` | `machines`, `topicPublish` | 1436 |
-| 42 | `desktopTopic` | `liveSessions`, `machines`, `topicPublish` | 1456 |
-| 43 | `murmurLabels` | `featureEnabled`, `liveSessions`, `settings`, `topicLate`, `topicPublish` | 1465 |
-| 44 | `topicProducers` | `desktopTopic`, `machineConditions`, `machines`, `murmurLabels`, `processTopic`, `savedReadings`, `sessionLiveProducer`, `topicLate` | 1489 |
-| 45 | `topics` | `clientRegistry`, `machines`, `subscriptions`, `topicProducers` | 1528 |
-| 46 | `activityFeed` | `clientRegistry`, `savedReadings`, `subscriptions` | 1574 |
-| 47 | `feedPosition` | — | 1614 |
-| 48 | `funnel` | — | 1617 |
-| 49 | `installedIssueProjection` | — | 1618 |
-| 50 | `memory` | — | 1622 |
-| 51 | `transcriptLake` | — | 1625 |
-| 52 | `checkoutWrites` | — | 1629 |
-| 53 | `checkouts` | `checkoutWrites` | 1632 |
-| 54 | `mayHoldMachine` | `machines` | 1653 |
-| 55 | `mayUseMachine` | `mayHoldMachine` | 1668 |
-| 56 | `mayManageMachine` | `mayHoldMachine` | 1669 |
-| 57 | `machineQueryLink` | `machines` | 1674 |
-| 58 | `relayPipe` | — | 1676 |
-| 59 | `desktopFrame` | `desktopTopic` | 1677 |
-| 60 | `machineQueries` | `desktopFrame`, `machineQueryLink`, `machines`, `mayUseMachine`, `relayPipe` | 1678 |
-| 61 | `machineLinkRows` | `machines`, `relayPipe` | 1719 |
-| 62 | `readRepo` | `machineQueries` | 1734 |
-| 63 | `loginPropagation` | `machines` | 1735 |
-| 64 | `mail` | — | 1743 |
-| 65 | `queuedApplyHooks` | — | 1747 |
-| 66 | `queuedMessageApply` | `mail`, `queuedApplyHooks` | 1813 |
-| 67 | `issueSessionToken` | — | 1850 |
-| 68 | `credentialStops` | — | 1853 |
-| 69 | `issueUploads` | — | 1859 |
-| 70 | `sessionIssues` | — | 1862 |
-| 71 | `sessionsSvc` | `agentProfiles`, `clientRegistry`, `credentialStops`, `funnel`, `installedIssueProjection`, `issueAccess`, `issueSessionToken`, `issueUploads`, `liveSessions`, `machineCommandLifecycle`, `machineQueries`, `machines`, `memory`, `presence`, `queuedApplyHooks`, `queuedMessageApply`, `readRepo`, `savedReadings`, `sessionInstructions`, `sessionIssues`, `sessionToolMounts`, `subscriptions`, `topics`, `transcriptLake` | 1868 |
-| 72 | `requestRefresh` | `machineQueries` | 2033 |
-| 73 | `nativeLogin` | `machines` | 2041 |
-| 74 | `parkingFacts` | `issueAccess`, `liveSessions`, `machineSettingsChanges`, `sessionsSvc` | 2081 |
-| 75 | `refreshAfterCommit` | — | 2104 |
-| 76 | `hosts` | — | 2141 |
-| 77 | `hostMetrics` | `clientRegistry`, `machines`, `topics` | 2142 |
-| 78 | `notify` | `clientRegistry`, `sessionsSvc` | 2153 |
-| 79 | `notices` | — | 2222 |
-| 80 | `workspaceFiles` | — | 2235 |
-| 81 | `issueArtifacts` | — | 2236 |
-| 82 | `pendingUploads` | — | 2241 |
-| 83 | `planHealth` | — | 2244 |
-| 84 | `providerFetch` | — | 2247 |
-| 85 | `chatgptPlan` | `providerFetch` | 2248 |
-| 86 | `onMachine` | `machineQueries`, `machines` | 2259 |
-| 87 | `modelCall` | `chatgptPlan`, `onMachine`, `planHealth`, `providerFetch` | 2267 |
-| 88 | `issues` | — | 2280 |
-| 89 | `gitRefWatch` | `issues`, `machineSettingsChanges` | 2284 |
-| 90 | `applySessionDerived` | `issueAccess`, `issues`, `modelCall` | 2324 |
-| 91 | `applyRuntimeDerived` | `issues` | 2367 |
-| 92 | `issueSessionLifecycle` | `issues`, `sessionsSvc` | 2387 |
-| 93 | `interactionsRef` | — | 2395 |
-| 94 | `credentialPlacements` | — | 2398 |
-| 95 | `credentialRestarts` | — | 2399 |
-| 96 | `raiseStopFlag` | `interactionsRef` | 2403 |
-| 97 | `durableStops` | — | 2428 |
-| 98 | `credentialHealth` | `credentialPlacements`, `credentialRestarts`, `durableStops`, `notices`, `providerFetch`, `sessionsSvc` | 2438 |
-| 99 | `switchView` | — | 2552 |
-| 100 | `credentialSwitch` | `credentialHealth`, `issueSessionLifecycle`, `sessionsSvc`, `switchView` | 2568 |
-| 101 | `planRenewal` | `credentialHealth` | 2626 |
-| 102 | `sessionLifecycleController` | `issueSessionLifecycle`, `machines`, `sessionsSvc` | 2653 |
-| 103 | `messagesSvc` | — | 2767 |
-| 104 | `locks` | — | 2768 |
-| 105 | `lockCommands` | — | 2769 |
-| 106 | `personMemory` | — | 2773 |
-| 107 | `concertmasterMark` | — | 2775 |
-| 108 | `memoryPrompt` | — | 2778 |
-| 109 | `resultFacts` | — | 2781 |
-| 110 | `concertmasterAttention` | `concertmasterMark`, `resultFacts` | 2784 |
-| 111 | `concertmaster` | `featureEnabled`, `memoryPrompt`, `messagesSvc` | 2804 |
-| 112 | `desktop` | — | 2842 |
-| 113 | `workflows` | — | 2952 |
-| 114 | `messageGate` | — | 3030 |
-| 115 | `readToolkit` | — | 3032 |
-| 116 | `automationService` | — | 3040 |
-| 117 | `approvals` | — | 3044 |
-| 118 | `issueCommands` | — | 3045 |
-| 119 | `layout` | — | 3050 |
-| 120 | `syncWrite` | — | 3074 |
-| 121 | `dockShells` | — | 3083 |
-| 122 | `updateReconciliation` | — | 3094 |
-| 123 | `operationsModule` | `updateReconciliation`, `updatesService` | 3099 |
-| 124 | `installation` | `buildInstallation`, `clientRegistry`, `feedPosition`, `machines`, `operationsModule`, `portableStateFence`, `serverMoveLegs`, `transcriptLake`, `updatesService` | 3114 |
-| 125 | `updateFleetBridge` | `operationsModule`, `updatesService` | 3139 |
-| 126 | `liveAnswers` | `messagesSvc`, `sessionsSvc` | 3177 |
-| 127 | `interactions` | — | 3243 |
-| 128 | `machineSettings` | `machines` | 3368 |
-| 129 | `registry` | — | 3388 |
-| 130 | `updateEffects` | — | 3389 |
-| 131 | `processReadState` | `hosts`, `issues` | 3443 |
-| 132 | `agentRelayGate` | `approvals`, `featureEnabled`, `issueCommands`, `issues`, `lockCommands`, `machines`, `messageGate`, `readToolkit`, `sessionsSvc`, `workflowCallerForCapability`, `workflows` | 3490 |
-| 133 | `quotaReports` | — | 3552 |
-| 134 | `mobileVersions` | `logWriters` | 3595 |
-| 135 | `memberClientGateway` | — | 3598 |
-| 136 | `accessChangeSubscriptions` | — | 3654 |
-| 137 | `machineNudges` | `machines` | 3667 |
-| 138 | `machineCommandLink` | `machines` | 3711 |
+| 1 | `reactions` | — | 973 |
+| 2 | `recoveryOnly` | — | 977 |
+| 3 | `portableStateFence` | — | 985 |
+| 4 | `featureEnabled` | — | 986 |
+| 5 | `principalForCapability` | — | 990 |
+| 6 | `workflowCallerForCapability` | `principalForCapability` | 995 |
+| 7 | `mutations` | — | 1027 |
+| 8 | `logWriters` | — | 1032 |
+| 9 | `channelTargets` | — | 1034 |
+| 10 | `logs` | — | 1038 |
+| 11 | `sessionInstructions` | — | 1039 |
+| 12 | `sessionToolTokens` | — | 1041 |
+| 13 | `sessionToolMounts` | `sessionToolTokens` | 1045 |
+| 14 | `liveSessions` | — | 1052 |
+| 15 | `clientRegistry` | — | 1056 |
+| 16 | `clientLogLevels` | `clientRegistry` | 1059 |
+| 17 | `fleetLogs` | `logWriters` | 1062 |
+| 18 | `issueAccess` | — | 1064 |
+| 19 | `targetChanged` | — | 1077 |
+| 20 | `machineConditionChanged` | — | 1079 |
+| 21 | `machineLinkClosed` | — | 1081 |
+| 22 | `appliedNetworks` | — | 1092 |
+| 23 | `operations` | — | 1112 |
+| 24 | `machineNotices` | — | 1115 |
+| 25 | `machineCommandLifecycle` | — | 1119 |
+| 26 | `machines` | `channelTargets`, `machineCommandLifecycle`, `machineConditionChanged`, `machineLinkClosed`, `machineNotices`, `recoveryOnly` | 1122 |
+| 27 | `agentProfiles` | — | 1205 |
+| 28 | `machineSettingsChanges` | — | 1209 |
+| 29 | `buildInstallation` | — | 1214 |
+| 30 | `updatesService` | `buildInstallation`, `channelTargets`, `machines`, `operations`, `recoveryOnly`, `targetChanged` | 1220 |
+| 31 | `serverMoveLegs` | `machines` | 1318 |
+| 32 | `settings` | — | 1352 |
+| 33 | `subscriptions` | — | 1356 |
+| 34 | `prepareRoomVisibility` | — | 1367 |
+| 35 | `presence` | `clientRegistry`, `prepareRoomVisibility`, `subscriptions` | 1382 |
+| 36 | `topicLate` | — | 1400 |
+| 37 | `sessionLiveProducer` | `topicLate` | 1410 |
+| 38 | `machineConditions` | `machines` | 1415 |
+| 39 | `processTopic` | `machines` | 1423 |
+| 40 | `topicPublish` | — | 1430 |
+| 41 | `savedReadings` | `machines`, `topicPublish` | 1434 |
+| 42 | `desktopTopic` | `liveSessions`, `machines`, `topicPublish` | 1454 |
+| 43 | `murmurLabels` | `featureEnabled`, `liveSessions`, `settings`, `topicLate`, `topicPublish` | 1463 |
+| 44 | `topicProducers` | `desktopTopic`, `machineConditions`, `machines`, `murmurLabels`, `processTopic`, `savedReadings`, `sessionLiveProducer`, `topicLate` | 1487 |
+| 45 | `topics` | `clientRegistry`, `machines`, `subscriptions`, `topicProducers` | 1526 |
+| 46 | `activityFeed` | `clientRegistry`, `savedReadings`, `subscriptions` | 1572 |
+| 47 | `feedPosition` | — | 1612 |
+| 48 | `funnel` | — | 1615 |
+| 49 | `memory` | — | 1616 |
+| 50 | `transcriptLake` | — | 1619 |
+| 51 | `checkoutWrites` | — | 1623 |
+| 52 | `checkouts` | `checkoutWrites` | 1626 |
+| 53 | `mayHoldMachine` | `machines` | 1647 |
+| 54 | `mayUseMachine` | `mayHoldMachine` | 1662 |
+| 55 | `mayManageMachine` | `mayHoldMachine` | 1663 |
+| 56 | `machineQueryLink` | `machines` | 1668 |
+| 57 | `relayPipe` | — | 1670 |
+| 58 | `desktopFrame` | `desktopTopic` | 1671 |
+| 59 | `machineQueries` | `desktopFrame`, `machineQueryLink`, `machines`, `mayUseMachine`, `relayPipe` | 1672 |
+| 60 | `machineLinkRows` | `machines`, `relayPipe` | 1713 |
+| 61 | `readRepo` | `machineQueries` | 1728 |
+| 62 | `loginPropagation` | `machines` | 1729 |
+| 63 | `mail` | — | 1737 |
+| 64 | `queuedApplyHooks` | — | 1741 |
+| 65 | `queuedMessageApply` | `mail`, `queuedApplyHooks` | 1807 |
+| 66 | `issueSessionToken` | — | 1844 |
+| 67 | `credentialStops` | — | 1847 |
+| 68 | `issueUploads` | — | 1853 |
+| 69 | `sessionIssues` | — | 1856 |
+| 70 | `sessionsSvc` | `agentProfiles`, `clientRegistry`, `credentialStops`, `funnel`, `issueAccess`, `issueSessionToken`, `issueUploads`, `liveSessions`, `machineCommandLifecycle`, `machineQueries`, `machines`, `memory`, `presence`, `queuedApplyHooks`, `queuedMessageApply`, `readRepo`, `savedReadings`, `sessionInstructions`, `sessionIssues`, `sessionToolMounts`, `subscriptions`, `topics`, `transcriptLake` | 1862 |
+| 71 | `requestRefresh` | `machineQueries` | 2026 |
+| 72 | `nativeLogin` | `machines` | 2034 |
+| 73 | `parkingFacts` | `issueAccess`, `liveSessions`, `machineSettingsChanges`, `sessionsSvc` | 2074 |
+| 74 | `refreshAfterCommit` | — | 2097 |
+| 75 | `hosts` | — | 2134 |
+| 76 | `hostMetrics` | `clientRegistry`, `machines`, `topics` | 2135 |
+| 77 | `notify` | `clientRegistry`, `sessionsSvc` | 2146 |
+| 78 | `notices` | — | 2215 |
+| 79 | `workspaceFiles` | — | 2228 |
+| 80 | `issueArtifacts` | — | 2229 |
+| 81 | `pendingUploads` | — | 2234 |
+| 82 | `planHealth` | — | 2237 |
+| 83 | `providerFetch` | — | 2240 |
+| 84 | `chatgptPlan` | `providerFetch` | 2241 |
+| 85 | `onMachine` | `machineQueries`, `machines` | 2252 |
+| 86 | `modelCall` | `chatgptPlan`, `onMachine`, `planHealth`, `providerFetch` | 2260 |
+| 87 | `issues` | — | 2273 |
+| 88 | `gitRefWatch` | `issues`, `machineSettingsChanges` | 2277 |
+| 89 | `applySessionDerived` | `issueAccess`, `issues`, `modelCall` | 2317 |
+| 90 | `applyRuntimeDerived` | `issues` | 2360 |
+| 91 | `issueSessionLifecycle` | `issues`, `sessionsSvc` | 2380 |
+| 92 | `interactionsRef` | — | 2388 |
+| 93 | `credentialPlacements` | — | 2391 |
+| 94 | `credentialRestarts` | — | 2392 |
+| 95 | `raiseStopFlag` | `interactionsRef` | 2396 |
+| 96 | `durableStops` | — | 2421 |
+| 97 | `credentialHealth` | `credentialPlacements`, `credentialRestarts`, `durableStops`, `notices`, `providerFetch`, `sessionsSvc` | 2431 |
+| 98 | `switchView` | — | 2545 |
+| 99 | `credentialSwitch` | `credentialHealth`, `issueSessionLifecycle`, `sessionsSvc`, `switchView` | 2561 |
+| 100 | `planRenewal` | `credentialHealth` | 2619 |
+| 101 | `sessionLifecycleController` | `issueSessionLifecycle`, `machines`, `sessionsSvc` | 2646 |
+| 102 | `messagesSvc` | — | 2760 |
+| 103 | `locks` | — | 2761 |
+| 104 | `lockCommands` | — | 2762 |
+| 105 | `personMemory` | — | 2766 |
+| 106 | `concertmasterMark` | — | 2768 |
+| 107 | `memoryPrompt` | — | 2771 |
+| 108 | `resultFacts` | — | 2774 |
+| 109 | `concertmasterAttention` | `concertmasterMark`, `resultFacts` | 2777 |
+| 110 | `concertmaster` | `featureEnabled`, `memoryPrompt`, `messagesSvc` | 2797 |
+| 111 | `desktop` | — | 2835 |
+| 112 | `workflows` | — | 2945 |
+| 113 | `messageGate` | — | 3023 |
+| 114 | `readToolkit` | — | 3025 |
+| 115 | `automationService` | — | 3033 |
+| 116 | `approvals` | — | 3037 |
+| 117 | `issueCommands` | — | 3038 |
+| 118 | `layout` | — | 3043 |
+| 119 | `syncWrite` | — | 3067 |
+| 120 | `dockShells` | — | 3076 |
+| 121 | `updateReconciliation` | — | 3087 |
+| 122 | `operationsModule` | `updateReconciliation`, `updatesService` | 3092 |
+| 123 | `installation` | `buildInstallation`, `clientRegistry`, `feedPosition`, `machines`, `operationsModule`, `portableStateFence`, `serverMoveLegs`, `transcriptLake`, `updatesService` | 3107 |
+| 124 | `updateFleetBridge` | `operationsModule`, `updatesService` | 3131 |
+| 125 | `liveAnswers` | `messagesSvc`, `sessionsSvc` | 3169 |
+| 126 | `interactions` | — | 3235 |
+| 127 | `machineSettings` | `machines` | 3360 |
+| 128 | `registry` | — | 3380 |
+| 129 | `updateEffects` | — | 3381 |
+| 130 | `processReadState` | `hosts`, `issues` | 3435 |
+| 131 | `agentRelayGate` | `approvals`, `featureEnabled`, `issueCommands`, `issues`, `lockCommands`, `machines`, `messageGate`, `readToolkit`, `sessionsSvc`, `workflowCallerForCapability`, `workflows` | 3482 |
+| 132 | `quotaReports` | — | 3544 |
+| 133 | `mobileVersions` | `logWriters` | 3587 |
+| 134 | `memberClientGateway` | — | 3590 |
+| 135 | `accessChangeSubscriptions` | — | 3646 |
+| 136 | `machineNudges` | `machines` | 3659 |
+| 137 | `machineCommandLink` | `machines` | 3703 |
 
 Field assignment order (45); an eager read of any of these above its own line fails the audit:
 
 | Order | Field | Source line |
 |---:|---|---:|
-| 1 | `this.store` | 976 |
-| 2 | `this.liveLoops` | 980 |
-| 3 | `this.effectsRunnerOn` | 981 |
-| 4 | `this.holds` | 982 |
-| 5 | `this.recoveryOnly` | 983 |
-| 6 | `this.capabilities` | 984 |
-| 7 | `this.memberCredentials` | 985 |
-| 8 | `this.now` | 986 |
-| 9 | `this.ownLogWriters` | 1032 |
-| 10 | `this.dataEvents` | 1033 |
-| 11 | `this.residentSessions` | 1055 |
-| 12 | `this.daemonLinks` | 1088 |
-| 13 | `this.refreshTrustedNetworks` | 1095 |
-| 14 | `this.machineRecordsDeps` | 1193 |
-| 15 | `this.configChangedBridge` | 1333 |
-| 16 | `this.services` | 1350 |
-| 17 | `this.ledger` | 1352 |
-| 18 | `this.writes` | 1353 |
-| 19 | `this.topics` | 1570 |
-| 20 | `this.syncDelta` | 1615 |
-| 21 | `this.checkouts` | 1649 |
-| 22 | `this.machineLinkRows` | 1728 |
-| 23 | `this.parkingFacts` | 2103 |
-| 24 | `this.offParkingFactsRefresh` | 2126 |
-| 25 | `this.settingsFollower` | 2210 |
-| 26 | `this.gitRefWatch` | 2292 |
-| 27 | `this.sessionFollower` | 2293 |
-| 28 | `this.gitRefWatchRefresh` | 2316 |
-| 29 | `this.accessStopHolds` | 2430 |
-| 30 | `this.offEligibilityRefresh` | 2910 |
-| 31 | `this.issues` | 3046 |
-| 32 | `this.issueCommands` | 3047 |
-| 33 | `this.effectsRunner` | 3055 |
-| 34 | `this.live` | 3390 |
-| 35 | `this.uninstallSessionRecordLive` | 3452 |
-| 36 | `this.accountQuota` | 3553 |
-| 37 | `this.accountUsage` | 3558 |
-| 38 | `this.memberAccess` | 3603 |
-| 39 | `this.clientGateway` | 3624 |
-| 40 | `this.unsubscribeAccessChanges` | 3659 |
-| 41 | `this.closeClientLogLevels` | 3662 |
-| 42 | `this.machineNudges` | 3671 |
-| 43 | `this.machineCommands` | 3713 |
-| 44 | `this.machineReports` | 3738 |
-| 45 | `this.gateway` | 3792 |
+| 1 | `this.store` | 974 |
+| 2 | `this.liveLoops` | 978 |
+| 3 | `this.effectsRunnerOn` | 979 |
+| 4 | `this.holds` | 980 |
+| 5 | `this.recoveryOnly` | 981 |
+| 6 | `this.capabilities` | 982 |
+| 7 | `this.memberCredentials` | 983 |
+| 8 | `this.now` | 984 |
+| 9 | `this.ownLogWriters` | 1030 |
+| 10 | `this.dataEvents` | 1031 |
+| 11 | `this.residentSessions` | 1053 |
+| 12 | `this.daemonLinks` | 1086 |
+| 13 | `this.refreshTrustedNetworks` | 1093 |
+| 14 | `this.machineRecordsDeps` | 1191 |
+| 15 | `this.configChangedBridge` | 1331 |
+| 16 | `this.services` | 1348 |
+| 17 | `this.ledger` | 1350 |
+| 18 | `this.writes` | 1351 |
+| 19 | `this.topics` | 1568 |
+| 20 | `this.syncDelta` | 1613 |
+| 21 | `this.checkouts` | 1643 |
+| 22 | `this.machineLinkRows` | 1722 |
+| 23 | `this.parkingFacts` | 2096 |
+| 24 | `this.offParkingFactsRefresh` | 2119 |
+| 25 | `this.settingsFollower` | 2203 |
+| 26 | `this.gitRefWatch` | 2285 |
+| 27 | `this.sessionFollower` | 2286 |
+| 28 | `this.gitRefWatchRefresh` | 2309 |
+| 29 | `this.accessStopHolds` | 2423 |
+| 30 | `this.offEligibilityRefresh` | 2903 |
+| 31 | `this.issues` | 3039 |
+| 32 | `this.issueCommands` | 3040 |
+| 33 | `this.effectsRunner` | 3048 |
+| 34 | `this.live` | 3382 |
+| 35 | `this.uninstallSessionRecordLive` | 3444 |
+| 36 | `this.accountQuota` | 3545 |
+| 37 | `this.accountUsage` | 3550 |
+| 38 | `this.memberAccess` | 3595 |
+| 39 | `this.clientGateway` | 3616 |
+| 40 | `this.unsubscribeAccessChanges` | 3651 |
+| 41 | `this.closeClientLogLevels` | 3654 |
+| 42 | `this.machineNudges` | 3663 |
+| 43 | `this.machineCommands` | 3705 |
+| 44 | `this.machineReports` | 3730 |
+| 45 | `this.gateway` | 3784 |
 
 ## bootServer — `apps/server/src/server.ts`
 
 Process boot. Its own comments call the order load-bearing ("Order matters between these two"), and nothing was checking it.
 
-Verified constructor declarations: 119. Forward dependencies: 0. Deferred service closures: 0. Non-null late bindings: 0.
+Verified constructor declarations: 120. Forward dependencies: 0. Deferred service closures: 0. Non-null late bindings: 0.
 
 | Order | Declaration | Earlier dependencies read at wiring time | Source line |
 |---:|---|---|---:|
-| 1 | `bootEnteredAt` | — | 724 |
-| 2 | `rehearsal` | — | 725 |
-| 3 | `config` | — | 726 |
-| 4 | `roles` | — | 730 |
-| 5 | `kinds` | — | 745 |
-| 6 | `runs` | `roles` | 746 |
-| 7 | `rolesNamed` | — | 749 |
-| 8 | `started` | — | 751 |
-| 9 | `host` | `config` | 754 |
-| 10 | `configuredProxyHops` | `host` | 761 |
-| 11 | `trustedProxyHops` | `configuredProxyHops` | 769 |
-| 12 | `tls` | — | 770 |
-| 13 | `appVersion` | — | 771 |
-| 14 | `instanceId` | — | 772 |
-| 15 | `envMode` | `config` | 777 |
-| 16 | `mcpUrlConfigured` | — | 783 |
-| 17 | `updateScope` | `config` | 784 |
-| 18 | `fleetOnly` | `updateScope` | 785 |
-| 19 | `desktopSupervised` | — | 789 |
-| 20 | `role` | — | 790 |
-| 21 | `capabilities` | — | 798 |
-| 22 | `hosted` | `capabilities` | 802 |
-| 23 | `routerAddresses` | — | 804 |
-| 24 | `permanentIds` | `hosted`, `roles` | 815 |
-| 25 | `hostMachine` | `capabilities` | 821 |
-| 26 | `serverPlacement` | `hostMachine` | 824 |
-| 27 | `isHostLocal` | `capabilities` | 827 |
-| 28 | `transferBootMode` | `capabilities` | 829 |
-| 29 | `recoveryOnly` | `transferBootMode` | 832 |
-| 30 | `portableStateFence` | `capabilities` | 834 |
-| 31 | `fileStorage` | `config`, `portableStateFence` | 842 |
-| 32 | `tempSweepAbort` | — | 849 |
-| 33 | `tempSweepWork` | — | 850 |
-| 34 | `databaseLocation` | `config` | 855 |
-| 35 | `database` | `databaseLocation`, `hostMachine`, `hosted`, `permanentIds`, `recoveryOnly` | 856 |
-| 36 | `processReadiness` | `database` | 874 |
-| 37 | `files` | `config`, `database`, `fileStorage`, `portableStateFence` | 882 |
-| 38 | `boundPort` | — | 894 |
-| 39 | `dataPlane` | — | 897 |
-| 40 | `claimedPublicUrl` | `dataPlane` | 903 |
-| 41 | `allowedOrigins` | — | 910 |
-| 42 | `requestPeerAddresses` | — | 913 |
-| 43 | `observedRequests` | — | 924 |
-| 44 | `observedRequest` | `observedRequests`, `requestPeerAddresses` | 925 |
-| 45 | `reportOriginRefusal` | — | 939 |
-| 46 | `cors` | `allowedOrigins`, `reportOriginRefusal` | 940 |
-| 47 | `holderId` | — | 945 |
-| 48 | `answeringProcess` | `holderId`, `roles` | 948 |
-| 49 | `machineQueryPipe` | `holderId`, `recoveryOnly`, `rehearsal`, `runs` | 954 |
-| 50 | `serverProcess` | `allowedOrigins`, `appVersion`, `bootEnteredAt`, `boundPort`, `capabilities`, `claimedPublicUrl`, `config`, `dataPlane`, `database`, `databaseLocation`, `desktopSupervised`, `fileStorage`, `files`, `fleetOnly`, `hostMachine`, `instanceId`, `machineQueryPipe`, `mcpUrlConfigured`, `observedRequest`, `portableStateFence`, `recoveryOnly`, `rehearsal`, `role`, `roles`, `rolesNamed`, `runs`, `serverPlacement`, `started`, `trustedProxyHops` | 966 |
-| 51 | `children` | `serverProcess` | 1028 |
-| 52 | `workspaceExists` | `database` | 1033 |
-| 53 | `idleDropMs` | — | 1035 |
-| 54 | `workspaceLimits` | — | 1037 |
-| 55 | `workspaceRateLimiter` | `permanentIds` | 1041 |
-| 56 | `admissionRefusals` | `hosted` | 1048 |
-| 57 | `admission` | `admissionRefusals`, `permanentIds`, `requestPeerAddresses`, `routerAddresses` | 1049 |
-| 58 | `socketLimitCloses` | — | 1064 |
-| 59 | `dataHost` | `idleDropMs`, `serverProcess`, `workspaceExists` | 1068 |
-| 60 | `holderCheck` | `holderId`, `machineQueryPipe`, `runs` | 1086 |
-| 61 | `ownershipLost` | — | 1097 |
-| 62 | `ownershipRecheck` | `database`, `holderCheck`, `holderId` | 1106 |
-| 63 | `liveHost` | `dataHost`, `holderCheck`, `holderId`, `idleDropMs`, `machineQueryPipe`, `ownershipLost`, `runs`, `serverProcess`, `workspaceExists`, `workspaceLimits` | 1126 |
-| 64 | `detachActivityProbe` | `database` | 1220 |
-| 65 | `jobQueries` | `liveHost`, `serverProcess` | 1229 |
-| 66 | `processStateSizes` | `dataHost`, `database`, `fileStorage`, `jobQueries`, `liveHost`, `machineQueryPipe` | 1242 |
-| 67 | `holdFor` | `liveHost` | 1282 |
-| 68 | `answerLinkedHere` | `liveHost` | 1297 |
-| 69 | `linkedLoopMinutesHere` | `liveHost` | 1307 |
-| 70 | `storedMachineQueries` | — | 1315 |
-| 71 | `storedMachineQueriesOf` | `answerLinkedHere`, `machineQueryPipe`, `storedMachineQueries` | 1316 |
-| 72 | `permanent` | — | 1349 |
-| 73 | `factsOf` | `hostMachine`, `trustedProxyHops` | 1360 |
-| 74 | `workspaceEdge` | `admission`, `capabilities`, `cors`, `dataHost`, `factsOf` | 1361 |
-| 75 | `memberOfRequest` | `capabilities`, `factsOf`, `permanent` | 1379 |
-| 76 | `installation` | — | 1391 |
-| 77 | `live` | — | 1392 |
-| 78 | `api` | `permanent` | 1404 |
-| 79 | `machine` | `permanent` | 1405 |
-| 80 | `installationIdentity` | `database`, `installation` | 1407 |
-| 81 | `installationPublicKey` | `installation`, `installationIdentity` | 1408 |
-| 82 | `cloud` | — | 1410 |
-| 83 | `credentialsRequiredOf` | — | 1414 |
-| 84 | `loginPolicyOf` | `capabilities`, `credentialsRequiredOf` | 1419 |
-| 85 | `configuredReadiness` | `config`, `envMode` | 1431 |
-| 86 | `readiness` | `configuredReadiness`, `dataPlane` | 1438 |
-| 87 | `clientReadiness` | `dataHost`, `readiness` | 1448 |
-| 88 | `targetsResolvedOnBoot` | `recoveryOnly` | 1455 |
-| 89 | `app` | — | 1456 |
-| 90 | `operatorToken` | `capabilities` | 1508 |
-| 91 | `syncWorker` | — | 1564 |
-| 92 | `syncWorkerClosing` | — | 1565 |
-| 93 | `syncWorkerStarting` | — | 1566 |
-| 94 | `jobRunners` | — | 1568 |
-| 95 | `runtimeHealth` | `dataHost`, `database`, `jobRunners`, `liveHost` | 1569 |
-| 96 | `jobsStarting` | — | 1581 |
-| 97 | `jobsClosing` | — | 1582 |
-| 98 | `memberIdOfRequest` | `memberOfRequest`, `readiness` | 1663 |
-| 99 | `principalOfRequest` | `memberOfRequest` | 1669 |
-| 100 | `guard` | `memberOfRequest` | 1674 |
-| 101 | `boundary` | `isHostLocal`, `readiness` | 1679 |
-| 102 | `desktopStreamsByLive` | — | 1682 |
-| 103 | `desktopStreamsOf` | `allowedOrigins`, `desktopStreamsByLive`, `memberOfRequest`, `observedRequest`, `role` | 1683 |
-| 104 | `loopAccounting` | — | 1747 |
-| 105 | `dropLoopAccounting` | — | 1748 |
-| 106 | `signInEndedFor` | `serverProcess` | 1802 |
-| 107 | `memberInvites` | `api`, `serverProcess` | 1917 |
-| 108 | `assetQueriesWithoutLinks` | — | 1941 |
-| 109 | `assetQueriesOf` | `answerLinkedHere`, `assetQueriesWithoutLinks`, `machineQueryPipe` | 1942 |
-| 110 | `isSetupBootstrap` | `capabilities`, `isHostLocal`, `readiness` | 2027 |
-| 111 | `jobs` | `database`, `kinds` | 2164 |
-| 112 | `pluginHooks` | `app`, `capabilities`, `config`, `database`, `jobs`, `role` | 2166 |
-| 113 | `mobileWebDir` | — | 2178 |
-| 114 | `mobileIndex` | `mobileWebDir` | 2182 |
-| 115 | `expoMobilePresent` | `mobileIndex` | 2183 |
-| 116 | `webDir` | — | 2224 |
-| 117 | `requestedPort` | — | 2243 |
-| 118 | `servesHttpPath` | `liveHost`, `operatorToken`, `runs` | 2252 |
-| 119 | `listen` | `admission`, `allowedOrigins`, `api`, `app`, `appVersion`, `boundPort`, `capabilities`, `children`, `claimedPublicUrl`, `config`, `dataHost`, `dataPlane`, `database`, `databaseLocation`, `desktopStreamsOf`, `detachActivityProbe`, `dropLoopAccounting`, `fileStorage`, `host`, `hostMachine`, `installation`, `instanceId`, `jobQueries`, `jobRunners`, `jobsClosing`, `jobsStarting`, `kinds`, `live`, `liveHost`, `loopAccounting`, `machine`, `machineQueryPipe`, `memberInvites`, `memberOfRequest`, `observedRequest`, `ownershipRecheck`, `permanent`, `permanentIds`, `processReadiness`, `processStateSizes`, `readiness`, `recoveryOnly`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `role`, `roles`, `rolesNamed`, `runs`, `runtimeHealth`, `serverProcess`, `servesHttpPath`, `socketLimitCloses`, `started`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `workspaceEdge`, `workspaceLimits` | 2265 |
+| 1 | `bootEnteredAt` | — | 802 |
+| 2 | `rehearsal` | — | 803 |
+| 3 | `config` | — | 804 |
+| 4 | `roles` | — | 819 |
+| 5 | `asMachineChild` | — | 821 |
+| 6 | `kinds` | — | 839 |
+| 7 | `runs` | `roles` | 840 |
+| 8 | `rolesNamed` | — | 843 |
+| 9 | `started` | — | 845 |
+| 10 | `host` | `config` | 848 |
+| 11 | `configuredProxyHops` | `host` | 855 |
+| 12 | `trustedProxyHops` | `configuredProxyHops` | 863 |
+| 13 | `tls` | — | 864 |
+| 14 | `appVersion` | — | 865 |
+| 15 | `instanceId` | — | 866 |
+| 16 | `envMode` | `config` | 871 |
+| 17 | `mcpUrlConfigured` | — | 877 |
+| 18 | `updateScope` | `config` | 878 |
+| 19 | `fleetOnly` | `updateScope` | 879 |
+| 20 | `desktopSupervised` | — | 883 |
+| 21 | `role` | — | 884 |
+| 22 | `capabilities` | — | 892 |
+| 23 | `hosted` | `capabilities` | 896 |
+| 24 | `routerAddresses` | — | 898 |
+| 25 | `permanentIds` | `hosted`, `roles` | 909 |
+| 26 | `hostMachine` | `capabilities` | 915 |
+| 27 | `serverPlacement` | `hostMachine` | 918 |
+| 28 | `isHostLocal` | `capabilities` | 922 |
+| 29 | `transferBootMode` | `capabilities` | 925 |
+| 30 | `recoveryOnly` | `transferBootMode` | 928 |
+| 31 | `portableStateFence` | `capabilities` | 930 |
+| 32 | `fileStorage` | `config`, `portableStateFence` | 938 |
+| 33 | `tempSweepAbort` | — | 945 |
+| 34 | `tempSweepWork` | — | 946 |
+| 35 | `databaseLocation` | `config` | 951 |
+| 36 | `database` | `databaseLocation`, `hostMachine`, `hosted`, `permanentIds`, `recoveryOnly` | 952 |
+| 37 | `processReadiness` | `database` | 970 |
+| 38 | `files` | `config`, `database`, `fileStorage`, `portableStateFence` | 979 |
+| 39 | `boundPort` | — | 991 |
+| 40 | `dataPlane` | — | 994 |
+| 41 | `claimedPublicUrl` | `dataPlane` | 1000 |
+| 42 | `allowedOrigins` | — | 1007 |
+| 43 | `requestPeerAddresses` | — | 1010 |
+| 44 | `observedRequests` | — | 1021 |
+| 45 | `observedRequest` | `observedRequests`, `requestPeerAddresses` | 1022 |
+| 46 | `reportOriginRefusal` | — | 1036 |
+| 47 | `cors` | `allowedOrigins`, `reportOriginRefusal` | 1037 |
+| 48 | `holderId` | — | 1042 |
+| 49 | `answeringProcess` | `holderId`, `roles` | 1045 |
+| 50 | `machineQueryPipe` | `holderId`, `recoveryOnly`, `rehearsal`, `runs` | 1051 |
+| 51 | `serverProcess` | `allowedOrigins`, `appVersion`, `asMachineChild`, `bootEnteredAt`, `boundPort`, `capabilities`, `claimedPublicUrl`, `config`, `dataPlane`, `database`, `databaseLocation`, `desktopSupervised`, `fileStorage`, `files`, `fleetOnly`, `hostMachine`, `instanceId`, `machineQueryPipe`, `mcpUrlConfigured`, `observedRequest`, `portableStateFence`, `recoveryOnly`, `rehearsal`, `role`, `roles`, `rolesNamed`, `runs`, `serverPlacement`, `started`, `trustedProxyHops` | 1063 |
+| 52 | `children` | `requestPeerAddresses`, `serverProcess`, `trustedProxyHops` | 1132 |
+| 53 | `workspaceExists` | `database` | 1139 |
+| 54 | `idleDropMs` | — | 1141 |
+| 55 | `workspaceLimits` | — | 1143 |
+| 56 | `workspaceRateLimiter` | `permanentIds` | 1147 |
+| 57 | `admissionRefusals` | `hosted` | 1154 |
+| 58 | `admission` | `admissionRefusals`, `permanentIds`, `requestPeerAddresses`, `routerAddresses` | 1155 |
+| 59 | `socketLimitCloses` | — | 1170 |
+| 60 | `dataHost` | `idleDropMs`, `serverProcess`, `workspaceExists` | 1174 |
+| 61 | `holderCheck` | `holderId`, `machineQueryPipe`, `runs` | 1192 |
+| 62 | `ownershipLost` | — | 1203 |
+| 63 | `ownershipRecheck` | `database`, `holderCheck`, `holderId` | 1212 |
+| 64 | `liveHost` | `dataHost`, `holderCheck`, `holderId`, `idleDropMs`, `machineQueryPipe`, `ownershipLost`, `runs`, `serverProcess`, `workspaceExists`, `workspaceLimits` | 1232 |
+| 65 | `detachActivityProbe` | `database` | 1326 |
+| 66 | `jobQueries` | `liveHost`, `serverProcess` | 1335 |
+| 67 | `processStateSizes` | `dataHost`, `database`, `fileStorage`, `jobQueries`, `liveHost`, `machineQueryPipe` | 1348 |
+| 68 | `holdFor` | `liveHost` | 1388 |
+| 69 | `answerLinkedHere` | `liveHost` | 1403 |
+| 70 | `linkedLoopMinutesHere` | `liveHost` | 1413 |
+| 71 | `storedMachineQueries` | — | 1421 |
+| 72 | `storedMachineQueriesOf` | `answerLinkedHere`, `machineQueryPipe`, `storedMachineQueries` | 1422 |
+| 73 | `permanent` | — | 1455 |
+| 74 | `factsOf` | `asMachineChild`, `hostMachine`, `trustedProxyHops` | 1467 |
+| 75 | `workspaceEdge` | `admission`, `capabilities`, `cors`, `dataHost`, `factsOf` | 1470 |
+| 76 | `memberOfRequest` | `capabilities`, `factsOf`, `permanent` | 1488 |
+| 77 | `installation` | — | 1500 |
+| 78 | `live` | — | 1501 |
+| 79 | `api` | `permanent` | 1513 |
+| 80 | `machine` | `permanent` | 1514 |
+| 81 | `installationIdentity` | `database`, `installation` | 1516 |
+| 82 | `installationPublicKey` | `installation`, `installationIdentity` | 1517 |
+| 83 | `cloud` | — | 1519 |
+| 84 | `credentialsRequiredOf` | — | 1523 |
+| 85 | `loginPolicyOf` | `capabilities`, `credentialsRequiredOf` | 1528 |
+| 86 | `configuredReadiness` | `config`, `envMode` | 1540 |
+| 87 | `readiness` | `configuredReadiness`, `dataPlane` | 1547 |
+| 88 | `clientReadiness` | `dataHost`, `readiness` | 1557 |
+| 89 | `targetsResolvedOnBoot` | `recoveryOnly` | 1564 |
+| 90 | `app` | — | 1565 |
+| 91 | `operatorToken` | `capabilities` | 1617 |
+| 92 | `syncWorker` | — | 1673 |
+| 93 | `syncWorkerClosing` | — | 1674 |
+| 94 | `syncWorkerStarting` | — | 1675 |
+| 95 | `jobRunners` | — | 1677 |
+| 96 | `runtimeHealth` | `dataHost`, `database`, `jobRunners`, `liveHost` | 1678 |
+| 97 | `jobsStarting` | — | 1690 |
+| 98 | `jobsClosing` | — | 1691 |
+| 99 | `memberIdOfRequest` | `memberOfRequest`, `readiness` | 1780 |
+| 100 | `principalOfRequest` | `memberOfRequest` | 1786 |
+| 101 | `guard` | `memberOfRequest` | 1791 |
+| 102 | `boundary` | `isHostLocal`, `readiness` | 1796 |
+| 103 | `desktopStreamsByLive` | — | 1799 |
+| 104 | `desktopStreamsOf` | `allowedOrigins`, `desktopStreamsByLive`, `memberOfRequest`, `observedRequest`, `role` | 1800 |
+| 105 | `loopAccounting` | — | 1864 |
+| 106 | `dropLoopAccounting` | — | 1865 |
+| 107 | `signInEndedFor` | `serverProcess` | 1919 |
+| 108 | `memberInvites` | `api`, `serverProcess` | 2034 |
+| 109 | `assetQueriesWithoutLinks` | — | 2058 |
+| 110 | `assetQueriesOf` | `answerLinkedHere`, `assetQueriesWithoutLinks`, `machineQueryPipe` | 2059 |
+| 111 | `isSetupBootstrap` | `capabilities`, `isHostLocal`, `readiness` | 2144 |
+| 112 | `jobs` | `database`, `kinds` | 2284 |
+| 113 | `pluginHooks` | `app`, `capabilities`, `config`, `database`, `jobs`, `role` | 2286 |
+| 114 | `mobileWebDir` | — | 2307 |
+| 115 | `mobileIndex` | `mobileWebDir` | 2311 |
+| 116 | `expoMobilePresent` | `mobileIndex` | 2312 |
+| 117 | `webDir` | — | 2353 |
+| 118 | `requestedPort` | — | 2372 |
+| 119 | `servesHttpPath` | `asMachineChild`, `liveHost`, `operatorToken`, `runs` | 2381 |
+| 120 | `listen` | `admission`, `allowedOrigins`, `api`, `app`, `appVersion`, `asMachineChild`, `boundPort`, `capabilities`, `children`, `claimedPublicUrl`, `config`, `dataHost`, `dataPlane`, `database`, `databaseLocation`, `desktopStreamsOf`, `detachActivityProbe`, `dropLoopAccounting`, `fileStorage`, `host`, `hostMachine`, `installation`, `instanceId`, `jobQueries`, `jobRunners`, `jobsClosing`, `jobsStarting`, `kinds`, `live`, `liveHost`, `loopAccounting`, `machine`, `machineQueryPipe`, `memberInvites`, `memberOfRequest`, `observedRequest`, `ownershipRecheck`, `permanent`, `permanentIds`, `processReadiness`, `processStateSizes`, `readiness`, `recoveryOnly`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `role`, `roles`, `rolesNamed`, `runs`, `runtimeHealth`, `serverProcess`, `servesHttpPath`, `socketLimitCloses`, `started`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `workspaceEdge`, `workspaceLimits` | 2398 |
 
 ## composeApiServices — `apps/server/src/api-services.ts`
 
@@ -604,12 +604,12 @@ Verified wiring assignments: 48. Forward dependencies: 0. Deferred (closure) rea
 | 40 | `runtimeGateway` | — | 1068 |
 | 41 | `receiptSender` | — | 1141 |
 | 42 | `daemonLifecycle` | `autoContinue`, `browserOpen`, `bus`, `daemonProjection`, `records`, `runtimeGateway`, `sessions`, `state`, `userState` | 1162 |
-| 43 | `sessionTeardown` | `autoContinue`, `repository`, `sessions`, `view` | 1254 |
-| 44 | `sessionKill` | `autoContinue`, `clients`, `repository`, `state` | 1275 |
-| 45 | `sessionClientPlane` | — | 1297 |
-| 46 | `sessionAuthz` | `clientControl`, `records`, `sessions` | 1298 |
-| 47 | `sessionMetaOps` | `repository`, `sessionTeardown`, `sessions`, `userState`, `view` | 1307 |
-| 48 | `sessionRevival` | `autoContinue`, `launchConfig`, `observerIdentity`, `records`, `repository`, `sessions`, `state`, `workspace` | 1324 |
+| 43 | `sessionTeardown` | `autoContinue`, `repository`, `sessions` | 1254 |
+| 44 | `sessionKill` | `autoContinue`, `clients`, `repository`, `state` | 1268 |
+| 45 | `sessionClientPlane` | — | 1290 |
+| 46 | `sessionAuthz` | `clientControl`, `records`, `sessions` | 1291 |
+| 47 | `sessionMetaOps` | `repository`, `sessions`, `userState`, `view` | 1300 |
+| 48 | `sessionRevival` | `autoContinue`, `launchConfig`, `observerIdentity`, `records`, `repository`, `sessions`, `state`, `workspace` | 1316 |
 
 ## Session — `apps/server/src/modules/sessions/session.ts`
 

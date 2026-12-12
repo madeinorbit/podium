@@ -1,11 +1,11 @@
 /**
  * Session meta mutations (POD-1396): the machine process's offer clear, snooze,
- * read/unread, auto-archive, continue and transcript path. A request's archive,
+ * read/unread, continue and transcript path. A request's archive,
  * work state, issue and offer are row writes (`session-column-writes.ts`, POD-8156).
  * Dispose: none.
  */
 
-import type { Attribution, IssueId, SessionId, TranscriptItem, UserId } from '@podium/model'
+import type { Attribution, SessionId, TranscriptItem, UserId } from '@podium/model'
 import { asUserId } from '@podium/model'
 import type { ObservationInputOrigin } from '@podium/protocol'
 import type { MutationLedgerPort } from '@podium/sync'
@@ -17,7 +17,6 @@ import type { SessionRepository } from './repository'
 import type { Session, SessionDurableState } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateRegistry } from './session-state/registry'
-import type { SessionTeardown } from './session-teardown'
 import type { SessionUserState } from './session-user-state'
 import type { SessionView } from './view'
 
@@ -25,7 +24,6 @@ export interface SessionMetaOpsPorts {
   broadcastSessions(): void
   now(): number
   repository: Pick<SessionRepository, 'write'>
-  sessionTeardown: Pick<SessionTeardown, 'tryAutoArchiveStoppedObserved'>
   sessions: Map<SessionId, Session>
   /** A person's read marks and snoozes, by row (POD-8157). */
   userState: Pick<
@@ -194,29 +192,6 @@ export class SessionMetaOps {
         sessionId,
       )
       .then(() => undefined)
-  }
-
-  /**
-   * Re-arm unread for EVERY reader of a session (POD-1076).
-   *
-   * A terminal transition used to null the one `read_at` column, which re-armed
-   * unread for the whole instance because there was only one marker. Per-user
-   * that is a delete across every reader's row, which is what this does — the
-   * behaviour is unchanged; what changed is that it is now a statement about all
-   * readers rather than an accident of there being one.
-   */
-
-  tryAutoArchiveStoppedObserved(
-    observed: {
-      sessionId: SessionId
-      issueId: IssueId | null
-      stoppedAt: string
-      readerUserId: UserId
-      archived: false
-    },
-    nowMs: number,
-  ): ReturnType<SessionTeardown['tryAutoArchiveStoppedObserved']> {
-    return this.ports.sessionTeardown.tryAutoArchiveStoppedObserved(observed, nowMs)
   }
 
   /** `writer` is whoever asked: the `sessions.continue` command's own, or the

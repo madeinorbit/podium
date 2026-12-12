@@ -1,5 +1,5 @@
 /** One bounded run, using the worker's own store and Ledger. */
-import { asAutomationId, asIssueId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import { asAutomationId, asIssueId, asMachineId, asSessionId } from '@podium/model'
 import {
   APPLIED_MUTATION_PRUNE_BATCH_ROWS,
   AUTO_ARCHIVE_READ_WINDOW_MS,
@@ -33,7 +33,6 @@ import {
   HOUSEKEEPING_NAMES,
   type HousekeepingName,
   housekeepingJob,
-  MACHINE_HOUSEKEEPING,
   type NoPayloadHousekeepingName,
   scheduleHousekeeping,
 } from './schedule'
@@ -361,56 +360,73 @@ export async function runHousekeeping(
     )
   }
 
-  // The two auto-archive kinds still require this workspace's live services.
-  if (!ctx.machine) throw new Error(`${ctx.kind} requires this workspace's machine links`)
-  const { services, live } = ctx.machine
   if (name === 'issue-auto-archive') {
     const row = await store.issues.getIssueLive(ctx.key)
     if (
-      !row ||
-      !row.ownerUserId ||
+      !row?.ownerUserId ||
+      row.deletedAt ||
       row.archived ||
       row.parentId ||
       (row.stage !== 'done' && !row.closedReason)
     )
       return 'done'
-    const readAt = (await store.issues.getIssueUserState(row.ownerUserId, row.id))?.readAt
+    const readerUserId = row.ownerUserId
+    const readAt = (await store.issues.getIssueUserState(readerUserId, row.id))?.readAt
     if (!readAt) return 'done'
     const due = Date.parse(readAt) + AUTO_ARCHIVE_READ_WINDOW_MS
     if (due > nowMs) return at(due)
-    await services.issues.attention.tryAutoArchiveObserved(
-      {
-        issueId: asIssueId(row.id),
-        stage: row.stage,
-        closedReason: row.closedReason,
-        readerUserId: asUserId(row.ownerUserId),
-        archived: false,
-        deletedAt: null,
-      },
-      nowMs,
-      systemPrincipal(store.workspaceId, 'expiry'),
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    // The owner, read window and session activity are checked again under the
+    // workspace lock. The archive, its cascade and the job finish commit together.
+    return await ctx.commit(
+      () =>
+        services.issues.attention.tryAutoArchiveObserved(
+          {
+            issueId: row.id,
+            stage: row.stage,
+            closedReason: row.closedReason,
+            readerUserId,
+            archived: false,
+            deletedAt: null,
+          },
+          nowMs,
+          systemPrincipal(store.workspaceId, 'expiry'),
+        ),
+      'done',
     )
-    return await ctx.commit(async () => undefined, 'done')
   }
   if (name === 'session-auto-archive') {
-    const row = await store.sessions.getSession(asSessionId(ctx.key))
-    if (!row || !row.ownerUserId || row.archived || !row.stoppedAt) return 'done'
-    const readAt = await store.sessions.getReadAt(row.ownerUserId, asSessionId(ctx.key))
-    if (!readAt || Date.parse(readAt) < Date.parse(row.stoppedAt)) return 'done'
-    const due =
-      Math.max(Date.parse(readAt), Date.parse(row.stoppedAt)) + AUTO_ARCHIVE_READ_WINDOW_MS
-    if (due > nowMs) return at(due)
-    await live.sessions.tryAutoArchiveStoppedObserved(
-      {
-        sessionId: asSessionId(ctx.key),
-        issueId: row.issueId ?? null,
-        stoppedAt: row.stoppedAt,
-        readerUserId: row.ownerUserId,
-        archived: false,
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    // Read the stop and its owner's acknowledgement on the writer. A resume,
+    // a new stop or a move to a child issue before the claim wins.
+    return await ctx.commit(
+      async (): Promise<JobOutcome> => {
+        const row = await store.sessions.getSession(asSessionId(ctx.key))
+        if (
+          !row?.ownerUserId ||
+          row.deletedAt ||
+          row.archived ||
+          !row.stoppedAt ||
+          (row.status !== 'hibernated' && row.status !== 'exited')
+        )
+          return 'done'
+        const stoppedMs = Date.parse(row.stoppedAt)
+        const readMs = Date.parse((await store.sessions.getReadAt(row.ownerUserId, row.id)) ?? '')
+        if (!Number.isFinite(stoppedMs) || !Number.isFinite(readMs) || readMs < stoppedMs)
+          return 'done'
+        const due = readMs + AUTO_ARCHIVE_READ_WINDOW_MS
+        if (due > nowMs) return at(due)
+        if (row.issueId) {
+          const issue = await store.issues.getIssueLive(row.issueId)
+          if (!issue || issue.deletedAt || issue.parentId) return 'done'
+        }
+        await services.sessionColumns.setArchived(writer(store), row.id, true)
+        return 'done'
       },
-      nowMs,
+      (outcome) => outcome,
     )
-    return await ctx.commit(async () => undefined, 'done')
   }
   throw new Error(`unknown housekeeping kind ${name}`)
 }
@@ -430,9 +446,6 @@ export function defineHousekeepingJobs(registry: JobKinds, now: () => number = D
       // A scan can ask several tiers. A steward window can send notices and
       // ask for Git context. Renew their holds while those calls are in flight.
       ...(name === 'connect-scans' || name === 'steward-poll' ? { held: true } : {}),
-      ...(MACHINE_HOUSEKEEPING.has(name)
-        ? { needsMachineLink: { removedBy: MACHINE_HOUSEKEEPING.get(name)! } }
-        : {}),
       ...(name.endsWith('-prune') ? { recurring: { everyMs: HOUSEKEEPING_INTERVAL_MS } } : {}),
       run: (ctx) => runHousekeeping(name, ctx, now()),
     })

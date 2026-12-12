@@ -37,11 +37,6 @@ interface ScheduledReason {
 // savepoint rollback: an aborted earlier deadline cannot hide the parent's reason.
 const scheduled = new WeakMap<TransactionUnit, Map<string, ScheduledReason>>()
 
-export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new Map([
-  ['issue-auto-archive', 'POD-7301/POD-7303'],
-  ['session-auto-archive', 'POD-7301'],
-])
-
 export function housekeepingJob(name: 'projector-lag'): typeof PROJECTOR_LAG_JOB
 export function housekeepingJob(name: NoPayloadHousekeepingName): JobKindRef<undefined>
 export function housekeepingJob(name: HousekeepingName): JobKindRef<unknown>
@@ -49,7 +44,7 @@ export function housekeepingJob(name: HousekeepingName): JobKindRef<unknown> {
   if (name === 'projector-lag') return PROJECTOR_LAG_JOB
   return {
     kind: `housekeeping.${name}`,
-    lane: MACHINE_HOUSEKEEPING.has(name) ? 'machine-link' : 'worker',
+    lane: 'worker',
     payload: NO_PAYLOAD,
   }
 }

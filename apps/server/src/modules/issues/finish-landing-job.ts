@@ -13,10 +13,10 @@
  * issue already closed, gone, or never stamped changes nothing. A request for a merge of a
  * stamped, still open issue schedules it again (`issue-git-commands.ts`).
  *
- * The close runs in the process that holds the workspace's composition (`needsMachineLink`),
- * as the other issue lifecycle jobs do until the close is written from rows (POD-7301).
+ * The background worker stores the close and the closer's session.park commands
+ * with the job finish. A disconnected machine gets its commands when it connects.
  */
-import { asIssueId, isIssueClosed } from '@podium/model'
+import { isIssueClosed } from '@podium/model'
 import type { IssueRow, SessionStore } from '../../store'
 import { type JobKindRef, type JobKinds, jobKinds, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
@@ -24,7 +24,7 @@ import { scheduleJob } from '../jobs/schedule'
 /** One row per issue (key: the issue id): a second schedule joins the first. */
 export const ISSUE_FINISH_LANDING: JobKindRef<undefined> = Object.freeze({
   kind: 'issues.finish-landing',
-  lane: 'machine-link',
+  lane: 'worker',
   payload: NO_PAYLOAD,
 })
 
@@ -46,20 +46,16 @@ export function defineFinishLandingJob(registry: JobKinds = jobKinds) {
   return registry.define({
     ...ISSUE_FINISH_LANDING,
     maxItems: 1,
-    needsMachineLink: { removedBy: 'POD-7301' },
     retry: { limit: 10, baseMs: 5_000, maxMs: 10 * 60_000 },
     run: async (ctx) => {
       const store = ctx.store
-      const machine = ctx.machine
-      if (store === undefined || machine === undefined) {
-        throw new Error(`${ctx.kind} needs its workspace's composition`)
-      }
-      const row = await store.issues.getIssue(asIssueId(ctx.key))
-      if (row && awaitsLandingClose(row)) {
-        // Idempotent: a row already stamped keeps its stamp; one already closed is not closed again.
-        await machine.services.issues.gitWorkflow.finishLanding(row.id, row.landedSha ?? undefined)
-      }
-      return await ctx.commit(async () => undefined, 'done')
+      const services = await ctx.services?.()
+      if (!store || !services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+      return await ctx.commit(async () => {
+        const row = await store.issues.getIssueLive(ctx.key)
+        if (row && awaitsLandingClose(row))
+          await services.issues.gitWorkflow.finishLanding(row.id, row.landedSha ?? undefined)
+      }, 'done')
     },
   })
 }

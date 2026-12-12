@@ -40,7 +40,6 @@
  */
 
 import type { IssueId, SessionId, SessionMeta, UserId } from '@podium/model'
-import { AUTO_ARCHIVE_READ_WINDOW_MS } from '@podium/protocol'
 import type { WriteScope } from '@podium/sync'
 import type { AutoContinueController } from '../../auto-continue'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
@@ -67,7 +66,6 @@ import {
   stopIssueRows,
   stopSessionRows,
 } from './stop-rows'
-import type { SessionView } from './view'
 
 /** Only the ledger face killSession needs — avoids importing lifecycle for a type. */
 /**
@@ -77,8 +75,6 @@ import type { SessionView } from './view'
  */
 export interface SessionTeardownPorts {
   store: SessionStore
-  /** Holds a parked member resident while it is stopped (POD-6160 D2f). */
-  view: SessionView
   repository: SessionRepository
   /** Its writes are the server's, after a commit (`sessions.lifecycle`, POD-6601). */
   writer: SessionWriter
@@ -86,10 +82,6 @@ export interface SessionTeardownPorts {
   /** Live session map. Shared by reference with lifecycle; this module deletes. */
   sessions: Map<SessionId, Session>
   now(): number
-  /** Worktree occupancy, from memory [POD-3857]: the free guard asks which
-   *  RUNNING sessions sit inside a path, and every running session is resident
-   *  (POD-6160). */
-  setArchived(input: { sessionId: SessionId; archived: boolean }): Promise<void>
   rearmUnread(sessionId: SessionId): Promise<void>
   broadcastSessions(): void
   /** Fail every message still waiting for sessions that stopped unresumably
@@ -108,13 +100,6 @@ export interface SessionTeardownPorts {
    * last-active time.
    */
   savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
-  /** Issue meta / cwd ownership for stop/stopIssue. */
-  /** The issue's installed projection for the auto-archive parent check: the
-   *  NORMALIZED record only (POD-4971), read by key rather than out of every
-   *  issue's (POD-6156). */
-  installedIssueProjection(
-    issueId: string,
-  ): Promise<{ id: string; parentId?: string | null } | undefined>
 }
 
 export class SessionTeardown {
@@ -242,52 +227,6 @@ export class SessionTeardown {
     )
     this.ports.broadcastSessions()
     return { ok: true }
-  }
-
-  /** Authoritatively revalidate a stopped-session decay proposal. */
-  async tryAutoArchiveStoppedObserved(
-    observed: {
-      sessionId: SessionId
-      issueId: IssueId | null
-      stoppedAt: string
-      readerUserId: UserId
-      archived: false
-    },
-    nowMs: number,
-  ): Promise<'applied' | 'precondition' | 'not-due'> {
-    const session = this.ports.sessions.get(observed.sessionId)
-    if (!session || session.archived) return 'precondition'
-    // WHOSE read (POD-1229). A session is private (POD-6283), so the one person
-    // whose read can mean "done with it" is its owner, never the first admin,
-    // who cannot read another member's session at all (POD-6285). A proposal
-    // naming anyone else is refused outright.
-    if (observed.readerUserId !== session.ownerUserId) return 'precondition'
-    // NO compare-and-swap against an observed timestamp (POD-1229 removed it),
-    // and no `readAt == null` clause here either: both cases the CAS caught are
-    // refused by the checks below — a re-read lands inside the `not-due` window,
-    // and a mark-unread makes `Date.parse(null ?? '')` NaN. A guard that can be
-    // deleted with every test still green is indistinguishable from an absent
-    // one, so the refusal lives in exactly one place.
-    if (
-      (session.issueId ?? null) !== observed.issueId ||
-      session.stoppedAt !== observed.stoppedAt
-    ) {
-      return 'precondition'
-    }
-    const stoppedMs = Date.parse(session.stoppedAt ?? '')
-    const readMs = Date.parse(
-      (await this.ports.view.overlay(session.ownerUserId, observed.sessionId)).readAt ?? '',
-    )
-    if (!Number.isFinite(stoppedMs) || !Number.isFinite(readMs) || readMs < stoppedMs) {
-      return 'precondition'
-    }
-    if (Math.max(stoppedMs, readMs) > nowMs - AUTO_ARCHIVE_READ_WINDOW_MS) return 'not-due'
-    if (session.issueId) {
-      const issue = await this.ports.installedIssueProjection(session.issueId)
-      if (!issue || issue.parentId) return 'precondition'
-    }
-    await this.ports.setArchived({ sessionId: session.sessionId, archived: true })
-    return 'applied'
   }
 
   /** Stop is rows only; the park's end frees the worktree on its machine. */

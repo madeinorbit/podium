@@ -408,6 +408,7 @@
         "src/migrations/applied-mutations-retention-index.test.ts",
         "src/migrations/applier.test.ts",
         "src/migrations/approval-effect-records.test.ts",
+        "src/migrations/archive-landing-on-worker.test.ts",
         "src/migrations/artifact-key-conversion.test.ts",
         "src/migrations/artifact-key-conversion.ts",
         "src/migrations/assignee-is-the-owner.test.ts",

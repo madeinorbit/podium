@@ -68,7 +68,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   housekeeping: {
-    what: 'background message expiry and bounded queue retention',
+    what: 'background message expiry, bounded queue retention and stopped session archiving',
     kind: 'server',
   },
   'boot.reconcile': {

@@ -54,7 +54,6 @@ async function fixture() {
     sessions,
     broadcastSessions: vi.fn(),
     now: () => Date.parse(stamp),
-    sessionTeardown: { tryAutoArchiveStoppedObserved: vi.fn() },
     userState: {
       markRead: vi.fn(),
       markUnread: vi.fn(),

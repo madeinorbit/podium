@@ -75,7 +75,7 @@ export interface SessionLifecycleDeps {
   userState: import('./session-user-state').SessionUserState
   /**
    * A session's archive, work state, Concertmaster mark, issue and offer, by row (POD-8156): the
-   * api services' member, so the machine process's own writes of them (the auto-archive) are the
+   * api services' member, so the machine process's own writes of them are the
    * row writes a request makes.
    */
   columns: import('./session-column-writes').SessionColumnWrites
@@ -295,11 +295,6 @@ export interface SessionLifecycleDeps {
   transcriptLake: Pick<TranscriptLake, 'triggerSweep'>
   /** Live repository-backed issue access; re-read on every apply and replay. */
   issueAccess: DurableIssueAccessIndex
-  /** One issue's installed projection, read by key from the durable authority
-   *  (POD-6156): what auto-archive checks a parent against. */
-  installedIssueProjection(
-    issueId: string,
-  ): Promise<{ id: string; parentId?: string | null } | undefined>
   /** Prepare every registered source of machine-authored context before spawn.
    * Providers commit side effects only after the session row + command exist. */
   instructionsForStart(input: {

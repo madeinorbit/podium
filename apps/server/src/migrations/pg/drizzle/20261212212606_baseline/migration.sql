@@ -2321,6 +2321,12 @@ UPDATE jobs SET lane = 'worker' WHERE kind = 'housekeeping.automation-fires' AND
 -- reactions: none, because only jobs move and no synced record reads jobs
 UPDATE jobs SET lane = 'worker'
 WHERE lane = 'machine-link' AND kind IN ('housekeeping.connect-scans', 'housekeeping.steward-poll');--> statement-breakpoint
+-- Preserve deadlines, holds and retries for all workspaces.
+-- reactions: none, because only jobs move and no synced record reads jobs
+UPDATE jobs SET lane = 'worker'
+WHERE lane = 'machine-link' AND kind IN (
+  'housekeeping.issue-auto-archive', 'housekeeping.session-auto-archive', 'issues.finish-landing'
+);--> statement-breakpoint
 -- Existing timer reasons. Portable SQL also appended to the unfrozen Postgres baseline.
 INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
 SELECT workspace_id, 'credentials.expiry', id, 'worker', 0, 0, 0 FROM credentials

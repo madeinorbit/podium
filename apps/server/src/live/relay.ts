@@ -1613,10 +1613,6 @@ export class SessionRegistry {
     this.syncDelta = { authority: ledger.authority, serving: feedPosition }
 
     const funnel = data.services.funnel
-    const installedIssueProjection = async (issueId: string) =>
-      (await ledger.authority.installedValues('issueProjection', [issueId])).get(issueId) as
-        | { id: string; parentId?: string | null }
-        | undefined
     const memory = data.services.memory
     // THE TRANSCRIPT LAKE (PDM-26), this process's: its mirror follows the daemons' transcripts
     // over the links here, with paced loops, so the api services reach it by a port (POD-8187).
@@ -1996,7 +1992,6 @@ export class SessionRegistry {
       memory,
       transcriptLake,
       issueAccess,
-      installedIssueProjection,
       instructionsForStart: async (input) => {
         const prepared = await sessionInstructions.prepare(input)
         // A start that names no owner (none does today) gets no mounts: a provider needs it.

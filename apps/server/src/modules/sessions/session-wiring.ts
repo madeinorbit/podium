@@ -1247,26 +1247,19 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       ask: (msg) => bag.interactionAsk?.(msg),
     },
   })
-  // Teardown needs repository/view/state and autoContinue/daemonProjection.
+  // Teardown needs repository/state and autoContinue/daemonProjection.
   // Built here so every port target already exists. Early constructor ports
   // still call thin lifecycle facades that forward into this collaborator.
   // No dispose: this module owns no timer, loop, or async work.
   bag.sessionTeardown = new SessionTeardown({
     writer: bag.deps.writers.lifecycle,
     store,
-    view: bag.view,
     repository: bag.repository,
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
     now: () => bag.now(),
-    // The archive is a request column, by row (POD-8156): the auto-archive writes it as a
-    // request does, and a running session is parked in the same transaction.
-    setArchived: async ({ sessionId, archived }) => {
-      await bag.deps.columns.setArchived(bag.deps.writers.lifecycle, sessionId, archived)
-    },
     rearmUnread: (sessionId) => bag.rearmUnread(bag.deps.writers.lifecycle, sessionId),
     broadcastSessions: () => bag.broadcastSessions(),
-    installedIssueProjection: (issueId) => bag.deps.installedIssueProjection(issueId),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
     // The stop rule's input (POD-8055), read in the stop's transaction.
     savedActivity: async (sessionId) =>
@@ -1308,7 +1301,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     broadcastSessions: () => bag.broadcastSessions(),
     now: () => bag.now(),
     repository: bag.repository,
-    sessionTeardown: bag.sessionTeardown,
     sessions: bag.sessions,
     userState: bag.userState,
     store,

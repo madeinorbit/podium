@@ -782,7 +782,7 @@ export class IssueGitWorkflowModule {
     // carries it and no later probe is needed to clear "ready to merge".
     // After the stamp, not before: a probe finishing mid-commit still sees no
     // `landedAt` and would overwrite it. The pre-merge dirt count goes too: a
-    // freed worktree has none, and one close keeps is re-probed below.
+    // freed worktree has none.
     const cached = await this.store.gitState(id)
     await this.store.setGitState(id, {
       branch: now.branch,
@@ -793,17 +793,9 @@ export class IssueGitWorkflowModule {
       merged: true,
       ahead: 0,
     })
-    const issue = await this.crud().close(this.store.serverWriter, id, 'done')
-    // This branch just landed [POD-384]: settle its merge axis now, so the
-    // operator who pressed merge sees the "ready to merge" chip go rather than
-    // watching it outlive the merge until the next watch tick. Siblings whose
-    // own counts moved are the watch's job, not this action's.
-    // After the commit, not inside the span: the probe is a machine query, and a span that
-    // has closed by its answer refuses every read the probe makes [POD-3806].
-    afterCommit(() => {
-      void this.refreshGitState(id).catch(() => {})
-    }, 'issue-git-state-landed')
-    return issue
+    // The settled state and close are the whole landing. Leave later probes of
+    // a retained worktree to the normal Git watch, outside this worker run.
+    return await this.crud().close(this.store.serverWriter, id, 'done')
   }
 
   /** The issue as committed now, for a git effect's adapter answer (POD-6394). */

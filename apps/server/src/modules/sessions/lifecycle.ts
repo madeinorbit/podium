@@ -759,13 +759,6 @@ export class SessionLifecycle {
   private retireArchivedSurvivor(sessionId: SessionId): Promise<void> {
     return this.sessionTeardown.retireArchivedSurvivor(sessionId)
   }
-  tryAutoArchiveStoppedObserved(
-    ...args: Parameters<SessionMetaOps['tryAutoArchiveStoppedObserved']>
-  ): ReturnType<SessionMetaOps['tryAutoArchiveStoppedObserved']> {
-    return this.leased(args[0].sessionId, 'autoArchive', () =>
-      this.sessionMetaOps.tryAutoArchiveStoppedObserved(...args),
-    )
-  }
   // A person's rows, not the session's (POD-8157): no lease, no resident session.
   markSessionRead(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
     return this.sessionMetaOps.markSessionRead(writer, userId, sessionId)
