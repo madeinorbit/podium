@@ -254,6 +254,15 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
         for (const result of results.values()) {
           if (result.result !== 'excepted' && result.statuses.length === 0)
             fail(result.entry, 'no request of it reached A')
+          if (
+            result.how === 'sampled' &&
+            !result.statuses.some((status) => status >= 200 && status < 300)
+          ) {
+            fail(
+              result.entry,
+              'the generated input produced no successful answer; add a valid fixture or a documented exception before claiming coverage',
+            )
+          }
           console.info(
             `ROW ${result.entry} ${result.verdict} ${result.how} ${result.result} ${result.statuses.join(',') || '-'} ${[...new Set(result.servedBy)].join(',') || '-'}${result.machineDown ? ` down:${result.machineDown.status}/${result.machineDown.code}` : ''}${result.direct ? ` direct:${JSON.stringify(result.direct)}` : ''}`,
           )
