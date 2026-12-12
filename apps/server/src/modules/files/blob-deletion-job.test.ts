@@ -249,6 +249,62 @@ describe('ordinary file retention', () => {
     expect((await f.job())?.dueAt).toBe(4_000 + 14 * DAY)
   })
 
+  it('drains at most 500 exact requests per pass and removes their rows in batches', async () => {
+    const f = await fixture()
+    const keys = Array.from({ length: 503 }, (_, i) =>
+      blobKey(`artifacts/i/a/${String(i).padStart(4, '0')}`),
+    )
+    for (const key of keys) await f.put(key)
+    f.at(2_000)
+    await f.queue(keys)
+    f.at(2_000 + 14 * DAY)
+    f.calls.length = 0
+    await f.run()
+    expect(f.calls.filter((call) => call === 'delete')).toHaveLength(500)
+    expect(await f.store.blobDeletions.due(Number.MAX_SAFE_INTEGER)).toHaveLength(3)
+    await f.run()
+    expect(await f.store.blobDeletions.nextDue()).toBeUndefined()
+    expect(await f.job()).toBeUndefined()
+    const remaining = []
+    for await (const entry of f.raw.list(blobKey('artifacts/i/a'))) remaining.push(entry.key)
+    expect(remaining).toEqual([])
+  })
+
+  it('bounds and resumes an exact-key metadata search without deleting neighboring objects', async () => {
+    const f = await fixture(),
+      key = blobKey('artifacts/i/a/zzzz')
+    for (let i = 0; i < 501; i++) await f.put(`artifacts/i/a/${String(i).padStart(4, '0')}`)
+    await f.put(key)
+    f.at(2_000)
+    await f.queue([key])
+    f.at(2_000 + 14 * DAY)
+    f.calls.length = 0
+    await f.run()
+    expect(f.calls).toEqual(['list'])
+    expect(await f.raw.head(key)).toBeDefined()
+    expect((await f.job())?.payloadJson).toContain('0499')
+    await f.run()
+    expect(await f.raw.head(key)).toBeUndefined()
+    expect(await f.raw.head(blobKey('artifacts/i/a/0000'))).toBeDefined()
+    expect(await f.raw.head(blobKey('artifacts/i/a/0500'))).toBeDefined()
+    expect(await f.job()).toBeUndefined()
+  })
+
+  it('an old finish cannot remove a newer request for the same key', async () => {
+    const f = await fixture(),
+      key = blobKey('artifacts/i/a/file')
+    f.at(2_000)
+    await f.queue([key])
+    const old = await f.store.blobDeletions.due(Number.MAX_SAFE_INTEGER)
+    f.at(3_000)
+    await f.queue([key])
+    await f.store.blobDeletions.remove(old)
+    const rows = await f.store.blobDeletions.due(Number.MAX_SAFE_INTEGER)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.requestedAt).toBe(3_000)
+    expect(rows[0]?.dueAt).toBe(3_000 + 14 * DAY)
+  })
+
   it('the orphan audit does not report pending exact keys or prefix members', async () => {
     const f = await fixture()
     await f.put('artifacts/i/a/one')
