@@ -256,6 +256,7 @@
         "src/web-bundle-stamp.ts",
         "src/well-known-route.test.ts",
         "src/well-known-route.ts",
+        "src/workspace-activity.ts",
         "src/workspace-composition.imports.test.ts",
         "src/workspace-host.test.ts",
         "src/workspace-host.ts",

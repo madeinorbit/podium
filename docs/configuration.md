@@ -584,6 +584,19 @@ crosses it.
 | `PODIUM_INTERNAL_LISTEN` | `machine` processes | Where the internal listener binds, `<host>:<port>` (for example `0.0.0.0:18790`). A listener of its own, apart from the public one. |
 | `PODIUM_INTERNAL_URL` | `machine` processes | The address the other processes reach this one at, `http://` or `https://`, with no credentials (for example `http://10.0.3.7:18790`). Each process advertises its own. |
 | `PODIUM_INTERNAL_ENCRYPTED` | every process, optional | `1` or `true` when the deployment's internal network is encrypted (a mesh with mTLS, a private link). Default `0`. |
+| `PODIUM_INTERNAL_MAX_IN_FLIGHT` | `machine` processes, optional | Maximum concurrent calls on each listener across all workspaces. Default `64`. |
+| `PODIUM_INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE` | `machine` processes, optional | Maximum concurrent calls from one workspace on each listener. Default `8`. |
+
+Both limits take positive whole numbers. They also apply to the local pipe. Setting just the
+limits keeps that pipe local. Machine queries and live control calls share the slots, including
+while the listener reads their bodies. At either limit the listener immediately answers
+`busy` and the client app asks the person to try again. The machine stays connected.
+The `holds` ownership check bypasses both limits and goes directly to the live workspace lookup.
+
+When introducing these limits, upgrade callers first. Each `/machine-query` request must now
+name its workspace in the `x-podium-internal-workspace` header so the listener can check both
+limits before reading the body. The listener rejects a missing header or a mismatch with the
+workspace in the body.
 
 A `machine` process with the secret but without a listen address and an advertised address, a
 short secret, an equal current and previous secret, or a malformed value fails the boot,
@@ -734,7 +747,10 @@ other credential, a member's sign-in included, gets `401`):
 - `GET /operator/workspaces`: per workspace this process holds or worked for, its client
   sockets, daemon links, holds by reason, sessions held in memory, load duration, statements in
   the last minute, and per entry point (requests, socket frames, job runs) how many settled and
-  their summed wall time; the process's event-loop delay beside them when its loop accounting
+  their summed wall time. Each workspace's `pipe.inFlight` counts current calls on the internal
+  listener and `pipe.busy` counts refusals at either limit since the process began tracking that
+  workspace's activity. Dropping the workspace clears the refusal count.
+  The process also reports event-loop delay when its loop accounting
   runs (`PODIUM_LOOP_PROFILE` at `accounting` or above). No CPU and no memory figure.
 - `POST /operator/workspaces/<id>/drain`: drains the workspace from this process (reason
   `moved`: its sockets close with 4503); its next connection loads it again.
@@ -742,7 +758,7 @@ other credential, a member's sign-in included, gets `401`):
 They answer for the process that receives them, so reach each process on its own address
 inside the private network, never through the front router, which picks a process by workspace.
 A self-hosted server, or a hosted one without the token, does not register them. The same
-figures go to the log as one line per active workspace and interval (`workspace activity`,
+request, frame, job and statement figures go to the log as one line per active workspace and interval (`workspace activity`,
 namespace `server:workspace-activity`, 60 seconds): written by the workspace's first request,
 frame or job run after its interval ran out, and when it leaves the process, so no timer runs and
 an idle workspace writes nothing. They are not in the perf feed and not on `/version`.

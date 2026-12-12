@@ -271,7 +271,7 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'tracked',
     'workspace id',
     CASE.activity,
-    'requests, frames, jobs and statements per workspace (POD-8104); a drop ends its entry',
+    'requests, frames, jobs, statements and pipe refusals per workspace (POD-8104); a drop ends its entry',
     { perWorkspace: true },
   ),
   nothing(
@@ -1382,6 +1382,14 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
     'workspace id',
     CASE.jobQueries,
     "the link-less machine query service of a workspace a job asks in; a data drop (the worker's: its job store's drop) forgets it",
+    { perWorkspace: true },
+  ),
+  scoped(
+    `${S}modules/machine-queries/pipe.ts`,
+    'PipeLoad.byWorkspace',
+    'workspace id',
+    `${S}modules/machine-queries/pipe.test.ts#refuses a ninth query while another workspace still runs`,
+    'active calls per workspace, bounded by the listener limit and removed with the last call',
     { perWorkspace: true },
   ),
   // The background worker child's: the server's 300-cycle test does not run it (POD-8471).

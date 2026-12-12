@@ -3,7 +3,8 @@
  *
  * - `GET /operator/workspaces`: per workspace this process has loaded (live or data) or did work
  *   for, what it holds and what it did: client sockets, daemon links, holds by reason, sessions
- *   held in memory, load duration, statements in the last minute, and per entry point (requests,
+ *   held in memory, load duration, calls in flight and busy answers on the internal pipe,
+ *   statements in the last minute, and per entry point (requests,
  *   socket frames, job runs) the count and the summed wall time from start to settle; the
  *   process's event-loop delay beside them (when the process measures it).
  * - `POST /operator/workspaces/<id>/drain`: drain the workspace from this process, reason
@@ -60,6 +61,8 @@ export interface LiveWorkspaceFigures {
 
 /** The process's hosts, as these routes read them. */
 export interface OperatorHosts {
+  /** The listener's active calls, including bodies still being read. */
+  readonly pipeInFlight?: ReadonlyMap<string, number>
   readonly data: {
     figures(): HostedWorkspaceFigures[]
     drain(id: WorkspaceId, reason: 'moved'): Promise<void>
@@ -108,6 +111,7 @@ interface HostFigures {
 
 export interface OperatorWorkspaceFigures {
   readonly workspaceId: WorkspaceId
+  readonly pipe: { readonly inFlight: number; readonly busy: number }
   /** Its data composition here, or null. */
   readonly data: HostFigures | null
   /** Its live composition here (machine role), or null. */
@@ -155,11 +159,13 @@ export function operatorWorkspaceFigures(hosts: OperatorHosts): OperatorWorkspac
   const data = new Map(hosts.data.figures().map((entry) => [entry.id, entry]))
   const live = new Map((hosts.live?.figures() ?? []).map((entry) => [entry.id, entry]))
   const ids = new Set<WorkspaceId>([...data.keys(), ...live.keys(), ...workspacesWithActivity()])
+  for (const id of hosts.pipeInFlight?.keys() ?? []) ids.add(asWorkspaceId(id))
   return [...ids].sort().map((id) => {
     const activity = workspaceActivityFigures(id)
     const liveEntry = live.get(id)
     return {
       workspaceId: id,
+      pipe: { inFlight: hosts.pipeInFlight?.get(id) ?? 0, busy: activity?.pipeBusy ?? 0 },
       data: hostFigures(data.get(id)),
       live:
         liveEntry === undefined

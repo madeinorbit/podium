@@ -7,13 +7,17 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { type AddressInfo, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asWorkspaceId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
+import { resetWorkspaceActivity, workspaceActivityFigures } from '../../workspace-activity'
 import {
   HOLDS_PIPE_PATH,
   type HoldsAnswer,
   type HoldsCall,
   INTERNAL_ENCRYPTED_ENV,
   INTERNAL_LISTEN_ENV,
+  INTERNAL_MAX_IN_FLIGHT_ENV,
+  INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE_ENV,
   INTERNAL_SECRET_ENV,
   INTERNAL_SECRET_PREVIOUS_ENV,
   INTERNAL_URL_ENV,
@@ -23,8 +27,10 @@ import {
   MACHINE_QUERY_PIPE_PATH,
   networkLinkHolderPipe,
   PIPE_SECRET_HEADER,
+  PIPE_WORKSPACE_HEADER,
   PipeBroken,
   type RelayCall,
+  type RelayHandler,
   resolveLinkHolderPipeSettings,
 } from './pipe'
 
@@ -40,6 +46,7 @@ const CALL: RelayCall = {
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  resetWorkspaceActivity()
 })
 
 function stateDir(): string {
@@ -122,6 +129,7 @@ describe('the local adapter', () => {
     close.abort(new Error('the caller went away'))
     await handlerAborted
     expect(await calling).toMatchObject({ message: 'the caller went away' })
+    expect(holder.inFlight.size).toBe(0)
   })
 
   it('a listener that is gone: PipeBroken, at once', async () => {
@@ -268,7 +276,11 @@ describe('the holds question (POD-8180)', () => {
 })
 
 describe('the network adapter', () => {
-  async function listening(encrypted = false, secret = SECRET, previousSecret?: string) {
+  async function listening(
+    query: RelayHandler = async () => ({ ok: true, answer: 'yes' }),
+    secret = SECRET,
+    previousSecret?: string,
+  ) {
     const probe = createServer()
     await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
     const port = (probe.address() as AddressInfo).port
@@ -279,22 +291,135 @@ describe('the network adapter', () => {
         advertise: `http://127.0.0.1:${port}`,
         secret,
         ...(previousSecret === undefined ? {} : { previousSecret }),
-        encrypted,
+        encrypted: false,
       }),
     )
-    await pipe.listen(async () => ({ ok: true, answer: 'yes' }), notHeld('network'))
+    await pipe.listen(query, notHeld('network'))
     return pipe
   }
+
+  /** Fill exactly eight slots per workspace. The test decides when the slow calls finish. */
+  async function holding(count: number) {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let ready!: () => void
+    const full = new Promise<void>((resolve) => {
+      ready = resolve
+    })
+    let started = 0
+    const pipe = await listening(async () => {
+      if (++started <= count) {
+        if (started === count) ready()
+        await pending
+      }
+      return { ok: true, answer: 'yes' }
+    })
+    const caller = networkLinkHolderPipe({ secret: SECRET, encrypted: false })
+    const address = pipe.address as string
+    const ask = (call: RelayCall) =>
+      caller.call(address, call, { signal: new AbortController().signal })
+    const slow = Array.from({ length: count }, (_, index) =>
+      ask({ ...CALL, workspaceId: `ws-${1 + Math.floor(index / 8)}` }),
+    )
+    cleanups.push(async () => {
+      release()
+      await Promise.all(slow)
+    })
+    await full
+    return { pipe, caller, address, ask, release, slow }
+  }
+
+  const busy = (workspaceId: string) =>
+    workspaceActivityFigures(asWorkspaceId(workspaceId))?.pipeBusy ?? 0
+
+  it('refuses a ninth query while another workspace still runs', async () => {
+    const { ask, release, slow, pipe } = await holding(8)
+    expect(await ask(CALL)).toEqual({ ok: false, reason: 'busy' })
+    expect(await ask({ ...CALL, workspaceId: 'ws-2' })).toEqual({ ok: true, answer: 'yes' })
+    expect([...pipe.inFlight]).toEqual([['ws-1', 8]])
+    expect(busy('ws-1')).toBe(1)
+    expect(busy('ws-2')).toBe(0)
+    release()
+    await Promise.all(slow)
+    expect(pipe.inFlight.size).toBe(0)
+    expect(busy('ws-1')).toBe(1)
+    expect(await ask(CALL)).toEqual({ ok: true, answer: 'yes' })
+  })
+
+  it('answers holds within 100 ms with 64 calls in flight and refuses another workspace', async () => {
+    const { caller, address, ask, pipe } = await holding(64)
+    const started = performance.now()
+    const answer = await caller.holds(
+      address,
+      { workspaceId: CALL.workspaceId, holder: 'network' },
+      { signal: new AbortController().signal },
+    )
+    const elapsed = performance.now() - started
+    expect(answer).toEqual({ holder: 'network', loaded: false })
+    expect(elapsed).toBeLessThan(100)
+    expect(await ask({ ...CALL, workspaceId: 'ws-9' })).toEqual({ ok: false, reason: 'busy' })
+    expect([...pipe.inFlight.values()]).toEqual(Array(8).fill(8))
+    expect(busy('ws-1')).toBe(0)
+    expect(busy('ws-9')).toBe(1)
+  })
+
+  it('shares the limit with live control and refuses before parsing a query body', async () => {
+    const { ask, address } = await holding(8)
+    expect(await ask({ ...CALL, callId: crypto.randomUUID() })).toEqual({
+      ok: false,
+      reason: 'busy',
+    })
+    const post = (secret: string) =>
+      fetch(`${address}${MACHINE_QUERY_PIPE_PATH}`, {
+        method: 'POST',
+        headers: { [PIPE_WORKSPACE_HEADER]: CALL.workspaceId, [PIPE_SECRET_HEADER]: secret },
+        body: '{',
+      })
+    expect((await post('incorrect')).status).toBe(401)
+    expect(await (await post(SECRET)).json()).toEqual({ ok: false, reason: 'busy' })
+    expect(busy('ws-1')).toBe(2)
+  })
+
+  it('releases slots after invalid bodies, mismatched workspaces and handler errors', async () => {
+    let dispatched = 0
+    const pipe = await listening(async () => {
+      dispatched++
+      throw new Error('test handler failed')
+    })
+    const post = (body: string) =>
+      fetch(`${pipe.address}${MACHINE_QUERY_PIPE_PATH}`, {
+        method: 'POST',
+        headers: { [PIPE_WORKSPACE_HEADER]: CALL.workspaceId, [PIPE_SECRET_HEADER]: SECRET },
+        body,
+      })
+    expect((await post('{')).status).toBe(400)
+    expect((await post(JSON.stringify({ ...CALL, workspaceId: 'ws-2' }))).status).toBe(400)
+    expect((await post(JSON.stringify(CALL))).status).toBe(500)
+    expect(dispatched).toBe(1)
+    expect(pipe.inFlight.size).toBe(0)
+  })
 
   it('refuses a call without the secret or with a wrong one (401)', async () => {
     const pipe = await listening()
     const url = `${pipe.address}${MACHINE_QUERY_PIPE_PATH}`
     const post = (headers: Record<string, string>) =>
-      fetch(url, { method: 'POST', headers, body: JSON.stringify(CALL) })
+      fetch(url, {
+        method: 'POST',
+        headers: { ...headers, [PIPE_WORKSPACE_HEADER]: CALL.workspaceId },
+        body: JSON.stringify(CALL),
+      })
     expect((await post({})).status).toBe(401)
     expect((await post({ [PIPE_SECRET_HEADER]: 'x'.repeat(40) })).status).toBe(401)
     expect((await post({ [PIPE_SECRET_HEADER]: SECRET.slice(1) })).status).toBe(401)
     expect((await post({ [PIPE_SECRET_HEADER]: SECRET })).status).toBe(200)
+    const noWorkspace = await fetch(url, {
+      method: 'POST',
+      headers: { [PIPE_SECRET_HEADER]: SECRET },
+      body: JSON.stringify(CALL),
+    })
+    expect(noWorkspace.status).toBe(400)
   })
 
   it('a caller with the secret gets the answer; another path is 404', async () => {
@@ -332,12 +457,17 @@ describe('the network adapter', () => {
     },
   ]) {
     it(`rotation: ${phase}; accepts the right secrets and sends current only`, async () => {
-      const pipe = await listening(false, secret, previousSecret)
+      const pipe = await listening(undefined, secret, previousSecret)
       for (const sent of [oldSecret, newSecret, 'c'.repeat(40), 'short', undefined]) {
         for (const path of [MACHINE_QUERY_PIPE_PATH, HOLDS_PIPE_PATH]) {
           const response = await fetch(`${pipe.address}${path}`, {
             method: 'POST',
-            headers: sent === undefined ? {} : { [PIPE_SECRET_HEADER]: sent },
+            headers: {
+              ...(sent === undefined ? {} : { [PIPE_SECRET_HEADER]: sent }),
+              ...(path === MACHINE_QUERY_PIPE_PATH
+                ? { [PIPE_WORKSPACE_HEADER]: CALL.workspaceId }
+                : {}),
+            },
             body: JSON.stringify(
               path === HOLDS_PIPE_PATH ? { workspaceId: 'ws-1', holder: 'network' } : CALL,
             ),
@@ -352,7 +482,7 @@ describe('the network adapter', () => {
         ...(previousSecret === undefined ? {} : { previousSecret }),
         encrypted: false,
       })
-      const currentOnly = await listening(false, secret)
+      const currentOnly = await listening(undefined, secret)
       const options = { signal: new AbortController().signal }
       const holds = { workspaceId: 'ws-1', holder: 'network' }
       await expect(caller.call(currentOnly.address as string, CALL, options)).resolves.toEqual({
@@ -364,7 +494,7 @@ describe('the network adapter', () => {
         loaded: false,
       })
       if (previousSecret !== undefined) {
-        const previousOnly = await listening(false, previousSecret)
+        const previousOnly = await listening(undefined, previousSecret)
         await expect(caller.call(previousOnly.address as string, CALL, options)).rejects.toThrow(
           '401',
         )
@@ -429,10 +559,27 @@ describe('the settings', () => {
       ),
     ).toEqual({
       listen: { hostname: '0.0.0.0', port: 18790 },
+      limits: { total: 64, perWorkspace: 8 },
       advertise: 'http://machine-1.internal:18790',
       secret: SECRET,
       encrypted: true,
     })
+  })
+
+  it('reads listener limits at startup and refuses invalid values by name', () => {
+    const env = {
+      [INTERNAL_SECRET_ENV]: SECRET,
+      [INTERNAL_LISTEN_ENV]: '127.0.0.1:18790',
+      [INTERNAL_URL_ENV]: 'http://127.0.0.1:18790',
+      [INTERNAL_MAX_IN_FLIGHT_ENV]: '10',
+      [INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE_ENV]: '2',
+    }
+    expect(resolveLinkHolderPipeSettings(env, true)?.limits).toEqual({ total: 10, perWorkspace: 2 })
+    for (const key of [INTERNAL_MAX_IN_FLIGHT_ENV, INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE_ENV]) {
+      for (const value of ['0', '-1', '1.5', 'many']) {
+        expect(() => resolveLinkHolderPipeSettings({ ...env, [key]: value }, true)).toThrow(key)
+      }
+    }
   })
 
   it('a process that only calls needs only the secret', () => {

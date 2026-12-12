@@ -1237,6 +1237,8 @@ async function bootServer(
       ),
       [at('modules/machine-queries/job-queries.ts', 'createJobMachineQueries services')]:
         jobQueries.size,
+      [at('modules/machine-queries/pipe.ts', 'PipeLoad.byWorkspace')]:
+        machineQueryPipe?.pipe.inFlight.size ?? 0,
       [at('file-storage.ts', 'createServerFileStorage others')]: fileStorage.keptWorkspaces,
     }
   }
@@ -1462,6 +1464,7 @@ async function bootServer(
       lifecycle: database.workspaceLifecycle,
       hosts: {
         data: dataHost,
+        ...(machineQueryPipe ? { pipeInFlight: machineQueryPipe.pipe.inFlight } : {}),
         ...(liveHost
           ? {
               live: {

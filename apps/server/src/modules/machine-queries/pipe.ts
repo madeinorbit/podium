@@ -12,7 +12,9 @@
  * that id at most once, and answers `unknown` when it sent it and cannot say whether it happened.
  * The asker never calls twice for one action.
  *
- * One HTTP request per call (`POST /machine-query`), so closing the call is closing the request:
+ * One HTTP request per call (`POST /machine-query`). The caller names the workspace in a header
+ * too so the listener can refuse excess calls with `busy` before reading a query body. Closing
+ * the call is closing the request:
  * the link holder's handler gets an aborted signal and cancels the query on the machine, and an
  * asker whose link holder dies gets a broken call at once. Nothing is written or kept: the
  * request and the answer pass through the memory of the two processes and this pipe.
@@ -57,6 +59,7 @@ import {
   MachineQueryReason,
 } from '@podium/protocol'
 import { z } from 'zod'
+import { countPipeBusy } from '../../workspace-activity'
 
 const log = createLogger('server:machine-query-pipe')
 
@@ -66,17 +69,23 @@ export const MACHINE_QUERY_PIPE_PATH = '/machine-query'
 export const HOLDS_PIPE_PATH = '/holds'
 /** The header a network call carries the deployment's secret in. */
 export const PIPE_SECRET_HEADER = 'x-podium-internal-secret'
+/** The workspace charged for a call, checked against the query before dispatch. */
+export const PIPE_WORKSPACE_HEADER = 'x-podium-internal-workspace'
 /** The largest body either way: the largest answer and room for its frame. */
 const PIPE_MAX_BODY_BYTES = MACHINE_QUERY_MAX_ANSWER_BYTES + 64 * 1024
+/** Two 256-character strings, even if every character is a six-byte JSON escape. */
+const HOLDS_MAX_BYTES = 4096
 /** Above the longest time limit a query may have, so the listener never ends a waiting call. */
 const PIPE_IDLE_TIMEOUT_S = 255
 /** The longest Unix socket path used in the state folder (the Sync child's rule). */
 const MAX_SOCKET_PATH = 100
 
+const PipeWorkspace = z.string().min(1).max(256)
+
 /** One call: the query the asking process passes to the link holder. */
 export const RelayCall = z
   .object({
-    workspaceId: z.string().min(1).max(256),
+    workspaceId: PipeWorkspace,
     machineId: MachineIdField,
     kind: z.string().min(1).max(MACHINE_QUERY_KIND_MAX),
     request: z.unknown(),
@@ -115,7 +124,7 @@ export type RelayHandler = (call: RelayCall, signal: AbortSignal) => Promise<Rel
 
 /** The `holds` question: does the process named `holder` hold `workspaceId` live? */
 export const HoldsCall = z
-  .object({ workspaceId: z.string().min(1).max(256), holder: z.string().min(1).max(256) })
+  .object({ workspaceId: PipeWorkspace, holder: z.string().min(1).max(256) })
   .strict()
 export type HoldsCall = z.infer<typeof HoldsCall>
 
@@ -180,6 +189,8 @@ export interface LinkHolderPipe {
   readonly kind: 'local' | 'network'
   /** How other processes reach this one, once it listens; `undefined` before or without. */
   readonly address: string | undefined
+  /** Calls this listener is serving now, by workspace. Empty for a caller-only pipe. */
+  readonly inFlight: ReadonlyMap<string, number>
   /** Start listening; `handler` answers every machine query, `holds` every `holds`. Once per pipe. */
   listen(handler: RelayHandler, holds: HoldsHandler): Promise<void>
   /**
@@ -213,16 +224,47 @@ export function pipeSecretMatches(
   return currentMatches || previousMatches
 }
 
-/** What a listener answers with. */
-interface PipeHandlers {
-  readonly query: RelayHandler
-  readonly holds: HoldsHandler
+const DEFAULT_PIPE_LIMITS = { total: 64, perWorkspace: 8 } as const
+interface PipeLimits {
+  readonly total: number
+  readonly perWorkspace: number
+}
+
+/** One listener's slots. Never queue, and keep no entry after the last call settles. */
+class PipeLoad {
+  private total = 0
+  readonly byWorkspace = new Map<string, number>()
+
+  constructor(private readonly limits: PipeLimits = DEFAULT_PIPE_LIMITS) {}
+
+  admit(id: string): boolean {
+    const active = this.byWorkspace.get(id) ?? 0
+    if (this.total >= this.limits.total || active >= this.limits.perWorkspace) {
+      countPipeBusy(id)
+      return false
+    }
+    this.total++
+    this.byWorkspace.set(id, active + 1)
+    return true
+  }
+
+  release(id: string): void {
+    const active = this.byWorkspace.get(id)
+    if (active === undefined) throw new Error('no active pipe call to release')
+    this.total--
+    if (active === 1) this.byWorkspace.delete(id)
+    else this.byWorkspace.set(id, active - 1)
+  }
+}
+
+function badRequest(): Response {
+  return new Response('bad request', { status: 400 })
 }
 
 /** The listener's answer to one request. */
 async function answer(
   request: Request,
-  handlers: PipeHandlers,
+  handlers: { query: RelayHandler; holds: HoldsHandler; load: PipeLoad },
   secret: string | undefined,
   previousSecret?: string,
 ): Promise<Response> {
@@ -233,21 +275,30 @@ async function answer(
     return new Response('unauthorized', { status: 401 })
   }
   if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return new Response('bad request', { status: 400 })
-  }
+  // The ownership check always goes straight to the live host lookup. Only its own small
+  // question may take this path, even when every query slot is occupied.
   if (url.pathname === HOLDS_PIPE_PATH) {
-    const parsed = HoldsCall.safeParse(body)
-    if (!parsed.success) return new Response('bad request', { status: 400 })
+    const length = Number(request.headers.get('content-length'))
+    if (!(length > 0 && length <= HOLDS_MAX_BYTES)) return badRequest()
+    const parsed = HoldsCall.safeParse(await request.json().catch(() => undefined))
+    if (!parsed.success) return badRequest()
     return Response.json(handlers.holds(parsed.data))
   }
-  const parsed = RelayCall.safeParse(body)
-  if (!parsed.success) return new Response('bad request', { status: 400 })
-  const result = await handlers.query(parsed.data, request.signal)
-  return Response.json(result)
+
+  const workspace = PipeWorkspace.safeParse(request.headers.get(PIPE_WORKSPACE_HEADER))
+  if (!workspace.success) return badRequest()
+  const id = workspace.data
+  if (!handlers.load.admit(id)) {
+    // Both askers understand this refusal: nothing went to the machine, and its link stays.
+    return Response.json({ ok: false, reason: 'busy' } satisfies RelayResult)
+  }
+  try {
+    const parsed = RelayCall.safeParse(await request.json().catch(() => undefined))
+    if (!parsed.success || parsed.data.workspaceId !== id) return badRequest()
+    return Response.json(await handlers.query(parsed.data, request.signal))
+  } finally {
+    handlers.load.release(id)
+  }
 }
 
 /** Is `hostname` this computer? */
@@ -287,7 +338,7 @@ function holdsAt(
 async function postTo<T>(
   address: string,
   path: string,
-  body: unknown,
+  body: RelayCall | HoldsCall,
   signal: AbortSignal,
   secret: string | undefined,
   shape: z.ZodType<T>,
@@ -296,7 +347,10 @@ async function postTo<T>(
   let url: string
   const init: RequestInit & { unix?: string } = {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(path === MACHINE_QUERY_PIPE_PATH ? { [PIPE_WORKSPACE_HEADER]: body.workspaceId } : {}),
+    },
     body: JSON.stringify(body),
     signal,
     ...(options.fresh ? { keepalive: false } : {}),
@@ -421,14 +475,17 @@ export function localLinkHolderPipe(options: {
   readonly holder: string
   readonly platform?: NodeJS.Platform
   readonly secret?: string
+  readonly limits?: PipeLimits
 }): LinkHolderPipe & { readonly secret: string | undefined } {
   const unix = (options.platform ?? process.platform) !== 'win32'
   const secret = unix ? undefined : (options.secret ?? randomBytes(32).toString('base64url'))
+  const load = new PipeLoad(options.limits)
   let server: BunServer | undefined
   let socketPath: string | undefined
   let address: string | undefined
   return {
     kind: 'local',
+    inFlight: load.byWorkspace,
     secret,
     get address() {
       return address
@@ -439,7 +496,7 @@ export function localLinkHolderPipe(options: {
         const path = await claimSocketPath(localPipeFolder(options.stateDir), options.holder)
         server = serve({
           unix: path,
-          fetch: (request) => answer(request, { query, holds }, undefined),
+          fetch: (request) => answer(request, { query, holds, load }, undefined),
         })
         chmodSync(path, 0o600)
         socketPath = path
@@ -448,7 +505,7 @@ export function localLinkHolderPipe(options: {
         server = serve({
           hostname: '127.0.0.1',
           port: 0,
-          fetch: (request) => answer(request, { query, holds }, secret),
+          fetch: (request) => answer(request, { query, holds, load }, secret),
         })
         address = `http://127.0.0.1:${server.port}`
       }
@@ -483,6 +540,7 @@ export function localLinkHolderPipe(options: {
 
 /** The network adapter's settings, as {@link resolveLinkHolderPipeSettings} reads them. */
 export interface NetworkPipeSettings {
+  readonly limits?: PipeLimits
   /** Where the internal listener binds; absent in a process that only calls. */
   readonly listen?: { readonly hostname: string; readonly port: number }
   /** The address other processes reach this one at; required with `listen`. */
@@ -497,10 +555,12 @@ export interface NetworkPipeSettings {
 
 /** THE NETWORK ADAPTER: an HTTP listener on an internal port, a shared secret on every call. */
 export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolderPipe {
+  const load = new PipeLoad(settings.limits)
   let server: BunServer | undefined
   let address: string | undefined
   return {
     kind: 'network',
+    inFlight: load.byWorkspace,
     get address() {
       return address
     },
@@ -515,7 +575,7 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
         hostname: settings.listen.hostname,
         port: settings.listen.port,
         fetch: (request) =>
-          answer(request, { query, holds }, settings.secret, settings.previousSecret),
+          answer(request, { query, holds, load }, settings.secret, settings.previousSecret),
       })
       address = settings.advertise
       log.info('machine query pipe listening', {
@@ -554,13 +614,32 @@ export const INTERNAL_URL_ENV = 'PODIUM_INTERNAL_URL'
 export const INTERNAL_SECRET_ENV = 'PODIUM_INTERNAL_SECRET'
 export const INTERNAL_SECRET_PREVIOUS_ENV = 'PODIUM_INTERNAL_SECRET_PREVIOUS'
 export const INTERNAL_ENCRYPTED_ENV = 'PODIUM_INTERNAL_ENCRYPTED'
+export const INTERNAL_MAX_IN_FLIGHT_ENV = 'PODIUM_INTERNAL_MAX_IN_FLIGHT'
+export const INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE_ENV =
+  'PODIUM_INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE'
+
+/** These settings apply to either listener. Setting a cap alone never selects the network. */
+function pipeLimits(env: NodeJS.ProcessEnv): PipeLimits {
+  function limit(name: string, fallback: number): number {
+    const raw = env[name]?.trim()
+    if (!raw) return fallback
+    const value = Number(raw)
+    if (!Number.isSafeInteger(value) || value < 1)
+      throw new Error(`${name} must be a positive whole number`)
+    return value
+  }
+  return {
+    total: limit(INTERNAL_MAX_IN_FLIGHT_ENV, DEFAULT_PIPE_LIMITS.total),
+    perWorkspace: limit(INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE_ENV, DEFAULT_PIPE_LIMITS.perWorkspace),
+  }
+}
 
 /** The shortest secret a deployment may set. */
 const MIN_SECRET_LENGTH = 32
 
 /**
- * Which adapter this process uses, from its environment. None of `PODIUM_INTERNAL_*` set: the
- * local adapter (every self-hosted server). Otherwise the network adapter, and a setting that is
+ * Which adapter this process uses, from its environment. No network settings: the local adapter
+ * (every self-hosted server). Otherwise the network adapter, and a setting that is
  * missing or malformed fails the boot with a message naming the variable. `listens`: this process
  * holds daemon links (the `machine` role), so it needs a listen address and an advertised one.
  */
@@ -635,6 +714,7 @@ export function resolveLinkHolderPipeSettings(
   }
   return {
     listen: { hostname: (match[1] as string).replace(/^\[|\]$/g, ''), port },
+    limits: pipeLimits(env),
     advertise: advertise.replace(/\/+$/, ''),
     secret,
     ...(previousSecret === undefined ? {} : { previousSecret }),
@@ -659,6 +739,7 @@ export function linkHolderPipeFor(options: {
   return localLinkHolderPipe({
     stateDir: options.stateDir,
     holder: options.holder,
+    ...(options.listens ? { limits: pipeLimits(options.env) } : {}),
     ...(options.platform === undefined ? {} : { platform: options.platform }),
     ...(secret === undefined ? {} : { secret }),
   })

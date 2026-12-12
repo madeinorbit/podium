@@ -19,6 +19,7 @@ import {
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import {
+  countPipeBusy,
   countWorkspaceStatement,
   recordWorkspaceEntry,
   resetWorkspaceActivity,
@@ -48,6 +49,7 @@ function hosts(events: string[]): OperatorHosts {
     },
   ]
   return {
+    pipeInFlight: new Map([[A, 3]]),
     data: {
       figures: () => data,
       drain: async (id, reason) => void events.push(`data ${id} ${reason}`),
@@ -107,6 +109,7 @@ describe('the operator routes', () => {
     countWorkspaceStatement(A)
     countWorkspaceStatement(A)
     recordWorkspaceEntry(B, 'request', 5)
+    countPipeBusy(B)
     const response = await app().request('/operator/workspaces', {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
@@ -120,6 +123,7 @@ describe('the operator routes', () => {
     expect(body.workspaces).toEqual([
       {
         workspaceId: A,
+        pipe: { inFlight: 3, busy: 0 },
         data: { state: 'serving', holds: { live: 1, request: 2 }, loadMs: 12 },
         live: {
           state: 'serving',
@@ -138,6 +142,7 @@ describe('the operator routes', () => {
       },
       {
         workspaceId: B,
+        pipe: { inFlight: 0, busy: 1 },
         data: { state: 'serving', holds: { request: 1 }, loadMs: 7 },
         live: null,
         entries: {

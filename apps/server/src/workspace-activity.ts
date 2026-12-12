@@ -48,6 +48,8 @@ export interface WorkspaceActivityFigures {
   readonly entries: Readonly<Record<WorkspaceEntryPoint, EntryFigures>>
   /** Statements run in the workspace's log context in the last 60 seconds. */
   readonly statementsLastMinute: number
+  /** Calls refused at this process's machine query listener since tracking began. */
+  readonly pipeBusy: number
 }
 
 /** The process's event-loop delay, ms, when this process measures it. */
@@ -67,6 +69,7 @@ interface Tracked {
   window: Record<WorkspaceEntryPoint, Counter>
   windowStart: number
   windowStatements: number
+  pipeBusy: number
   /** Statements per second over the last minute: `seconds[i]` is the second `counts[i]` counts. */
   readonly seconds: Float64Array
   readonly counts: Float64Array
@@ -122,6 +125,7 @@ function touch(workspaceId: WorkspaceId, now: number, recent: boolean): Tracked 
       window: counters(),
       windowStart: now,
       windowStatements: 0,
+      pipeBusy: 0,
       seconds: new Float64Array(STATEMENT_SECONDS).fill(-1),
       counts: new Float64Array(STATEMENT_SECONDS),
     }
@@ -144,6 +148,11 @@ export function recordWorkspaceEntry(
     counter.wallMs += wallMs
   }
   if (now - record.windowStart >= settings.intervalMs) report(id, record, now)
+}
+
+/** Keep refusals with the bounded activity figures, separate from the listener's active slots. */
+export function countPipeBusy(workspaceId: string): void {
+  touch(workspaceId as WorkspaceId, settings.now(), true).pipeBusy++
 }
 
 /** One statement ran in `workspaceId`'s log context. */
@@ -179,7 +188,11 @@ export function workspaceActivityFigures(
   if (record === undefined) return undefined
   const entries = {} as Record<WorkspaceEntryPoint, EntryFigures>
   for (const entry of ENTRY_POINTS) entries[entry] = { ...record.totals[entry] }
-  return { entries, statementsLastMinute: statementsLastMinute(record, settings.now()) }
+  return {
+    entries,
+    statementsLastMinute: statementsLastMinute(record, settings.now()),
+    pipeBusy: record.pipeBusy,
+  }
 }
 
 /** The ids with figures, least recently active first. */

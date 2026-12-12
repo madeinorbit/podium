@@ -1219,6 +1219,23 @@ describe('live control over the relay: never a second send (POD-8123)', () => {
     expect(holder.sent).toHaveLength(0)
   })
 
+  it('a busy listener asks the caller to try again and leaves the link alone', async () => {
+    const { asking, toHolder, rows, holder } = relayed()
+    toHolder.state.answer = async () => ({ ok: false, reason: 'busy' })
+    for (const call of [
+      () => asking.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'read' }),
+      () => asking.act(TEST_CONTROL, LAPTOP, { text: 'click' }),
+    ]) {
+      await expect(call()).rejects.toMatchObject({
+        reason: 'busy',
+        message: expect.stringContaining('Try again'),
+      })
+    }
+    expect(toHolder.calls).toHaveLength(2)
+    expect(rows.release).not.toHaveBeenCalled()
+    expect(holder.sent).toHaveLength(0)
+  })
+
   it('the same call passed to the holder twice is sent once; the second is unknown', async () => {
     const { holder, holderService, asking, toHolder } = relayed()
     let second: Promise<RelayResult> | undefined
