@@ -495,7 +495,7 @@ window.fetch = (async (input: RequestInfo | URL) => {
     if (params.get('viewer') === 'error')
       return Response.json({ error: 'Unavailable' }, { status: 503 })
     return Response.json({
-      capabilities: {addMachine: true},
+      capabilities: { addMachine: true },
       sections: member ? [] : ['people', 'access', 'machines', 'instance', 'audit'],
     })
   }
@@ -519,7 +519,14 @@ window.fetch = (async (input: RequestInfo | URL) => {
           ]
         : [],
     })
-  if (path === '/auth/status' && hosted) return Response.json({capabilities:accountCapabilities, authed:true, needsAuth:true, userId:'demo', prompt:'email-password'})
+  if (path === '/auth/status' && hosted)
+    return Response.json({
+      capabilities: accountCapabilities,
+      authed: true,
+      needsAuth: true,
+      userId: 'demo',
+      prompt: 'email-password',
+    })
   if (path === '/auth/status' && passwordless)
     return Response.json({
       needsAuth: false,

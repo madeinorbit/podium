@@ -1,7 +1,7 @@
 import type { ClientServerCapabilities, ServerReadiness } from '@podium/model'
 import type { Hono } from 'hono'
-import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import type { MembershipCatchUpStatus } from './identity/identity-changes'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 
 export function publicServerInfo(capabilities: ServerCapabilities) {
   // Unbound and public even on hosted. Never spread internal flags or workspace data.

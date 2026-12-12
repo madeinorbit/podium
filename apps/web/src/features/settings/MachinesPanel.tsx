@@ -1,5 +1,5 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useUi } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { observer } from '@podium/client-graph/react'
 import { Plus } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
@@ -52,8 +52,9 @@ export const MachinesPanel = observer(function MachinesPanel() {
             onClick={() =>
               openTakeover({
                 title: 'Add a machine',
-                description:
-                  hosted ? 'Connect a computer to run agents in this workspace.' : 'Install Podium on another computer and connect it here. It takes about a minute.',
+                description: hosted
+                  ? 'Connect a computer to run agents in this workspace.'
+                  : 'Install Podium on another computer and connect it here. It takes about a minute.',
                 content: <AddMachineFlow />,
               })
             }
@@ -67,11 +68,20 @@ export const MachinesPanel = observer(function MachinesPanel() {
       {hosted && canAdd && desktop?.launchMode === 'client' && !alreadyPaired && (
         <div className="mb-3 flex items-center justify-between gap-3">
           <p className="settings-prose">Run agents on this computer with Podium Cloud.</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => openTakeover({
-            title:'Add this computer',
-            description:'Connect this computer to your workspace with a one-time command.',
-            content:<AddMachineFlow thisComputer />,
-          })}>Add this computer</Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              openTakeover({
+                title: 'Add this computer',
+                description: 'Connect this computer to your workspace with a one-time command.',
+                content: <AddMachineFlow thisComputer />,
+              })
+            }
+          >
+            Add this computer
+          </Button>
         </div>
       )}
       {serverTransfer && <ActiveServerMove canRecover={admin} />}

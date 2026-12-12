@@ -109,8 +109,7 @@ export const PrivacySection = observer(function PrivacySection({
         )}
         {suppressed && (
           <p data-testid="telemetry-suppressed" className="settings-prose mb-3 text-warning">
-            {suppressed} is set in this server's environment — reports from this workspace are
-            disabled entirely.
+            {suppressed} disables all reports from this workspace.
           </p>
         )}
         {state &&
@@ -329,7 +328,9 @@ function TranscriptMirrorRow({
         : null
   const checked = forcedBy ? (resolvedOn ?? true) : (settings.transcripts.mirror ?? true)
   const { hosted } = useServerCapabilities()
-  const label = hosted ? 'Keep a copy of every transcript in Podium Cloud' : 'Keep a copy of every transcript on the server'
+  const label = hosted
+    ? 'Keep a copy of every transcript in Podium Cloud'
+    : 'Keep a copy of every transcript on the server'
 
   return (
     <Row

@@ -1,4 +1,3 @@
-import { currentWorkspaceSlug } from '@/lib/workspace-request'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { SettingsPage } from '@podium/client-core/ui-state'
 import { ArrowLeft, ChevronRight, Lock, Search, Users } from 'lucide-react'
@@ -17,11 +16,12 @@ import { AppSheet } from '@/app/AppSheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { currentWorkspaceSlug } from '@/lib/workspace-request'
 import { AdminViewerError } from './AdminViewerError'
 import type { AdminViewer } from './admin-viewer'
 import {
-  SETTINGS_GROUPS,
   pageForServer,
+  SETTINGS_GROUPS,
   type SettingsSearchResult,
   searchSettings,
   settingsPage,
@@ -167,7 +167,9 @@ export function SettingsFrame({
         ? 'The computers you look after or may run agents on.'
         : definition.description
   const groups = visibleSettingsGroups(SETTINGS_GROUPS, viewer.sections)
-  const pages = groups.flatMap((group) => group.tabs).map(entry => pageForServer(entry, capabilities))
+  const pages = groups
+    .flatMap((group) => group.tabs)
+    .map((entry) => pageForServer(entry, capabilities))
   const requiredSection = adminSectionOf(page)
   const pageOffered = requiredSection === undefined || viewer.sections.includes(requiredSection)
   const [query, setQuery] = useState('')
@@ -310,7 +312,9 @@ export function SettingsFrame({
       >
         <ArrowLeft size={16} aria-hidden="true" />
       </button>
-      <span className="settings-sheet-name">{workspace ? `Settings · ${workspace}` : 'Settings'}</span>
+      <span className="settings-sheet-name">
+        {workspace ? `Settings · ${workspace}` : 'Settings'}
+      </span>
       <span className="settings-sheet-crumb" aria-hidden="true">
         <span className="settings-sheet-separator">/ </span>
         {searching ? 'Search' : (takeover?.title ?? definition.label)}
@@ -397,7 +401,9 @@ export function SettingsFrame({
                     <div className="settings-rail-heading">
                       <span className="settings-eyebrow settings-rail-group">{group.label}</span>
                       {group.surface === 'workspace' && (
-                        <span className="settings-rail-hint">{capabilities.hosted ? "Podium Cloud" : "Everyone"}</span>
+                        <span className="settings-rail-hint">
+                          {capabilities.hosted ? 'Podium Cloud' : 'Everyone'}
+                        </span>
                       )}
                     </div>
                     {viewer.status === 'loading' ? (

@@ -1,6 +1,6 @@
-import {ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
-import {cloudServer} from '@/test-support/auth-capabilities'
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-pool-store-handle'
 import { relativeTime } from '@podium/client-core/focus'
 import type { MachineWire } from '@podium/model'
@@ -202,34 +202,54 @@ describe('machine list and detail routing', () => {
 })
 
 describe('add machine choices', () => {
-  it('hosted desktop adds this computer with the normal workspace command and no host settings',async () => {
+  it('hosted desktop adds this computer with the normal workspace command and no host settings', async () => {
     client()
     const bridge = stubBridge()
-    renderSettingsPool(<ServerCapabilitiesContext.Provider value={cloudServer}>{frame(<MachinesPanel />)}</ServerCapabilitiesContext.Provider>)
+    renderSettingsPool(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        {frame(<MachinesPanel />)}
+      </ServerCapabilitiesContext.Provider>,
+    )
     expect(screen.queryByText('Host sessions on this device')).toBeNull()
-    fireEvent.click(screen.getByRole('button',{name:'Add this computer'}))
-    fireEvent.click(screen.getByRole('button',{name:'Create command'}))
+    fireEvent.click(screen.getByRole('button', { name: 'Add this computer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create command' }))
     expect(await screen.findByText('podium join ABCD-EFGH')).toBeTruthy()
     expect(state.trpc.setup.info.query).not.toHaveBeenCalled()
     expect(bridge.enableHosting).not.toHaveBeenCalled()
     expect(screen.queryByText(/change address|open access|other machine$/i)).toBeNull()
   })
 
-  it.each([false,true])('gates move recovery, host machine roles and network search (hosted %s)', (hosted) => {
+  it.each([
+    false,
+    true,
+  ])('gates move recovery, host machine roles and network search (hosted %s)', (hosted) => {
     client()
     const status = updateStatus()
-    vi.spyOn(status,'watch').mockReturnValue(() => {})
-    status.operation = {kind:'server-move', awaiting:[{id:'server-move-recovery'}]} as typeof status.operation
-    state.machines = [machine({hostsServer:true})]
+    vi.spyOn(status, 'watch').mockReturnValue(() => {})
+    status.operation = {
+      kind: 'server-move',
+      awaiting: [{ id: 'server-move-recovery' }],
+    } as typeof status.operation
+    state.machines = [machine({ hostsServer: true })]
     const panel = frame(<MachinesPanel />)
-    renderSettingsPool(hosted ? <ServerCapabilitiesContext.Provider value={cloudServer}>{panel}</ServerCapabilitiesContext.Provider> : panel)
+    renderSettingsPool(
+      hosted ? (
+        <ServerCapabilitiesContext.Provider value={cloudServer}>
+          {panel}
+        </ServerCapabilitiesContext.Provider>
+      ) : (
+        panel
+      ),
+    )
     expect(Boolean(screen.queryByLabelText(/Server move progress/))).toBe(!hosted)
     expect(Boolean(screen.queryByText('Check the new server'))).toBe(!hosted)
     expect(Boolean(screen.queryByText('Server'))).toBe(!hosted)
     open()
     expect(Boolean(screen.queryByText('This machine also runs the Podium server.'))).toBe(!hosted)
-    if(hosted) expect(state.trpc.setup.info.query).not.toHaveBeenCalled()
-    fireEvent.input(screen.getByLabelText('Search settings'), {target:{value:'trusted networks'}})
+    if (hosted) expect(state.trpc.setup.info.query).not.toHaveBeenCalled()
+    fireEvent.input(screen.getByLabelText('Search settings'), {
+      target: { value: 'trusted networks' },
+    })
     expect(Boolean(screen.queryByText('Add a network'))).toBe(!hosted)
   })
 

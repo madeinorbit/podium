@@ -1,9 +1,9 @@
-import {ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
-import {cloudServer} from '@/test-support/auth-capabilities'
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NativeClientRegistrationStatus, NativeDesktopBridge } from '@/lib/nativeDesktop'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import { ClientRegistrationNotice } from './ClientRegistrationNotice'
 import { ClientRegistration, clientRegistration } from './client-registration'
 import { pairNativeDesktop } from './native-pairing'
@@ -60,9 +60,14 @@ afterEach(() => {
 describe('authenticated native client registration', () => {
   it('leaves Cloud enrollment to the explicit join flow', async () => {
     const fixture = setup()
-    render(<ServerCapabilitiesContext.Provider value={cloudServer}>
-       <ClientRegistrationNotice trpc={fixture.trpc} auth={{kind:'principal',principal:'member'}} />
-    </ServerCapabilitiesContext.Provider>)
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <ClientRegistrationNotice
+          trpc={fixture.trpc}
+          auth={{ kind: 'principal', principal: 'member' }}
+        />
+      </ServerCapabilitiesContext.Provider>,
+    )
     await act(async () => {})
     expect(fixture.read).not.toHaveBeenCalled()
     expect(fixture.mint).not.toHaveBeenCalled()

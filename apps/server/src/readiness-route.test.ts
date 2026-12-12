@@ -1,24 +1,50 @@
+import { isServerReadiness, type ServerReadiness } from '@podium/model'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { registerReadinessRoute } from './readiness-route'
-
-import { isServerReadiness, type ServerReadiness } from '@podium/model'
 import { serverCapabilities } from './server-mode'
 
-const selfHosted = {hosted:false,serverUpdates: true, serverTransfer: true, setupRoutes: true, hostSignIn: true, hostMachine: true}
+const selfHosted = {
+  hosted: false,
+  serverUpdates: true,
+  serverTransfer: true,
+  setupRoutes: true,
+  hostSignIn: true,
+  hostMachine: true,
+}
 
 describe('public readiness route', () => {
   it('only publishes client flags, including on hosted and machine-less installations', async () => {
     for (const [source, expected] of [
-      [serverCapabilities({ mode: 'hosted' }), {hosted:true,serverUpdates: false, serverTransfer: false, setupRoutes: false, hostSignIn: false, hostMachine: false}],
-      [serverCapabilities({ hostMachine: false }), { ...selfHosted, hostMachine: false, hostSignIn: false }],
+      [
+        serverCapabilities({ mode: 'hosted' }),
+        {
+          hosted: true,
+          serverUpdates: false,
+          serverTransfer: false,
+          setupRoutes: false,
+          hostSignIn: false,
+          hostMachine: false,
+        },
+      ],
+      [
+        serverCapabilities({ hostMachine: false }),
+        { ...selfHosted, hostMachine: false, hostSignIn: false },
+      ],
     ] as const) {
       const app = new Hono()
-      registerReadinessRoute(app, () => ({ state: 'ready', dataPlane: 'available', reason: null }), undefined, source)
-      const result = await (await app.request('/readiness')).json() as ServerReadiness
+      registerReadinessRoute(
+        app,
+        () => ({ state: 'ready', dataPlane: 'available', reason: null }),
+        undefined,
+        source,
+      )
+      const result = (await (await app.request('/readiness')).json()) as ServerReadiness
       expect(result.server).toEqual({ capabilities: expected })
       expect(isServerReadiness(result)).toBe(true)
-      expect(isServerReadiness({ ...result, server: { capabilities: { hosted: true } } })).toBe(false)
+      expect(isServerReadiness({ ...result, server: { capabilities: { hosted: true } } })).toBe(
+        false,
+      )
     }
   })
 

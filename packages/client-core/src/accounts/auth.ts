@@ -171,7 +171,9 @@ function projectAuthStatus(row: Record<string, unknown>): AuthStatus {
     needsAuth: row.needsAuth === true,
     authed: row.authed === true,
     userId: typeof row.userId === 'string' ? UserId.parse(row.userId) : null,
-    ...(isServerReadiness(row.readiness) && row.readiness.server ? { server: row.readiness.server } : {}),
+    ...(isServerReadiness(row.readiness) && row.readiness.server
+      ? { server: row.readiness.server }
+      : {}),
     ...(row.capabilities === undefined ? {} : { capabilities: readCapabilities(row.capabilities) }),
     ...(row.prompt === 'password' || row.prompt === 'email-password' ? { prompt: row.prompt } : {}),
     ...(typeof row.syncBoundaryId === 'string' && row.syncBoundaryId

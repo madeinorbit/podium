@@ -1,4 +1,3 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import {
   createDemoReplica,
   DEMO_PRINCIPAL,
@@ -7,6 +6,7 @@ import {
   publishDemoSlice,
 } from '@podium/client-core/demo'
 import { useSocketHub } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { startupTiming } from '../lib/startup-timing'
 
 /**
@@ -551,9 +551,13 @@ function MobileHubAttach({
         })
         return await response.json()
       },
-      report: (message, update) => onVersionNotice(
-        hosted && message && update === 'server' ? 'Podium Cloud is temporarily incompatible with this app. Please try again later.' : message, update,
-      ),
+      report: (message, update) =>
+        onVersionNotice(
+          hosted && message && update === 'server'
+            ? 'Podium Cloud is temporarily incompatible with this app. Please try again later.'
+            : message,
+          update,
+        ),
     })
     const stopResume = connectivity && watchWorkspaceResume(syncProgress.shared, connectivity)
     const stop = observeLiveConnection(hub, {

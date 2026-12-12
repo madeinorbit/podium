@@ -47,9 +47,11 @@ export function BootTroubleScreen(
       <View style={styles.root}>
         <Text style={styles.label}>{cloudMismatch ? 'PODIUM CLOUD' : 'UPDATE REQUIRED'}</Text>
         <Text style={styles.headline}>
-          {cloudMismatch ? 'Workspace temporarily unavailable' : props.notice.update === 'server'
-            ? 'Your server is behind this app. Update your server to continue.'
-            : 'This app needs an update to continue.'}
+          {cloudMismatch
+            ? 'Workspace temporarily unavailable'
+            : props.notice.update === 'server'
+              ? 'Your server is behind this app. Update your server to continue.'
+              : 'This app needs an update to continue.'}
         </Text>
         <Text style={styles.body}>{props.notice.message}</Text>
         <PressableScale

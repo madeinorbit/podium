@@ -1,5 +1,5 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useCommands } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MachineModel } from '@podium/client-graph'
 import { observer } from '@podium/client-graph/react'
 import { machineWrites } from '@podium/commands/fleet-synced'
@@ -152,7 +152,9 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
                 <span className="block">This machine also runs the Podium server.</span>
               )}
               {view.status.detail && <span className="block">{view.status.detail}</span>}
-              {view.componentsNote && <span className="block">{view.componentsNote}</span>}
+              {view.componentsNote && (hostMachine || !machine.components?.includes('server')) && (
+                <span className="block">{view.componentsNote}</span>
+              )}
               {(view.agentChangesOnRestart || (hostMachine && view.serverChangesOnRestart)) && (
                 <span className="block">Changes on restart.</span>
               )}

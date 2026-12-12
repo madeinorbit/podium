@@ -1,8 +1,8 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { cookieCredentials, watchAccountSwitch } from '@podium/client-core/accounts'
 import { createSocketLogin, observeLiveConnection } from '@podium/client-core/live-connection'
 import type { ClientPrincipal } from '@podium/client-core/principal'
 import { useSocketHub } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { parseReplicaNamespaceKey, replicaNamespaceKey } from '@podium/client-core/replica'
 import { observer } from '@podium/client-graph/react'
 import type { JSX } from 'react'
@@ -570,8 +570,11 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // wizard with no way out. Undefined until the server has answered.
   const adminViewer = useAdminSections()
   const { setupRoutes } = useServerCapabilities()
-  const setsUpServer =
-    !setupRoutes ? false : adminViewer.status === 'ready' ? adminViewer.capabilities?.setUpServer : undefined
+  const setsUpServer = !setupRoutes
+    ? false
+    : adminViewer.status === 'ready'
+      ? adminViewer.capabilities?.setUpServer
+      : undefined
   const setupFinished = adminViewer.setupFinished
   const shouldContinueRemoteActivation =
     vpsActivation.ready &&
@@ -610,7 +613,8 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
     setsUpServer: setsUpServer === true,
   })
   // Only a window that could open setup waits for the shared viewer read.
-  const awaitingSetupViewer = setupRoutes &&
+  const awaitingSetupViewer =
+    setupRoutes &&
     (setsUpServer === undefined || setupFinished === undefined) &&
     isActivationEligible({ ...activationFacts, loaded: reposLoaded, setsUpServer: true })
   // Setup owns the window outright (POD-1174). There is no exploring mode and no

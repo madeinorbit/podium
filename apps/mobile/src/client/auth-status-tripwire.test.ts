@@ -52,7 +52,12 @@ describe('the mobile auth status names its replica principal', () => {
           syncBoundaryId: 'installation-a',
           memberId: 'alice',
           capabilities: accountCapabilities,
-          readiness: {state:'ready',reason:null,dataPlane:'available',server:{capabilities:cloudServer}},
+          readiness: {
+            state: 'ready',
+            reason: null,
+            dataPlane: 'available',
+            server: { capabilities: cloudServer },
+          },
           prompt: 'email-password',
           denied: 'not_workspace_member',
         }),

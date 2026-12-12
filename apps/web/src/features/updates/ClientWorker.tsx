@@ -5,7 +5,11 @@ import { reportSkew } from '@/app/skew-notice'
 export default function ClientWorker() {
   useRegisterSW({
     onNeedRefresh() {
-      reportSkew({source:'assets-replaced',severe:false,message:'A new version of Podium is available. Reload to use it.'})
+      reportSkew({
+        source: 'assets-replaced',
+        severe: false,
+        message: 'A new version of Podium is available. Reload to use it.',
+      })
     },
   })
   return null

@@ -1,5 +1,5 @@
-import type { ClientServerCapabilities } from '@podium/model'
 import type { AuthCapabilities } from '@podium/client-core/accounts'
+import type { ClientServerCapabilities } from '@podium/model'
 export const passwordCapabilities: AuthCapabilities = {
   version: 1,
   passwordSignIn: true,

@@ -1,6 +1,6 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { type AuthCapabilities, accountPageUrl } from '@podium/client-core/accounts'
 import { relativeTime } from '@podium/client-core/focus'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import type { DeviceSignInView } from '@podium/protocol'
 import { Laptop, Shield, Smartphone } from 'lucide-react'
@@ -104,7 +104,11 @@ const AccessPage = observer(function AccessPage() {
   return <WorkspaceAccess network={network} />
 })
 
-const WorkspaceAccess = observer(function WorkspaceAccess({ network }: { network?: NetworkSettingsView }) {
+const WorkspaceAccess = observer(function WorkspaceAccess({
+  network,
+}: {
+  network?: NetworkSettingsView
+}) {
   const { hostSignIn, hosted } = useServerCapabilities()
   const trpc = useSettingsTrpc()
   const answer = useMemo(
@@ -168,16 +172,20 @@ const WorkspaceAccess = observer(function WorkspaceAccess({ network }: { network
   )
   return (
     <>
-      {network && <SettingsPageSection id="network">
-        <NetworkSection view={network} />
-      </SettingsPageSection>}
-      {hostSignIn && <SettingsPageSection id="instance-login">
-        <InstanceLoginSection
-          trpc={trpc}
-          capabilities={data?.capabilities}
-          onChanged={() => void reload()}
-        />
-      </SettingsPageSection>}
+      {network && (
+        <SettingsPageSection id="network">
+          <NetworkSection view={network} />
+        </SettingsPageSection>
+      )}
+      {hostSignIn && (
+        <SettingsPageSection id="instance-login">
+          <InstanceLoginSection
+            trpc={trpc}
+            capabilities={data?.capabilities}
+            onChanged={() => void reload()}
+          />
+        </SettingsPageSection>
+      )}
       <SettingsPageSection id="access">
         <Section
           list
@@ -234,28 +242,34 @@ const WorkspaceAccess = observer(function WorkspaceAccess({ network }: { network
               <p className="settings-list-note settings-prose">
                 Showing {loaded} of {total} sign-ins
                 {total > loaded ? ', latest expiry first' : ''}.
-                {filter === 'phones' && ` ${visible.length} phones in this list.`}{hostSignIn && ' Host recovery sign-ins are listed under Advanced.'}
+                {filter === 'phones' && ` ${visible.length} phones in this list.`}
+                {hostSignIn && ' Host recovery sign-ins are listed under Advanced.'}
               </p>
             </>
           )}
         </Section>
       </SettingsPageSection>
-      {(network || (data?.capabilities?.organisations && data.capabilities.accountUrl)) && <SettingsPageSection id="access-advanced">
-        <Section title={hosted ? 'Podium Cloud' : 'Advanced'} hint={network ? "Set by this deployment’s configuration." : undefined}>
-          {network && <AdvancedNetworkRows view={network} />}
-          {data?.capabilities?.organisations && data.capabilities.accountUrl && (
-            <Row
-              label="Organisations"
-              description="Manage organisations and workspaces in your account."
-            >
-              <a className="underline" href={accountPageUrl(data.capabilities, 'workspaces')}>
-                Manage organisations
-              </a>
-            </Row>
-          )}
-          {hostSignIn && advanced.map(signInRow)}
-        </Section>
-      </SettingsPageSection>}
+      {(network || (data?.capabilities?.organisations && data.capabilities.accountUrl)) && (
+        <SettingsPageSection id="access-advanced">
+          <Section
+            title={hosted ? 'Podium Cloud' : 'Advanced'}
+            hint={network ? 'Set by this deployment’s configuration.' : undefined}
+          >
+            {network && <AdvancedNetworkRows view={network} />}
+            {data?.capabilities?.organisations && data.capabilities.accountUrl && (
+              <Row
+                label="Organisations"
+                description="Manage organisations and workspaces in your account."
+              >
+                <a className="underline" href={accountPageUrl(data.capabilities, 'workspaces')}>
+                  Manage organisations
+                </a>
+              </Row>
+            )}
+            {hostSignIn && advanced.map(signInRow)}
+          </Section>
+        </SettingsPageSection>
+      )}
     </>
   )
 })

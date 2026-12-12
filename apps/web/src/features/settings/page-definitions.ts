@@ -1,5 +1,5 @@
-import type { ClientServerCapabilities } from '@podium/model'
 import type { SettingsPage } from '@podium/client-core/ui-state'
+import type { ClientServerCapabilities } from '@podium/model'
 import { FEATURES } from '@podium/protocol'
 import {
   Bell,
@@ -730,30 +730,52 @@ export const settingsPage = (page: SettingsPage): SettingsPageDefinition =>
   SETTINGS_PAGES.find((p) => p.key === page)!
 
 // Search and the page header describe the same controls as the body.
-export function pageForServer(page: SettingsPageDefinition, flags: ClientServerCapabilities): SettingsPageDefinition {
-  if (page.key === 'updates' && !flags.serverUpdates) return {
-    ...page,
-    description:'Check versions and apply updates to the machines in this workspace.',
-    keywords:'machine version daemon upgrade',
-    rows:page.rows.filter(row => row.label === 'Machines' || row.label === 'Log detail for this window'),
-  }
-  if (page.key === 'access' && !flags.setupRoutes) return {
-    ...page,
-    description:'Review active sign-ins to this workspace.',
-    keywords:'sessions devices sign-ins',
-    rows:page.rows.filter(row => row.section === 'access'),
-  }
-  if (page.key === 'access' && !flags.hostSignIn) return {
-    ...page, rows:page.rows.filter(row => row.section !== 'instance-login' && row.label !== 'Server-to-server links'),
-  }
-  if (page.key === 'machines' && !flags.setupRoutes) return {
-    ...page, rows:page.rows.filter(row => row.section !== 'trusted-networks'),
-  }
-  if (page.key === 'privacy' && flags.hosted) return {
-    ...page, rows:page.rows.map(entry => entry.label === 'Keep a copy of every transcript on the server'
-      ? row('privacy', 'Keep a copy of every transcript in Podium Cloud', entry.help, entry.keywords)
-      : entry),
-  }
+export function pageForServer(
+  page: SettingsPageDefinition,
+  flags: ClientServerCapabilities,
+): SettingsPageDefinition {
+  if (page.key === 'updates' && !flags.serverUpdates)
+    return {
+      ...page,
+      description: 'Check versions and apply updates to the machines in this workspace.',
+      keywords: 'machine version daemon upgrade',
+      rows: page.rows.filter(
+        (row) => row.label === 'Machines' || row.label === 'Log detail for this window',
+      ),
+    }
+  if (page.key === 'access' && !flags.setupRoutes)
+    return {
+      ...page,
+      description: 'Review active sign-ins to this workspace.',
+      keywords: 'sessions devices sign-ins',
+      rows: page.rows.filter((row) => row.section === 'access'),
+    }
+  if (page.key === 'access' && !flags.hostSignIn)
+    return {
+      ...page,
+      rows: page.rows.filter(
+        (row) => row.section !== 'instance-login' && row.label !== 'Server-to-server links',
+      ),
+    }
+  if (page.key === 'machines' && !flags.setupRoutes)
+    return {
+      ...page,
+      rows: page.rows.filter((row) => row.section !== 'trusted-networks'),
+    }
+  if (page.key === 'privacy' && flags.hosted)
+    return {
+      ...page,
+      rows: page.rows.map((entry) =>
+        entry.label === 'Keep a copy of every transcript on the server'
+          ? row(
+              'privacy',
+              'Keep a copy of every transcript in Podium Cloud',
+              entry.help,
+              entry.keywords,
+            )
+          : entry,
+      ),
+    }
   return page
 }
 

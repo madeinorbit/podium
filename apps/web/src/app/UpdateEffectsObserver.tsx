@@ -12,6 +12,9 @@ import { useWorklistPool } from './store-worklist-pool'
 export function UpdateEffectsObserver(): null {
   const pool = useWorklistPool()
   const { serverUpdates } = useServerCapabilities()
-  useEffect(() => (pool && serverUpdates ? updateStatus().followEffects(pool) : undefined), [pool, serverUpdates])
+  useEffect(
+    () => (pool && serverUpdates ? updateStatus().followEffects(pool) : undefined),
+    [pool, serverUpdates],
+  )
   return null
 }

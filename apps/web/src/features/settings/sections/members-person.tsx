@@ -1,5 +1,5 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { relativeTime } from '@podium/client-core/focus'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MemberModel } from '@podium/client-graph/requested-models'
 import { Server } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
@@ -284,7 +284,7 @@ const PersonDevices = observer(function PersonDevices({
   children: React.ReactNode
 }) {
   const { hostSignIn } = useServerCapabilities()
-  const devices = person.devices.filter(device => hostSignIn || device.kind !== 'host')
+  const devices = person.devices.filter((device) => hostSignIn || device.kind !== 'host')
   const now = useClock(30_000, devices.length > 0)
   const [revoking, setRevoking] = useState<string>()
   const [error, setError] = useState<{ id: string; message: string }>()

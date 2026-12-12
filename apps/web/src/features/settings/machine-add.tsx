@@ -11,7 +11,11 @@ import { useSettingsMachines } from './readers'
 import { useSettingsFrame } from './settings-frame'
 import { useSettingsClient } from './stable-access'
 
-export const AddMachineFlow = observer(function AddMachineFlow({thisComputer = false}: {thisComputer?:boolean}) {
+export const AddMachineFlow = observer(function AddMachineFlow({
+  thisComputer = false,
+}: {
+  thisComputer?: boolean
+}) {
   const { setupRoutes, hosted } = useServerCapabilities()
   const machines = useSettingsMachines()
   const { trpc, setSettingsTab } = useSettingsClient()
@@ -78,7 +82,13 @@ export const AddMachineFlow = observer(function AddMachineFlow({thisComputer = f
           <li className="flex min-w-0 gap-4">
             <StepNumber number={2} complete={pairing.newMachine !== null} />
             <div className="min-w-0 flex-1">
-              <h4 className="settings-h2">{thisComputer ? 'Run this on this computer' : hosted ? 'Run this on the computer you want to add' : 'Run this on the other machine'}</h4>
+              <h4 className="settings-h2">
+                {thisComputer
+                  ? 'Run this on this computer'
+                  : hosted
+                    ? 'Run this on the computer you want to add'
+                    : 'Run this on the other machine'}
+              </h4>
               <p className="settings-prose mt-1">
                 Paste it into a terminal. The code works once and expires in 10 minutes.
               </p>
@@ -138,11 +148,22 @@ export const AddMachineFlow = observer(function AddMachineFlow({thisComputer = f
               )}
               {!pairing.loading && pairing.pairingCode && !pairing.joinCommand && (
                 <p className="settings-prose mt-3" role="status">
-                  {!setupRoutes ? <>Could not create a join command. <Button type="button" variant="link" size="sm" onClick={mint}>New code</Button></> : <>No public address is set. Set a reachable address in Access before adding another
-                  machine.{' '}
-                  <Button type="button" variant="link" size="sm" onClick={access}>
-                    Open Access
-                  </Button></>}
+                  {!setupRoutes ? (
+                    <>
+                      Could not create a join command.{' '}
+                      <Button type="button" variant="link" size="sm" onClick={mint}>
+                        New code
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      No public address is set. Set a reachable address in Access before adding
+                      another machine.{' '}
+                      <Button type="button" variant="link" size="sm" onClick={access}>
+                        Open Access
+                      </Button>
+                    </>
+                  )}
                 </p>
               )}
               {!pairing.loading && pairing.error && (

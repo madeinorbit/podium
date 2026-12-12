@@ -66,7 +66,10 @@ export const MachineListRow = observer(function MachineListRow({
 }) {
   const machine = view.machine
   const { hostMachine, setupRoutes } = useServerCapabilities()
-  const role = [hostMachine && view.runsServer ? 'Server' : null, isThisMachine ? 'this computer' : null]
+  const role = [
+    hostMachine && view.runsServer ? 'Server' : null,
+    isThisMachine ? 'this computer' : null,
+  ]
     .filter(Boolean)
     .join(' · ')
   return (
@@ -97,7 +100,9 @@ export const MachineListRow = observer(function MachineListRow({
           </span>
           {view.unencrypted && (
             <span className="settings-micro mt-1 block text-warning">
-              {setupRoutes ? UNENCRYPTED_MACHINE_NOTE : 'Use an encrypted connection to receive credentials.'}
+              {setupRoutes
+                ? UNENCRYPTED_MACHINE_NOTE
+                : 'Use an encrypted connection to receive credentials.'}
             </span>
           )}
           <MachineSummary view={view} />

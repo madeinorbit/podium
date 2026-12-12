@@ -1,21 +1,24 @@
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Toaster } from '@/components/ui/sonner'
-import { Row } from '@/features/settings/sections/shared'
-import { hosted } from './settings-frame-store'
-import { legacyServerCapabilities, ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
-import { cloudServer } from '@/test-support/auth-capabilities'
+import {
+  legacyServerCapabilities,
+  ServerCapabilitiesContext,
+} from '@podium/client-core/react/server-capabilities'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DensityProvider } from '@/app/density'
 import { ThemeProvider } from '@/app/theme'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Toaster } from '@/components/ui/sonner'
 import { SettingsView } from '@/features/settings/SettingsView'
+import { Row } from '@/features/settings/sections/shared'
 import {
   SettingsFrame,
   SettingsPageActions,
   useSettingsFrame,
 } from '@/features/settings/settings-frame'
 import { useSettingsShortcut } from '@/lib/hooks/use-settings-shortcut'
+import { cloudServer } from '@/test-support/auth-capabilities'
+import { hosted } from './settings-frame-store'
 import '@/index.css'
 import '@/styles.css'
 const params = new URLSearchParams(location.search)
@@ -81,4 +84,8 @@ function Harness() {
     </ThemeProvider>
   )
 }
-createRoot(document.getElementById('root')!).render(<ServerCapabilitiesContext.Provider value={hosted ? cloudServer : legacyServerCapabilities}><Harness /></ServerCapabilitiesContext.Provider>)
+createRoot(document.getElementById('root')!).render(
+  <ServerCapabilitiesContext.Provider value={hosted ? cloudServer : legacyServerCapabilities}>
+    <Harness />
+  </ServerCapabilitiesContext.Provider>,
+)

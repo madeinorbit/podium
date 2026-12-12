@@ -29,7 +29,11 @@ export function RefreshOffer() {
     <NoticeLayout>
       <View accessibilityRole="alert" style={styles.offer} testID="served-build-refresh">
         <Icon as={RefreshCw} size={16} color={color.needsYouText} />
-        <Text style={styles.message}>{hosted ? 'A newer version of Podium Cloud is ready.' : 'A newer Podium is ready on your server.'}</Text>
+        <Text style={styles.message}>
+          {hosted
+            ? 'A newer version of Podium Cloud is ready.'
+            : 'A newer Podium is ready on your server.'}
+        </Text>
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Refresh to the new version of Podium"

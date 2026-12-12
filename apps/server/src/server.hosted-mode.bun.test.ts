@@ -173,7 +173,16 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
     it('acts as no earliest admin for the setup bootstrap', async () => {
       expect(await (await fetch(`${f.origin()}/readiness`)).json()).toMatchObject({
-        server: { capabilities: {hosted:true,serverUpdates: false, serverTransfer: false, setupRoutes: false, hostSignIn: false, hostMachine: false} },
+        server: {
+          capabilities: {
+            hosted: true,
+            serverUpdates: false,
+            serverTransfer: false,
+            setupRoutes: false,
+            hostSignIn: false,
+            hostMachine: false,
+          },
+        },
         state: 'unconfigured',
       })
       const response = await bootstrapRead(f.origin(), NAMES_LOADED)
@@ -305,7 +314,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
           })
           expect(status.status).toBe(200)
           expect(await status.json()).toMatchObject({
-            readiness: { state: 'unconfigured',server:{capabilities:{hosted:true, setupRoutes:false, hostSignIn:false}} },
+            readiness: {
+              state: 'unconfigured',
+              server: { capabilities: { hosted: true, setupRoutes: false, hostSignIn: false } },
+            },
           })
           const query = await fetch(`${f.origin()}/trpc/machines.list`, {
             headers: { ...asMember, ...naming },
@@ -412,7 +424,16 @@ describe('self-hosted server of the same shape (control)', () => {
   it('has its control socket, setup routes and host-local bootstrap', async () => {
     expect(f.server.capabilities.mode).toBe('self-hosted')
     expect(await (await fetch(`${f.origin()}/readiness`)).json()).toMatchObject({
-      server: { capabilities: {hosted:false,serverUpdates: true, serverTransfer: true, setupRoutes: true, hostSignIn: true, hostMachine: true} },
+      server: {
+        capabilities: {
+          hosted: false,
+          serverUpdates: true,
+          serverTransfer: true,
+          setupRoutes: true,
+          hostSignIn: true,
+          hostMachine: true,
+        },
+      },
     })
     expect(existsSync(serverControlSocketPath({ instanceId: f.server.instanceId }))).toBe(true)
     expect((await fetch(`${f.origin()}/setup/config`)).status).toBe(200)

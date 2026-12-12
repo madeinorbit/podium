@@ -219,7 +219,11 @@ function TrustedNetworksSettingsSection({
 }: Pick<SectionContext, 'settings' | 'patch'>) {
   const permitted = useSettingsPermitted('records.instancePreferences.edit')
   const { setupRoutes } = useServerCapabilities()
-  return permitted && setupRoutes ? <SettingsPageSection id="trusted-networks"><TrustedNetworksSection settings={settings} patch={patch} /></SettingsPageSection> : null
+  return permitted && setupRoutes ? (
+    <SettingsPageSection id="trusted-networks">
+      <TrustedNetworksSection settings={settings} patch={patch} />
+    </SettingsPageSection>
+  ) : null
 }
 
 function IdleSessionLimits({ settings, patch }: Pick<SectionContext, 'settings' | 'patch'>) {

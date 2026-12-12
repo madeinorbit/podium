@@ -1,6 +1,6 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { accountPageUrl } from '@podium/client-core/accounts'
 import { relativeTime } from '@podium/client-core/focus'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import {
   devicePlatformLabel,
   formatCount,
@@ -359,15 +359,19 @@ const SettingsHome = observer(function SettingsHome() {
               onPress={() => router.push('/settings/devices')}
             />
             {hosted && auth?.organisations && auth.accountUrl ? (
-              <NavRow icon={Monitor} label="Manage organisations" onPress={() => {
-                const url = accountPageUrl(auth, 'workspaces')
-                if (url) void Linking.openURL(url)
-              }} />
+              <NavRow
+                icon={Monitor}
+                label="Manage organisations"
+                onPress={() => {
+                  const url = accountPageUrl(auth, 'workspaces')
+                  if (url) void Linking.openURL(url)
+                }}
+              />
             ) : null}
             {native ? (
               <NavRow
                 icon={Plus}
-                label={hosted ? "Connections" : "Servers"}
+                label={hosted ? 'Connections' : 'Servers'}
                 onPress={() => router.push('/settings/servers')}
               />
             ) : null}
@@ -393,11 +397,14 @@ const SettingsHome = observer(function SettingsHome() {
                   accessibilityLabel={`Remove ${profile.name}`}
                 >
                   <Icon as={Trash2} size={ROW_ICON} color={color.dangerText} />
-                  <Text style={styles.destructiveLabel}>{hosted ? 'Remove this workspace' : 'Remove this server'}</Text>
+                  <Text style={styles.destructiveLabel}>
+                    {hosted ? 'Remove this workspace' : 'Remove this server'}
+                  </Text>
                 </PressableScale>
               </Card>
               <Text style={styles.footer}>
-                Signs this phone out of {host}. {hosted ? 'Your workspace data is unchanged.' : 'Nothing on the server is deleted.'}
+                Signs this phone out of {host}.{' '}
+                {hosted ? 'Your workspace data is unchanged.' : 'Nothing on the server is deleted.'}
               </Text>
             </>
           ) : !native ? (
@@ -416,7 +423,9 @@ const SettingsDevices = observer(function SettingsDevices() {
   const capabilities = useAuthStatus()?.capabilities
   const deviceFeed = useConnectedDevices()
   const { hostSignIn, hosted } = useServerCapabilities()
-  const devices = (deviceFeed.sessions ?? []).filter(device => hostSignIn || device.kind !== 'host')
+  const devices = (deviceFeed.sessions ?? []).filter(
+    (device) => hostSignIn || device.kind !== 'host',
+  )
   return (
     <DetailScreen title="Where you’re signed in">
       {capabilities?.accountUrl ? (
@@ -492,7 +501,11 @@ const SettingsServers = observer(function SettingsServers() {
               </Text>
               <Text style={styles.rowDetail} numberOfLines={lines}>
                 {row.id === profile.id && !connected ? 'Reconnecting · ' : ''}
-                {hosted && row.id === profile.id ? 'Podium Cloud' : row.userId ? `${row.httpOrigin} · ${row.userId}` : row.httpOrigin}
+                {hosted && row.id === profile.id
+                  ? 'Podium Cloud'
+                  : row.userId
+                    ? `${row.httpOrigin} · ${row.userId}`
+                    : row.httpOrigin}
               </Text>
               {stacked && row.transport === 'insecure-lan' ? (
                 <Text style={styles.rowWarning}>Insecure</Text>
@@ -567,7 +580,10 @@ const SettingsVersion = observer(function SettingsVersion() {
   return (
     <DetailScreen title="Version">
       <Card>
-        <Row label={hosted ? 'Service' : 'Server build'} value={hosted ? 'Podium Cloud' : buildStamp.text.replace(/\n/g, ' · ')} />
+        <Row
+          label={hosted ? 'Service' : 'Server build'}
+          value={hosted ? 'Podium Cloud' : buildStamp.text.replace(/\n/g, ' · ')}
+        />
         <Row label="Queued sends" value={String(outboxSize)} />
         <Row label="Needs recovery" value={String(outboxDeadLetterCount)} />
         <Row label="Sync cursor" value={String(cursor ?? 'none')} />
@@ -587,7 +603,9 @@ const SettingsVersion = observer(function SettingsVersion() {
         ) : null}
       </Card>
       <Text style={styles.footer}>
-        {hosted ? 'Manage machines and apply machine updates in the web or desktop app.' : 'This phone shows status only. Fleet, network, host, and update changes stay on authorized desktop or server surfaces.'}
+        {hosted
+          ? 'Manage machines and apply machine updates in the web or desktop app.'
+          : 'This phone shows status only. Fleet, network, host, and update changes stay on authorized desktop or server surfaces.'}
       </Text>
       <Text style={[styles.footer, styles.footerGap]}>
         Notifications: set an ntfy topic in the desktop app's settings to get pushed when an agent

@@ -1,9 +1,9 @@
-import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import {
   type AuthCapabilities,
   accountPageUrl,
   type SignInPrompt,
 } from '@podium/client-core/accounts'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useEffect, useRef, useState } from 'react'
 import { Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native'
 import { login, logout } from '../client/auth'
@@ -181,7 +181,9 @@ export function LoginScreen({
       automaticOffset
     >
       <AsciiWordmark color={ok ? C.success : C.text} fontSize={3.9} />
-      <Text style={styles.host}>{`Sign in to ${hosted ? 'Podium Cloud' : originHost(httpOrigin)}`.toUpperCase()}</Text>
+      <Text style={styles.host}>
+        {`Sign in to ${hosted ? 'Podium Cloud' : originHost(httpOrigin)}`.toUpperCase()}
+      </Text>
       {notice && !ok && (
         <Text accessibilityRole="alert" style={[styles.status, { color: C.textDim }]}>
           {notice}
@@ -189,7 +191,7 @@ export function LoginScreen({
       )}
       {repairNeeded && (
         <Text accessibilityRole="alert" style={[styles.status, { color: C.textDim }]}>
-          This phone needs to pair again after the server upgrade. On a signed-in computer, open
+          {hosted ? 'Pair this phone again.' : 'This phone needs to pair again after the server upgrade.'} On a signed-in computer, open
           Settings → Account to create a new pairing code.
         </Text>
       )}
@@ -308,7 +310,7 @@ export function LoginScreen({
       {!ok && onChangeServer ? (
         <PressableScale
           accessibilityRole="button"
-          accessibilityLabel="Change server"
+          accessibilityLabel={hosted ? 'Change connection' : 'Change server'}
           disabled={savingCredential}
           onPress={() => {
             active.current = false
@@ -316,7 +318,7 @@ export function LoginScreen({
           }}
           style={styles.changeServer}
         >
-          <Text style={styles.changeServerText}>Change server</Text>
+          <Text style={styles.changeServerText}>{hosted ? 'Change connection' : 'Change server'}</Text>
         </PressableScale>
       ) : null}
     </KeyboardAvoidingRoot>

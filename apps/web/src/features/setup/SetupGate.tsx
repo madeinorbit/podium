@@ -1,5 +1,9 @@
-import {legacyServerCapabilities, offlineServerCapabilities, ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
 import type { LiveStore } from '@podium/client-core/live'
+import {
+  legacyServerCapabilities,
+  offlineServerCapabilities,
+  ServerCapabilitiesContext,
+} from '@podium/client-core/react/server-capabilities'
 import { isServerReadiness, type ServerReadiness } from '@podium/model'
 import { reaction } from 'mobx'
 import {
@@ -13,12 +17,12 @@ import {
   useState,
 } from 'react'
 import { BootScreen } from '@/app/BootScreen'
-import { useServerAuthStatus } from '@/lib/server-auth-status'
 import { LoadingScreen } from '@/app/LoadingScreen'
 import { serverConfig } from '@/app/trpc'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { lazy } from '@/lib/lazy-surface'
 import { hasSyncedReplica } from '@/lib/replica-presence'
+import { useServerAuthStatus } from '@/lib/server-auth-status'
 import { workspaceFetch } from '@/lib/workspace-request'
 import { isTooOldForLocalData, localBuildStamp } from './local-build-guard'
 import { restartPodiumShell } from './restart-shell'
@@ -179,18 +183,20 @@ async function probeSetup(httpOrigin: string, remote = false): Promise<ProbeResu
   const legacy = (): Promise<ProbeResult> =>
     remote ? Promise.resolve({ phase: 'ready' }) : probeSetupConfig(httpOrigin)
   if (response.status === 404) return legacy()
-  if (!response.ok && response.status !== 503) throw new Error(`readiness failed: ${response.status}`)
+  if (!response.ok && response.status !== 503)
+    throw new Error(`readiness failed: ${response.status}`)
   const status: unknown = await response.json().catch(() => undefined)
   if (!isServerReadiness(status)) {
     if (status && typeof status === 'object' && ('state' in status || 'server' in status)) {
-      return {phase:'service-unavailable'}
+      return { phase: 'service-unavailable' }
     }
     return legacy()
   }
   if (status.state === 'unconfigured' && status.server?.capabilities.setupRoutes !== false) {
-    if (remote) return {phase:'remote-setup', readiness:status}
+    if (remote) return { phase: 'remote-setup', readiness: status }
     const setup = await probeSetupConfig(httpOrigin)
-    if (!setup.readiness || !status.server) return { ...setup, readiness: setup.readiness ?? status }
+    if (!setup.readiness || !status.server)
+      return { ...setup, readiness: setup.readiness ?? status }
     return { ...setup, readiness: { ...setup.readiness, server: status.server } }
   }
   return { phase: classifySetupStatus(status, window.location), readiness: status }
@@ -225,11 +231,13 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     if ((window as unknown as { __PODIUM_SKIP_SETUP__?: boolean }).__PODIUM_SKIP_SETUP__) {
       let alive = true
       setPhase('loading')
-      void probeSetup(httpOrigin, true).catch((): ProbeResult => ({phase:'degraded'})).then((next) => {
-        if (!alive) return
-        setPhase(next.phase)
-        setReadiness(next.readiness)
-      })
+      void probeSetup(httpOrigin, true)
+        .catch((): ProbeResult => ({ phase: 'degraded' }))
+        .then((next) => {
+          if (!alive) return
+          setPhase(next.phase)
+          setReadiness(next.readiness)
+        })
       return () => {
         alive = false
       }
@@ -335,7 +343,10 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const reprobe = (): void => {
-      probeSetup(httpOrigin, Boolean((window as { __PODIUM_SKIP_SETUP__?: boolean }).__PODIUM_SKIP_SETUP__))
+      probeSetup(
+        httpOrigin,
+        Boolean((window as { __PODIUM_SKIP_SETUP__?: boolean }).__PODIUM_SKIP_SETUP__),
+      )
         .then((next) => {
           if (!alive) return
           setPhase(next.phase)
@@ -344,10 +355,7 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
         .catch(() => {})
     }
     reprobeRef.current = phase === 'degraded' ? reprobe : null
-    if (phase === 'unreachable' && authServer?.capabilities.hosted) {
-    return <BootScreen eyebrow="Connection interrupted" headline="Podium Cloud" prose="Check your connection and try again." primary={{ label:'Retry connection', onClick: () => setAttempt((n) => n + 1) }} />
-  }
-  if (phase === 'unreachable') {
+    if (phase === 'unreachable') {
       let delay = RECOVERY_FIRST_MS
       const next = (): void => {
         timer = setTimeout(() => {
@@ -373,7 +381,14 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
   // beats a blank page there as well (POD-1249).
   if (phase === 'loading') return <LoadingScreen />
   if (phase === 'unreachable' && authServer?.capabilities.hosted) {
-    return <BootScreen eyebrow="Connection interrupted" headline="Podium Cloud" prose="Check your connection and try again." primary={{ label:'Retry connection', onClick: () => setAttempt((n) => n + 1) }} />
+    return (
+      <BootScreen
+        eyebrow="Connection interrupted"
+        headline="Podium Cloud"
+        prose="Check your connection and try again."
+        primary={{ label: 'Retry connection', onClick: () => setAttempt((n) => n + 1) }}
+      />
+    )
   }
   if (phase === 'unreachable') {
     return <SetupUnreachable httpOrigin={httpOrigin} onRetry={() => setAttempt((n) => n + 1)} />
@@ -388,7 +403,14 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     return <SetupUnreachable httpOrigin={httpOrigin} onRetry={() => setAttempt((n) => n + 1)} />
   }
   if (phase === 'service-unavailable') {
-    return <BootScreen eyebrow="Workspace unavailable" headline={readiness?.server?.capabilities.hosted ? 'Podium Cloud' : 'Podium'} prose="This workspace is temporarily unavailable. Please try again in a moment." primary={{ label:'Retry', onClick: () => setAttempt((n) => n + 1) }} />
+    return (
+      <BootScreen
+        eyebrow="Workspace unavailable"
+        headline={readiness?.server?.capabilities.hosted ? 'Podium Cloud' : 'Podium'}
+        prose="This workspace is temporarily unavailable. Please try again in a moment."
+        primary={{ label: 'Retry', onClick: () => setAttempt((n) => n + 1) }}
+      />
+    )
   }
   if (phase === 'local-setup') {
     return (
@@ -428,7 +450,9 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     )
   }
   // 'ready', and 'degraded' — the offline fall-through.
-  const capabilities = readiness?.server?.capabilities ?? authServer?.capabilities ??
+  const capabilities =
+    readiness?.server?.capabilities ??
+    authServer?.capabilities ??
     (phase === 'degraded' ? offlineServerCapabilities : legacyServerCapabilities)
   return (
     <ServerCapabilitiesContext.Provider value={capabilities}>

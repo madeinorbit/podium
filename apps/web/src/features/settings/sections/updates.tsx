@@ -86,15 +86,23 @@ const HISTORY_LIMIT = 20
 /** Updates are the one home for release choices, machine actions and their history. */
 export function UpdatesSection(): JSX.Element {
   const { serverUpdates } = useServerCapabilities()
-  return serverUpdates ? <ServerUpdates /> : (
+  return serverUpdates ? (
+    <ServerUpdates />
+  ) : (
     <>
       <MachineUpdates fleet={null} serverVersion={null} channel={null} />
-      <Section title="Troubleshooting"><DiagnosticLoggingSubsection /></Section>
+      <Section title="Troubleshooting">
+        <DiagnosticLoggingSubsection />
+      </Section>
     </>
   )
 }
 
-const MachineUpdates = observer(function MachineUpdates({ fleet, serverVersion, channel }: {
+const MachineUpdates = observer(function MachineUpdates({
+  fleet,
+  serverVersion,
+  channel,
+}: {
   fleet: FleetSnapshot | null
   serverVersion: string | null
   channel: FleetChannel | null
@@ -102,7 +110,9 @@ const MachineUpdates = observer(function MachineUpdates({ fleet, serverVersion, 
   const trpc = useSettingsTrpc()
   const { serverUpdates } = useServerCapabilities()
   const admin = useSettingsPermitted('records.instancePreferences.edit')
-  const refresh = () => { if (serverUpdates) void updateStatus().refresh() }
+  const refresh = () => {
+    if (serverUpdates) void updateStatus().refresh()
+  }
   const machineIds = useSettingsMachineIds()
   const machines = useSettingsMachines()
   const actions = useMemo(() => new MachineUpdateActions(trpc), [trpc])
@@ -121,81 +131,81 @@ const MachineUpdates = observer(function MachineUpdates({ fleet, serverVersion, 
     if (updatingAll) return
     setUpdatingAll(true)
     try {
-      await Promise.all(
-        waitingMachines.map((machine) => actions.row(machine).apply(refresh)),
-      )
+      await Promise.all(waitingMachines.map((machine) => actions.row(machine).apply(refresh)))
     } finally {
       setUpdatingAll(false)
     }
   }
   return (
-      <Section
-        title="Machines"
-        list
-        action={
-          waitingMachines.length > 0 || updatingAll ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={updatingAll}
-              aria-busy={updatingAll}
-              onClick={() => void applyAll()}
-            >
-              {updatingAll
-                ? 'Starting updates…'
-                : `Update ${waitingMachines.length} ${waitingMachines.length === 1 ? 'machine' : 'machines'}`}
-            </Button>
-          ) : undefined
-        }
-      >
-        {machineIds.map((id) => (
-          <SettingsUpdateMachine
-            key={id}
-            id={id}
-            fleetMachines={fleetMachines}
-            serverVersion={serverVersion ?? null}
-            channel={channel}
-            actions={actions}
+    <Section
+      title="Machines"
+      list
+      action={
+        waitingMachines.length > 0 || updatingAll ? (
+          <Button
+            type="button"
+            size="sm"
+            disabled={updatingAll}
+            aria-busy={updatingAll}
+            onClick={() => void applyAll()}
+          >
+            {updatingAll
+              ? 'Starting updates…'
+              : `Update ${waitingMachines.length} ${waitingMachines.length === 1 ? 'machine' : 'machines'}`}
+          </Button>
+        ) : undefined
+      }
+    >
+      {machineIds.map((id) => (
+        <SettingsUpdateMachine
+          key={id}
+          id={id}
+          fleetMachines={fleetMachines}
+          serverVersion={serverVersion ?? null}
+          channel={channel}
+          actions={actions}
+        />
+      ))}
+      {admin &&
+        machineIds.length === 0 &&
+        fleetMachines.map((machine) => (
+          <EntityRow
+            key={machine.id}
+            leading={<Server size={16} />}
+            title={machine.id}
+            subtitle={
+              <>
+                {formatDisplayedVersion(machine.version)}
+                {fleet?.targetVersion ? ` → ${formatDisplayedVersion(fleet.targetVersion)}` : ''}
+                {machinePresence(machine) !== 'Online' && (
+                  <>
+                    {' '}
+                    · <MachinePresenceText machine={machine} />
+                  </>
+                )}
+              </>
+            }
+            monoSubtitle
+            trailing={
+              machine.state === 'current' ? (
+                <span className="settings-micro">Current</span>
+              ) : (
+                <Badge variant="warning">Update waiting</Badge>
+              )
+            }
           />
         ))}
-        {admin &&
-          machineIds.length === 0 &&
-          fleetMachines.map((machine) => (
-            <EntityRow
-              key={machine.id}
-              leading={<Server size={16} />}
-              title={machine.id}
-              subtitle={
-                <>
-                  {formatDisplayedVersion(machine.version)}
-                  {fleet?.targetVersion ? ` → ${formatDisplayedVersion(fleet.targetVersion)}` : ''}
-                  {machinePresence(machine) !== 'Online' && (
-                    <>
-                      {' '}
-                      · <MachinePresenceText machine={machine} />
-                    </>
-                  )}
-                </>
-              }
-              monoSubtitle
-              trailing={
-                machine.state === 'current' ? (
-                  <span className="settings-micro">Current</span>
-                ) : (
-                  <Badge variant="warning">Update waiting</Badge>
-                )
-              }
-            />
-          ))}
-        {machineIds.length === 0 && fleetMachines.length === 0 && (
-          <p className="settings-list-note settings-prose">
-            {serverUpdates && fleet === null ? 'Loading…' : 'No machines connected.'}
-          </p>
-        )}
-        {serverUpdates && <div className="settings-list-note">
+      {machineIds.length === 0 && fleetMachines.length === 0 && (
+        <p className="settings-list-note settings-prose">
+          {serverUpdates && fleet === null ? 'Loading…' : 'No machines connected.'}
+        </p>
+      )}
+      {serverUpdates && (
+        <div className="settings-list-note">
           <UpdateSpaceNotice client={trpc} scope="all" />
-        </div>}
-      </Section>
+        </div>
+      )}
+    </Section>
   )
 })
 

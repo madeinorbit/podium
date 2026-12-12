@@ -62,7 +62,14 @@ function isClientServerCapabilities(value: unknown): value is ClientServerCapabi
     typeof flags.setupRoutes === 'boolean' &&
     typeof flags.hostSignIn === 'boolean' &&
     typeof flags.hostMachine === 'boolean' &&
-    (!flags.hosted || !(flags.serverUpdates || flags.serverTransfer || flags.setupRoutes || flags.hostSignIn || flags.hostMachine))
+    (!flags.hosted ||
+      !(
+        flags.serverUpdates ||
+        flags.serverTransfer ||
+        flags.setupRoutes ||
+        flags.hostSignIn ||
+        flags.hostMachine
+      ))
   )
 }
 
@@ -116,7 +123,8 @@ function isStaleList(value: unknown): value is readonly BootRelevantConfigField[
 export function isServerReadiness(value: unknown): value is ServerReadiness {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Partial<ServerReadiness>
-  if (candidate.server !== undefined && !isClientServerCapabilities(candidate.server?.capabilities)) return false
+  if (candidate.server !== undefined && !isClientServerCapabilities(candidate.server?.capabilities))
+    return false
   if (candidate.stale !== undefined && !isStaleList(candidate.stale)) return false
   // Stale boot fields are what activation_pending MEANS. Any other state naming
   // them is contradicting itself, and a client must not render the contradiction.
