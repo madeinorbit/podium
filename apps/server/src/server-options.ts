@@ -49,8 +49,14 @@ export interface StartServerOptions {
    */
   workspaces?: {
     identity(workspaceId: WorkspaceId): IdentitySeam
-    /** When accounts are shared, check membership before loading a workspace. */
-    readonly identityCore?: Pick<IdentityCore, 'workspace'>
+    /**
+     * When accounts are shared, check membership before loading a workspace. With `credentials`
+     * (POD-8491), a member of a suspended or deleted workspace is told why it is refused: the
+     * account a request's sign-in names is looked up in the workspace's member rows; without
+     * it, every caller gets the answer for an unknown workspace.
+     */
+    readonly identityCore?: Pick<IdentityCore, 'workspace'> &
+      Partial<Pick<IdentityCore, 'credentials'>>
   }
   /**
    * TESTS ONLY, refused outside `NODE_ENV=test` (POD-8454): a hosted process without

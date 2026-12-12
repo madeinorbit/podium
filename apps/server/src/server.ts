@@ -284,7 +284,7 @@ import {
   type WorkspaceRates,
 } from './workspace-rates'
 import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
-import { accountMemberTest, followSuspensions } from './workspace-suspension'
+import { followSuspensions, sharedIdentityEdge } from './workspace-suspension'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
 
@@ -1499,16 +1499,11 @@ async function bootServer(
     mode: capabilities.mode,
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     host: dataHost,
+    // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491) beside the member gate: one read.
     ...(opts.workspaces?.identityCore
-      ? {
-          sharedIdentity: { core: opts.workspaces.identityCore, factsOf },
-          // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491): one read, no load.
-          accountMember: accountMemberTest({
-            credentials: opts.workspaces.identityCore.credentials,
-            factsOf,
-            activeMemberOfAccount: (id, accountId) => database.activeMemberOfAccount(id, accountId),
-          }),
-        }
+      ? sharedIdentityEdge(opts.workspaces.identityCore, factsOf, (id, accountId) =>
+          database.activeMemberOfAccount(id, accountId),
+        )
       : {}),
     ...(admission ? { admission } : {}),
     // A refusal carries the CORS answer of the route it refused, so a

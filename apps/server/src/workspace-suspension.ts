@@ -13,7 +13,7 @@
  *   process holds drains it, at the `workspace-state` wake-up; after the listener reconnects,
  *   every workspace held is read once (a signal sent while nobody listened is gone). No timer.
  */
-import type { ConnectionFacts, CredentialOperations } from '@podium/identity'
+import type { ConnectionFacts, CredentialOperations, IdentityCore } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { MemberRefusal } from './identity/member-of-request'
@@ -91,4 +91,31 @@ export function followSuspensions(options: SuspensionFollowerOptions): () => voi
       log.warn('reading or draining a suspended workspace failed', { workspaceId, err }),
     )
   })
+}
+
+/**
+ * The edge options of a process whose accounts are shared (hosted): the identity core's member
+ * gate, and (POD-8491) the membership test of a suspended workspace where the core offers the
+ * account-level sign-in.
+ */
+export function sharedIdentityEdge(
+  core: Pick<IdentityCore, 'workspace'> & Partial<Pick<IdentityCore, 'credentials'>>,
+  factsOf: (request: Request) => ConnectionFacts,
+  activeMemberOfAccount: (id: WorkspaceId, accountId: string) => Promise<boolean>,
+): {
+  sharedIdentity: { core: Pick<IdentityCore, 'workspace'>; factsOf: typeof factsOf }
+  accountMember?: (request: Request, id: WorkspaceId) => Promise<AccountMembership>
+} {
+  return {
+    sharedIdentity: { core, factsOf },
+    ...(core.credentials
+      ? {
+          accountMember: accountMemberTest({
+            credentials: core.credentials,
+            factsOf,
+            activeMemberOfAccount,
+          }),
+        }
+      : {}),
+  }
 }

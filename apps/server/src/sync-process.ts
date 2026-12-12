@@ -122,7 +122,7 @@ import { catchUpAtStartup } from './sync/catch-up'
 import { readKindTokens } from './sync/kind-tokens'
 import { createWorkspaceEdge, routedPath } from './workspace-edge'
 import { type DrainReason, type WorkspaceHold, WorkspaceHost } from './workspace-host'
-import { accountMemberTest, followSuspensions } from './workspace-suspension'
+import { followSuspensions, sharedIdentityEdge } from './workspace-suspension'
 
 const log = createLogger('server:sync-process')
 
@@ -621,16 +621,11 @@ async function bootSyncProcess(
   const edge = createWorkspaceEdge({
     mode,
     host,
+    // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491) beside the member gate: one read.
     ...(identityCore
-      ? {
-          sharedIdentity: { core: identityCore, factsOf: edgeFactsOf },
-          // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491): one read, no load.
-          accountMember: accountMemberTest({
-            credentials: identityCore.credentials,
-            factsOf: edgeFactsOf,
-            activeMemberOfAccount: (id, accountId) => database.activeMemberOfAccount(id, accountId),
-          }),
-        }
+      ? sharedIdentityEdge(identityCore, edgeFactsOf, (id, accountId) =>
+          database.activeMemberOfAccount(id, accountId),
+        )
       : {}),
     ...(admission ? { admission } : {}),
   })
