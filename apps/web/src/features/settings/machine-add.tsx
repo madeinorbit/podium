@@ -138,7 +138,7 @@ export const AddMachineFlow = observer(function AddMachineFlow({thisComputer = f
               )}
               {!pairing.loading && pairing.pairingCode && !pairing.joinCommand && (
                 <p className="settings-prose mt-3" role="status">
-                  {!setupRoutes ? 'Could not create a join command. Try creating a new code.' : <>No public address is set. Set a reachable address in Access before adding another
+                  {!setupRoutes ? <>Could not create a join command. <Button type="button" variant="link" size="sm" onClick={mint}>New code</Button></> : <>No public address is set. Set a reachable address in Access before adding another
                   machine.{' '}
                   <Button type="button" variant="link" size="sm" onClick={access}>
                     Open Access

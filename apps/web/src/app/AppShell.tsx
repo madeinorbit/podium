@@ -502,10 +502,10 @@ export function AppShell({
   // itself behind the setup decision. An unreachable auth bootstrap is also
   // recovered inside the replica effect, so that check stays parallel too.
   return (
-    <>
+    <SetupGate>
       {registrationTrpc && <ClientRegistrationNotice auth={auth} trpc={registrationTrpc} />}
-      <SetupGate>{shell}</SetupGate>
-    </>
+      {shell}
+    </SetupGate>
   )
 }
 

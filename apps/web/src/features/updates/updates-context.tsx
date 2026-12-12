@@ -35,6 +35,7 @@ import { throughRestarts } from '@/lib/chunk-recovery'
 import { isIterationMode } from '@/lib/iteration-mode'
 import { lazy } from '@/lib/lazy-surface'
 
+const ClientWorker = lazy(() => throughRestarts(() => import('./ClientWorker')))
 const UpdatesEngine = lazy(() =>
   throughRestarts(() => import('./UpdatesEngine')).then((module) => ({
     default: module.UpdatesEngine,
@@ -71,14 +72,14 @@ export function UpdatesProvider({
   children,
 }: UpdatesProviderProps): JSX.Element {
   const { serverUpdates } = useServerCapabilities()
-  if (iterating || !serverUpdates) return <>{children}</>
+  if (iterating) return <>{children}</>
   return (
     <>
       {/* `null` is the correct fallback, not a spinner: there is nothing to
           announce yet, and announcing that we are looking would be noise on
           every single load. */}
       <Suspense fallback={null}>
-        <UpdatesEngine httpOrigin={httpOrigin} />
+        {serverUpdates ? <UpdatesEngine httpOrigin={httpOrigin} /> : <ClientWorker />}
       </Suspense>
       {children}
     </>

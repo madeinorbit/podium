@@ -19,6 +19,7 @@ import { useSettingsShortcut } from '@/lib/hooks/use-settings-shortcut'
 import '@/index.css'
 import '@/styles.css'
 const params = new URLSearchParams(location.search)
+if (hosted) history.replaceState(null, '', '/w/example/settings/' + location.search)
 localStorage.setItem('podium.theme.mode', params.get('theme') === 'light' ? 'light' : 'dark')
 document.documentElement.setAttribute('data-theme', 'podium')
 document.documentElement.classList.toggle('dark', params.get('theme') !== 'light')

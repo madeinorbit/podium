@@ -1,3 +1,5 @@
+import {ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
+import {cloudServer} from '@/test-support/auth-capabilities'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -56,6 +58,16 @@ afterEach(() => {
 })
 
 describe('authenticated native client registration', () => {
+  it('leaves Cloud enrollment to the explicit join flow', async () => {
+    const fixture = setup()
+    render(<ServerCapabilitiesContext.Provider value={cloudServer}>
+       <ClientRegistrationNotice trpc={fixture.trpc} auth={{kind:'principal',principal:'member'}} />
+    </ServerCapabilitiesContext.Provider>)
+    await act(async () => {})
+    expect(fixture.read).not.toHaveBeenCalled()
+    expect(fixture.mint).not.toHaveBeenCalled()
+  })
+
   it('waits for live authentication, then survives StrictMode and authenticated remounts with one mint and restart', async () => {
     const fixture = setup()
     vi.spyOn(clientRegistration, 'start').mockImplementation((...args) =>

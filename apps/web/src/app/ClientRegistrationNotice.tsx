@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useEffect, useState } from 'react'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import type { AuthBootstrap } from '@/lib/use-kernel-replica'
@@ -11,7 +12,9 @@ export function ClientRegistrationNotice({ auth, trpc }: { auth?: AuthBootstrap;
     trpc: Trpc
     message: string | null
   }>()
-  const principal = auth?.kind === 'principal' ? auth.principal : undefined
+  // A hosted workspace enrolls computers explicitly via its scoped join command.
+  const { hosted } = useServerCapabilities()
+  const principal = !hosted && auth?.kind === 'principal' ? auth.principal : undefined
   useEffect(() => {
     if (principal === undefined) return
     let disposed = false
