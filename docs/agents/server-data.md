@@ -381,6 +381,11 @@ registry, scheduling and the runner.
   session's saved status. A fresh start saves the occurrence, issue, session, first turn,
   `session.run` command and next deadline in one checkpoint. A machine receives its waiting
   commands when it connects.
+- **Connect scans and steward notices** run on lane `worker` (POD-8477). Saving a machine
+  link schedules that machine's scan in the same transaction. An offline scan ends without
+  a retry. The next connection schedules it again. A successful scan saves its listing with
+  its run key. The steward reads running sessions from the database and sends notices through
+  the workspace's message service, even with no machine process running.
 - **Asking a machine.** The worker never hands a job to another process, but may reach a
   machine through the link holder: a run's `ctx.machineQueries.ask` passes the question to the
   process that holds the machine's link (`machine_links`, POD-8030) and only the answer comes back.

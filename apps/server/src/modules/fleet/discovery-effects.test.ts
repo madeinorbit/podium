@@ -60,10 +60,10 @@ async function connected() {
         release: () => undefined,
       }),
     })
-  const run = async () => {
+  const run = async (target = remote) => {
     const worker = runner()
     try {
-      const result = await worker.runNow(connectKind, o.store.workspaceId, remote)
+      const result = await worker.runNow(connectKind, o.store.workspaceId, target)
       expect(result?.outcome, result?.error).toBe('done')
     } finally {
       await worker.close()
@@ -196,6 +196,17 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const [a, b] = await Promise.all([first, second, other])
     expect(b).toEqual(a)
     expect(await records(o)).toHaveLength(2)
+  })
+
+  it('skips the local install even for a saved job from before the lane change', async () => {
+    const { o, run } = await connected()
+    const host = o.store.hostMachine!.id
+    const ask = vi.spyOn(o.reg.services.machineQueries, 'ask').mockResolvedValue(scanned([]))
+    await o.store.machineLinks.hold(host, 'holder', 'unix:/run/holder.sock', Date.now())
+    expect(await o.store.database.jobs.get(o.store.workspaceId, connectKind, host)).toBeUndefined()
+    await scheduleHousekeeping(o.store.database, o.store.workspaceId, 'connect-scans', host)
+    await run(host)
+    expect(ask).not.toHaveBeenCalled()
   })
 
   it("the server's connect scan is a record with no creator, read as the last scan", async () => {

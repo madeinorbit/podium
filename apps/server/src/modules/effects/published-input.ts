@@ -31,16 +31,10 @@ const defined = (key: string): Field => ({ from: key, when: 'defined' })
 /**
  * SYSTEM-STARTED KINDS THAT STAY OFF THE FEED (POD-6941).
  *
- * The connect-scan job starts a `machine.scan` record with no creator
- * for every machine about once a minute, and each scan moves its record four
- * times (pending, running, its stage, the result with every repository found):
- * most of the change log, for records no device receives. Feed visibility
- * admits an effect's creator, its deciders and the readers of an issue or
- * session target; a creatorless record on a machine has none of them. So such
- * a record is neither captured (`record-sources.ts`) nor built. The effects
- * table still holds it: it is a machine's last scan, and the scan a person's
- * ask joins while it runs. What the scan found reaches devices through the
- * records that own it (repositories, checkouts).
+ * The background worker saves the result of a connect scan as a succeeded
+ * `machine.scan` record with no creator. The machine's last scan is read from
+ * this table. No client app needs a feed entry for that record. Repositories
+ * and checkouts publish the changes the scan made.
  *
  * The rule is `effectOnFeed` (`feed.ts`) and, in SQL, the `effect`
  * declaration's row filter; the kind token fingerprints this list, since it

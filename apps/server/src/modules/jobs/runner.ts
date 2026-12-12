@@ -33,7 +33,7 @@
  * live composition. A process with the `machine`
  * role runs ONE runner on lane `machine-link` on its main loop, the kinds flagged
  * `needsMachineLink`, one at a time per workspace (a few workspaces at once, so one workspace's
- * slow run, such as a connect scan waiting on its machine, holds up no other workspace's), and
+ * slow run holds up no other workspace's), and
  * the runner measures how long each run blocks the loop against `loopBudgetMs`. Lane `identity`, the kinds flagged `needsIdentity`, runs where the
  * identity seams are (the background worker): a run gets the seam of its job's workspace,
  * opened for that run (`identityOf`), as `ctx.identity` (POD-7947, POD-8092).

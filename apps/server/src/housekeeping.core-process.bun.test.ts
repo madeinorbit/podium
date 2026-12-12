@@ -235,7 +235,7 @@ test('the worker sends one system:steward message to a running session without a
     })
     // Replay the same event window as after a crash before the cursor write.
     await sql`UPDATE steward_state SET value = ${String(eventId - 1)} WHERE key = 'cursor'`
-    await cluster.scheduleTestJob(0, { kind, key: '' })
+    await cluster.scheduleTestJob(1, { kind, key: '' })
     await until(caughtUp)
     expect(await notices()).toEqual(messages)
     const worker = await cluster.jobDiagnostics(1)

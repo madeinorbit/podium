@@ -69,9 +69,8 @@ export const EFFECT_SWEEP_INTERVAL_MS = 60_000
 export const EFFECT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 /**
  * How long an ended record the server started for no one is kept, for a kind
- * that stays off the feed (`SYSTEM_EFFECT_KINDS_OFF_FEED`): the connect scan
- * writes one per machine about once a minute, each with its whole listing, and
- * no device ever reads them. Each machine's newest succeeded scan stays past it
+ * that stays off the feed (`SYSTEM_EFFECT_KINDS_OFF_FEED`). A connect scan
+ * saves the whole listing. Each machine's newest succeeded scan stays past it
  * (POD-6970).
  */
 export const SYSTEM_EFFECT_RETENTION_MS = 60 * 60 * 1000

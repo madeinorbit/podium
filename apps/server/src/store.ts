@@ -1709,7 +1709,7 @@ export class SessionStore {
     this.machineLinks = new MachineLinksRepository(this.queries, async (machineId) => {
       // Only a daemon link can answer a scan. Enrollment and supervisor hellos can
       // write lastSeenAt before (or without) a link. The local install is exempt.
-      if (machineId !== this.hostMachine?.id)
+      if (this.shouldScanOnConnect(machineId))
         await scheduleHousekeeping(this.database, this.workspaceId, 'connect-scans', machineId)
     })
     this.liveHolder = new LiveHolderRepository(this.queries)
@@ -1920,6 +1920,11 @@ export class SessionStore {
    */
   get hostMachine(): HostMachine {
     return this.database.hostMachine
+  }
+
+  /** Also checked at execution for saved jobs that predate scheduling on link attachment. */
+  shouldScanOnConnect(machineId: MachineId): boolean {
+    return machineId !== this.hostMachine?.id
   }
 
   /** This workspace's table writes invalidate only this workspace's listeners. */

@@ -38,10 +38,9 @@ import { normalizeRepoPath } from './store'
  * anything else is returned as a candidate for the user to confirm — never a
  * silent add.
  *
- * A scan runs as a `machine.scan` effect record (POD-6396,
- * `modules/fleet/discovery-effects.ts`): the record says that it runs and what
- * it found, so this service holds no state of its own — no map of running
- * scans, no last results.
+ * A person's scan runs as a `machine.scan` effect. For a connect scan the
+ * background worker writes the succeeded record with the run key. Both paths
+ * read the newest saved result, so this service holds no state.
  */
 
 export type DiscoveredRepo = {
@@ -141,7 +140,7 @@ export interface RepoDiscoveryDeps {
    * would deregister healthy repos across the fleet. Absent (undefined) = we cannot
    * tell, and the heal must then do nothing.
    */
-  pathExists?(path: string, machineId: MachineId): Promise<boolean>
+  pathExists?(path: string, machineId: MachineId, signal?: AbortSignal): Promise<boolean>
   scanRepos(
     roots: string[],
     opts: { includeHome?: boolean; maxDepth?: number },
@@ -185,6 +184,7 @@ export class MachineRepoDiscovery {
     machineId: MachineId,
     rows: RepoRow[],
     found: Map<string, GitRepositoryWire>,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     const { removeRepo, pathExists } = this.deps
     if (!removeRepo || !pathExists) return false
@@ -214,11 +214,13 @@ export class MachineRepoDiscovery {
       // asking about every registered repo on every scan would be both slow and noisy.
       let stillThere: boolean
       try {
-        stillThere = await pathExists(rowPath, machineId)
+        stillThere = await pathExists(rowPath, machineId, signal)
       } catch {
+        signal?.throwIfAborted()
         // Cannot tell ⇒ do nothing. An unreachable machine must never look like a move.
         continue
       }
+      signal?.throwIfAborted()
       if (stillThere) continue
 
       await removeRepo(rowPath, machineId)
@@ -308,7 +310,7 @@ export class MachineRepoDiscovery {
     opts.signal?.throwIfAborted()
     // Heal a moved repo BEFORE classifying (POD-1498): the stale row would otherwise
     // make originAlreadyRegisteredHere true and demote its own replacement to a candidate.
-    if (await this.healMovedRepos(machineId, rows, found)) {
+    if (await this.healMovedRepos(machineId, rows, found, opts.signal)) {
       rows = await this.deps.listRepos()
     }
 
@@ -345,6 +347,7 @@ export class MachineRepoDiscovery {
 
     const repos: DiscoveredRepo[] = []
     for (const [key, repo] of found) {
+      opts.signal?.throwIfAborted()
       const path = repo.path
       const origin = canonicalizeRepoOrigin(repo.originUrl ?? null)
       const elsewhere = (origin ? (byOrigin.get(origin) ?? []) : []).filter(

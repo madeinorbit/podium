@@ -1190,9 +1190,14 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     removeRepo: async (path, machineId) =>
       await commitRepo(async () => await store.repos.removeRepo(path, machineId)),
     // A missing directory can heal a move (POD-1498). A lost link cannot.
-    pathExists: async (path, machineId) => {
+    pathExists: async (path, machineId, signal) => {
       try {
-        await machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, { path })
+        await machineQueries.ask(
+          MACHINE_QUERY_KINDS.dirBrowse,
+          machineId,
+          { path },
+          signal ? { signal } : undefined,
+        )
         return true
       } catch (error) {
         if (isMachineQueryRefused(error) && error.reason === 'failed') return false

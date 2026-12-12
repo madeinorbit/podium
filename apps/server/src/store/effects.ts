@@ -322,9 +322,8 @@ const PHASE_STATUSES: Record<EffectPhase, readonly EffectStatus[]> = {
 /**
  * One kind's newest live record on one target in a phase. EACH PHASE SEEKS THE
  * SIDE THAT IS SMALL (POD-7031). The active records of the whole table are a
- * handful, while one target's history of a kind is not: a machine keeps tens of
- * thousands of finished scans, and the connect scan asks whether one is running
- * about once a minute. Through `idx_effects_kind_target` that question walked
+ * handful. A machine can have thousands of finished scans. Checking for an
+ * active scan through `idx_effects_kind_target` used to walk
  * every scan of the machine, each fetched with its result, to find none. So
  * `active` seeks `idx_effects_status_deadline` on its two statuses, filters the
  * few hits by kind and target and sorts them; `succeeded` stays on

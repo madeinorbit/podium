@@ -282,11 +282,13 @@ export async function runHousekeeping(
   }
 
   if (name === 'connect-scans') {
-    const machine = await store.machines.getMachine(asMachineId(ctx.key))
+    const machineId = asMachineId(ctx.key)
+    // The link holder schedules the next run when the machine connects. Read
+    // lastSeenAt after the link so a new attachment has its current run key.
+    if (!store.shouldScanOnConnect(machineId) || !(await store.machineLinks.of(machineId)))
+      return 'done'
+    const machine = await store.machines.getMachine(machineId)
     if (!machine || machine.revokedAt || machine.supersededBy) return 'done'
-    // The link holder schedules the next run when the machine connects. A
-    // reconnect during this hold already has its own pending deadline.
-    if (!(await store.machineLinks.of(machine.id))) return 'done'
     const runKey = connectScanRunKey({
       machineId: machine.id,
       lastSeenAt: machine.lastSeenAt,
