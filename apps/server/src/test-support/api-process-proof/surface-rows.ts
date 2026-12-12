@@ -72,7 +72,10 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   const procedure = procedures[name]
   const inputs = (procedure?._def.inputs ?? []) as readonly Parameters<typeof sampleOf>[0][]
   if (inputs.length === 0) return undefined
-  const samples = inputs.map((schema) => sampleOf(schema, fixtures))
+  // A schema the sampler cannot read (no `_def`) adds nothing: the procedure answers its refusal.
+  const samples = inputs.map((schema) =>
+    (schema as { _def?: unknown })?._def === undefined ? {} : sampleOf(schema, fixtures),
+  )
   const present = samples.filter((sample) => typeof sample !== 'symbol')
   if (present.length === 0) return undefined
   if (present.length === 1) return present[0]

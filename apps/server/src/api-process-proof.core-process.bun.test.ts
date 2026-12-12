@@ -192,7 +192,13 @@ for (const engine of ENGINES) {
         for (const row of machineDown) {
           const which = row.cases[0]
           if (!which) continue
-          const input = which.input(harness.fixtures)
+          let input: unknown
+          try {
+            input = which.input(harness.fixtures)
+          } catch (error) {
+            fail(row.entry, `with M stopped: its input could not be built: ${String(error)}`)
+            continue
+          }
           const sent = row.entry.startsWith('sync:')
             ? { mutationId: `mut_machine_down_${row.entry.replace(/\W/g, '_')}`, input }
             : input
