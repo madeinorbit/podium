@@ -291,6 +291,16 @@ CREATE TABLE "conversations" (
 	CONSTRAINT "conversations_pk" PRIMARY KEY("workspace_id","id")
 );
 --> statement-breakpoint
+CREATE TABLE "counted_limits" (
+	"scope" text,
+	"key" text,
+	"window_start" bigint NOT NULL,
+	"count" bigint NOT NULL,
+	"locked_until" bigint NOT NULL,
+	"due" bigint,
+	CONSTRAINT "counted_limits_pkey" PRIMARY KEY("scope","key")
+);
+--> statement-breakpoint
 CREATE TABLE "credential_machines" (
 	"credential_id" text COLLATE "C",
 	"machine_id" text COLLATE "C",
@@ -2013,6 +2023,8 @@ CREATE INDEX "idx_conversations_updated_at" ON "conversations" ("workspace_id","
 CREATE INDEX "idx_conversations_created_at" ON "conversations" ("workspace_id",coalesce("created_at", '-infinity'::timestamptz),"id");--> statement-breakpoint
 CREATE INDEX "idx_conversations_top_level_updated" ON "conversations" ("workspace_id","updated_at","id") WHERE "parent_conversation_id" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_conversations_search" ON "conversations" USING gin (to_tsvector('simple', translate(coalesce("title", '') || ' ' || coalesce("name", '') || ' ' || coalesce("summary", '') || ' ' || coalesce("project_path", ''), '!"#$%&''()*+,-./:;<=>?@[\]^_`{|}~ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞàáâãäåçèéêëìíîïñòóôõöùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĐĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦĨĩĪīĬĭĮįİĲĴĵĶķĹĺĻļĽľĿŁŃńŅņŇňŊŌōŎŏŐőŒŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŦŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžſƁƂƄƆƇƉƊƋƎƏƐƑƓƔƖƗƘƜƝƟƠơƢƤƦƧƩƬƮƯưƱƲƳƵƷƸƼǄǅǇǈǊǋǍǎǏǐǑǒǓǔǕǗǙǛǞǠǢǤǦǧǨǩǪǫǬǮǰǱǲǴǵǶǷǸǹǺǼǾȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏȐȑȒȓȔȕȖȗȘșȚțȜȞȟȠȢȤȦȧȨȩȪȬȮȯȰȲȳȺȻȽȾɁɃɄɅɆɈɊɌɎ', '                                aaaaaaæceeeeiiiiðnoooooøuuuuyþaaaaaaceeeeiiiinooooouuuuyyaaaaaaccccccccddđeeeeeeeeeegggggggghhħiiiiiiiiiĳjjkkllllllŀłnnnnnnŋooooooœrrrrrrssssssssttttŧuuuuuuuuuuuuwwyyyzzzzzzsɓƃƅɔƈɖɗƌǝəɛƒɠɣɩɨƙɯɲɵooƣƥʀƨʃƭʈuuʊʋƴƶʒƹƽǆǆǉǉǌǌaaiioouuǖǘǚǜǟǡǣǥggkkooǭǯjǳǳggƕƿnnǻǽǿaaaaeeeeiiiioooorrrruuuussttȝhhƞȣȥaaeeȫȭooȱyyⱥȼƚⱦɂƀʉʌɇɉɋɍɏ')));--> statement-breakpoint
+CREATE INDEX "counted_limits_due_idx" ON "counted_limits" ("due");--> statement-breakpoint
+CREATE INDEX "counted_limits_scope_due_idx" ON "counted_limits" ("scope","due");--> statement-breakpoint
 CREATE INDEX "idx_credential_placements_pending" ON "credential_placements" ("workspace_id","machine_id","credential_id","kind") WHERE "state" = 'removal-pending';--> statement-breakpoint
 CREATE UNIQUE INDEX "credential_sign_in_attempts_open" ON "credential_sign_in_attempts" ("workspace_id","credential_id") WHERE "state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report');--> statement-breakpoint
 CREATE INDEX "idx_credential_sign_in_attempts_session" ON "credential_sign_in_attempts" ("workspace_id","session_id");--> statement-breakpoint
@@ -2215,6 +2227,31 @@ ALTER TABLE "workflow_revisions" ADD CONSTRAINT "fk_workflow_revisions_workflow_
 ALTER TABLE "workflow_run_steps" ADD CONSTRAINT "fk_workflow_run_steps_run_id_workflow_runs_id_fk" FOREIGN KEY ("workspace_id","run_id") REFERENCES "workflow_runs"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "workflow_runs" ADD CONSTRAINT "fk_workflow_runs_revision_id_workflow_revisions_id_fk" FOREIGN KEY ("workspace_id","revision_id") REFERENCES "workflow_revisions"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "workflow_runs" ADD CONSTRAINT "fk_workflow_runs_supersedes_run_id_workflow_runs_id_fk" FOREIGN KEY ("workspace_id","supersedes_run_id") REFERENCES "workflow_runs"("workspace_id","id") ON DELETE SET NULL ("supersedes_run_id");--> statement-breakpoint
+CREATE FUNCTION schedule_counted_limit_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.due IS NULL THEN RETURN NEW; END IF;
+        IF TG_OP = 'UPDATE' THEN
+          IF NEW.due IS NOT DISTINCT FROM OLD.due THEN RETURN NEW; END IF;
+        END IF;
+        INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, revision, attempt, created_at, updated_at)
+    VALUES ('', 'limits.expire', NEW.scope, 'worker', NEW.due, 1, 0, (floor(extract(epoch from statement_timestamp()) * 1000))::bigint, (floor(extract(epoch from statement_timestamp()) * 1000))::bigint)
+    ON CONFLICT (workspace_id, kind, job_key) DO UPDATE SET
+      due_at = CASE WHEN jobs.holder IS NOT NULL THEN jobs.due_at
+        WHEN jobs.due_at IS NULL THEN excluded.due_at
+        ELSE LEAST(jobs.due_at, excluded.due_at) END,
+      pending_due_at = CASE WHEN jobs.holder IS NULL THEN jobs.pending_due_at
+        WHEN jobs.pending_due_at IS NULL THEN excluded.due_at
+        ELSE LEAST(jobs.pending_due_at, excluded.due_at) END,
+      revision = jobs.revision + 1,
+      attempt = CASE WHEN jobs.parked_at IS NOT NULL THEN 0 ELSE jobs.attempt END,
+      last_error = CASE WHEN jobs.parked_at IS NOT NULL THEN NULL ELSE jobs.last_error END,
+      parked_at = NULL,
+      updated_at = excluded.updated_at;
+        RETURN NEW;
+      END;
+    $$;--> statement-breakpoint
+CREATE TRIGGER counted_limits_expiry AFTER INSERT OR UPDATE OF due ON counted_limits
+      FOR EACH ROW EXECUTE FUNCTION schedule_counted_limit_expiry();--> statement-breakpoint
 -- Every existing workspace gets the sparse recurring retention jobs. The other
 -- rows name an existing reason; each handler rechecks it and its deadline.
 INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)

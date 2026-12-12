@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "38cb988a-5939-49a7-8303-82e536e0763d",
+  "id": "516052b1-d799-44e4-a78d-5ef5c062813d",
   "prevIds": [
-    "c3d3ffa2-2b8f-490c-8ad8-21a5e871f5cb"
+    "1619c9d2-7cb9-4674-acca-6a35c147d8ca"
   ],
   "ddl": [
     {
@@ -16811,6 +16811,24 @@
     {
       "columns": [
         {
+          "value": "scope",
+          "isExpression": false
+        },
+        {
+          "value": "due",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "counted_limits_scope_due_idx",
+      "entityType": "indexes",
+      "table": "counted_limits"
+    },
+    {
+      "columns": [
+        {
           "value": "workspace_id",
           "isExpression": false
         },
@@ -19893,6 +19911,28 @@
           "isExpression": false
         },
         {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "settings_audit_events_created",
+      "entityType": "indexes",
+      "table": "settings_audit_events"
+    },
+    {
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false
+        },
+        {
           "value": "session_id",
           "isExpression": false
         }
@@ -20793,7 +20833,7 @@
       "table": "settings_audit_events"
     },
     {
-      "value": "actor_kind IN ('user', 'agent', 'machine', 'system')",
+      "value": "actor_kind IN ('user', 'agent', 'machine', 'system', 'platform')",
       "name": "settings_audit_events_actor_kind",
       "entityType": "checks",
       "table": "settings_audit_events"

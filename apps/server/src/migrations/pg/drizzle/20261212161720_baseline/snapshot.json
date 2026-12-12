@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "1fe1e267-3487-406f-8850-900e01d2329f",
+  "id": "59396d54-d563-4042-8dca-1fcef7ffd82e",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -123,6 +123,12 @@
     {
       "isRlsEnabled": false,
       "name": "conversations",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "counted_limits",
       "entityType": "tables",
       "schema": "public"
     },
@@ -3549,6 +3555,84 @@
       "entityType": "columns",
       "schema": "public",
       "table": "conversations"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "scope",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "counted_limits"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "key",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "counted_limits"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "window_start",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "counted_limits"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "count",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "counted_limits"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "locked_until",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "counted_limits"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "due",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "counted_limits"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -19869,6 +19953,55 @@
       "nameExplicit": true,
       "columns": [
         {
+          "value": "due",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "counted_limits_due_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "counted_limits"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "scope",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "due",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "counted_limits_scope_due_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "counted_limits"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
           "value": "workspace_id",
           "isExpression": false,
           "asc": true,
@@ -26363,6 +26496,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "conversations"
+    },
+    {
+      "columns": [
+        "scope",
+        "key"
+      ],
+      "nameExplicit": false,
+      "name": "counted_limits_pkey",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "counted_limits"
     },
     {
       "columns": [

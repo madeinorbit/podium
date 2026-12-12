@@ -15,11 +15,12 @@ CREATE TABLE `rate_limit` (
 	`last_request` integer NOT NULL
 );
 --> statement-breakpoint
-CREATE INDEX `counted_limits_due_idx` ON `counted_limits` (`due`);
+CREATE INDEX `counted_limits_due_idx` ON `counted_limits` (`due`);--> statement-breakpoint
+CREATE INDEX `counted_limits_scope_due_idx` ON `counted_limits` (`scope`,`due`);
 --> statement-breakpoint
 CREATE TRIGGER counted_limits_expiry_insert AFTER INSERT ON counted_limits
       WHEN NEW.due IS NOT NULL BEGIN INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, revision, attempt, created_at, updated_at)
-    VALUES ('', 'limits.expire', '', 'worker', NEW.due, 1, 0, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    VALUES ('', 'limits.expire', NEW.scope, 'worker', NEW.due, 1, 0, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
     ON CONFLICT (workspace_id, kind, job_key) DO UPDATE SET
       due_at = CASE WHEN jobs.holder IS NOT NULL THEN jobs.due_at
         WHEN jobs.due_at IS NULL THEN excluded.due_at
@@ -35,7 +36,7 @@ CREATE TRIGGER counted_limits_expiry_insert AFTER INSERT ON counted_limits
 --> statement-breakpoint
 CREATE TRIGGER counted_limits_expiry_update AFTER UPDATE OF due ON counted_limits
       WHEN NEW.due IS NOT NULL AND NEW.due IS NOT OLD.due BEGIN INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, revision, attempt, created_at, updated_at)
-    VALUES ('', 'limits.expire', '', 'worker', NEW.due, 1, 0, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    VALUES ('', 'limits.expire', NEW.scope, 'worker', NEW.due, 1, 0, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
     ON CONFLICT (workspace_id, kind, job_key) DO UPDATE SET
       due_at = CASE WHEN jobs.holder IS NOT NULL THEN jobs.due_at
         WHEN jobs.due_at IS NULL THEN excluded.due_at
