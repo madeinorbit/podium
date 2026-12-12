@@ -150,7 +150,7 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/identity/identity-changes.ts',
-    name: 'startIdentityFollowing:recovering',
+    name: 'listenForIdentityChanges:recovering',
     reason: 'coalescing',
     why: "Joins callers onto one recovery that schedules the identity catch-up jobs; scheduling is an upsert of the jobs row by kind and key (modules/jobs/schedule.ts), so a second process's recovery schedules the same rows.",
   },
