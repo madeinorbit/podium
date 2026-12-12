@@ -158,7 +158,7 @@ export interface BackgroundWorker {
 export async function startBackgroundWorker(
   options: BackgroundWorkerOptions,
 ): Promise<BackgroundWorker> {
-  const errors = serverErrors(pluginServerErrorHook(options.plugins), 'worker')
+  const errors = serverErrors(pluginServerErrorHook(options.plugins), 'worker', options.mode)
   const detach = errors.installProcessHandlers()
   try {
     const handle = await bootBackgroundWorker(options, errors.report)

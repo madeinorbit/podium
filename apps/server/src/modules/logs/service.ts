@@ -56,7 +56,14 @@
 
 import { join } from 'node:path'
 import type { LogOrigin, LogsCrashInput, LogsForwardInput } from '@podium/commands'
-import { createLogger, type LogRecord } from '@podium/logger'
+import {
+  createLogger,
+  forwardedLogFields,
+  hostedLogging,
+  type LogRecord,
+  scrubLogFields,
+  scrubLogRecord,
+} from '@podium/logger'
 import type { FileSink } from '@podium/logger/node'
 import type { WorkspaceId } from '@podium/model'
 import { type CrashStore, createCrashStore } from '@podium/runtime/crash-store'
@@ -273,24 +280,30 @@ export class LogIngestService {
    * would be a second answer to the same question.
    */
   crash(caller: IngestCaller, input: LogsCrashInput, telemetry?: CrashTelemetry): CrashResult {
+    // Crash snapshots write JSON outside the file sink. Apply the same rules
+    // here, and keep client-supplied crash details off hosted disks and logs.
+    const hosted = hostedLogging()
+    const err = hosted ? { name: 'ClientError', message: '[redacted]' } : input.err
     const stored = this.crashStore.record({
-      origin: input.origin,
-      err: input.err,
-      snapshot: input.snapshot,
-      ...(input.context ? { context: input.context } : {}),
+      origin: hosted
+        ? { role: 'client' }
+        : (scrubLogFields(input.origin) as LogsCrashInput['origin']),
+      err: scrubLogFields(err) as LogsCrashInput['err'],
+      snapshot: input.snapshot.map((record) => scrubLogRecord(forwardedLogFields(record))),
+      ...(!hosted && input.context ? { context: scrubLogFields(input.context) } : {}),
     })
     if (!stored) {
       log.error('crash event could not be stored', {
-        origin: input.origin.role,
-        err: input.err,
+        origin: hosted ? 'client' : input.origin.role,
+        err,
       })
     } else {
       log.warn('client crash reported', {
         crashId: stored.id,
-        origin: input.origin.role,
-        clientVersion: input.origin.v,
+        origin: hosted ? 'client' : input.origin.role,
+        ...(!hosted ? { clientVersion: input.origin.v } : {}),
         records: input.snapshot.length,
-        err: input.err,
+        err,
       })
     }
     // THE DORMANT HOP, WIRED (design spec, "Crash capture" step 3). Best-effort

@@ -674,7 +674,11 @@ function tlsFromEnv(
  * workspace for its whole life through the same hosts, and builds that identity itself.
  */
 export async function startServer(opts: StartServerOptions = {}): Promise<ServerHandle> {
-  const errors = serverErrors(pluginServerErrorHook(opts.plugins), serverErrorRole(opts.roles))
+  const errors = serverErrors(
+    pluginServerErrorHook(opts.plugins),
+    serverErrorRole(opts.roles),
+    opts.mode,
+  )
   const detach = errors.installProcessHandlers()
   try {
     const handle = await bootServer(opts, errors.report)

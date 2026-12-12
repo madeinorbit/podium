@@ -44,7 +44,7 @@
  */
 
 import { join } from 'node:path'
-import { createLogger, type LogRecord } from '@podium/logger'
+import { createLogger, forwardedLogFields, type LogRecord } from '@podium/logger'
 import { createFileSink, type FileSink } from '@podium/logger/node'
 import { runOutsideLogContext } from '../../workspace-log-context'
 
@@ -190,7 +190,7 @@ export class QueuedRecordWriter {
    */
   enqueue(key: string, record: LogRecord): void {
     if (this.stopped) return
-    this.pending.push({ key, name: this.assign(key), record })
+    this.pending.push({ key, name: this.assign(key), record: forwardedLogFields(record) })
     if (this.pending.length > this.maxPending) {
       const over = this.pending.length - this.maxPending
       for (const lost of this.pending.splice(0, over)) {

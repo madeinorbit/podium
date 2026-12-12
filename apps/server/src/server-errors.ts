@@ -1,7 +1,8 @@
-import { createLogger } from '@podium/logger'
+import { createLogger, useHostedLogging } from '@podium/logger'
 import { currentLogContext } from '@podium/logger/node'
 import { serverBuildVersion } from './build-version'
 import type { PodiumPlugin, ServerErrorReport } from './plugins'
+import type { ServerMode } from './server-mode'
 
 const log = createLogger('server:errors')
 
@@ -72,7 +73,11 @@ export function pluginServerErrorHook(
 }
 
 /** Created before boot; listeners exist only while an opted-in server is starting or running. */
-export function serverErrors(onServerError: ServerErrorHook | undefined, role: string) {
+export function serverErrors(
+  onServerError: ServerErrorHook | undefined,
+  role: string,
+  mode?: ServerMode,
+) {
   const report: ReportServerError = (kind, error, details = {}) => {
     if (!onServerError) return
     const context = currentLogContext()
@@ -92,7 +97,10 @@ export function serverErrors(onServerError: ServerErrorHook | undefined, role: s
     installProcessHandlers(
       events: Pick<NodeJS.Process, 'on' | 'off' | 'prependListener' | 'listenerCount'> = process,
     ): () => void {
-      if (!onServerError) return () => undefined
+      // Apply the process log policy from before boot through shutdown, even
+      // when the deployment has no error reporting plugin.
+      const release = mode === 'hosted' ? useHostedLogging() : () => undefined
+      if (!onServerError) return release
       // The monitor observes without changing the existing uncaught-exception policy.
       const uncaught = (error: Error, origin: string) => {
         report(origin === 'unhandledRejection' ? 'unhandled-rejection' : 'uncaught', error)
@@ -108,6 +116,7 @@ export function serverErrors(onServerError: ServerErrorHook | undefined, role: s
       events.on('uncaughtExceptionMonitor', uncaught)
       if (observesRejections) events.prependListener('unhandledRejection', rejected)
       return () => {
+        release()
         events.off('uncaughtExceptionMonitor', uncaught)
         events.off('unhandledRejection', rejected)
       }

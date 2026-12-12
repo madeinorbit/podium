@@ -12,7 +12,8 @@ import { dirname } from 'node:path'
 import type { LogLevel } from '../levels'
 import type { LogRecord } from '../record'
 import { toNdjson } from '../record'
-import type { Sink } from '../sinks'
+import { scrubLogText } from '../scrub'
+import { type Sink, scrubForSink } from '../sinks'
 
 /** 10 MiB per file (spec: Storage and rotation). */
 export const DEFAULT_MAX_BYTES = 10 * 1024 * 1024
@@ -148,9 +149,11 @@ export function createFileSink(options: FileSinkOptions): FileSink {
     // logger is a log-about-logging loop.
     try {
       target.error(
-        `[podium:logger] file sink '${options.path}' failed and has degraded to the console: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        scrubLogText(
+          `[podium:logger] file sink '${options.path}' failed and has degraded to the console: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        ),
       )
     } catch {
       // Even the warning is best-effort. There is nowhere left to report to.
@@ -167,7 +170,7 @@ export function createFileSink(options: FileSinkOptions): FileSink {
       return bytes
     },
     write(record: LogRecord): void {
-      const line = toNdjson(record)
+      const line = toNdjson(scrubForSink(record))
       if (degraded || closed) {
         try {
           target.error(line.trimEnd())

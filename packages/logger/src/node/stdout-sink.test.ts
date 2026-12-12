@@ -8,6 +8,12 @@ function record(msg: string, level: LogLevel = 'info') {
 }
 
 describe('stdout sink', () => {
+  it('scrubs direct writes', () => {
+    const stream = { write: vi.fn() }
+    createStdoutSink({ stream }).write(record('Bearer abc123'))
+    expect(JSON.parse(stream.write.mock.calls[0]?.[0]).msg).toBe('[redacted]')
+  })
+
   it('writes one newline-terminated NDJSON record per line', () => {
     const stream = { write: vi.fn() }
     createStdoutSink({ stream }).write(record('hello'))

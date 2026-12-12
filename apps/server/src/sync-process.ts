@@ -312,7 +312,7 @@ async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
 }
 
 export async function startSyncProcess(options: SyncProcessOptions): Promise<SyncProcessHandle> {
-  const errors = serverErrors(options.onServerError, 'sync')
+  const errors = serverErrors(options.onServerError, 'sync', options.mode)
   const detach = errors.installProcessHandlers()
   try {
     const handle = await bootSyncProcess(options, errors.report)
