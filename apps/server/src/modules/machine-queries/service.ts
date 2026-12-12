@@ -78,7 +78,13 @@ import { TRPCError } from '@trpc/server'
 import { clientRefusalCode } from '../../client-refusal'
 import type { MachineLinksRepository } from '../../store/machine-links'
 import { type MachineQueryKinds, type MayAskInput, machineQueryKinds } from './kinds'
-import { type LinkHolderPipe, PipeBroken, type RelayCall, type RelayResult } from './pipe'
+import {
+  type LinkHolderPipe,
+  PipeBroken,
+  type RelayCall,
+  type RelayHandler,
+  type RelayResult,
+} from './pipe'
 import { MachineQueryRefused } from './refusal'
 
 const log = createLogger('server:machine-queries')
@@ -140,6 +146,27 @@ export interface MachineQueryRelay {
   readonly workspaceId: string
   /** The pipe to other server processes. */
   readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo'>
+  /**
+   * THIS PROCESS'S OWN LINK-HOLDER ANSWER (POD-8190), in a process with the `machine` role, for
+   * a service that holds no link: a row naming this process is passed to the handler its pipe
+   * listens with, in the process, rather than refused as left over. A request reaches the
+   * machines this process holds only this way: through the relay, as from any other process.
+   */
+  readonly here?: RelayHandler | undefined
+}
+
+/**
+ * Pass `call` to the process the machine's row names: over the pipe, or to this process's own
+ * link-holder answer when the row names this process and it has one (POD-8190).
+ */
+async function passToHolder(
+  relay: MachineQueryRelay,
+  row: { readonly holder: string; readonly address: string },
+  call: RelayCall,
+  signal: AbortSignal,
+): Promise<RelayResult> {
+  if (row.holder === relay.holder && relay.here !== undefined) return await relay.here(call, signal)
+  return await relay.pipe.call(row.address, call, { signal })
 }
 
 export interface MachineQueryServiceDeps {
@@ -690,7 +717,7 @@ export class MachineQueryService {
     if (relay === undefined) {
       throw new MachineQueryRefused('link-lost', 'This server process has no pipe to the others.')
     }
-    if (row.holder === relay.holder) {
+    if (row.holder === relay.holder && relay.here === undefined) {
       // Left over: this process holds no link to the machine, whatever its row says.
       await this.releaseRow(machineId, row.holder)
       throw new MachineQueryRefused('machine-offline')
@@ -711,8 +738,9 @@ export class MachineQueryService {
     options.signal?.addEventListener('abort', end, { once: true })
     let result: RelayResult
     try {
-      result = await relay.pipe.call(
-        row.address,
+      result = await passToHolder(
+        relay,
+        row,
         {
           workspaceId: relay.workspaceId,
           machineId,
@@ -722,7 +750,7 @@ export class MachineQueryService {
           callId: randomUUID(),
           ...(options.member === undefined ? {} : { member: options.member }),
         },
-        { signal: call.signal },
+        call.signal,
       )
     } catch (error) {
       if (ended) return unknown()
@@ -832,12 +860,13 @@ export class MachineQueryService {
     if (relay === undefined) {
       throw new MachineQueryRefused('link-lost', 'This server process has no pipe to the others.')
     }
-    if (row.holder === relay.holder) {
+    const answeredHere = row.holder === relay.holder
+    if (answeredHere && relay.here === undefined) {
       // Left over: this process holds no link to the machine, whatever its row says.
       await this.releaseRow(machineId, row.holder)
       throw new MachineQueryRefused('machine-offline')
     }
-    if (spec.secret && !relay.pipe.privateTo(row.address)) {
+    if (spec.secret && !answeredHere && !relay.pipe.privateTo(row.address)) {
       throw new MachineQueryRefused(
         'unsafe-link',
         'The path to the server process connected to the machine may not carry a secret.',
@@ -859,8 +888,9 @@ export class MachineQueryService {
     options.signal?.addEventListener('abort', onAbort, { once: true })
     let result: RelayResult
     try {
-      result = await relay.pipe.call(
-        row.address,
+      result = await passToHolder(
+        relay,
+        row,
         {
           workspaceId: relay.workspaceId,
           machineId,
@@ -869,7 +899,7 @@ export class MachineQueryService {
           timeoutMs,
           ...(options.member === undefined ? {} : { member: options.member }),
         },
-        { signal: call.signal },
+        call.signal,
       )
     } catch (error) {
       if (ended !== undefined) throw ended

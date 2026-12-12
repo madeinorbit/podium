@@ -10,13 +10,18 @@ import '../inference/codex-query'
  * checked here (a member's ask is `forbidden`).
  */
 import type { SessionStore } from '../../store'
-import type { LinkHolderPipe } from './pipe'
+import type { LinkHolderPipe, RelayHandler } from './pipe'
 import { MachineQueryService } from './service'
 
 export function machineQueriesWithoutLinks(
   store: SessionStore,
   relay:
-    | { readonly holder: string; readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo'> }
+    | {
+        readonly holder: string
+        readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo'>
+        /** This process's own link-holder answer, with the `machine` role (POD-8190). */
+        readonly here?: RelayHandler | undefined
+      }
     | undefined,
 ): MachineQueryService {
   return new MachineQueryService({
@@ -29,7 +34,12 @@ export function machineQueriesWithoutLinks(
     relay:
       relay === undefined
         ? undefined
-        : { holder: relay.holder, workspaceId: store.workspaceId, pipe: relay.pipe },
+        : {
+            holder: relay.holder,
+            workspaceId: store.workspaceId,
+            pipe: relay.pipe,
+            ...(relay.here === undefined ? {} : { here: relay.here }),
+          },
     secretLinkUnsafe: async () => 'This server process holds no link to the machine.',
   })
 }

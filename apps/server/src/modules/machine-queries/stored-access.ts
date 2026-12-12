@@ -27,7 +27,7 @@ import {
 } from '../../machine-access'
 import type { SessionStore } from '../../store'
 import type { MayAskInput } from './kinds'
-import type { LinkHolderPipe } from './pipe'
+import type { LinkHolderPipe, RelayHandler } from './pipe'
 import { MachineQueryService } from './service'
 
 /**
@@ -147,13 +147,19 @@ export async function memberMayUseMachine(
 }
 
 /**
- * The machine query service of a process with no live composition of `store`'s workspace that
- * serves a member's ask: no link here, member access from stored facts, every ask relayed.
+ * The machine query service of a member's ask, in every process (POD-8102, POD-8190): no link
+ * here, member access from stored facts, every ask relayed. In a process with the `machine` role
+ * an ask of a machine this process holds goes to its own link-holder answer (`relay.here`).
  */
 export function memberMachineQueriesFromStore(
   store: SessionStore,
   relay:
-    | { readonly holder: string; readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo'> }
+    | {
+        readonly holder: string
+        readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo'>
+        /** This process's own link-holder answer, with the `machine` role (POD-8190). */
+        readonly here?: RelayHandler | undefined
+      }
     | undefined,
 ): MachineQueryService {
   return new MachineQueryService({
@@ -165,7 +171,12 @@ export function memberMachineQueriesFromStore(
     relay:
       relay === undefined
         ? undefined
-        : { holder: relay.holder, workspaceId: store.workspaceId, pipe: relay.pipe },
+        : {
+            holder: relay.holder,
+            workspaceId: store.workspaceId,
+            pipe: relay.pipe,
+            ...(relay.here === undefined ? {} : { here: relay.here }),
+          },
     secretLinkUnsafe: async () => 'This server process holds no link to the machine.',
     access: {
       machines: storedMachines(store),
