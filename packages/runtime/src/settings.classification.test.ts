@@ -181,6 +181,8 @@ describe('the composed blob still parses exactly as before', () => {
           credentialShared: false,
           harnessInstalls: true,
           serverHealth: true,
+          // POD-8422: a Concertmaster's question.
+          concertmasterAsk: true,
         },
       },
       sidebar: { repoSort: 'lastUsed', repoOrder: [] },
