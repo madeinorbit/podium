@@ -98,7 +98,8 @@ const LOCK_NOT_AVAILABLE = '55P03'
 /** The part of a postgres.js client the runner uses. */
 type PgSql = postgres.Sql
 
-export { PG_MIGRATIONS }
+/** This build's schema level, for a deploy that reads it from the image (`podium-hosted version`). */
+export { PG_MIGRATIONS, SCHEMA_LEVEL }
 
 /** True when `migration` is marked as a rewrite. */
 export function isRewrite(migration: DrizzleMigration): boolean {
@@ -113,6 +114,11 @@ export type PgMigrationRefusalReason =
   | 'behind-build'
   /** A pending migration marked as a rewrite sorts before an applied one. */
   | 'out-of-order-rewrite'
+  /**
+   * A pending contract migration would raise the schema floor above the level of the build
+   * that serves the database now (`--previous-level`): that build could not start again.
+   */
+  | 'breaks-window'
 
 /** A refusal to migrate or to serve a database; nothing was changed. */
 export class PgMigrationRefusal extends Error {
@@ -189,6 +195,61 @@ function enforce(plan: PgMigrationPlan): void {
       'out-of-order migrations sort BEFORE migrations this database has already applied and will be applied now. On Postgres ALTER TABLE does not rebuild, so this is usually harmless; a migration that recreates a table must carry the rewrite mark [POD-1621]',
       { migrations: plan.outOfOrder },
     )
+  }
+}
+
+/**
+ * The floor a contract migration raises the database to: the level in its
+ * `schemaFloorRaise` statement, or `level` (the build it ships in, which the expand-only gate
+ * requires) when the statement cannot be read.
+ */
+export function contractFloorOf(migration: DrizzleMigration, level: number): number {
+  const raised = new RegExp(
+    `INSERT INTO ${SCHEMA_FLOOR_TABLE} \\(id, floor\\) VALUES \\(1, (\\d+)\\)`,
+  ).exec(migration.sql)
+  return raised ? Number(raised[1]) : level
+}
+
+/** One pending migration and its class, as the deploy prints them. */
+export interface PgPendingMigration {
+  readonly name: string
+  readonly class: MigrationClass
+}
+
+/** What the schema window says about applying `pending` (POD-8484, POD-8542). */
+export interface PgWindowCheck {
+  readonly pending: readonly PgPendingMigration[]
+  /** The database's floor once `pending` is applied. */
+  readonly floorAfter: number
+  /** The contract migrations that raise the floor above `previousLevel`; empty when it holds. */
+  readonly breaking: readonly string[]
+}
+
+/**
+ * THE DEPLOY'S WINDOW CHECK, without a database: after `pending` is applied on a database at
+ * `floor`, may the build that serves it now (`previousLevel`) still start? A contract
+ * migration raises the floor; when the floor would pass `previousLevel`, neither the old
+ * processes of a rolling deploy nor a rollback could run, so the migration must wait for a
+ * release that first raised the level (`../schema-window.ts`).
+ */
+export function pgWindowCheck(
+  pending: readonly DrizzleMigration[],
+  floor: number,
+  previousLevel: number,
+  level: number = SCHEMA_LEVEL,
+): PgWindowCheck {
+  let floorAfter = floor
+  const breaking: string[] = []
+  for (const migration of pending) {
+    if (migrationClass(migration.sql) !== 'contract') continue
+    const raised = contractFloorOf(migration, level)
+    floorAfter = Math.max(floorAfter, raised)
+    if (raised > previousLevel) breaking.push(migration.name)
+  }
+  return {
+    pending: pending.map((m) => ({ name: m.name, class: migrationClass(m.sql) })),
+    floorAfter,
+    breaking,
   }
 }
 
@@ -308,6 +369,14 @@ export interface PgMigrateOptions {
   readonly lockTimeoutMs?: number
   /** How long a statement may run; {@link DEFAULT_MIGRATE_STATEMENT_TIMEOUT_MS} by default. */
   readonly statementTimeoutMs?: number
+  /**
+   * The schema level of the build that serves the database now (a deploy's build N-1). When
+   * set, a pending contract migration that raises the floor above it is refused before
+   * anything is applied ({@link pgWindowCheck}). Unset, no window check runs.
+   */
+  readonly previousLevel?: number
+  /** Told what will be applied, under the ledger lock and before the first statement. */
+  readonly onPlan?: (check: PgWindowCheck) => void
 }
 
 function timeoutMs(value: number, what: string): number {
@@ -355,6 +424,19 @@ export async function migratePg(
       const floor = await readFloor(tx)
       enforceFloor(floor, level)
       enforce(plan)
+      const windowCheck = pgWindowCheck(plan.pending, floor, options.previousLevel ?? level, level)
+      options.onPlan?.(windowCheck)
+      if (options.previousLevel !== undefined && windowCheck.breaking.length > 0) {
+        throw new PgMigrationRefusal(
+          'breaks-window',
+          windowCheck.breaking,
+          `pending contract migration(s) ${windowCheck.breaking.join(', ')} would raise the schema ` +
+            `floor to ${windowCheck.floorAfter}, above schema level ${options.previousLevel} of the build ` +
+            'that serves this database now: it could not start again, so neither the rolling ' +
+            'deploy nor a rollback would hold. Release a build that raises SCHEMA_LEVEL first; ' +
+            'nothing was applied.',
+        )
+      }
       const unknown = new Set(plan.unknown)
       logUnknown(
         entries.filter((entry) => unknown.has(entry.name)),
@@ -474,6 +556,7 @@ export async function preparePgStoreSchema(
 const USAGE =
   'usage: podium server migrate --database <postgres-url> [--check]\n' +
   '                             [--lock-timeout <time>] [--statement-timeout <time>]\n' +
+  '                             [--previous-level <n>]\n' +
   '  Applies the pending Postgres migrations in one transaction (a deploy step on hosted).\n' +
   '  --check              apply nothing; exit 1 when this build cannot serve the database\n' +
   '                       (behind it, or a schema floor above its level).\n' +
@@ -481,6 +564,9 @@ const USAGE =
   `                       (default ${DEFAULT_MIGRATE_LOCK_TIMEOUT_MS / 1000}s); past it nothing is applied and the\n` +
   `                       exit code is ${MIGRATE_EXIT_LOCK_TIMEOUT}: run it again.\n` +
   `  --statement-timeout  how long one statement may run (default ${DEFAULT_MIGRATE_STATEMENT_TIMEOUT_MS / 1000}s).\n` +
+  '  --previous-level     the schema level of the build serving the database now: print the\n' +
+  '                       pending migrations, and refuse (exit 1, nothing applied) a contract\n' +
+  '                       migration that would raise the schema floor above it.\n' +
   '  A time is milliseconds, or a number with ms, s or m (500ms, 5s, 2m).'
 
 /** A duration flag's value in milliseconds; `undefined` when it is not one. */
@@ -499,7 +585,7 @@ export interface PgMigrateIo {
 
 /**
  * `podium server migrate --database <url> [--check] [--lock-timeout <t>]
- * [--statement-timeout <t>]`. Returns the exit code: 0 done, 1 refused or failed, 2 usage,
+ * [--statement-timeout <t>] [--previous-level <n>]`. Returns the exit code: 0 done, 1 refused or failed, 2 usage,
  * {@link MIGRATE_EXIT_LOCK_TIMEOUT} a lock timeout (nothing applied; retry). Never prints
  * the URL, which carries the password. `level` is for tests: a build at another level.
  */
@@ -511,6 +597,7 @@ export async function pgMigrateCommand(
 ): Promise<number> {
   let url: string | undefined
   let check = false
+  let previousLevel: number | undefined
   const durations: { lockTimeoutMs?: number; statementTimeoutMs?: number } = {}
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] as string
@@ -525,6 +612,14 @@ export async function pgMigrateCommand(
       }
       if (flag === '--lock-timeout') durations.lockTimeoutMs = value
       else durations.statementTimeoutMs = value
+    } else if (flag === '--previous-level') {
+      const text = inline ?? argv[++i]
+      const value = /^\d+$/.test(text?.trim() ?? '') ? Number(text) : Number.NaN
+      if (!Number.isSafeInteger(value)) {
+        io.err(`podium server migrate: --previous-level needs a whole number\n${USAGE}`)
+        return 2
+      }
+      previousLevel = value
     } else if (arg === '--help' || arg === '-h') {
       io.out(USAGE)
       return 0
@@ -549,7 +644,24 @@ export async function pgMigrateCommand(
       )
       return 0
     }
-    const applied = await migratePg(sql, migrations, { level, ...durations })
+    const applied = await migratePg(sql, migrations, {
+      level,
+      ...durations,
+      ...(previousLevel === undefined
+        ? {}
+        : {
+            previousLevel,
+            onPlan: (window: PgWindowCheck) =>
+              io.out(
+                window.pending.length === 0
+                  ? `nothing pending; schema floor ${window.floorAfter}, previous build's level ${previousLevel}.`
+                  : `pending ${window.pending.length} migration(s): ${window.pending
+                      .map((m) => `${m.name} (${m.class})`)
+                      .join(', ')}; schema floor after: ${window.floorAfter}, ` +
+                      `previous build's level ${previousLevel}.`,
+              ),
+          }),
+    })
     io.out(
       applied.length === 0
         ? 'the database is current: nothing to apply.'

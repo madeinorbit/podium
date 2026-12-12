@@ -16,6 +16,7 @@ import type { DrizzleMigration } from '../index'
 import { BACKFILL_JOB_MARK, CONTRACT_MARK, SCHEMA_LEVEL, schemaFloorRaise } from '../schema-window'
 import {
   checkPgLedger,
+  contractFloorOf,
   isRewrite,
   MIGRATE_EXIT_LOCK_TIMEOUT,
   migratePg,
@@ -25,6 +26,7 @@ import {
   PgMigrationRefusal,
   parseDurationMs,
   pgMigrateCommand,
+  pgWindowCheck,
   planPgMigrations,
   preparePgStoreSchema,
   REWRITE_MARK,
@@ -96,6 +98,38 @@ describe('the plan', () => {
         'CREATE TABLE x (id int);--> statement-breakpoint\n-- nothing here\n--> statement-breakpoint\nSELECT 1;',
       ),
     ).toEqual(['CREATE TABLE x (id int);', 'SELECT 1;'])
+  })
+
+  it('reads the floor a contract step raises to from its own statement (POD-8542)', () => {
+    expect(contractFloorOf(contractAt(L + 3), L)).toBe(L + 3)
+    // Unreadable: the level of the build it ships in, as the expand-only gate requires.
+    expect(contractFloorOf(migration('x', `${CONTRACT_MARK}\nDROP TABLE c;`), L + 1)).toBe(L + 1)
+  })
+
+  it('the window check passes expand steps and a contract step the previous build survives', () => {
+    expect(pgWindowCheck([A, B], 0, L, L + 1)).toEqual({
+      pending: [
+        { name: A.name, class: 'expand' },
+        { name: B.name, class: 'expand' },
+      ],
+      floorAfter: 0,
+      breaking: [],
+    })
+    // The previous build already carries level L+1: a step raising the floor to L+1 holds.
+    expect(pgWindowCheck([A, contractAt(L + 1)], 0, L + 1, L + 1)).toMatchObject({
+      floorAfter: L + 1,
+      breaking: [],
+    })
+  })
+
+  it('the window check names a contract step that raises the floor above the previous build', () => {
+    expect(pgWindowCheck([A, contractAt(L + 1)], L, L, L + 1)).toMatchObject({
+      floorAfter: L + 1,
+      breaking: [contractAt(L + 1).name],
+    })
+    // An unknown previous level reads as 0: every contract step is refused, expand steps pass.
+    expect(pgWindowCheck([contractAt(L)], 0, 0, L).breaking).toEqual([contractAt(L).name])
+    expect(pgWindowCheck([A], 0, 0, L).breaking).toEqual([])
   })
 
   it('carries the baseline first, named after the SQLite migration it covers', () => {
@@ -214,6 +248,43 @@ describe.skipIf(testStoreEngine() !== 'pg')('the runner on Postgres', () => {
       expect((await checkPgLedger(sql, [FLOOR, A, B, C, contractAt(L + 1)], L + 1)).floor).toBe(
         L + 1,
       )
+    })
+
+    it('the deploy step with --previous-level prints the plan and refuses a step that breaks the window, applying nothing (POD-8542)', async () => {
+      const { url, sql } = await fresh()
+      await migratePg(sql, [FLOOR, A, C], { level: L })
+      const lines: string[] = []
+      const io = {
+        out: (line: string) => lines.push(line),
+        err: (line: string) => lines.push(line),
+      }
+      const next = [FLOOR, A, C, B, contractAt(L + 1)]
+      // Build L+1's contract step, while build L still serves the database: refused.
+      expect(
+        await pgMigrateCommand(['--database', url, '--previous-level', String(L)], io, next, L + 1),
+      ).toBe(1)
+      expect(await ledger(sql)).toEqual([FLOOR.name, A.name, C.name])
+      expect(await tables(sql)).toEqual(['a', 'c', 'schema_floor'])
+      expect(lines[0]).toBe(
+        `pending 2 migration(s): ${B.name} (expand), ${contractAt(L + 1).name} (contract); ` +
+          `schema floor after: ${L + 1}, previous build's level ${L}.`,
+      )
+      expect(lines[1]).toMatch(/breaks?|would raise the schema floor/)
+      expect(lines[1]).toContain(contractAt(L + 1).name)
+      // Once the previous build carries level L+1 the same step applies.
+      lines.length = 0
+      expect(
+        await pgMigrateCommand([`--database=${url}`, `--previous-level=${L + 1}`], io, next, L + 1),
+      ).toBe(0)
+      expect(await ledger(sql)).toEqual([
+        FLOOR.name,
+        A.name,
+        C.name,
+        B.name,
+        contractAt(L + 1).name,
+      ])
+      expect(lines.at(-1)).toBe(`applied 2 migration(s): ${B.name}, ${contractAt(L + 1).name}`)
+      expect(await pgMigrateCommand(['--database', url, '--previous-level', 'x'], io, next)).toBe(2)
     })
 
     it('a floor never goes down: a later contract step at a lower level leaves it', async () => {
