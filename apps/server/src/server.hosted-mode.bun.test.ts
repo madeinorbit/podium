@@ -24,6 +24,7 @@ import { type ServerHandle, startServer } from './server'
 import type { ServerMode } from './server-mode'
 import { DATABASE_URL_ENV, StoreDatabase, storeLocation } from './store'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
+import { requestPartsOf } from './test-support/request-parts'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
 import { type EntryPoint, WORKSPACE_ENTRY_POINTS } from './workspace-edge'
 
@@ -105,7 +106,8 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
       'admin',
     )
     fixture.caller = appRouter.createCaller({
-      registry: fixture.server.registry,
+      // The edge binds a request to its data composition (POD-8186): the held workspace's.
+      ...requestPartsOf(fixture.server.registry),
       repos: fixture.server.registry.services.repos,
 
       principal,

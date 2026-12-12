@@ -95,6 +95,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
       server = await startServer({
         port: 0,
         mode: 'hosted',
+        // One process holds the hosted edge and the workspaces it loads (POD-8647): a test's
+        // shape; a deployment runs them in separate pools.
+        apiAndMachineInOneProcessForTests: true,
         identityWithoutSeamForTests: true,
         trustedProxyHops: 1,
         idleDropMs: IDLE_DROP_MS,
