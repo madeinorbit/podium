@@ -176,7 +176,8 @@ export interface StartServerOptions {
    * `/client`, `/daemon`, `/machine` and `/desktop-stream/` to it. Any explicit role list starts
    * none. There is no setting that turns it off: this is a test's choice only, `off` being the
    * default under a test runner (the worker child's rule), `child` the production command, or a
-   * child started by the test's own command.
+   * child started by the test's own command. The CLI's entry (`scripts/cli.ts`) always names
+   * `child`: a server a test spawns with the runner's environment still serves the machine role.
    */
   machineChild?: 'child' | 'off' | { readonly command: () => ChildCommand }
   /**
