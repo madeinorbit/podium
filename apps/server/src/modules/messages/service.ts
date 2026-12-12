@@ -2232,7 +2232,7 @@ export class MessageDeliveryService {
     message: MessageRow,
   ): Promise<boolean> {
     if (message.deliveryStatus !== 'stored' || !message.retractRequestedAt) return false
-    await this.mailbox.finishRetract(writer, message)
+    await this.mailbox.cancelStoredRetract(writer, message)
     return true
   }
 

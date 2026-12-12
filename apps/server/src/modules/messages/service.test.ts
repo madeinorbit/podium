@@ -5799,6 +5799,27 @@ describe('one message per id [POD-4763]', () => {
     expect(await second.svc.retractOf('absent')).toBeUndefined()
     expect(second.queued).toEqual([])
   })
+
+  it('a stored retract prevents admission without asking a resident inbox', async () => {
+    const retract = vi.fn(async () => {
+      throw new Error('there is no resident inbox in an api process')
+    })
+    const target = session({ sessionId: S1, agentState: WORKING })
+    const first = await harness([target], {
+      queueText: async () => ({ ok: false, reason: 'try again later' }),
+      retractQueued: retract,
+    })
+    await sendAs(first.svc, ID)
+    await first.store.messages.requestRetract(fixtureWriteScope(), ID, '2026-12-12T00:00:00.000Z')
+    const second = await harness([target], { store: first.store, retractQueued: retract })
+
+    await first.store.transact(async () => {
+      expect(await second.svc.onQueuedInputHandingOn(w, ID, S1)).toBe(false)
+    })
+    expect(await second.svc.retractOf(ID)).toMatchObject({ deliveryStatus: 'cancelled' })
+    expect(retract).not.toHaveBeenCalled()
+    expect(second.queued).toEqual([])
+  })
 })
 
 describe('an undelivered message tells its sender once, across restarts (POD-4778)', () => {
