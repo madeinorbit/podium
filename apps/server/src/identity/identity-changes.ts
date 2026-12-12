@@ -28,8 +28,12 @@
  * that seam's workspace only. Idle, it reads neither database; the listen is one idle connection
  * to the identity database.
  *
- * WHERE. In the background worker (`startBackgroundWorker({ workspaces, identity })`), never in a serving
- * process: a hosted root that hands a seam announcing changes to its server only, without
+ * WHERE. The listen and the lane are two halves (POD-8406). Hosted, the `machine` process that
+ * holds a workspace live listens for it ({@link listenForIdentityChanges}): one process per
+ * workspace, so a notice becomes one schedule; the jobs run on the background worker given the
+ * seams of every workspace. Self-hosted, both halves run in the background worker
+ * (`startBackgroundWorker({ identity })`, {@link startIdentityFollowing}), never in a serving
+ * process: a root that hands a seam announcing changes to its server only, without
  * `backgroundWorker: { command, identity: 'in-worker' }`, fails the server's boot. The inline lane
  * allowlist (`modules/jobs/inline-lane-allowlist.ts`) held that as a temporary exception until
  * POD-7954.
@@ -196,6 +200,118 @@ export function identityJobRunner(
 }
 
 /**
+ * A workspace's identity notices, turned into its job rows: the listen without a runner. The
+ * jobs run wherever lane `identity` runs (the background worker given the seams of every
+ * workspace, POD-8092).
+ */
+export interface IdentityListening {
+  /** A schedule failed and no recovery has succeeded since: a notice may have been lost. */
+  readonly owed: boolean
+  /** Schedule every job due now, as a (re)listen does. */
+  recover(): Promise<void>
+  stop(): Promise<void>
+}
+
+export interface IdentityListeningOptions {
+  readonly database: StoreDatabase
+  /** This workspace's identity, from the seam. */
+  readonly identity: WorkspaceIdentity
+  /**
+   * The workspace whose job rows the notices become. The seam's own id is the one its notices
+   * name, which may differ: a per-tenant machine serves `local` with the cloud's workspace id.
+   */
+  readonly workspaceId: string
+}
+
+/**
+ * Listen for this workspace's identity changes and schedule each as its job (section 11.3).
+ * Undefined when the identity announces none (`followChanges` absent: a shared database, or a
+ * core without `changeNotices`).
+ *
+ * WHERE, HOSTED (POD-8406): the `machine` process that holds the workspace live, one process per
+ * workspace (sticky routing and the holder check), so no notice is scheduled twice; an `api`
+ * process holds no such object. A workspace live nowhere is not followed: its member rows catch
+ * up at each data load (`openServerIdentity`), and its next live load schedules every job due
+ * now. Self-hosted: {@link startIdentityFollowing}, in the process that runs the lane.
+ */
+export async function listenForIdentityChanges(
+  options: IdentityListeningOptions,
+): Promise<IdentityListening | undefined> {
+  const { database, identity, workspaceId } = options
+  const followChanges = identity.followChanges?.bind(identity)
+  if (!followChanges) return undefined
+  // A schedule failed: until a recovery succeeds, a notice may have been lost.
+  let owed = false
+  const schedule = async (
+    ref:
+      | typeof IDENTITY_MEMBERSHIP_CATCH_UP
+      | typeof IDENTITY_SEPARATE_INVITATION_EXPIRY
+      | typeof IDENTITY_SEPARATE_CODE_EXPIRY,
+    due?: JobDue,
+  ) => {
+    await scheduleJob(database, ref, {
+      workspaceId,
+      payload: undefined,
+      ...(due ? { due } : {}),
+    })
+  }
+  let recovering: Promise<void> | undefined
+  function recover(): Promise<void> {
+    recovering ??= (async () => {
+      try {
+        owed = false
+        await schedule(IDENTITY_MEMBERSHIP_CATCH_UP)
+        await schedule(IDENTITY_SEPARATE_INVITATION_EXPIRY)
+        if (identity.sweepsCodes) await schedule(IDENTITY_SEPARATE_CODE_EXPIRY)
+      } catch (err) {
+        owed = true
+        log.error('identity recovery could not schedule its jobs; retried at the next chance', {
+          err,
+        })
+      } finally {
+        recovering = undefined
+      }
+    })()
+    return recovering
+  }
+  const changed = (change: IdentityChange) => {
+    // What a failed schedule owes comes due with the next notice that reaches the database.
+    if (owed) {
+      void recover()
+      return
+    }
+    const scheduled =
+      change.kind === 'membership'
+        ? schedule(IDENTITY_MEMBERSHIP_CATCH_UP)
+        : change.kind === 'invitation'
+          ? schedule(IDENTITY_SEPARATE_INVITATION_EXPIRY, { at: change.expiresAt.getTime() })
+          : schedule(IDENTITY_SEPARATE_CODE_EXPIRY, { at: change.expiresAt.getTime() })
+    scheduled.catch((err) => {
+      owed = true
+      log.error('an identity change could not be scheduled; recovered at the next chance', {
+        kind: change.kind,
+        err,
+      })
+    })
+  }
+  const following = await followChanges({ changed, listening: () => void recover() })
+  let stopping: Promise<void> | undefined
+  return {
+    get owed() {
+      return owed
+    },
+    recover,
+    stop: () => {
+      stopping ??= (async () => {
+        await following.stop().catch((err) => log.warn('identity unlisten failed', { err }))
+        await recovering
+      })()
+      return stopping
+    },
+  }
+}
+
+/**
  * Listen for this workspace's identity changes and run lane `identity`. Undefined when the
  * identity announces none (`followChanges` absent: a shared database, or a core without
  * `changeNotices`).
@@ -204,8 +320,7 @@ export async function startIdentityFollowing(
   options: IdentityFollowingOptions,
 ): Promise<IdentityFollowing | undefined> {
   const { database, identity, store } = options
-  const followChanges = identity.followChanges?.bind(identity)
-  if (!followChanges) return undefined
+  if (!identity.followChanges) return undefined
   if (options.placement === 'inline') {
     const exception = INLINE_LANE_ALLOWLIST.get('identity')
     if (!exception) {
@@ -219,15 +334,13 @@ export async function startIdentityFollowing(
       removedBy: exception.removedBy,
     })
   }
-  // The jobs are the store's workspace's. The seam's own id is the one its notices name, which
-  // may differ: a per-tenant machine serves `local` with the cloud's workspace id.
+  // The jobs are the store's workspace's (see `IdentityListeningOptions.workspaceId`).
   const workspaceId = store.workspaceId
   let failures = 0
-  // A schedule failed: until a recovery succeeds, a notice may have been lost.
-  let owed = false
+  let listening: IdentityListening | undefined
   // A scan means the workspace database answers again: what a failed schedule owes is due.
   const scanned = () => {
-    if (owed) void recover()
+    if (listening?.owed) void listening.recover()
   }
   const ran = (result: JobRunResult) => {
     if (result.workspaceId !== workspaceId) return
@@ -257,71 +370,27 @@ export async function startIdentityFollowing(
   options.lane?.afterScan(scanned)
   const runner = ownRunner ?? (options.lane as NonNullable<typeof options.lane>).runner
 
-  const schedule = async (
-    ref:
-      | typeof IDENTITY_MEMBERSHIP_CATCH_UP
-      | typeof IDENTITY_SEPARATE_INVITATION_EXPIRY
-      | typeof IDENTITY_SEPARATE_CODE_EXPIRY,
-    due?: JobDue,
-  ) => {
-    await scheduleJob(database, ref, {
-      workspaceId,
-      payload: undefined,
-      ...(due ? { due } : {}),
-    })
-  }
-  let recovering: Promise<void> | undefined
-  function recover(): Promise<void> {
-    recovering ??= (async () => {
-      try {
-        owed = false
-        await schedule(IDENTITY_MEMBERSHIP_CATCH_UP)
-        await schedule(IDENTITY_SEPARATE_INVITATION_EXPIRY)
-        if (identity.sweepsCodes) await schedule(IDENTITY_SEPARATE_CODE_EXPIRY)
-      } catch (err) {
-        owed = true
-        log.error('identity recovery could not schedule its jobs; retried after the next scan', {
-          err,
-        })
-      } finally {
-        recovering = undefined
-      }
-    })()
-    return recovering
-  }
-  const changed = (change: IdentityChange) => {
-    const scheduled =
-      change.kind === 'membership'
-        ? schedule(IDENTITY_MEMBERSHIP_CATCH_UP)
-        : change.kind === 'invitation'
-          ? schedule(IDENTITY_SEPARATE_INVITATION_EXPIRY, { at: change.expiresAt.getTime() })
-          : schedule(IDENTITY_SEPARATE_CODE_EXPIRY, { at: change.expiresAt.getTime() })
-    scheduled.catch((err) => {
-      owed = true
-      log.error('an identity change could not be scheduled; recovered after the next scan', {
-        kind: change.kind,
-        err,
-      })
-    })
-  }
-
   ownRunner?.start()
-  let following: { stop(): Promise<void> }
+  let started: IdentityListening | undefined
   try {
-    following = await followChanges({ changed, listening: () => void recover() })
+    started = await listenForIdentityChanges({ database, identity, workspaceId })
   } catch (err) {
     await ownRunner?.close(0)
     throw err
   }
+  if (!started) {
+    await ownRunner?.close(0)
+    return undefined
+  }
+  listening = started
   let stopping: Promise<void> | undefined
   return {
-    status: () => statusOf(failures, owed),
+    status: () => statusOf(failures, started.owed),
     diagnostics: () => runner.diagnostics(),
-    recover,
+    recover: () => started.recover(),
     stop: (boundMs = 5_000) => {
       stopping ??= (async () => {
-        await following.stop().catch((err) => log.warn('identity unlisten failed', { err }))
-        await recovering
+        await started.stop()
         await ownRunner?.close(boundMs)
       })()
       return stopping

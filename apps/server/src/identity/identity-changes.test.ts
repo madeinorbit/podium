@@ -36,6 +36,7 @@ import {
   defineIdentityChangeJobs,
   type IdentityFollowing,
   identityJobRunner,
+  listenForIdentityChanges,
   membershipCatchUpOfJob,
   startIdentityFollowing,
 } from './identity-changes'
@@ -594,6 +595,33 @@ describe('a separate identity database followed by its notices', () => {
         placement: 'worker',
       }),
     ).toBeUndefined()
+  })
+
+  it('the listen alone schedules the rows and runs none (hosted, POD-8406)', async () => {
+    const f = await twoDatabases()
+    const listening = await listenForIdentityChanges({
+      database: f.app.database,
+      identity: f.workspace,
+      workspaceId: f.app.workspaceId,
+    })
+    if (!listening) throw new Error('the identity announces changes')
+    cleanups.push(() => listening.stop())
+    const row = (kind: string) => f.app.database.jobs.get(f.app.workspaceId, kind, '')
+    // Listening scheduled every job due now; nothing here runs them.
+    await vi.waitFor(async () => {
+      expect(await row(IDENTITY_MEMBERSHIP_CATCH_UP.kind)).toMatchObject({ lane: 'identity' })
+      expect(await row(IDENTITY_SEPARATE_INVITATION_EXPIRY.kind)).toMatchObject({
+        lane: 'identity',
+      })
+    })
+    expect(await row(IDENTITY_SEPARATE_CODE_EXPIRY.kind)).toBeUndefined()
+    await f.adoptAdmin('Bob')
+    f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
+    // A notice is a schedule, never a run: the member row waits for lane `identity`.
+    expect(await f.applied()).toBe(0)
+    expect(listening.owed).toBe(false)
+    await listening.stop()
+    expect(f.listen.listening).toBe(0)
   })
 })
 

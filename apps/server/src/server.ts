@@ -1229,8 +1229,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   const installationPublicKey =
     installation?.publicKey ?? installationPublicKeyWire(installationIdentity)
   const cloud = createCloudRuntimeProviderFromEnv()
-  // A SEPARATE IDENTITY DATABASE'S CHANGES followed by the background worker the hosted root
-  // hands the same seam (POD-7947): the readiness route reads that worker's catch-up.
+  // A SEPARATE IDENTITY DATABASE'S CHANGES followed by the background worker the root hands the
+  // same seam (POD-7947), or hosted by the worker given every workspace's seams (POD-8406): the
+  // readiness route reads that worker's catch-up.
   const identityInWorker =
     typeof opts.backgroundWorker === 'object' && opts.backgroundWorker.identity === 'in-worker'
   // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
@@ -1566,8 +1567,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       if (!id) return undefined
       const followed = liveHost?.loaded(id)?.identityFollowing
       if (followed) return await followed.status()
+      // Lane `identity` runs in a background worker (hosted: always, POD-8406): its job row.
       const data = dataHost.loaded(id)
-      if (!data || !identityInWorker || !data.identity.workspace.followChanges) return undefined
+      if (!data || !(identityInWorker || hosted) || !data.identity.workspace.followChanges)
+        return undefined
       const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
       return await membershipCatchUpOfJob(database, id)
     },

@@ -44,7 +44,7 @@ import type { WorkspaceId } from '@podium/model'
 import { prepareLedgerBoot } from '@podium/sync'
 import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
-import type { IdentityFollowing } from '../identity/identity-changes'
+import type { IdentityFollowing, IdentityListening } from '../identity/identity-changes'
 import { connectScanThroughEffect } from '../modules/fleet/discovery-effects'
 import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
@@ -242,10 +242,25 @@ async function composeOnRegistry(
   // (`backgroundWorker.identity`). A serving process given a seam that announces changes without
   // that fails its boot here (POD-7954); a worker-only process runs the lane itself.
   let identityFollowing: IdentityFollowing | undefined
+  // HOSTED (POD-8406): this process holds the workspace live, the one process that does, so it
+  // listens for the workspace's notices and schedules them as jobs; lane `identity` runs on the
+  // background worker given every workspace's seams (`workspaces`). A process without the
+  // `machine` role builds no live composition, so an `api` process listens for nothing.
+  let identityListening: IdentityListening | undefined
   const identityInWorker =
     typeof options.backgroundWorker === 'object' &&
     options.backgroundWorker.identity === 'in-worker'
-  if (!identity.local && !recoveryOnly && !rehearsal && runs.worker && !identityInWorker) {
+  if (process.capabilities.mode === 'hosted') {
+    if (!identity.local && !recoveryOnly && !rehearsal) {
+      const { listenForIdentityChanges } = await import('../identity/identity-changes')
+      identityListening = await listenForIdentityChanges({
+        database: process.database,
+        identity: identity.workspace,
+        workspaceId: store.workspaceId,
+      })
+      if (identityListening) started.add('machine.identityNotices')
+    }
+  } else if (!identity.local && !recoveryOnly && !rehearsal && runs.worker && !identityInWorker) {
     const { startIdentityFollowing } = await import('../identity/identity-changes')
     identityFollowing = await startIdentityFollowing({
       database: process.database,
@@ -290,6 +305,7 @@ async function composeOnRegistry(
     ['effects.signalStop', () => registry.modules.effects?.runner.signalStop()],
     // A timer pass keeps its original executor context: stop and join it before the store goes.
     ['identityFollowing.stop', () => identityFollowing?.stop()],
+    ['identityListening.stop', () => identityListening?.stop()],
     // An armed operation deadline that outlives the composition would wake into a released
     // store and try to persist a stall against it (POD-2097). Operations are durable: the
     // successor adopts the operation and re-derives it from reality.
