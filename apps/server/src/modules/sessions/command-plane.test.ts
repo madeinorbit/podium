@@ -1088,9 +1088,7 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
     // reached the daemon. The owner's kill goes through.
     const before = o.daemon.length
     expect(await dispatchSessionCommand(asColleague, 'kill', { sessionId })).toBeUndefined()
-    expect(
-      o.daemon.slice(before).some((m) => m.type === 'kill'),
-    ).toBe(false)
+    expect(o.daemon.slice(before).some((m) => m.type === 'kill')).toBe(false)
     expect(await dispatchSessionCommand(asOwner, 'kill', { sessionId })).toBeUndefined()
   })
 })
@@ -1449,7 +1447,7 @@ describe('attribution and ownership come from the principal', () => {
         need: { kind: 'question', summary: 'Pick' },
       },
     })
-    const { row: question } = await o.reg.modules.interactions.ask({
+    const { row: question } = (await o.reg.modules.interactions.ask({
       interaction: {
         sessionId: asSessionId(sessionId),
         kind: 'question',
@@ -1467,7 +1465,7 @@ describe('attribution and ownership come from the principal', () => {
         source: 'protocol',
         answerable: 'keystroke-emulated',
       },
-    })
+    }))!
 
     const answered = await dispatchSessionCommand(ctx, 'answerAskUserQuestion', {
       sessionId,

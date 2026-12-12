@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
 import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import { InteractionService } from '../modules/interactions/service'
+import { storedSessionDeps } from '../modules/interactions/stored-session'
 import { createJobKinds } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
 import { MachineQueryRefused } from '../modules/machine-queries'
@@ -2100,6 +2101,7 @@ describe('a record its board projection refuses (POD-7763)', () => {
     try {
       const interactions = new InteractionService({
         store: store.interactions,
+        ...storedSessionDeps(store),
         now: () => at,
         deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
         readTranscript: async () => ({ items: [] }),

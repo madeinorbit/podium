@@ -5,7 +5,9 @@ import {
   asSessionId,
   asThreadId,
   asUserId,
+  firstAdminMemberId,
   type SessionId,
+  type UserId,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SESSION_PHASE_EVENT } from '../modules/sessions/activity-history'
@@ -37,6 +39,26 @@ export function followUpSessionRow(id: string, machineId: string, owner: string)
     workState: null,
     machineId: asMachineId(machineId),
   }
+}
+
+/**
+ * A live session row on its machine, owned by the first administrator: what a session's asks
+ * read in their write transaction (POD-8108).
+ */
+export async function seedLiveSession(
+  store: SessionStore,
+  sessionId: string,
+  machineId = 'machine-live-session',
+  owner: UserId = firstAdminMemberId(),
+): Promise<void> {
+  await store.machines.upsertMachine({
+    id: asMachineId(machineId),
+    name: machineId,
+    hostname: machineId,
+    tokenHash: machineId,
+    ownerUserId: owner,
+  })
+  await seedSessionRow(store, fixtureWriteScope(), followUpSessionRow(sessionId, machineId, owner))
 }
 
 export async function seedSessionFollowUps(

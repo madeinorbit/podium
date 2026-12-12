@@ -221,6 +221,11 @@ export type CoreSessionOp =
       credentialId?: null
     }
   | { op: 'read'; sessionId: string }
+  /**
+   * The session's open asks as this process reads them from the database, and how many agent
+   * state changes this process's interaction service handled (POD-8108).
+   */
+  | { op: 'interactions'; sessionId: string }
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }
   /**

@@ -49,6 +49,7 @@ import {
   settleAnswer,
 } from './answer-command'
 import { InteractionService } from './service'
+import { storedSessionDeps } from './stored-session'
 
 const M = asMachineId('m-8064')
 const S = asSessionId('ses-8064')
@@ -91,6 +92,7 @@ let h: Harness
 function interactionService(store: SessionStore, clock: () => number): InteractionService {
   return new InteractionService({
     store: store.interactions,
+    ...storedSessionDeps(store),
     now: () => new Date(clock()).toISOString(),
     deliver: async () => {
       throw new Error('a driver answer must not reach the server keystroke path')

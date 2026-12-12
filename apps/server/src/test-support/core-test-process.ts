@@ -328,6 +328,17 @@ const onLive = <T extends object>(make: (registry: SessionRegistry) => T): T => 
 const store =
   server.permanent?.data.store ??
   (await testRecordWritingStores(server.database).store(SELF_HOSTED_WORKSPACE_ID))
+// How many agent state changes this process's interaction service handled (POD-8108): the
+// handler runs only where a state report is stored, in a process with the `machine` role.
+let interactionStatesHandled = 0
+const interactionService = server.permanent?.data.services.interactions
+if (interactionService) {
+  const handle = interactionService.onStateChanged.bind(interactionService)
+  interactionService.onStateChanged = async (input) => {
+    interactionStatesHandled++
+    await handle(input)
+  }
+}
 const queuedInput = onLive(coreTestQueuedInput)
 const delivery = onLive(coreTestDelivery)
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
@@ -474,6 +485,12 @@ process.on('message', (command: CoreTestCommand) => {
   }
   if (command.type === 'session') {
     const run = async (): Promise<unknown> => {
+      if (command.op === 'interactions') {
+        return {
+          open: await store.interactions.listOpen(asSessionId(command.sessionId)),
+          handled: interactionStatesHandled,
+        }
+      }
       if (command.op === 'queuedWake') {
         if (command.action === 'state') return await queuedWakeState(server.registry)
         if (command.holdAfterCommit) {

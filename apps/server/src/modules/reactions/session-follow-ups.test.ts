@@ -22,6 +22,7 @@ import { effectPublication } from '../effects/published-input'
 import { answerCommandId, orderAnswerCommand, settleAnswer } from '../interactions/answer-command'
 import { interactionsCloseForEndedSession } from '../interactions/reactions'
 import { InteractionService } from '../interactions/service'
+import { storedSessionDeps } from '../interactions/stored-session'
 import { createJobKinds, jobKinds } from '../jobs/kinds'
 import { heldJobStores, JobRunner } from '../jobs/runner'
 import { locksReleaseForEndedSession } from '../lock/reactions'
@@ -263,11 +264,7 @@ describe('session end follow-ups without a relay', () => {
     const service = new InteractionService({
       store: store.interactions,
       now: () => new Date().toISOString(),
-      sessionWrite: async (id, write) =>
-        await store.transact(async () => {
-          const row = await store.sessions.getSession(id)
-          return await write(row === undefined || row.status === 'exited')
-        }),
+      ...storedSessionDeps(store),
       deliver: async () => ({ ok: false, message: 'not running' }),
       policyPrincipal: () => ({
         kind: 'system',
@@ -305,6 +302,7 @@ describe('session end follow-ups without a relay', () => {
     const service = new InteractionService({
       store: store.interactions,
       now: () => new Date().toISOString(),
+      ...storedSessionDeps(store),
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
       readTranscript: async () => ({ items: [] }),
       policyPrincipal: () => ({

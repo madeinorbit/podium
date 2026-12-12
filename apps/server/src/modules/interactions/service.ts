@@ -38,8 +38,9 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { createLogger, describeError } from '@podium/logger'
-import type { AgentRuntimeState, MachineId, SessionId, SessionMeta } from '@podium/model'
+import { AgentRuntimeState, type MachineId, type SessionId, type SessionMeta } from '@podium/model'
 import type {
   InteractionAnswer,
   InteractionAnswerability,
@@ -150,11 +151,41 @@ const REFUSAL_RETIRES_ASK: ReadonlySet<AnswerRefusalReason> = new Set([
   'expired',
 ])
 
+/**
+ * THE SESSION'S ROW AS THE DECIDING WRITE TRANSACTION READS IT (POD-8108). Every write
+ * transaction of a workspace takes the workspace's write lock first, so this is every earlier
+ * commit of the session, whichever server process made it.
+ */
+export interface StoredSession {
+  /** The session is gone or exited: nothing it asks is answerable any more. */
+  readonly ended: boolean
+  /** The agent state stored on the row (`sessions.agent_state_json`); `undefined` when none. */
+  readonly agentState: AgentRuntimeState | undefined
+}
+
+/**
+ * Runs inside the insert transaction of {@link InteractionService.ask}, before the insert, with
+ * the session's stored row: `false` refuses the ask (nothing is written), `true` lets it in. It
+ * may write in that transaction (a superseded row).
+ */
+export type AskGuard = (stored: StoredSession) => Promise<boolean>
+
 export interface InteractionServiceDeps {
   readonly store: InteractionsRepository
   now(): string
-  /** Serialize an ask/reopen with session end, even when another process ended it. */
-  sessionWrite?<T>(sessionId: SessionId, write: (ended: boolean) => Promise<T>): Promise<T>
+  /**
+   * One write transaction of the session's workspace that first reads the session's row
+   * ({@link StoredSession}): an ask, a reopen and a state handler's close decide in it, so the
+   * order of two handlers is the database's, never a process's (POD-8108).
+   */
+  sessionWrite<T>(sessionId: SessionId, write: (stored: StoredSession) => Promise<T>): Promise<T>
+  /**
+   * The turn the session's runtime event stream is in: its stored checkpoint's `turn_epoch`
+   * (`runtime_event_checkpoints`), saved with each event before the event is projected here.
+   * `undefined` when the session has no checkpoint. Read inside the insert transaction of an ask
+   * a failed turn opens: a later turn that started has closed that ask already.
+   */
+  turnEpochOf(sessionId: SessionId): Promise<number | undefined>
   /**
    * Optional post-commit observer. The durable feed is captured by the
    * repository in the source transaction; observers see committed changes only.
@@ -263,6 +294,31 @@ export interface InteractionServiceDeps {
   }): { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>
 }
 
+/**
+ * IS `next` STILL THE SESSION'S STORED AGENT STATE (POD-8108)? Read inside a state handler's write
+ * transaction: the same `phase`, the same `since` and an equal `need`. Counters (the working time
+ * total, subagents) do not make another state. An ended session, or one with no stored state,
+ * has none of its states current. Both sides go through the state's schema, so a value the store
+ * parsed and one the report carried compare by what they say.
+ */
+export function stillCurrent(stored: StoredSession, next: AgentRuntimeState): boolean {
+  if (stored.ended || stored.agentState === undefined) return false
+  const was = canonicalState(stored.agentState)
+  const now = canonicalState(next)
+  return (
+    was.phase === now.phase &&
+    was.since === now.since &&
+    isDeepStrictEqual(was.need ?? null, now.need ?? null)
+  )
+}
+
+/** The state as its schema reads it; as JSON carries it when it does not parse. */
+function canonicalState(state: AgentRuntimeState): AgentRuntimeState {
+  const json = JSON.parse(JSON.stringify(state)) as AgentRuntimeState
+  const parsed = AgentRuntimeState.safeParse(json)
+  return parsed.success ? parsed.data : json
+}
+
 /** Everything a caller needs to answer, without knowing the payload union. */
 export interface AnswerInput {
   id: string
@@ -338,18 +394,9 @@ export class InteractionService {
     return (await this.deps.causalFailuresOwned?.(sessionId)) ?? false
   }
 
-  private async sessionWrite<T>(
-    sessionId: SessionId,
-    write: (ended: boolean) => Promise<T>,
-  ): Promise<T> {
-    return this.deps.sessionWrite === undefined
-      ? await write(false)
-      : await this.deps.sessionWrite(sessionId, write)
-  }
-
   private async reopen(row: InteractionRow, answeredBy: InteractionAnsweredBy): Promise<boolean> {
-    return await this.sessionWrite(row.sessionId, async (ended) =>
-      ended ? false : await this.deps.store.reopen(row.id, answeredBy),
+    return await this.deps.sessionWrite(row.sessionId, async (stored) =>
+      stored.ended ? false : await this.deps.store.reopen(row.id, answeredBy),
     )
   }
 
@@ -377,16 +424,6 @@ export class InteractionService {
   // -- synthesis ------------------------------------------------------------
 
   /**
-   * A session's agent state moved. Open an ask if the new state is one, and
-   * close the open ones if it is not.
-   *
-   * BOTH HALVES MATTER. Opening without closing would leave a permission ask
-   * open forever after the operator answered it in the terminal — the aggregate
-   * would then be lying about which sessions are blocked, which is worse than
-   * not having it. Leaving `needs_user` (or `idle`-in-plan-mode) is the
-   * observable proof the ask is gone, whoever resolved it.
-   */
-  /**
    * THE INGRESS — record an ask, whoever observed it.
    *
    * This is the seam W5's opencode driver and W6's codex driver land on, and it
@@ -405,7 +442,12 @@ export class InteractionService {
    * is unreliable (see {@link hasReliableIdentity}).
    *
    * Returns the row now open for this ask — the fresh one, or the duplicate it
-   * collapsed into.
+   * collapsed into — or `null` when `guard` refused it.
+   *
+   * `guard` (POD-8108) is the internal callers' check, run inside the insert's transaction with
+   * the session's stored row ({@link AskGuard}): a state handler asks only while the stored state
+   * is still the state it was called for. A driver passes none. What follows the insert (the
+   * announcement, a default answer) runs after its commit, as without one.
    */
   async ask(input: {
     interaction: InteractionAskSpec & {
@@ -417,7 +459,8 @@ export class InteractionService {
       expiresAt?: string
       fingerprint?: string
     }
-  }): Promise<{ row: PendingInteractionWire; inserted: boolean }> {
+    guard?: AskGuard
+  }): Promise<{ row: PendingInteractionWire; inserted: boolean } | null> {
     const a = input.interaction
     const spec = { kind: a.kind, payload: a.payload } as InteractionAskSpec
     const fingerprint =
@@ -430,7 +473,8 @@ export class InteractionService {
         // discriminator, and falling back to the ask instant covers a mint.
         hasReliableIdentity(a.source) ? (a.id ?? this.deps.now()) : undefined,
       )
-    const { row, inserted } = await this.sessionWrite(a.sessionId, async (ended) => {
+    const recorded = await this.deps.sessionWrite(a.sessionId, async (stored) => {
+      if (input.guard && !(await input.guard(stored))) return null
       const saved = await this.deps.store.insert({
         id: a.id === undefined ? `ixn_${randomUUID()}` : await this.rowIdFor(a.sessionId, a.id),
         sessionId: a.sessionId,
@@ -442,10 +486,12 @@ export class InteractionService {
         askedAt: a.askedAt ?? this.deps.now(),
         ...(a.expiresAt ? { expiresAt: a.expiresAt } : {}),
       })
-      if (!ended) return saved
+      if (!stored.ended) return saved
       await this.deps.store.closeSession(a.sessionId, 'expired', this.deps.now())
       return { ...saved, row: (await this.deps.store.get(saved.row.id)) ?? saved.row }
     })
+    if (recorded === null) return null
+    const { row, inserted } = recorded
     // A collapsed duplicate must not re-announce — see the header.
     if (inserted && row.status === 'asked') {
       this.announce(row)
@@ -455,47 +501,6 @@ export class InteractionService {
     return { row: toWire(settled), inserted }
   }
 
-  /**
-   * ONE STATE AT A TIME PER SESSION (POD-2414 re-verdict, P1/5).
-   *
-   * Synthesis is not synchronous — a `needs_user`/`question` state awaits the
-   * transcript before it can name the options — and the bus that drives this
-   * discards the promise, so two states of the SAME session used to run
-   * concurrently. The damaging interleaving is short: state A (question) is
-   * awaiting its read; state B (working) arrives, finds no row to close because
-   * A has not inserted one yet, and does nothing; A then resumes and inserts a
-   * question for a menu that is gone. The result is a card claiming a session is
-   * blocked while it is demonstrably running — the aggregate's own version of
-   * the lie it exists to prevent.
-   *
-   * Serializing per session restores the order the events actually happened in:
-   * A inserts, then B closes it. The alternative — fencing the post-read insert
-   * against a generation — drops the stale ask but leaves the same two handlers
-   * racing for every other effect, so this takes the whole handler.
-   *
-   * Keyed per session, so a slow transcript read on one session cannot delay
-   * another's, and the chain is dropped once it drains.
-   */
-  private readonly sessionChain = new Map<SessionId, Promise<void>>()
-
-  /**
-   * Queue `work` behind everything already running for this session.
-   *
-   * EVERY session-scoped handler goes through here, not just `onStateChanged`
-   * (POD-2414 third pass). Chaining one handler only fixed that handler's race
-   * with itself, and the same interleaving exists between handlers: a session
-   * EXITS while a slow transcript read is still in flight, `onSessionExited`
-   * closes an open list that is still empty, and the read then inserts an ask
-   * for a process that no longer exists. A card for a dead session is the same
-   * lie as a card for a running one.
-   *
-   * A REJECTED PREDECESSOR MUST NOT CANCEL THE WORK QUEUED BEHIND IT, so the
-   * prior link's failure is swallowed here rather than propagated down the
-   * chain; each handler still owns its own errors.
-   *
-   * Keyed per session, so a slow read on one session cannot delay another's,
-   * and the chain is dropped once it drains.
-   */
   /**
    * THIS SESSION'S ROW FOR A DRIVER'S ASK ID (POD-7763) — see `./identity`.
    *
@@ -522,27 +527,28 @@ export class InteractionService {
     throw new TRPCError({ code: 'CONFLICT', message: 'interaction identity collision' })
   }
 
-  private async chain(sessionId: SessionId, work: () => Promise<void> | void): Promise<void> {
-    const prior = this.sessionChain.get(sessionId) ?? Promise.resolve()
-    const next = prior.catch(() => undefined).then(() => work())
-    this.sessionChain.set(sessionId, next)
-    void next.finally(() => {
-      // Only the tail clears itself; an earlier link finishing must not drop a
-      // chain that still has work queued behind it.
-      if (this.sessionChain.get(sessionId) === next) this.sessionChain.delete(sessionId)
-    })
-    await next
-  }
-
+  /**
+   * A session's agent state moved: open an ask if the new state is one, close the open ones if it
+   * is not. Called once per stored live state, after its commit (`agentStateReactions`).
+   *
+   * THE ORDER OF TWO HANDLERS IS THE DATABASE'S (POD-8108). A handler reads slowly first (the
+   * driver family, the routing, a question's options from the transcript, the login provider)
+   * and writes nothing; then ONE write transaction reads the session's stored agent state and
+   * acts only while it is still the state this handler was called for ({@link stillCurrent}).
+   * A newer stored state makes this handler stale: it writes nothing, and the newer state's own
+   * handler makes the rows right. So a slow "asks" cannot insert behind a "works again" that
+   * already ran (a card on a running session), and a slow "works again" cannot close the row of
+   * a newer "asks" (a blocked session with no card), in one process or across two during a
+   * machine link's move. No fingerprint is recomputed in the transaction: a question's
+   * fingerprint hashes the transcript's options, which only the slow read has.
+   *
+   * BOTH HALVES MATTER. Opening without closing would leave a permission ask
+   * open forever after the operator answered it in the terminal — the aggregate
+   * would then be lying about which sessions are blocked, which is worse than
+   * not having it. Leaving `needs_user` (or `idle`-in-plan-mode) is the
+   * observable proof the ask is gone, whoever resolved it.
+   */
   async onStateChanged(input: {
-    sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    next: AgentRuntimeState
-  }): Promise<void> {
-    return await this.chain(input.sessionId, async () => await this.applyStateChanged(input))
-  }
-
-  private async applyStateChanged(input: {
     sessionId: SessionId
     prev: AgentRuntimeState | undefined
     next: AgentRuntimeState
@@ -551,9 +557,9 @@ export class InteractionService {
       // The protocol driver already owns server-family asks; don't synthesize
       // a terminal classifier shadow. Unknown families keep legacy behavior.
       if ((await this.deps.driverFamilyForSession?.(input.sessionId)) === 'server') {
-        await this.closeOpen(
+        await this.closeForState(
           input.sessionId,
-          'superseded',
+          input.next,
           'server-family interactions are owned by the protocol driver',
           (row) => STATE_DERIVED_SOURCES.has(row.source),
         )
@@ -583,33 +589,22 @@ export class InteractionService {
       ) {
         return
       }
+      // Scoped to what this path synthesized — see {@link STATE_DERIVED_SOURCES}. A driver's
+      // own ask is not this path's to close or supersede.
+      const owns = (row: InteractionRow): boolean =>
+        STATE_DERIVED_SOURCES.has(row.source) &&
+        !(driverOwned && (row.kind === 'question' || row.kind === 'permission'))
       if (!ask) {
         // SUPERSEDED, not expired: the overwhelmingly common cause is a person
         // answering at the terminal, which is a resolution. A list that
         // reported those as expirations would read as a pile of failures.
-        //
-        // Scoped to what this path synthesized — see {@link STATE_DERIVED_SOURCES}.
-        await this.closeOpen(
+        await this.closeForState(
           input.sessionId,
-          'superseded',
+          input.next,
           'the session left the asking state',
-          (row) =>
-            STATE_DERIVED_SOURCES.has(row.source) &&
-            !(driverOwned && (row.kind === 'question' || row.kind === 'permission')),
+          owns,
         )
         return
-      }
-      // A state that re-reports the SAME ask leaves the open row alone; a state
-      // that reports a DIFFERENT one closes the stale row first, because two
-      // open asks on one terminal session would both claim the same menu. Same
-      // scoping: a driver's own ask is not this path's to supersede.
-      for (const open of await this.deps.store.listOpen(input.sessionId)) {
-        if (
-          !STATE_DERIVED_SOURCES.has(open.source) ||
-          (driverOwned && (open.kind === 'question' || open.kind === 'permission'))
-        )
-          continue
-        if (open.fingerprint !== ask.fingerprint) await this.supersede(open.id)
       }
       // ONE INTERNAL CALLER of the public ingress: the bus path has no more
       // authority than a driver does, and routing it through `ask()` is what
@@ -622,12 +617,57 @@ export class InteractionService {
           answerable: ask.answerable,
           fingerprint: ask.fingerprint,
         },
+        guard: async (stored) => {
+          if (!stillCurrent(stored, input.next)) {
+            log.debug('a newer agent state was stored; this ask is not opened', {
+              sessionId: input.sessionId,
+              phase: input.next.phase,
+            })
+            return false
+          }
+          // A state that re-reports the SAME ask leaves the open row alone; a state
+          // that reports a DIFFERENT one closes the stale row first, because two
+          // open asks on one terminal session would both claim the same menu.
+          for (const open of await this.deps.store.listOpen(input.sessionId)) {
+            if (owns(open) && open.fingerprint !== ask.fingerprint) await this.supersede(open.id)
+          }
+          return true
+        },
       })
     } catch (err) {
       // NEVER THROWS INTO THE BUS. This is an observer; a fault here must not
       // break the state-change fan-out that the badge and the inbox ride on.
       log.warn('interaction synthesis failed', { err, sessionId: input.sessionId })
     }
+  }
+
+  /**
+   * A state handler's close (POD-8108): in one write transaction, only while `next` is still the
+   * session's stored state ({@link stillCurrent}).
+   *
+   * A SESSION WITH NOTHING THIS CLOSER OWNS OPENS NO TRANSACTION: most state changes ask nothing
+   * and have nothing open, and this keeps them at the one read they cost before. Skipping is
+   * safe because the rows it owns (`hook`, `screen-classifier`) are inserted by a state handler
+   * only while its own state is the stored one. If this state is current, such an insert after
+   * the read is this state's own (none: it asks nothing); if it is stale, it closes nothing.
+   */
+  private async closeForState(
+    sessionId: SessionId,
+    next: AgentRuntimeState,
+    why: string,
+    only: (row: InteractionRow) => boolean,
+  ): Promise<void> {
+    if (!(await this.deps.store.openOrUnsettled(sessionId)).some(only)) return
+    await this.deps.sessionWrite(sessionId, async (stored) => {
+      if (!stillCurrent(stored, next)) {
+        log.debug('a newer agent state was stored; its handler closes the asks', {
+          sessionId,
+          phase: next.phase,
+        })
+        return
+      }
+      await this.closeOpen(sessionId, 'superseded', why, only)
+    })
   }
 
   /**
@@ -645,6 +685,12 @@ export class InteractionService {
    * waiting on a credential or a resume decision any more — whoever fixed it —
    * so the stale row closes. Without that, the first billing failure of a
    * session's life would pin a row open for the rest of it.
+   *
+   * THE OPENING HALF ASKS ONLY WHILE NO LATER TURN IS STORED (POD-8108): its insert transaction
+   * reads the session's runtime event checkpoint ({@link InteractionServiceDeps.turnEpochOf}),
+   * which the gate saves with every event before projecting it. A later turn's start, already
+   * projected or not, has moved it past the failed turn, and that start closes such an ask, so
+   * a slow failure handler never opens one behind it.
    *
    * DEDUPE IS BY FINGERPRINT AND DELIBERATELY HAS NO OCCURRENCE DISCRIMINATOR.
    * A session hitting the same wall on three consecutive turns is one blocked
@@ -665,25 +711,20 @@ export class InteractionService {
      *  knows it. */
     provider?: string
   }): Promise<void> {
-    return await this.chain(input.sessionId, async () => await this.applyTurnEvent(input))
-  }
-
-  private async applyTurnEvent(input: {
-    sessionId: SessionId
-    ev: TurnEvent
-    at: string
-    provider?: string
-  }): Promise<void> {
     try {
       if (input.ev.ev !== 'failed') {
-        await this.closeOpen(
-          input.sessionId,
-          'superseded',
-          'a turn boundary passed, so the session is no longer blocked on it',
-          (row) => TURN_BOUNDARY_RESOLVES.has(row.kind),
+        await this.transact(
+          async () =>
+            await this.closeOpen(
+              input.sessionId,
+              'superseded',
+              'a turn boundary passed, so the session is no longer blocked on it',
+              (row) => TURN_BOUNDARY_RESOLVES.has(row.kind),
+            ),
         )
         return
       }
+      const failedTurn = input.ev.turnEpoch
       const provider =
         (await this.deps.loginProviderForSession?.(input.sessionId)) ?? input.provider
       const spec = materializeFailure({
@@ -711,6 +752,16 @@ export class InteractionService {
           askedAt: input.at,
           fingerprint: interactionFingerprint(input.sessionId, spec),
         },
+        guard: async () => {
+          const turn = await this.deps.turnEpochOf(input.sessionId)
+          if (turn === undefined || turn <= failedTurn) return true
+          log.debug('a later turn was stored; the failed turn opens no ask', {
+            sessionId: input.sessionId,
+            failedTurn,
+            turn,
+          })
+          return false
+        },
       })
     } catch (err) {
       // Never throws into the projector — a fault here must not stall the
@@ -735,39 +786,56 @@ export class InteractionService {
    * `answered` event from the driver that applied it. Such a row whose delivery
    * is not proven yet is marked overtaken: the driver settled the ask, so a
    * failed delivery must not reopen it (POD-8064).
+   *
+   * Each arm writes in one transaction (POD-8108): the replacement menu's close and its insert
+   * in the ask's, the resolution's close of its named row in its own.
    */
   async onInteractionResolved(input: {
     sessionId: SessionId
     ev: InteractionEvent
   }): Promise<void> {
-    if (input.ev.ev === 'asked') {
-      const interaction = input.ev.interaction
-      if (interaction.sessionId !== input.sessionId)
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'interaction session mismatch' })
-      return await this.chain(input.sessionId, async () => {
-        // ANOTHER SESSION'S ID IS NOT A CONFLICT (POD-7763): this session's ask
-        // takes its session-scoped id, a distinct interaction. Refusing it
-        // stalled the board projection on 2026-11-30.
-        const own = await this.ownRow(input.sessionId, interaction.id)
-        if (!own) {
-          log.warn('interaction id owned by other sessions; ask not recorded', {
-            sessionId: input.sessionId,
-            interactionId: interaction.id,
-          })
-          return
-        }
-        const existing = own.row
-        if (existing) {
-          if (
-            existing.status === 'asked' &&
-            JSON.stringify(existing.payload) !== JSON.stringify(interaction.payload)
-          ) {
-            if (!(await this.deps.store.enrich(existing.id, interaction.payload))) return
-            const row = await this.deps.store.get(existing.id)
-            if (row) this.announce(row)
-          }
-          return
-        }
+    if (input.ev.ev !== 'asked') {
+      await this.transact(async () => await this.applyInteractionResolved(input))
+      return
+    }
+    const interaction = input.ev.interaction
+    if (interaction.sessionId !== input.sessionId)
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'interaction session mismatch' })
+    // ANOTHER SESSION'S ID IS NOT A CONFLICT (POD-7763): this session's ask
+    // takes its session-scoped id, a distinct interaction. Refusing it
+    // stalled the board projection on 2026-11-30.
+    const own = await this.ownRow(input.sessionId, interaction.id)
+    if (!own) {
+      log.warn('interaction id owned by other sessions; ask not recorded', {
+        sessionId: input.sessionId,
+        interactionId: interaction.id,
+      })
+      return
+    }
+    const existing = own.row
+    if (existing) {
+      if (
+        existing.status === 'asked' &&
+        JSON.stringify(existing.payload) !== JSON.stringify(interaction.payload)
+      ) {
+        if (!(await this.deps.store.enrich(existing.id, interaction.payload))) return
+        const row = await this.deps.store.get(existing.id)
+        if (row) this.announce(row)
+      }
+      return
+    }
+    await this.ask({
+      interaction: {
+        ...interaction,
+        id: own.id,
+        // Driver identity is authoritative even when its evidence is classified.
+        // Equal-looking replacement menus must not inherit the old answer authority.
+        fingerprint: `runtime:${own.id}`,
+      },
+      guard: async () => {
+        // The same ask delivered twice at once: the first insert stands, and the second must
+        // not close it as a replacement menu.
+        if (await this.deps.store.get(own.id)) return false
         if (interaction.answerable === 'keystroke-emulated') {
           await this.closeOpen(
             input.sessionId,
@@ -776,18 +844,9 @@ export class InteractionService {
             (row) => row.kind === 'question' || row.kind === 'permission',
           )
         }
-        await this.ask({
-          interaction: {
-            ...interaction,
-            id: own.id,
-            // Driver identity is authoritative even when its evidence is classified.
-            // Equal-looking replacement menus must not inherit the old answer authority.
-            fingerprint: `runtime:${own.id}`,
-          },
-        })
-      })
-    }
-    return await this.chain(input.sessionId, async () => await this.applyInteractionResolved(input))
+        return true
+      },
+    })
   }
 
   private async applyInteractionResolved(input: {
@@ -815,42 +874,23 @@ export class InteractionService {
     if (settled) this.announce(settled)
   }
 
-  /** A session ended: every ask it left behind stops being answerable. EXPIRED
-   *  rather than superseded — the menu went away with the process, and nobody
-   *  answered it. */
-  async onSessionExited(sessionId: SessionId): Promise<void> {
-    return await this.chain(sessionId, async () => {
-      await this.closeOpen(sessionId, 'expired', 'the session ended')
-    })
-  }
-
   /**
-   * Close the session's open asks the closer owns. An ANSWERED row of the same set whose
-   * delivery is not proven yet (`ordered`, `unverified`) cannot be closed, and the session is
-   * past it all the same: it is marked overtaken (`InteractionsRepository.overtake`), so a
-   * delivery that fails afterwards does not reopen it on a session that moved on (POD-8064;
-   * this replaces the in-memory set of default answers in flight, which a restart lost). One
-   * read for both: a closer runs on every state change.
+   * Close the session's open asks the closer owns, in the caller's transaction. An ANSWERED row
+   * of the same set whose delivery is not proven yet (`ordered`, `unverified`) cannot be closed,
+   * and the session is past it all the same: it is marked overtaken
+   * (`InteractionsRepository.overtake`), so a delivery that fails afterwards does not reopen it
+   * on a session that moved on (POD-8064). A session's exit is the reaction
+   * `interactions.close-for-ended-session` (`reactions.ts`), not this.
    */
   private async closeOpen(
     sessionId: SessionId,
     status: 'expired' | 'superseded',
     why: string,
-    only?: (row: InteractionRow) => boolean,
+    only: (row: InteractionRow) => boolean,
   ): Promise<void> {
-    if (!only) {
-      for (const id of await this.deps.store.closeSession(sessionId, status, this.deps.now())) {
-        const row = await this.deps.store.get(id)
-        if (row) this.announce(row)
-        log.debug('interaction closed', { id, status, why })
-      }
-      await this.deps.store.overtakeSession(sessionId, this.deps.now())
-      return
-    }
-    // The filtered form closes row by row rather than in one statement. The
-    // set is at most a handful — an open ask means a session is blocked — and a
-    // predicate the caller owns cannot be pushed into SQL without this module
-    // deciding for every future caller which columns a filter may name.
+    // Row by row rather than in one statement. The set is at most a handful — an open ask means
+    // a session is blocked — and a predicate the caller owns cannot be pushed into SQL without
+    // this module deciding for every future caller which columns a filter may name.
     for (const row of await this.deps.store.openOrUnsettled(sessionId)) {
       if (!only(row)) continue
       if (row.status === 'answered') {

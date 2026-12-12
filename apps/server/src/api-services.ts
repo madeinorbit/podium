@@ -104,6 +104,7 @@ import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
 import { answerMachineOf, orderAnswerCommand } from './modules/interactions/answer-command'
 import { InteractionService } from './modules/interactions/service'
+import { storedSessionDeps } from './modules/interactions/stored-session'
 import { IssueSessionRows } from './modules/issue-session-rows'
 import { DurableIssueAccessIndex } from './modules/issues/access-index'
 import { issueArtifactEffectPort } from './modules/issues/artifact-effects'
@@ -1916,11 +1917,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       const label = (await store.credentials.get(credentialId))?.label
       return label ? `The credential "${label}"` : undefined
     },
-    sessionWrite: async (sessionId, write) =>
-      await store.transact(async () => {
-        const session = await store.sessions.getSession(sessionId)
-        return await write(session === undefined || session.status === 'exited')
-      }),
+    // The session's row, read first in the write transaction that decides (POD-8108).
+    ...storedSessionDeps(store),
     now: () => new Date(now()).toISOString(),
     driverFamilyForSession: async (sessionId) =>
       (await sessionRecords.byId(sessionId))?.driverFamily,

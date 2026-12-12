@@ -23,11 +23,13 @@ import { workspaceQueries } from '../../store/executor/sync-drizzle'
 import { type InteractionRow, InteractionsRepository } from '../../store/interactions'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedLiveSession } from '../../test-support/session-follow-ups'
 import { stageASeam } from '../../test-support/stage-a-seam'
 import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
 import type { InboxPrincipalReference } from '../sessions/inbox'
 import { driverInteractionId } from './identity'
-import { InteractionService } from './service'
+import { InteractionService, type StoredSession } from './service'
+import { storedSessionDeps } from './stored-session'
 
 /** A literal rather than the exported `SYSTEM_INBOX_PRINCIPAL`: importing that
  *  VALUE pulls `modules/sessions/inbox` — and `bun:sqlite` behind it — into the
@@ -92,6 +94,50 @@ const ASK_USER_QUESTION_PREVIEW = {
   }),
 }
 
+/**
+ * THE SESSION ROWS THE SERVICE DECIDES ON (POD-8108), in memory: what `sessionWrite` and
+ * `turnEpochOf` read. As in the server, a state is stored before its handler runs
+ * (`agentStateReactions` runs after the state's commit): {@link attach} stores each state
+ * `onStateChanged` is called with, then handles it. An exit ends the session and runs the exit
+ * reaction's close (`interactions.close-for-ended-session`).
+ */
+function storedSessions(store: InteractionsRepository) {
+  const rows = new Map<SessionId, StoredSession>()
+  const turns = new Map<SessionId, number>()
+  const at = '2026-08-14T00:59:59.000Z'
+  return {
+    deps: {
+      sessionWrite: async <T>(
+        sessionId: SessionId,
+        write: (stored: StoredSession) => Promise<T>,
+      ): Promise<T> => await write(rows.get(sessionId) ?? { ended: false, agentState: undefined }),
+      turnEpochOf: async (sessionId: SessionId) => turns.get(sessionId),
+    },
+    /** Store `agentState` on the session's row, as a state report does, without its handler. */
+    stored(sessionId: SessionId, agentState: AgentRuntimeState): void {
+      rows.set(sessionId, { ended: false, agentState })
+    },
+    /** The runtime event stream moved to `turn` (its checkpoint). */
+    turn(sessionId: SessionId, turn: number): void {
+      turns.set(sessionId, turn)
+    },
+    async exit(sessionId: SessionId): Promise<void> {
+      rows.set(sessionId, { ended: true, agentState: rows.get(sessionId)?.agentState })
+      await store.closeSession(sessionId, 'expired', at)
+      await store.overtakeSession(sessionId, at)
+    },
+    /** Each state `svc.onStateChanged` gets is stored first, as the server stores it. */
+    attach(svc: InteractionService): InteractionService {
+      const handle = svc.onStateChanged.bind(svc)
+      svc.onStateChanged = async (input) => {
+        rows.set(input.sessionId, { ended: false, agentState: input.next })
+        await handle(input)
+      }
+      return svc
+    },
+  }
+}
+
 function harness(
   options: {
     delivery?: (answer: string) => AnswerDeliveryResult
@@ -122,8 +168,10 @@ function harness(
   const typedAtMenu: Array<readonly QuestionSelection[]> = []
   const answeredThroughContract: Array<{ interactionId: string; answer: unknown }> = []
   let clock = 0
+  const sessions = storedSessions(store)
   const svc = new InteractionService({
     store,
+    ...sessions.deps,
     now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
     publish: async (row) => {
       published.push(row)
@@ -157,7 +205,17 @@ function harness(
         }
       : {}),
   })
-  return { svc, store, published, delivered, typedAtMenu, answeredThroughContract }
+  sessions.attach(svc)
+  return {
+    svc,
+    store,
+    sessions,
+    exit: sessions.exit,
+    published,
+    delivered,
+    typedAtMenu,
+    answeredThroughContract,
+  }
 }
 
 /**
@@ -324,9 +382,9 @@ describe('InteractionService — synthesis', () => {
   })
 
   it('a session exit expires everything it left behind', async () => {
-    const { svc } = harness()
+    const { svc, exit } = harness()
     await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
-    await svc.onSessionExited(S)
+    await exit(S)
     expect(await svc.listOpen()).toHaveLength(0)
     // EXPIRED here: the process died and took the menu with it.
     expect((await svc.listForSession(S))[0]).toMatchObject({ status: 'expired' })
@@ -336,10 +394,12 @@ describe('InteractionService — synthesis', () => {
     const { svc } = harness()
     // A transcript read that rejects must not break the state-change fan-out
     // the badge and the inbox ride on.
+    const brokenStore = new InteractionsRepository(
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+    )
     const broken = new InteractionService({
-      store: new InteractionsRepository(
-        workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
-      ),
+      store: brokenStore,
+      ...storedSessions(brokenStore).deps,
       now: () => '2026-08-14T00:00:00.000Z',
       publish: async () => {},
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
@@ -358,7 +418,7 @@ describe('InteractionService — synthesis', () => {
 describe('InteractionService — the public ask() ingress', () => {
   it('preserves the caller\u2019s id — W3 mints ask:<transitionId> and must keep it', async () => {
     const { svc } = harness()
-    const { row, inserted } = await svc.ask({
+    const { row, inserted } = (await svc.ask({
       interaction: {
         id: 'ask:transition-7',
         sessionId: S,
@@ -367,7 +427,7 @@ describe('InteractionService — the public ask() ingress', () => {
         source: 'hook',
         answerable: 'keystroke-emulated',
       },
-    })
+    }))!
     expect(inserted).toBe(true)
     expect(row.id).toBe('ask:transition-7')
     // That id is what the driver answers THROUGH later, so it has to survive.
@@ -398,8 +458,8 @@ describe('InteractionService — the public ask() ingress', () => {
         fingerprint: 'provider-request-9',
       },
     })
-    expect(second.inserted).toBe(false)
-    expect(second.row.id).toBe('a')
+    expect(second?.inserted).toBe(false)
+    expect(second?.row.id).toBe('a')
   })
 })
 
@@ -494,10 +554,10 @@ describe('InteractionService — answering', () => {
   })
 
   it('answering an expired ask returns `expired`, not `already-answered`', async () => {
-    const { svc } = harness()
+    const { svc, exit } = harness()
     await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
     const id = (await svc.listOpen())[0]!.id
-    await svc.onSessionExited(S)
+    await exit(S)
     expect(await answerAs(svc, id, 'allow')).toEqual({ ok: false, reason: 'expired' })
   })
 
@@ -796,7 +856,7 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
   })
 
   it('a session exit still closes EVERYTHING, whatever raised it', async () => {
-    const { svc } = harness()
+    const { svc, exit } = harness()
     await svc.ask({
       interaction: {
         id: 'ixn_driver',
@@ -807,7 +867,7 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
         answerable: 'structured',
       },
     })
-    await svc.onSessionExited(S)
+    await exit(S)
     expect(await svc.listOpen()).toHaveLength(0)
   })
 })
@@ -821,8 +881,10 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
       workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
     )
     let clock = 0
+    const sessions = storedSessions(store)
     const service = new InteractionService({
       store,
+      ...sessions.deps,
       now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
       publish: async () => {},
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
@@ -831,6 +893,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
       },
       policyPrincipal: () => PRINCIPAL,
     })
+    sessions.attach(service)
     await service.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
     const open = await service.listOpen()
     expect(open).toHaveLength(1)
@@ -928,6 +991,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     const store = new InteractionsRepository(queries)
     const service = new InteractionService({
       store,
+      ...storedSessions(store).deps,
       now: () => '2026-08-14T00:00:10.000Z',
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
       readTranscript: async () => ({ items: [] }),
@@ -960,9 +1024,10 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
   })
 
   it('a session that runs nowhere: the claim retires `expired`, as the old delivery said', async () => {
-    const { store } = harness()
+    const { store, sessions } = harness()
     const service = new InteractionService({
       store,
+      ...sessions.deps,
       now: () => '2026-08-14T00:00:10.000Z',
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
       readTranscript: async () => ({ items: [] }),
@@ -992,151 +1057,110 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
       deliveredVia: 'unverified',
     })
   })
-  it('a slow question read cannot strand a card on a session that moved on', async () => {
-    // THE INTERLEAVING, DRIVEN (POD-2414 re-verdict, P1/5). Synthesizing a
-    // question awaits the transcript, and the bus that calls this discards the
-    // promise — so a `working` state used to overtake the read, find no row to
-    // close because none was inserted yet, and let the stale question land
-    // behind it. The card then said "blocked" about a session that was running.
+  /** A harness whose transcript read waits until the test releases it. */
+  function heldRead() {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let entered: () => void = () => {}
+    const reading = new Promise<void>((resolve) => {
+      entered = resolve
+    })
     const db = openMigratedTestDatabase()
     const store = new InteractionsRepository(
       workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
     )
     const published: InteractionRow[] = []
-    let releaseRead: () => void = () => {}
-    const readGate = new Promise<void>((resolve) => {
-      releaseRead = resolve
-    })
-    let clock = 0
+    const sessions = storedSessions(store)
     const svc = new InteractionService({
       store,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async (row) => {
-        published.push(row)
-      },
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => {
-        await readGate
-        return { items: [] as never }
-      },
-      policyPrincipal: () => PRINCIPAL,
-    })
-
-    // A: a question arrives and blocks inside its transcript read.
-    const asking = svc.onStateChanged({
-      sessionId: S,
-      prev: undefined,
-      next: { phase: 'needs_user', need: { kind: 'question' } } as never,
-    })
-    // B: the session moves on WHILE that read is outstanding.
-    const working = svc.onStateChanged({
-      sessionId: S,
-      prev: { phase: 'needs_user', need: { kind: 'question' } } as never,
-      next: { phase: 'working' } as never,
-    })
-    releaseRead()
-    await Promise.all([asking, working])
-
-    // Whatever order the bus handed them over, the session is not left claiming
-    // to be blocked: B is applied after A, so it closes what A inserted.
-    expect(await svc.listOpen(S)).toEqual([])
-  })
-
-  it('a session that EXITS during a slow read is not left holding an ask', async () => {
-    // THE SAME INTERLEAVING BETWEEN DIFFERENT HANDLERS (POD-2414 third pass).
-    // Chaining `onStateChanged` alone only serialized that handler against
-    // itself. `onSessionExited` was unchained, so it swept an open list that was
-    // still empty and the transcript read then inserted an ask for a process
-    // that no longer exists — a card offering to answer a dead session.
-    const db = openMigratedTestDatabase()
-    const store = new InteractionsRepository(
-      workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
-    )
-    let releaseRead: () => void = () => {}
-    const readGate = new Promise<void>((resolve) => {
-      releaseRead = resolve
-    })
-    let clock = 0
-    const svc = new InteractionService({
-      store,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async () => {},
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => {
-        await readGate
-        return { items: [] as never }
-      },
-      policyPrincipal: () => PRINCIPAL,
-    })
-
-    // A: a question arrives and blocks inside its transcript read.
-    const asking = svc.onStateChanged({
-      sessionId: S,
-      prev: undefined,
-      next: { phase: 'needs_user', need: { kind: 'question' } } as never,
-    })
-    // B: the process dies WHILE that read is outstanding.
-    const exited = svc.onSessionExited(S)
-    releaseRead()
-    await Promise.all([asking, exited])
-
-    // The ask A inserted is expired by B behind it, rather than surviving it.
-    expect(await svc.listOpen(S)).toEqual([])
-  })
-
-  it('a TURN FAILURE cannot overtake a slow question synthesis', async () => {
-    // THE SAME INTERLEAVING FOR THE TURN INGRESS (POD-2414 fourth pass). A
-    // question state owns a slow transcript read; a causal failure arriving
-    // behind it must not publish its login ask first. The per-session chain is
-    // the ordering guarantee, not an incidental choice of which promise wins.
-    const db = openMigratedTestDatabase()
-    const store = new InteractionsRepository(
-      workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
-    )
-    const published: InteractionRow[] = []
-    let releaseRead: () => void = () => {}
-    const readGate = new Promise<void>((resolve) => {
-      releaseRead = resolve
-    })
-    let startRead: () => void = () => {}
-    const readStarted = new Promise<void>((resolve) => {
-      startRead = resolve
-    })
-    const svc = new InteractionService({
-      store,
+      ...sessions.deps,
       now: () => '2026-08-14T00:00:00.000Z',
       publish: async (row) => {
         published.push(row)
       },
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
       readTranscript: async () => {
-        startRead()
-        await readGate
+        entered()
+        await gate
         return { items: [] as never }
       },
       policyPrincipal: () => PRINCIPAL,
     })
+    sessions.attach(svc)
+    return { svc, store, sessions, published, release, reading }
+  }
 
-    // A: a question arrives and blocks inside its transcript read.
+  it('a slow question read cannot strand a card on a session that moved on', async () => {
+    // THE INTERLEAVING, DRIVEN (POD-2414 re-verdict, P1/5; POD-8108). Synthesizing a question
+    // awaits the transcript; a `working` state stored and handled meanwhile finds no row to
+    // close. The question's insert transaction then reads `working` as the stored state, so it
+    // inserts nothing: no card says "blocked" about a session that runs.
+    const { svc, release, reading } = heldRead()
     const asking = svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
-    await readStarted
+    await reading
+    await svc.onStateChanged({
+      sessionId: S,
+      prev: questionState(),
+      next: state({ phase: 'working', since: '2026-08-14T00:00:05.000Z' }),
+    })
+    release()
+    await asking
+    expect(await svc.listOpen(S)).toEqual([])
+  })
 
-    // B: a causal failure arrives WHILE A read is outstanding.
-    const failed = svc.onTurnEvent({
+  it('a session that EXITS during a slow read is not left holding an ask', async () => {
+    // THE SAME INTERLEAVING WITH THE EXIT (POD-2414 third pass): the exit's close found nothing
+    // open, and the question's insert transaction reads an ended session, so it inserts nothing.
+    const { svc, sessions, release, reading } = heldRead()
+    const asking = svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await reading
+    await sessions.exit(S)
+    release()
+    await asking
+    expect(await svc.listOpen(S)).toEqual([])
+    expect(await svc.listForSession(S)).toEqual([])
+  })
+
+  it('a TURN FAILURE beside a slow question synthesis: both asks are recorded', async () => {
+    // Without the per-session chain the two ingresses run side by side (POD-8108): neither
+    // waits for the other, and each records its own ask.
+    const { svc, published, release, reading } = heldRead()
+    const asking = svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await reading
+    await svc.onTurnEvent({
       sessionId: S,
       at: '2026-08-14T00:00:30.000Z',
       provider: 'claude',
       ev: { ev: 'failed', turnEpoch: 1, reason: 'auth-expired', disposition: 'needs-human' },
     })
-    releaseRead()
-    await Promise.all([asking, failed])
-
-    // A is the first ingress, so its question is announced before B failure.
-    // Calling applyTurnEvent directly makes this assertion reverse.
+    release()
+    await asking
     expect(published.map(({ kind, status }) => ({ kind, status }))).toEqual([
-      { kind: 'question', status: 'asked' },
       { kind: 'login', status: 'asked' },
+      { kind: 'question', status: 'asked' },
     ])
+  })
+
+  it('a failed turn opens no ask once a later turn is stored', async () => {
+    // The turn-failure opener's own stored fact (POD-8108): the runtime event checkpoint. A later
+    // turn's start moved it past the failed turn, and that start closes such an ask.
+    const { svc, sessions } = heldRead()
+    sessions.turn(S, 2)
+    await svc.onTurnEvent({
+      sessionId: S,
+      at: '2026-08-14T00:00:30.000Z',
+      ev: { ev: 'failed', turnEpoch: 1, reason: 'auth-expired', disposition: 'needs-human' },
+    })
+    expect(await svc.listOpen(S)).toEqual([])
+    sessions.turn(S, 3)
+    await svc.onTurnEvent({
+      sessionId: S,
+      at: '2026-08-14T00:00:40.000Z',
+      ev: { ev: 'failed', turnEpoch: 3, reason: 'auth-expired', disposition: 'needs-human' },
+    })
+    expect(await svc.listOpen(S)).toMatchObject([{ kind: 'login' }])
   })
 
   it('a turn boundary marks an ordered policy answer overtaken, so its failure cannot reopen it', async () => {
@@ -1168,7 +1192,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
   })
 
   it('a closer that does not own the row leaves its mark off', async () => {
-    const { svc, store } = harness({ structured: true })
+    const { svc, store, exit } = harness({ structured: true })
     await svc.ask({
       interaction: {
         id: 'ixn_question_out',
@@ -1193,7 +1217,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     })
     expect((await store.get('ixn_question_out'))?.expiredAt).toBeNull()
     // The session's exit passes every row.
-    await svc.onSessionExited(S)
+    await exit(S)
     expect((await store.get('ixn_question_out'))?.expiredAt).not.toBeNull()
   })
   it('a session with a CAUSAL stream does not mint from the errored shadow', async () => {
@@ -1459,8 +1483,8 @@ describe('InteractionsRepository', () => {
     )
     expect((await store.insert(row('a', 'fp'))).inserted).toBe(true)
     const second = await store.insert(row('b', 'fp'))
-    expect(second.inserted).toBe(false)
-    expect(second.row.id).toBe('a')
+    expect(second?.inserted).toBe(false)
+    expect(second?.row.id).toBe('a')
     expect(await store.listOpen()).toHaveLength(1)
   })
 
@@ -1566,12 +1590,14 @@ describe('InteractionsRepository', () => {
 describe('InteractionService under the async store (POD-3806)', () => {
   async function spanHarness() {
     const store = await openTestStore(':memory:')
+    await seedLiveSession(store, S)
     const published: InteractionRow[] = []
     let clock = 0
     const svc = new InteractionService({
       // The store's own repository, so the ask's statements run in the span it opens on
       // either engine (POD-6994).
       store: store.interactions,
+      ...storedSessionDeps(store),
       now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
       publish: async (row) => {
         published.push(row)
@@ -1882,7 +1908,7 @@ describe('a driver ask id another session owns (POD-7763)', () => {
   it('places an ask arriving on the frame path the same way', async () => {
     const { svc, store } = harness()
     await svc.onInteractionResolved({ sessionId: A, ev: permission(A) })
-    const { row, inserted } = await svc.ask({ interaction: { ...permission(B).interaction } })
+    const { row, inserted } = (await svc.ask({ interaction: { ...permission(B).interaction } }))!
     expect(inserted).toBe(true)
     expect(row).toMatchObject({ id: `0@${B}`, sessionId: B })
     expect(await store.get('0')).toMatchObject({ sessionId: A })

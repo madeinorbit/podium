@@ -68,6 +68,9 @@ function harness(opts: { structured?: boolean } = {}): Harness {
     store: new InteractionsRepository(
       workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     ),
+    // A live session with no stored state: these asks come from a driver, with no guard.
+    sessionWrite: async (_sessionId, write) => await write({ ended: false, agentState: undefined }),
+    turnEpochOf: async () => undefined,
     now: () => '2026-08-14T00:00:01.000Z',
     publish: async (row) => {
       published.push(row.id)
@@ -112,7 +115,7 @@ describe('a protocol ask entering the aggregate', () => {
   })
 
   it("keeps the DRIVER's own id, source and answerability", async () => {
-    const { row, inserted } = await h.service.ask({ interaction: protocolAsk() })
+    const { row, inserted } = (await h.service.ask({ interaction: protocolAsk() }))!
     expect(inserted).toBe(true)
     /**
      * THE THREE FIELDS THE WIRING COMMENTS PROMISE ARE "CARRIED RATHER THAN
