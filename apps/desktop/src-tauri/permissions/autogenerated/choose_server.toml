@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-server"
+description = "Enables the choose_server command without any pre-configured scope."
+commands.allow = ["choose_server"]
+
+[[permission]]
+identifier = "deny-choose-server"
+description = "Denies the choose_server command without any pre-configured scope."
+commands.deny = ["choose_server"]

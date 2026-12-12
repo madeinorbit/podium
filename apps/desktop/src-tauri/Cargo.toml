@@ -25,6 +25,8 @@ name = "podium_desktop_lib"
 path = "src/lib.rs"
 
 [build-dependencies]
+serde_json = "1"
+url = "2"
 tauri-build = { version = "2", features = [] }
 tauri-codegen = "2"
 

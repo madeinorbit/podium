@@ -108,6 +108,7 @@
         "expo-blur": "~57.0.3",
         "expo-camera": "~57.0.6",
         "expo-clipboard": "~57.0.2",
+        "expo-constants": "~57.0.21",
         "expo-crypto": "~57.0.4",
         "expo-document-picker": "~57.0.3",
         "expo-file-system": "~57.0.7",

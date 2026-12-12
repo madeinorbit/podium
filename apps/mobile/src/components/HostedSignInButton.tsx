@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Text, View } from 'react-native'
 import { hostedBrowserSignInUrl } from '../client/hosted-browser-sign-in'
-import { HOSTED_API_ORIGIN, HOSTED_SIGN_IN_URL } from '../client/hosted-sign-in'
+import { hostedBuild } from '../client/hosted-build'
 import { hostedSignIn } from '../client/hosted-sign-in-runtime'
 import { color, font, radius, sans, space } from '../theme/theme'
 import { PressableScale } from './PressableScale'
 export function HostedSignInButton({
-  server = HOSTED_API_ORIGIN,
-  signInUrl = HOSTED_SIGN_IN_URL,
+  server = hostedBuild.hostedOrigins.api,
+  signInUrl = hostedBuild.hostedOrigins.signIn,
   workspaceId,
   label = 'Continue with Podium Cloud',
   variant = 'claude',

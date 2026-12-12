@@ -1263,6 +1263,8 @@ fn native_desktop_hook(
         .and_then(|id| serde_json::to_string(id).ok())
         .map(|lit| format!(",\n            machineId: {lit}"))
         .unwrap_or_default();
+    let staging = env!("PODIUM_HOSTED_STAGE") == "staging";
+    let hosted_origins = env!("PODIUM_HOSTED_ORIGINS");
     let launch_mode_literal =
         serde_json::to_string(launch_mode).unwrap_or_else(|_| "\"all-in-one\"".to_string());
     let current_version_literal =
@@ -1282,6 +1284,8 @@ fn native_desktop_hook(
             platform: "{DESKTOP_PLATFORM}",
             nativeDecorations: {NATIVE_DECORATIONS},
             currentVersion: {current_version_literal},
+            staging: {staging},
+            hostedOrigins: Object.freeze({hosted_origins}),
             bridgeVersion: {NATIVE_DESKTOP_BRIDGE_VERSION},
             launchMode: {launch_mode_expression}{machine_id},
             minimize: () => window.__TAURI_INTERNALS__.invoke('plugin:window|minimize', {{ label: 'main' }}),
@@ -1687,6 +1691,13 @@ fn grant_transfer_remote_capabilities(app: &AppHandle, server_url: &str) -> Resu
     Ok(())
 }
 
+#[tauri::command]
+fn choose_server(app: AppHandle, cloud: bool) -> Result<(), String> {
+    bootstrap::choose_server(cloud)?;
+    app.request_restart();
+    Ok(())
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     linux_backend::configure();
@@ -1732,6 +1743,7 @@ fn main() {
         // client/daemon modes) via the replica-sqlite capability below.
         .plugin(tauri_plugin_sql::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            choose_server,
             enable_hosting,
             client_registration_status,
             register_client,
@@ -1782,10 +1794,26 @@ fn main() {
                 }
             }
 
-            // Decide what to launch from the persisted deployment mode. A missing/corrupt
-            // config (or all-in-one / missing serverUrl) → today's local behavior; mode=server
-            // spawns the server role only (#176).
+            // The bundled chooser needs only a local command. Return before
+            // channel seeding (which creates config.json) or any payload spawn.
+            if bootstrap::needs_server_choice() {
+                app.add_capability(
+                    tauri::ipc::CapabilityBuilder::new("first-run-choice")
+                        .window("main")
+                        .permission("allow-choose-server"),
+                )?;
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                    .title("Podium ADE")
+                    .inner_size(900.0, 660.0)
+                    .min_inner_size(480.0, 480.0)
+                    .initialization_script(
+                        "window.__PODIUM_CHOOSE_SERVER__ = (cloud) => window.__TAURI_INTERNALS__.invoke('choose_server', { cloud });",
+                    )
+                    .build()?;
+                return Ok(());
+            }
             let cfg = bootstrap::read_config();
+            let start_cloud_sign_in = bootstrap::take_cloud_sign_in(&cfg)?;
             bootstrap::initialize_update_channel(
                 cfg.update_channel,
                 bootstrap::build_update_channel(),
@@ -2095,6 +2123,11 @@ fn main() {
                         (webview_url, window_injection) =
                             bootstrap::remote_window_target(&server_url, ui_url.as_deref())
                                 .expect("the validated remote server URL remains valid");
+                        if start_cloud_sign_in {
+                            if let WebviewUrl::External(target) = &mut webview_url {
+                                target.set_fragment(Some("podium-cloud-sign-in"));
+                            }
+                        }
                     }
                     wait_local_port = None;
                 }

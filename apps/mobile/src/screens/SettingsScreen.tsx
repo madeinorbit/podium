@@ -27,6 +27,7 @@ import { logout } from '../client/auth'
 import { useAuthStatus } from '../client/auth-context'
 import { type ConnectedDevicesFeed, useConnectedDevices } from '../client/connected-devices'
 import { DEMO_HOST_METRICS, DEMO_MACHINES, demoEnabled } from '../client/demoData'
+import { hostedBuild } from '../client/hosted-build'
 import { useConnected, useHttpOrigin } from '../client/hooks'
 import { useServerProfile } from '../client/ServerProfileGate'
 import { useMobileShell } from '../client/shell'
@@ -382,7 +383,7 @@ const SettingsHome = observer(function SettingsHome() {
             <NavRow
               icon={Info}
               label="Version"
-              value={appVersion()}
+              value={hostedBuild.staging ? `${appVersion()} · Staging` : appVersion()}
               onPress={() => router.push('/settings/version')}
             />
           </Card>

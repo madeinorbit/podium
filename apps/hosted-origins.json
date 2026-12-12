@@ -1,0 +1,5 @@
+{
+  "api": "https://api.podium.do",
+  "app": "https://ade.podium.do",
+  "signIn": "https://ade.podium.do/account/sign-in"
+}
