@@ -115,6 +115,15 @@ CREATE TABLE "automations" (
 	CONSTRAINT "automations_session_mode" CHECK (session_mode IN ('fresh', 'resume'))
 );
 --> statement-breakpoint
+CREATE TABLE "blob_deletions" (
+	"workspace_id" text COLLATE "C",
+	"key" text COLLATE "C",
+	"is_prefix" boolean,
+	"requested_at" bigint NOT NULL,
+	"due_at" bigint NOT NULL,
+	CONSTRAINT "blob_deletions_pk" PRIMARY KEY("workspace_id","key","is_prefix")
+);
+--> statement-breakpoint
 CREATE TABLE "carried_sign_ins" (
 	"old_token_hash" text COLLATE "C",
 	"device_sign_in_id" text COLLATE "C" NOT NULL,
@@ -1996,6 +2005,7 @@ CREATE INDEX "idx_approval_requests_status" ON "approval_requests" ("workspace_i
 CREATE INDEX "idx_artifact_uploads_created" ON "artifact_uploads" ("workspace_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_automation_runs_automation" ON "automation_runs" ("workspace_id","automation_id","fired_at");--> statement-breakpoint
 CREATE INDEX "idx_automation_runs_fired" ON "automation_runs" ("workspace_id","fired_at","id");--> statement-breakpoint
+CREATE INDEX "idx_blob_deletions_due" ON "blob_deletions" ("workspace_id","due_at","key","is_prefix");--> statement-breakpoint
 CREATE INDEX "idx_carried_sign_ins_expires" ON "carried_sign_ins" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_carried_sign_ins_member" ON "carried_sign_ins" ("workspace_id","member_id");--> statement-breakpoint
 CREATE INDEX "idx_carried_sign_ins_label" ON "carried_sign_ins" ("workspace_id","old_label");--> statement-breakpoint

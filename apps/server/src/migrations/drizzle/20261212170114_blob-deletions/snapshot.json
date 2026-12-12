@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "c7cdf85a-c427-4ff5-9e8b-104470a9e19a",
+  "id": "84c21bf6-97eb-4cbf-9915-bb9eaa64b6de",
   "prevIds": [
-    "1619c9d2-7cb9-4674-acca-6a35c147d8ca"
+    "516052b1-d799-44e4-a78d-5ef5c062813d"
   ],
   "ddl": [
     {
@@ -83,6 +83,10 @@
       "entityType": "tables"
     },
     {
+      "name": "counted_limits",
+      "entityType": "tables"
+    },
+    {
       "name": "credential_machines",
       "entityType": "tables"
     },
@@ -140,6 +144,10 @@
     },
     {
       "name": "identity_one_time_code",
+      "entityType": "tables"
+    },
+    {
+      "name": "rate_limit",
       "entityType": "tables"
     },
     {
@@ -2548,6 +2556,66 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "scope",
+      "entityType": "columns",
+      "table": "counted_limits"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "key",
+      "entityType": "columns",
+      "table": "counted_limits"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "window_start",
+      "entityType": "columns",
+      "table": "counted_limits"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "count",
+      "entityType": "columns",
+      "table": "counted_limits"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "locked_until",
+      "entityType": "columns",
+      "table": "counted_limits"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "due",
+      "entityType": "columns",
+      "table": "counted_limits"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "credential_id",
       "entityType": "columns",
       "table": "credential_machines"
@@ -4221,6 +4289,46 @@
       "name": "consumed_at",
       "entityType": "columns",
       "table": "identity_one_time_code"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "rate_limit"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "key",
+      "entityType": "columns",
+      "table": "rate_limit"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "count",
+      "entityType": "columns",
+      "table": "rate_limit"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "last_request",
+      "entityType": "columns",
+      "table": "rate_limit"
     },
     {
       "type": "text",
@@ -14921,6 +15029,16 @@
     },
     {
       "columns": [
+        "scope",
+        "key"
+      ],
+      "nameExplicit": false,
+      "name": "counted_limits_pk",
+      "entityType": "pks",
+      "table": "counted_limits"
+    },
+    {
+      "columns": [
         "workspace_id",
         "credential_id",
         "machine_id"
@@ -16029,6 +16147,15 @@
         "id"
       ],
       "nameExplicit": false,
+      "name": "rate_limit_pk",
+      "table": "rate_limit",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
       "name": "identity_session_pk",
       "table": "identity_session",
       "entityType": "pks"
@@ -16757,6 +16884,38 @@
       "name": "idx_conversations_top_level_updated",
       "entityType": "indexes",
       "table": "conversations"
+    },
+    {
+      "columns": [
+        {
+          "value": "due",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "counted_limits_due_idx",
+      "entityType": "indexes",
+      "table": "counted_limits"
+    },
+    {
+      "columns": [
+        {
+          "value": "scope",
+          "isExpression": false
+        },
+        {
+          "value": "due",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "counted_limits_scope_due_idx",
+      "entityType": "indexes",
+      "table": "counted_limits"
     },
     {
       "columns": [
@@ -20526,6 +20685,15 @@
       "name": "identity_one_time_code_claim_id_unique",
       "entityType": "uniques",
       "table": "identity_one_time_code"
+    },
+    {
+      "columns": [
+        "key"
+      ],
+      "nameExplicit": false,
+      "name": "rate_limit_key_unique",
+      "entityType": "uniques",
+      "table": "rate_limit"
     },
     {
       "columns": [
