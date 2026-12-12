@@ -65,6 +65,8 @@ export function apiAloneDaemon() {
       reject(error: unknown): void
       released: Promise<void>
       release(): void
+      /** Whether the harness let it run (a run it never asks for blocks every later one). */
+      isReleased: boolean
     }
   >()
   const completion = (id: string) => {
@@ -76,13 +78,24 @@ export function apiAloneDaemon() {
         resolve = yes
         reject = no
       })
-      let release!: () => void
+      let open!: () => void
       const released = new Promise<void>((yes) => {
-        release = yes
+        open = yes
       })
       // The command can fail before the harness asks for its completion.
       void promise.catch(() => {})
-      found = { promise, resolve, reject, released, release }
+      const entry = {
+        promise,
+        resolve,
+        reject,
+        released,
+        isReleased: false,
+        release: () => {
+          entry.isReleased = true
+          open()
+        },
+      }
+      found = entry
       completions.set(id, found)
     }
     return found
@@ -201,7 +214,26 @@ export function apiAloneDaemon() {
     async completed(ids: readonly string[]) {
       const pending = ids.map(completion)
       for (const run of pending) run.release()
-      await Promise.all(pending.map((run) => run.promise))
+      // The runs go one at a time: a run this machine received that no case asked for holds every
+      // later one. After a minute the case fails, naming them, and they are let go so the cases
+      // after it still run (POD-8169).
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const strays = [...completions].filter(([, run]) => !run.isReleased).map(([id]) => id)
+          for (const id of strays) completions.get(id)?.release()
+          reject(
+            new Error(
+              `runs ${ids.join(', ')} did not complete within 60 s; runs received that no case asked for: ${strays.join(', ') || 'none'}`,
+            ),
+          )
+        }, 60_000)
+      })
+      try {
+        await Promise.race([Promise.all(pending.map((run) => run.promise)), late])
+      } finally {
+        clearTimeout(timer)
+      }
     },
   }
 }

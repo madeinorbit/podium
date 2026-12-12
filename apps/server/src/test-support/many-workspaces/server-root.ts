@@ -42,6 +42,7 @@ import {
   IDENTITY_SEAMS_ENV,
   identitySeams,
 } from './process-hooks'
+import { type HeapClasses, heapClasses } from '../heap-classes'
 
 /** Set to `1`: an ordinary self-hosted server, not a hosted process. */
 export const SELF_HOSTED_ENV = 'MANY_WORKSPACES_SELF_HOSTED'
@@ -120,6 +121,29 @@ function answerStatementFigures(): void {
   })
 }
 
+/**
+ * Set to `1`: the process answers the harness's `{ type: 'heap-classes', names }` with the
+ * instances of those constructor names in its heap after a full collection (POD-8169, design B:
+ * an api process holds no `Session`, `SessionRegistry`, `DaemonMux` or `ClientMux`). Names and
+ * counts only: no memory figure.
+ */
+export const HEAP_CLASSES_ENV = 'MANY_WORKSPACES_HEAP_CLASSES'
+
+/** The answer to `{ type: 'heap-classes' }`. */
+export interface HeapClassesAnswer extends HeapClasses {
+  readonly type: 'heap-classes'
+}
+
+function answerHeapClasses(): void {
+  process.on('message', (message: { type?: string; names?: readonly string[] }) => {
+    if (message?.type !== 'heap-classes') return
+    process.send?.({
+      type: 'heap-classes',
+      ...heapClasses(message.names ?? []),
+    } satisfies HeapClassesAnswer)
+  })
+}
+
 /** What the process tells its parent once it serves. */
 export interface ServerRootReady {
   readonly type: 'ready'
@@ -138,6 +162,7 @@ if (import.meta.main) {
     process.env[IDENTITY_SEAMS_ENV] === '1' && process.env.PODIUM_DATABASE_URL
       ? identitySeams(process.env.PODIUM_DATABASE_URL)
       : undefined
+  if (process.env[HEAP_CLASSES_ENV] === '1') answerHeapClasses()
   const selfHosted = process.env[SELF_HOSTED_ENV] === '1'
   const probe = selfHosted && process.env[START_PROBE_ENV] === '1'
   const idleDropMs = Number(process.env[IDLE_DROP_MS_ENV])

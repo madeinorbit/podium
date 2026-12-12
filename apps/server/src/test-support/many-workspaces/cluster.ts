@@ -38,6 +38,7 @@ import {
 } from '../pg-test-database'
 import { preparePgTestServer } from '../pg-test-host'
 import {
+  type HeapClassesAnswer,
   IDLE_DROP_MS_ENV,
   SELF_HOSTED_ENV,
   type ServerRootReady,
@@ -85,6 +86,8 @@ export interface HarnessProcess {
   ask<T>(message: { readonly type: string }, answer: string, timeoutMs?: number): Promise<T>
   /** The `access-applied` messages it sent, in order (process-hooks.ts, POD-8487). */
   readonly events: readonly Record<string, unknown>[]
+  /** Instances of these constructor names in its heap (`MANY_WORKSPACES_HEAP_CLASSES=1`, POD-8169). */
+  heapClasses(names: readonly string[]): Promise<HeapClassesAnswer>
 }
 
 export interface ClusterOptions {
@@ -230,7 +233,12 @@ export class Cluster {
    */
   async start(
     kind: ProcessKind,
-    extra: { readonly stateName?: string; readonly env?: Readonly<Record<string, string>> } = {},
+    extra: {
+      readonly stateName?: string
+      readonly env?: Readonly<Record<string, string>>
+      /** Another composition root than `server-root.ts` (POD-8169: the combined reference). */
+      readonly rootFile?: string
+    } = {},
   ): Promise<HarnessProcess> {
     const name = `${kind}-${this.serial++}`
     const stateDir = this.stateDirOf(extra.stateName ?? name)
@@ -280,10 +288,14 @@ export class Cluster {
     const spawnedAt = performance.now()
     let child: ChildProcess
     try {
-      child = spawn(process.execPath, ['--no-env-file', '--conditions=@podium/source', ROOT_FILE], {
-        env,
-        stdio: ['ignore', log, log, 'ipc'],
-      })
+      child = spawn(
+        process.execPath,
+        ['--no-env-file', '--conditions=@podium/source', extra.rootFile ?? ROOT_FILE],
+        {
+          env,
+          stdio: ['ignore', log, log, 'ipc'],
+        },
+      )
     } finally {
       closeSync(log)
     }
@@ -365,6 +377,18 @@ export class Cluster {
           }
           child.on('message', onMessage)
           child.send({ type: 'statement-figures' })
+        }),
+      heapClasses: (names) =>
+        new Promise<HeapClassesAnswer>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`${name}: no heap classes`)), 60_000)
+          const onMessage = (message: HeapClassesAnswer) => {
+            if (message?.type !== 'heap-classes') return
+            clearTimeout(timer)
+            child.off('message', onMessage)
+            resolve(message)
+          }
+          child.on('message', onMessage)
+          child.send({ type: 'heap-classes', names })
         }),
       name,
       kind,

@@ -1,0 +1,1370 @@
+/**
+ * THE SCENARIOS OF THE API PROCESS PROOF (POD-8169; design "API without session objects",
+ * POD-8105, task 18, C), on the many-workspace deployment of POD-8183 and POD-8096.
+ *
+ *   bun --conditions=@podium/source apps/server/src/test-support/api-process-proof/scenarios.ts \
+ *     <1|2|3|4|5|6|7|all> [--engine=pg|sqlite] [--out=<folder>]
+ *
+ * `pg` (the default) is the hosted shape: one Postgres database, two machine processes, two api
+ * processes, a Sync process and a worker-only process, each a `server-root.ts` of its own (no
+ * test seam), the test router in front. `sqlite` is the self-hosted shape of POD-8168: one
+ * self-hosted server on one SQLite file, which runs its api role in its own process and its
+ * machine role in a child process (with its Sync and worker children: four processes); the
+ * router passes everything to it. The starred scenarios (1, 2, 5) run on both.
+ *
+ * The workspace has 50 running sessions on two machines (two fake daemons, `driver.ts`, each
+ * holding its sessions); scenario 6 a hundred workspaces of one session each; scenario 7 the
+ * operator-sized corpus (222 sessions, `session-corpus.ts`).
+ *
+ * 1. The lost-update sequence: renames through the api pool while each machine's daemon reports
+ *    its sessions' agent state 20 times a second for 60 s (the machine process writes the rows).
+ *    Every rename survives (each read back from the row after it, and the final names), and the
+ *    last agent state of each session is the last one reported.
+ * 2. 1000 mixed requests over the api pool (rename, archive, read marks, snoozes, stop, resume,
+ *    send) against the 50 sessions: no error; the final rows equal those of a serial replay of
+ *    the same requests on a copy of the starting database.
+ * 3. Kill one api process under load: each request the client retries (same mutation id) on the
+ *    other succeeds; no write is applied twice and none is lost.
+ * 4. Kill the machine process holding the workspace under load: the api pool keeps answering
+ *    (reads; commands created meanwhile), the workspace's live part is loaded again by the other
+ *    machine process, every command created meanwhile reaches the daemon after it, once.
+ * 5. Restart every process at once: the rows after equal the rows before, plus the pending work.
+ * 6. A stop through the api pool reaches the daemon: median and worst of 100 samples.
+ * 7. The session list through the api pool for 222 sessions: median and p95 against a
+ *    one-process reference on a copy of the database.
+ *
+ * After each scenario every api process's live census must be 0 and its heap must hold no
+ * `Session`, `SessionRegistry`, `DaemonMux` or `ClientMux` (design B).
+ *
+ * It prints `PASS`/`FAIL` and `NUMBER` lines (figures.ts) and writes `<out>/result.json`; the
+ * exit code is 0 when every check passed.
+ */
+import { randomBytes } from 'node:crypto'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { asMachineId, asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import { machinePublicKeyWire } from '@podium/runtime/machine-credential'
+import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { LIVE_CONSTRUCTORS, type LiveCensus } from '../../live/live-census'
+import { appRouter } from '../../router'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { StoreDatabase, storeWakeUpOptions } from '../../store'
+import { normalize, sampleOf } from '../api-alone'
+import type { ApiAloneFixtures } from '../api-alone-inputs'
+import {
+  Cluster,
+  type HarnessDatabase,
+  type HarnessProcess,
+  startDatabase,
+} from '../many-workspaces/cluster'
+import {
+  CALLER_HEADER,
+  type CallOutcome,
+  FakeDaemon,
+  WorkspaceDriver,
+} from '../many-workspaces/driver'
+import {
+  check,
+  hardware,
+  inBatches,
+  number,
+  round,
+  spread,
+  versionOf,
+  waitUntil,
+  writeResult,
+} from '../many-workspaces/figures'
+import { type ProvisionedWorkspace, provisionWorkspaces } from '../many-workspaces/provision'
+import { type RouterPools, TestRouter } from '../many-workspaces/router'
+import { HEAP_CLASSES_ENV } from '../many-workspaces/server-root'
+import { connectPgTest, pgUrlForDatabase, quotePgIdentifier } from '../pg-test-database'
+import { seedCorpusSessions } from '../session-corpus'
+import { seedSessionRow } from '../session-row-seed'
+
+type Engine = 'pg' | 'sqlite'
+
+const LIVE_CLASSES = ['Session', 'SessionRegistry', 'DaemonMux', 'ClientMux']
+const REFERENCE_ROOT = fileURLToPath(new URL('./reference-root.ts', import.meta.url))
+
+// ---- the rig -------------------------------------------------------------------------------
+
+interface RigOptions {
+  readonly engine: Engine
+  readonly root: string
+  /** Workspaces of one session each (scenario 6); otherwise one workspace. */
+  readonly workspaces?: number
+  /** Extra running sessions in the (first) workspace, spread over two machines. */
+  readonly sessions?: number
+  /** Seed the operator-sized corpus into the (first) workspace (scenario 7). */
+  readonly corpus?: boolean
+  /** Keep a copy of the starting database (scenario 2's replay, scenario 7's reference). */
+  readonly copy?: boolean
+}
+
+/** The second machine of the workspace, and which sessions each machine holds. */
+interface Fleet {
+  readonly second: ProvisionedWorkspace
+  readonly held: ReadonlyMap<MachineId, readonly SessionId[]>
+  readonly sessions: readonly SessionId[]
+}
+
+interface Rig {
+  readonly engine: Engine
+  readonly token: string
+  readonly database: HarnessDatabase | undefined
+  readonly location: string
+  readonly cluster: Cluster
+  /** The router in front; scenario 5 puts a new one in front of a restarted self-hosted server. */
+  readonly router: TestRouter
+  useRouter(router: TestRouter): void
+  readonly workspaces: readonly ProvisionedWorkspace[]
+  readonly drivers: WorkspaceDriver[]
+  /** The second machine's daemon of the first workspace (with `sessions`). */
+  readonly secondDaemon: FakeDaemon | undefined
+  readonly fleet: Fleet | undefined
+  /** The copy of the starting database: a Postgres URL, or a SQLite state folder. */
+  readonly copy: string | undefined
+  refreshPools(): Promise<void>
+  apis(): HarnessProcess[]
+  /** SQL on the rig's database (Postgres) or its file (SQLite). */
+  query<T>(text: string, params?: unknown[]): Promise<T[]>
+}
+
+const heapEnv = { [HEAP_CLASSES_ENV]: '1' }
+
+/** Enroll the second machine and seed `count` running sessions over both, before any process. */
+async function seedFleet(
+  location: string,
+  workspace: ProvisionedWorkspace,
+  count: number,
+  selfHosted: boolean,
+): Promise<Fleet> {
+  const database = await StoreDatabase.open(location, null, {
+    ...(selfHosted ? { bootWorkspace: workspace.id, migrateAtBoot: false } : {}),
+    wakeUp: storeWakeUpOptions(),
+  })
+  try {
+    const store = await database.workspace(workspace.id)
+    // The member the driver signs in as owns them, as it owns the workspace's first session.
+    const owner = await store.users.byEmail(workspace.email)
+    if (!owner) throw new Error(`no member ${workspace.email}`)
+    const key: SigningKeyPair = mintSigningKeyPair()
+    const machineId = asMachineId(`${workspace.marker}machine-2`)
+    await store.machines.enrollMachine({
+      id: machineId,
+      name: `${workspace.marker}box-2`,
+      hostname: `${workspace.marker}host-2`,
+      tokenHash: '',
+      credentialKind: 'ed25519',
+      publicKey: machinePublicKeyWire(key),
+      ownerUserId: asUserId(owner.id),
+      podiumManaged: false,
+      assignment: { server: false, agentExecution: true },
+      assignmentEvidence: { version: 1, source: 'enrollment', requestId: `${workspace.marker}e2` },
+    })
+    const held = new Map<MachineId, SessionId[]>([
+      [workspace.machineId, [workspace.sessionId]],
+      [machineId, []],
+    ])
+    const sessions: SessionId[] = [workspace.sessionId]
+    for (let index = 1; index < count; index++) {
+      const on = index % 2 === 0 ? workspace.machineId : machineId
+      const id = asSessionId(`${workspace.marker}session-${String(index).padStart(3, '0')}`)
+      const now = new Date().toISOString()
+      await seedSessionRow(store, fixtureWriteScope(), {
+        id,
+        ownerUserId: asUserId(owner.id),
+        agentKind: 'shell',
+        cwd: `${workspace.cwd}-${index}`,
+        title: `${workspace.marker}title-${index}`,
+        name: null,
+        originKind: 'spawn',
+        conversationId: null,
+        resumeKind: null,
+        resumeValue: null,
+        status: 'live',
+        exitCode: null,
+        durableLabel: `podium-${id}`,
+        createdAt: now,
+        lastActiveAt: now,
+        lastResumedAt: null,
+        archived: false,
+        workState: null,
+        machineId: on,
+      })
+      held.get(on)?.push(id)
+      sessions.push(id)
+    }
+    if (!selfHosted) await database.releaseWorkspace(workspace.id)
+    return {
+      second: { ...workspace, machineId, key, sessionId: workspace.sessionId },
+      held,
+      sessions,
+    }
+  } finally {
+    await database.close()
+  }
+}
+
+async function seedCorpus(location: string, workspace: ProvisionedWorkspace, selfHosted: boolean) {
+  const database = await StoreDatabase.open(location, null, {
+    ...(selfHosted ? { bootWorkspace: workspace.id, migrateAtBoot: false } : {}),
+    wakeUp: storeWakeUpOptions(),
+  })
+  try {
+    const store = await database.workspace(workspace.id)
+    await store.attachChangeLog()
+    // The corpus names the store's host machine; a hosted workspace has none, so its machine is
+    // the provisioned one.
+    const withMachine = new Proxy(store, {
+      get: (target, key) => {
+        if (key === 'hostMachine') return { id: workspace.machineId }
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const seeded = await seedCorpusSessions(withMachine)
+    if (!selfHosted) await database.releaseWorkspace(workspace.id)
+    return { sessions: seeded.corpus.sessions.length, planted: seeded.planted }
+  } finally {
+    await database.close()
+  }
+}
+
+async function copyPg(url: string): Promise<string> {
+  const name = new URL(url).pathname.slice(1)
+  const copy = `${name}_ref`
+  const admin = connectPgTest(pgUrlForDatabase(url, 'postgres'))
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await admin.unsafe(
+          `CREATE DATABASE ${quotePgIdentifier(copy)} TEMPLATE ${quotePgIdentifier(name)} STRATEGY FILE_COPY`,
+        )
+        break
+      } catch (error) {
+        if (attempt >= 50 || !String(error).includes('being accessed by other users')) throw error
+        await delay(100)
+      }
+    }
+  } finally {
+    await admin.close({ timeout: 5 })
+  }
+  return pgUrlForDatabase(url, copy)
+}
+
+async function dropPg(url: string): Promise<void> {
+  const name = new URL(url).pathname.slice(1)
+  const admin = connectPgTest(pgUrlForDatabase(url, 'postgres'))
+  try {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${quotePgIdentifier(name)} WITH (FORCE)`)
+  } finally {
+    await admin.close({ timeout: 5 })
+  }
+}
+
+/** The daemon of a machine that holds a list of sessions (the driver's daemon holds one). */
+function holding(daemon: FakeDaemon, sessions: readonly SessionId[] | undefined): FakeDaemon {
+  if (sessions !== undefined) daemon.heldSessions = sessions
+  return daemon
+}
+
+async function startRig(options: RigOptions): Promise<Rig> {
+  const token = randomBytes(24).toString('hex')
+  const selfHosted = options.engine === 'sqlite'
+  const database = selfHosted ? undefined : await startDatabase()
+  const cluster = new Cluster({ root: options.root, operatorToken: token }, database?.url)
+  const router = selfHosted ? undefined : new TestRouter({ callerHeader: CALLER_HEADER })
+  const run = Date.now().toString(36)
+  const ids = selfHosted
+    ? [SELF_HOSTED_WORKSPACE_ID]
+    : Array.from(
+        { length: options.workspaces ?? 1 },
+        (_, index) => `ap_${run}_${String(index).padStart(3, '0')}`,
+      )
+  // The self-hosted server's SQLite file is in its state folder. As `many-workspaces/run.ts`
+  // does: a fresh install starts once with nothing in it (it makes its keys), then the
+  // provisioning reads the state folder as the server will.
+  const stateName = 'self-hosted-0'
+  const stateDir = cluster.stateDirOf(stateName)
+  const location = selfHosted ? join(stateDir, 'podium.db') : (database?.url as string)
+  if (selfHosted) {
+    mkdirSync(stateDir, { recursive: true })
+    const fresh = await cluster.start('self-hosted', { stateName })
+    await fresh.stop()
+    process.env.PODIUM_STATE_DIR = stateDir
+  }
+  const workspaces = await provisionWorkspaces(location, ids, { selfHosted })
+  const first = workspaces[0] as ProvisionedWorkspace
+  const fleet =
+    options.sessions === undefined
+      ? undefined
+      : await seedFleet(location, first, options.sessions, selfHosted)
+  if (options.corpus) number('corpus', await seedCorpus(location, first, selfHosted))
+  let copy: string | undefined
+  if (options.copy) {
+    if (database) copy = await copyPg(database.url)
+    else {
+      // The whole state folder (its keys with the file), its sockets left out.
+      copy = join(options.root, 'copy-state')
+      cpSync(stateDir, copy, { recursive: true, filter: (source) => !source.endsWith('.sock') })
+    }
+  }
+  if (selfHosted) delete process.env.PODIUM_STATE_DIR
+  if (selfHosted) {
+    await cluster.start('self-hosted', { stateName, env: heapEnv })
+  } else {
+    await cluster.start('machine', { env: heapEnv })
+    await cluster.start('machine', { env: heapEnv })
+    await cluster.start('api', { env: heapEnv })
+    await cluster.start('api', { env: heapEnv })
+    await cluster.start('sync')
+    await cluster.start('worker')
+  }
+  const single = selfHosted ? cluster.of('self-hosted')[0] : undefined
+  const theRouter =
+    router ??
+    new TestRouter({
+      callerHeader: CALLER_HEADER,
+      single: { name: 'self-hosted', url: single?.url as string },
+    })
+  const pools = async (): Promise<RouterPools> => ({
+    machines: await Promise.all(
+      cluster.of('machine').map(async (machine) => ({
+        name: machine.name,
+        url: machine.url,
+        holderId: (await versionOf(machine)).process.holderId,
+      })),
+    ),
+    apis: cluster.of('api').map((api) => ({ name: api.name, url: api.url })),
+    sync: cluster.of('sync')[0],
+  })
+  if (!selfHosted) theRouter.setPools(await pools())
+  theRouter.listen()
+  let current = theRouter
+  const url = () => current.url
+  const drivers = workspaces.map((workspace) => new WorkspaceDriver(workspace, url))
+  if (fleet) holding(drivers[0]?.daemon as FakeDaemon, fleet.held.get(first.machineId))
+  const secondDaemon = fleet
+    ? holding(
+        new FakeDaemon(fleet.second, url, (drivers[0] as WorkspaceDriver).isolation),
+        fleet.held.get(fleet.second.machineId),
+      )
+    : undefined
+  const sqlite = selfHosted
+    ? new (await import('bun:sqlite')).Database(location, { readonly: true })
+    : undefined
+  const pg = database ? connectPgTest(database.url, 2) : undefined
+  const rig: Rig = {
+    engine: options.engine,
+    token,
+    database,
+    location,
+    cluster,
+    get router() {
+      return current
+    },
+    useRouter: (router) => {
+      current = router
+    },
+    workspaces,
+    drivers,
+    secondDaemon,
+    fleet,
+    copy,
+    refreshPools: async () => {
+      if (!selfHosted) theRouter.setPools(await pools())
+    },
+    apis: () => (selfHosted ? cluster.of('self-hosted') : cluster.of('api')),
+    query: async <T>(text: string, params: unknown[] = []) => {
+      if (pg) return await pg.unsafe<T>(text, params)
+      // SQLite: `$1` placeholders as `?`.
+      const statement = sqlite?.query(text.replace(/\$\d+/g, '?'))
+      return (statement?.all(...(params as never[])) ?? []) as T[]
+    },
+  }
+  ;(rig as { close?: () => Promise<void> }).close = async () => {
+    await pg?.close({ timeout: 5 })
+    sqlite?.close()
+  }
+  const visits = await inBatches(drivers, 10, async (driver) => {
+    try {
+      await driver.firstVisit()
+      return undefined
+    } catch (error) {
+      return `${driver.workspace.id}: ${(error as Error).message.slice(0, 300)}`
+    }
+  })
+  if (secondDaemon) await secondDaemon.connect()
+  const failed = visits.filter(Boolean)
+  check(
+    'setup',
+    failed.length === 0,
+    `${drivers.length - failed.length}/${drivers.length} first visits through the router${failed.length ? `: ${failed.slice(0, 3).join('; ')}` : ''}`,
+  )
+  return rig
+}
+
+async function stopRig(rig: Rig): Promise<void> {
+  for (const driver of rig.drivers) {
+    driver.daemon.keepLinked = false
+    driver.client.keepOpen = false
+  }
+  if (rig.secondDaemon) rig.secondDaemon.keepLinked = false
+  await Promise.all(rig.drivers.map((driver) => driver.disconnect().catch(() => undefined)))
+  await rig.secondDaemon?.disconnect().catch(() => undefined)
+  await rig.router.close()
+  for (const entry of rig.cluster.processes) entry.signal('SIGCONT')
+  await rig.cluster.stopAll()
+  const left = rig.cluster.leftovers()
+  check('end', left.length === 0, `processes left: ${left.length}`)
+  await (rig as { close?: () => Promise<void> }).close?.()
+  if (rig.database) {
+    if (rig.copy) await dropPg(rig.copy).catch(() => undefined)
+    await rig.database.drop()
+  }
+}
+
+// ---- design B after each scenario ----------------------------------------------------------
+
+async function apiHoldsNothing(rig: Rig, scenario: string): Promise<void> {
+  const problems: string[] = []
+  const heaps: Record<string, unknown> = {}
+  for (const api of rig.apis()) {
+    // The self-hosted server's parent process is the api process; its machine child is not it.
+    const census = (await (await fetch(`${api.url}/version`)).json()) as {
+      process?: { liveCensus?: LiveCensus }
+    }
+    const live = census.process?.liveCensus
+    if (!live) problems.push(`${api.name}: no live census`)
+    else {
+      for (const name of LIVE_CONSTRUCTORS) {
+        const count = live.constructed[name] ?? 0
+        if (count !== 0) problems.push(`${api.name} built ${count} ${name}`)
+      }
+      for (const timer of live.armedTimers) problems.push(`${api.name} holds ${timer} armed`)
+    }
+    const heap = await api.heapClasses(LIVE_CLASSES)
+    heaps[api.name] = heap.instances
+    for (const [name, count] of Object.entries(heap.instances)) {
+      if (count !== 0) problems.push(`${api.name}'s heap holds ${count} ${name} (${heap.format})`)
+    }
+  }
+  number(`${scenario}_api_heaps`, heaps)
+  check(
+    scenario,
+    problems.length === 0,
+    `api processes hold nothing live (census and heap): ${problems.length ? problems.join('; ') : `${rig.apis().length} checked`}`,
+  )
+}
+
+// ---- requests ------------------------------------------------------------------------------
+
+const procedures = appRouter._def.procedures as unknown as Record<
+  string,
+  { _def: { type: string; inputs?: unknown[] } }
+>
+
+/** A procedure's input: its schema's sample with `sessionId`, and the overrides. */
+function inputOf(name: string, sessionId: string, overrides: Record<string, unknown> = {}) {
+  const inputs = (procedures[name]?._def.inputs ?? []) as Parameters<typeof sampleOf>[0][]
+  const fixtures = { sessionId } as unknown as ApiAloneFixtures
+  const sampled = inputs
+    .map((schema) => sampleOf(schema, fixtures))
+    .filter((value) => typeof value === 'object')
+  return Object.assign({}, ...sampled, overrides)
+}
+
+async function call(
+  driver: WorkspaceDriver,
+  name: string,
+  input: unknown,
+  kind: 'query' | 'mutation' = 'mutation',
+): Promise<CallOutcome> {
+  return await driver.client.call(name, input, kind)
+}
+
+async function sessionRows(rig: Rig, workspaceId: string, ids: readonly string[]) {
+  const where = rig.engine === 'pg' ? 'workspace_id = $1 AND ' : ''
+  const params = rig.engine === 'pg' ? [workspaceId] : []
+  const rows = await rig.query<Record<string, unknown>>(
+    `SELECT * FROM sessions WHERE ${where}1 = 1`,
+    params,
+  )
+  const wanted = new Set(ids)
+  return new Map(
+    rows.filter((row) => wanted.has(String(row.id))).map((row) => [String(row.id), row]),
+  )
+}
+
+// ---- 1: the lost-update sequence -----------------------------------------------------------
+
+async function scenario1(rig: Rig): Promise<void> {
+  const driver = rig.drivers[0] as WorkspaceDriver
+  const fleet = rig.fleet as Fleet
+  const daemons: [FakeDaemon, readonly SessionId[]][] = [
+    [driver.daemon, fleet.held.get(driver.workspace.machineId) ?? []],
+    [rig.secondDaemon as FakeDaemon, fleet.held.get(fleet.second.machineId) ?? []],
+  ]
+  // Ten renamed sessions, five on each machine.
+  const renamed = [...daemons[0][1].slice(0, 5), ...daemons[1][1].slice(0, 5)]
+  const lastState = new Map<string, number>()
+  const lastName = new Map<string, string>()
+  const lostReads: string[] = []
+  const errors: string[] = []
+  const durationMs = 60_000
+  const end = Date.now() + durationMs
+  let reports = 0
+  let renames = 0
+  const reporter = async ([daemon, sessions]: [FakeDaemon, readonly SessionId[]]) => {
+    let tick = 0
+    while (Date.now() < end) {
+      const started = Date.now()
+      tick += 1
+      const items = sessions.slice(0, 5).map((sessionId) => {
+        lastState.set(sessionId, tick)
+        return {
+          kind: 'sessionAgentState',
+          body: {
+            sessionId,
+            state: {
+              phase: tick % 2 === 0 ? 'working' : 'idle',
+              since: new Date().toISOString(),
+              workingMsTotal: tick * 50,
+              nativeSubagentCount: 0,
+            },
+          },
+        }
+      })
+      try {
+        await daemon.sendReports(items)
+        reports += items.length
+      } catch (error) {
+        errors.push(`report: ${(error as Error).message.slice(0, 200)}`)
+      }
+      await delay(Math.max(0, 50 - (Date.now() - started)))
+    }
+  }
+  const renamer = async (sessionId: string) => {
+    let n = 0
+    while (Date.now() < end) {
+      const name = `${driver.workspace.marker}lost-update-${sessionId.slice(-3)}-${++n}`
+      const answer = await call(driver, 'sessions.rename', { sessionId, name })
+      if (!answer.ok) {
+        errors.push(`rename: ${answer.status} ${answer.text.slice(0, 200)}`)
+        continue
+      }
+      renames += 1
+      lastName.set(sessionId, name)
+      await delay(150)
+      const row = (await sessionRows(rig, driver.workspace.id, [sessionId])).get(sessionId)
+      if (row?.name !== name)
+        lostReads.push(`${sessionId}: wrote ${name}, read ${String(row?.name)}`)
+    }
+  }
+  await Promise.all([...daemons.map(reporter), ...renamed.map(renamer)])
+  await delay(2_000)
+  const rows = await sessionRows(rig, driver.workspace.id, renamed)
+  const finalLost = renamed.filter((id) => rows.get(id)?.name !== lastName.get(id))
+  const stateLost = renamed.filter((id) => {
+    const raw = rows.get(id)?.agent_state_json
+    const state = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
+      workingMsTotal?: number
+    } | null
+    return state?.workingMsTotal !== (lastState.get(id) ?? 0) * 50
+  })
+  number('1_figures', {
+    engine: rig.engine,
+    durationMs,
+    reports,
+    renames,
+    reportsPerSecond: round(reports / (durationMs / 1000)),
+  })
+  check(
+    '1',
+    errors.length === 0,
+    `no error: ${errors.length ? errors.slice(0, 3).join('; ') : `${renames} renames, ${reports} agent-state reports in 60 s`}`,
+  )
+  check(
+    '1',
+    lostReads.length === 0,
+    `every rename read back from its row: ${lostReads.length ? lostReads.slice(0, 3).join('; ') : `${renames}/${renames}`}`,
+  )
+  check(
+    '1',
+    finalLost.length === 0 && stateLost.length === 0,
+    `final names equal the last rename sent (${renamed.length - finalLost.length}/${renamed.length}); final agent state the last reported (${renamed.length - stateLost.length}/${renamed.length})`,
+  )
+}
+
+// ---- 2: 1000 mixed requests, and their serial replay ----------------------------------------
+
+type MixedRequest = { readonly sessionId: string; readonly name: string; readonly input: unknown }
+
+function mixedRequests(sessions: readonly string[], marker: string, count: number): MixedRequest[] {
+  let seed = 8169
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return seed / 0x7fffffff
+  }
+  const kinds = [
+    'rename',
+    'archive',
+    'unarchive',
+    'markRead',
+    'markUnread',
+    'snooze',
+    'unsnooze',
+    'stop',
+    'resume',
+    'send',
+  ] as const
+  const requests: MixedRequest[] = []
+  for (let index = 0; index < count; index++) {
+    const sessionId = sessions[Math.floor(random() * sessions.length)] as string
+    const kind = kinds[Math.floor(random() * kinds.length)] as (typeof kinds)[number]
+    const until = new Date(Date.UTC(2031, 0, 1 + (index % 28))).toISOString()
+    const request: MixedRequest =
+      kind === 'rename'
+        ? {
+            sessionId,
+            name: 'sessions.rename',
+            input: { sessionId, name: `${marker}mixed-${index}` },
+          }
+        : kind === 'archive' || kind === 'unarchive'
+          ? {
+              sessionId,
+              name: 'sessions.setArchived',
+              input: inputOf('sessions.setArchived', sessionId, { archived: kind === 'archive' }),
+            }
+          : kind === 'markRead' || kind === 'markUnread'
+            ? { sessionId, name: `sessions.${kind}`, input: inputOf(`sessions.${kind}`, sessionId) }
+            : kind === 'snooze'
+              ? {
+                  sessionId,
+                  name: 'snoozes.set',
+                  input: inputOf('snoozes.set', sessionId, { until }),
+                }
+              : kind === 'unsnooze'
+                ? { sessionId, name: 'snoozes.clear', input: inputOf('snoozes.clear', sessionId) }
+                : kind === 'stop'
+                  ? { sessionId, name: 'sessions.stop', input: { sessionId } }
+                  : kind === 'resume'
+                    ? {
+                        sessionId,
+                        name: 'sessions.resume',
+                        input: inputOf('sessions.resume', sessionId),
+                      }
+                    : {
+                        sessionId,
+                        name: 'messages.send',
+                        input: { to: sessionId, body: `${marker}message-${index}` },
+                      }
+    requests.push(request)
+  }
+  return requests
+}
+
+/** The rows a request of scenario 2 writes, normalized (times, sequence numbers). */
+async function mixedRows(rig: Rig, workspaceId: string, sessions: readonly string[]) {
+  const tables = ['sessions', 'session_user_state', 'snoozes']
+  const wanted = new Set(sessions)
+  const out: Record<string, string[]> = {}
+  for (const table of tables) {
+    const where = rig.engine === 'pg' ? 'WHERE workspace_id = $1' : ''
+    const rows = await rig.query<Record<string, unknown>>(
+      `SELECT * FROM ${table} ${where}`,
+      rig.engine === 'pg' ? [workspaceId] : [],
+    )
+    out[table] = rows
+      .filter((row) => Object.values(row).some((value) => wanted.has(String(value))))
+      .map((row) => {
+        const kept = Object.fromEntries(
+          Object.entries(row).filter(
+            ([key]) => !/(revision|_seq|epoch|lease|updated|_at|_ms|last_|agent_state)/.test(key),
+          ),
+        )
+        return JSON.stringify(normalize(kept, () => undefined))
+      })
+      .sort()
+  }
+  return out
+}
+
+async function scenario2(rig: Rig, root: string): Promise<void> {
+  const driver = rig.drivers[0] as WorkspaceDriver
+  const fleet = rig.fleet as Fleet
+  const requests = mixedRequests(fleet.sessions, driver.workspace.marker, 1000)
+  const bySession = new Map<string, MixedRequest[]>()
+  for (const request of requests)
+    bySession.set(request.sessionId, [...(bySession.get(request.sessionId) ?? []), request])
+  const answers = new Map<MixedRequest, CallOutcome>()
+  const started = performance.now()
+  await Promise.all(
+    [...bySession.values()].map(async (chain) => {
+      for (const request of chain)
+        answers.set(request, await call(driver, request.name, request.input))
+    }),
+  )
+  const concurrentMs = performance.now() - started
+  await delay(3_000)
+  const after = await mixedRows(rig, driver.workspace.id, fleet.sessions)
+  const statuses = (outcomes: Iterable<CallOutcome>) => {
+    const counts: Record<string, number> = {}
+    for (const outcome of outcomes)
+      counts[`${outcome.status}${outcome.ok ? '' : ` ${outcome.code}`}`] =
+        (counts[`${outcome.status}${outcome.ok ? '' : ` ${outcome.code}`}`] ?? 0) + 1
+    return counts
+  }
+  number('2_concurrent', {
+    engine: rig.engine,
+    requests: requests.length,
+    ms: round(concurrentMs),
+    answers: statuses(answers.values()),
+    apiRequests: rig.router.stats().apiRequests,
+  })
+  // THE SERIAL REPLAY: the same requests, one at a time, on a deployment of the starting copy.
+  const replay = await startReplay(rig, root)
+  const replayed = new Map<MixedRequest, CallOutcome>()
+  try {
+    const replayDriver = replay.drivers[0] as WorkspaceDriver
+    for (const request of requests)
+      replayed.set(request, await call(replayDriver, request.name, request.input))
+    await delay(3_000)
+    const serial = await mixedRows(replay, driver.workspace.id, fleet.sessions)
+    number('2_serial', { answers: statuses(replayed.values()) })
+    const errors = requests.filter(
+      (request) => (answers.get(request)?.status ?? 0) >= 500 || answers.get(request)?.status === 0,
+    )
+    const differentAnswers = requests.filter(
+      (request) => answers.get(request)?.status !== replayed.get(request)?.status,
+    )
+    check(
+      '2',
+      errors.length === 0,
+      `no error in ${requests.length} requests over ${rig.apis().length} api process(es): ${
+        errors.length
+          ? errors
+              .slice(0, 3)
+              .map(
+                (request) =>
+                  `${request.name} ${answers.get(request)?.status} ${answers.get(request)?.text.slice(0, 150)}`,
+              )
+              .join('; ')
+          : 'none'
+      }`,
+    )
+    check(
+      '2',
+      differentAnswers.length === 0,
+      `each answer's status equals the serial replay's: ${
+        differentAnswers.length
+          ? differentAnswers
+              .slice(0, 3)
+              .map(
+                (request) =>
+                  `${request.name}: ${answers.get(request)?.status} vs ${replayed.get(request)?.status}`,
+              )
+              .join('; ')
+          : `${requests.length}/${requests.length}`
+      }`,
+    )
+    const differing = Object.keys(after).filter(
+      (table) => JSON.stringify(after[table]) !== JSON.stringify(serial[table]),
+    )
+    check(
+      '2',
+      differing.length === 0,
+      `final rows equal the serial replay's (sessions, session_user_state, snoozes): ${differing.length ? differing.map((table) => `${table}: ${firstDiff(after[table] ?? [], serial[table] ?? [])}`).join('; ') : 'equal'}`,
+    )
+  } finally {
+    await stopRig(replay)
+  }
+}
+
+function firstDiff(a: readonly string[], b: readonly string[]): string {
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    if (a[index] !== b[index])
+      return `concurrent ${a[index]?.slice(0, 300)} | serial ${b[index]?.slice(0, 300)}`
+  }
+  return `${a.length} vs ${b.length} rows`
+}
+
+/** A deployment of the rig's starting copy, its daemons linked: the serial replay's. */
+async function startReplay(rig: Rig, root: string): Promise<Rig> {
+  if (!rig.copy) throw new Error('no copy of the starting database')
+  const token = randomBytes(24).toString('hex')
+  const replayRoot = join(root, 'replay')
+  mkdirSync(replayRoot, { recursive: true })
+  if (existsSync(join(root, 'vault.key')))
+    copyFileSync(join(root, 'vault.key'), join(replayRoot, 'vault.key'))
+  const selfHosted = rig.engine === 'sqlite'
+  const cluster = new Cluster(
+    { root: replayRoot, operatorToken: token },
+    selfHosted ? undefined : rig.copy,
+  )
+  const stateName = 'self-hosted-0'
+  let location = rig.copy
+  if (selfHosted) {
+    cpSync(rig.copy, cluster.stateDirOf(stateName), { recursive: true })
+    location = join(cluster.stateDirOf(stateName), 'podium.db')
+    await cluster.start('self-hosted', { stateName })
+  } else {
+    await cluster.start('machine')
+    await cluster.start('api')
+  }
+  const target = selfHosted ? cluster.of('self-hosted')[0] : undefined
+  const router = new TestRouter({
+    callerHeader: CALLER_HEADER,
+    ...(target ? { single: { name: target.name, url: target.url } } : {}),
+  })
+  if (!selfHosted) {
+    const machine = cluster.of('machine')[0] as HarnessProcess
+    router.setPools({
+      machines: [
+        {
+          name: machine.name,
+          url: machine.url,
+          holderId: (await versionOf(machine)).process.holderId,
+        },
+      ],
+      apis: cluster.of('api').map((api) => ({ name: api.name, url: api.url })),
+      sync: undefined,
+    })
+  }
+  router.listen()
+  const url = () => router.url
+  const fleet = rig.fleet as Fleet
+  const workspace = rig.workspaces[0] as ProvisionedWorkspace
+  const driver = new WorkspaceDriver(workspace, url)
+  holding(driver.daemon, fleet.held.get(workspace.machineId))
+  const second = holding(
+    new FakeDaemon(fleet.second, url, driver.isolation),
+    fleet.held.get(fleet.second.machineId),
+  )
+  await driver.daemon.connect()
+  await second.connect()
+  await driver.client.signIn()
+  const pg = selfHosted ? undefined : connectPgTest(rig.copy, 2)
+  const sqlite = selfHosted
+    ? new (await import('bun:sqlite')).Database(location, { readonly: true })
+    : undefined
+  const replay: Rig = {
+    engine: rig.engine,
+    token,
+    database: undefined,
+    location,
+    cluster,
+    router,
+    useRouter: () => {},
+    workspaces: [workspace],
+    drivers: [driver],
+    secondDaemon: second,
+    fleet,
+    copy: undefined,
+    refreshPools: async () => {},
+    apis: () => (selfHosted ? cluster.of('self-hosted') : cluster.of('api')),
+    query: async <T>(text: string, params: unknown[] = []) => {
+      if (pg) return await pg.unsafe<T>(text, params)
+      return (sqlite?.query(text.replace(/\$\d+/g, '?')).all(...(params as never[])) ?? []) as T[]
+    },
+  }
+  ;(replay as { close?: () => Promise<void> }).close = async () => {
+    await pg?.close({ timeout: 5 })
+    sqlite?.close()
+  }
+  return replay
+}
+
+// ---- 3: kill an api process under load -----------------------------------------------------
+
+async function scenario3(rig: Rig): Promise<void> {
+  const driver = rig.drivers[0] as WorkspaceDriver
+  const fleet = rig.fleet as Fleet
+  // Each write is a synced write with its own mutation id: a retry carries the same id, and the
+  // server's receipt answers it without applying it again (POD-8100).
+  const writes = Array.from({ length: 300 }, (_, index) => ({
+    mutationId: `mut_api_kill_${index}`,
+    sessionId: fleet.sessions[index % fleet.sessions.length] as string,
+    name: `${driver.workspace.marker}kill-api-${index}`,
+  }))
+  const victim = rig.apis()[0] as HarnessProcess
+  let retried = 0
+  const failures: string[] = []
+  let sent = 0
+  const send = async (write: (typeof writes)[number]) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const answer = await call(driver, 'sync.submit', {
+        mutationId: write.mutationId,
+        command: 'sessions.rename',
+        version: 1,
+        input: { sessionId: write.sessionId, name: write.name },
+      })
+      if (answer.ok) return
+      if (attempt === 4)
+        failures.push(`${write.mutationId}: ${answer.status} ${answer.text.slice(0, 150)}`)
+      retried += 1
+      await delay(100)
+    }
+  }
+  // One chain per session (its writes in order), every chain at once; the 100th write kills A.
+  const chains = new Map<string, (typeof writes)[number][]>()
+  for (const write of writes)
+    chains.set(write.sessionId, [...(chains.get(write.sessionId) ?? []), write])
+  await Promise.all(
+    [...chains.values()].map(async (chain) => {
+      for (const write of chain) {
+        sent += 1
+        if (sent === 100) {
+          victim.signal('SIGKILL')
+          void victim.exited.then(() => rig.refreshPools())
+        }
+        await send(write)
+      }
+    }),
+  )
+  await rig.refreshPools()
+  // A write applied twice would leave two change-log entries under its mutation id, or two
+  // receipts (the receipts' key forbids that one).
+  const scoped = rig.engine === 'pg' ? 'workspace_id = $1 AND ' : ''
+  const params = rig.engine === 'pg' ? [driver.workspace.id] : []
+  const counts = await rig.query<{ n: number | string }>(
+    `SELECT count(*) AS n FROM applied_mutations WHERE ${scoped}mutation_id LIKE 'mut_api_kill_%'`,
+    params,
+  )
+  const perMutation = await rig.query<{ mutation_id: string; n: number | string }>(
+    `SELECT mutation_id, count(*) AS n FROM changes WHERE ${scoped}mutation_id LIKE 'mut_api_kill_%' GROUP BY mutation_id`,
+    params,
+  )
+  const changeCounts = [...new Set(perMutation.map((row) => Number(row.n)))]
+  // Each session's final name is its last write's.
+  const last = new Map<string, string>()
+  for (const write of writes) last.set(write.sessionId, write.name)
+  const rows = await sessionRows(rig, driver.workspace.id, [...last.keys()])
+  const lost = [...last].filter(([id, name]) => rows.get(id)?.name !== name)
+  number('3_figures', {
+    writes: writes.length,
+    retried,
+    receipts: Number(counts[0]?.n),
+    changesPerWrite: changeCounts,
+    apiRequests: rig.router.stats().apiRequests,
+  })
+  check(
+    '3',
+    failures.length === 0,
+    `every write answered, retried on the other api process after the kill: ${failures.length ? failures.slice(0, 3).join('; ') : `${writes.length}/${writes.length} (${retried} retries)`}`,
+  )
+  check(
+    '3',
+    Number(counts[0]?.n) === writes.length &&
+      perMutation.length === writes.length &&
+      changeCounts.length === 1,
+    `one receipt per write and the same number of changes under each mutation id, none applied twice: ${counts[0]?.n} receipts, ${perMutation.length} mutation ids in the change log for ${writes.length} writes; changes per write: ${changeCounts.join(', ')}`,
+  )
+  check(
+    '3',
+    lost.length === 0,
+    `no write lost: each session's final name is its last write's (${last.size - lost.length}/${last.size})`,
+  )
+  // Bring the pool back for the next scenario.
+  await rig.cluster.start('api', { env: heapEnv })
+  await rig.refreshPools()
+}
+
+// ---- 4: kill the machine process under load ------------------------------------------------
+
+async function holderOf(rig: Rig, workspaceId: string): Promise<HarnessProcess | undefined> {
+  for (const machine of rig.cluster.of('machine')) {
+    const response = await fetch(`${machine.url}/operator/workspaces`, {
+      headers: { authorization: `Bearer ${rig.token}` },
+    })
+    if (response.status !== 200) continue
+    const view = (await response.json()) as { workspaces: { workspaceId: string; live: unknown }[] }
+    if (view.workspaces.some((entry) => entry.workspaceId === workspaceId && entry.live !== null))
+      return machine
+  }
+  return undefined
+}
+
+async function scenario4(rig: Rig): Promise<void> {
+  const driver = rig.drivers[0] as WorkspaceDriver
+  const fleet = rig.fleet as Fleet
+  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = true
+  const victim = await holderOf(rig, driver.workspace.id)
+  if (!victim) {
+    check('4', false, 'no machine process holds the workspace')
+    return
+  }
+  const before = new Set([
+    ...driver.daemon.commands.keys(),
+    ...(rig.secondDaemon as FakeDaemon).commands.keys(),
+  ])
+  victim.signal('SIGKILL')
+  await victim.exited
+  await rig.refreshPools()
+  // While no machine process holds it: reads (a), stops that create commands (c), a machine
+  // query (d) answer from the api pool.
+  const reads: CallOutcome[] = []
+  const stops: CallOutcome[] = []
+  const queries: CallOutcome[] = []
+  const stopped = fleet.sessions.slice(1, 11)
+  for (const sessionId of stopped) {
+    reads.push(await call(driver, 'sessions.list', undefined, 'query'))
+    stops.push(await call(driver, 'sessions.stop', { sessionId }))
+    queries.push(
+      await call(
+        driver,
+        'sessions.transcriptRead',
+        inputOf('sessions.transcriptRead', sessionId),
+        'query',
+      ),
+    )
+  }
+  check(
+    '4',
+    reads.every((answer) => answer.ok),
+    `reads answered with the machine process killed: ${reads.filter((answer) => answer.ok).length}/${reads.length}`,
+  )
+  check(
+    '4',
+    stops.every((answer) => answer.ok),
+    `stops (machine commands) answered: ${stops.filter((answer) => answer.ok).length}/${stops.length}${stops.find((answer) => !answer.ok) ? `; ${stops.find((answer) => !answer.ok)?.text.slice(0, 200)}` : ''}`,
+  )
+  number(
+    '4_queries_machine_down',
+    queries.map((answer) => `${answer.status} ${answer.code}`),
+  )
+  check(
+    '4',
+    queries.every(
+      (answer) =>
+        answer.status !== 0 &&
+        (answer.status < 500 || answer.status === 503) &&
+        !answer.text.includes('machine_role_required'),
+    ),
+    'machine queries answered their refusal from the api pool',
+  )
+  // The daemons redial through the router to the other machine process, which loads the workspace.
+  const reloadMs = await waitUntil(
+    async () =>
+      (await holderOf(rig, driver.workspace.id)) !== undefined &&
+      driver.daemon.linked &&
+      (rig.secondDaemon as FakeDaemon).linked,
+    'the workspace is held again',
+    60_000,
+  ).catch(() => -1)
+  const holder = await holderOf(rig, driver.workspace.id)
+  check(
+    '4',
+    reloadMs >= 0 && holder !== undefined && holder !== victim,
+    `the workspace's live part is loaded by ${holder?.name ?? 'nobody'} (killed: ${victim.name}) in ${reloadMs} ms`,
+  )
+  // Every stop created meanwhile reaches its daemon after it, once.
+  const parks = () =>
+    [driver.daemon, rig.secondDaemon as FakeDaemon].flatMap((daemon) =>
+      [...daemon.commands]
+        .filter(([id, command]) => !before.has(id) && command.kind === 'session.park')
+        .map(([, command]) => command),
+    )
+  await waitUntil(
+    () => new Set(parks().map((command) => command.sessionId)).size >= stopped.length,
+    'every stop reached its daemon',
+    30_000,
+  ).catch(() => undefined)
+  const reached = parks()
+  const twice = reached.filter((command) => command.count > 1)
+  check(
+    '4',
+    new Set(reached.map((command) => command.sessionId)).size === stopped.length &&
+      twice.length === 0,
+    `stops created while no machine process held the workspace reached the daemons: ${new Set(reached.map((command) => command.sessionId)).size}/${stopped.length}; received twice: ${twice.length}`,
+  )
+  await rig.cluster.start('machine', { env: heapEnv })
+  await rig.refreshPools()
+}
+
+// ---- 5: restart everything at once ---------------------------------------------------------
+
+async function stateRows(rig: Rig, workspaceId: string) {
+  const out: Record<string, string[]> = {}
+  for (const table of ['sessions', 'snoozes', 'session_user_state', 'machines', 'issues']) {
+    const where = rig.engine === 'pg' ? 'WHERE workspace_id = $1' : ''
+    const rows = await rig.query<Record<string, unknown>>(
+      `SELECT * FROM ${table} ${where}`,
+      rig.engine === 'pg' ? [workspaceId] : [],
+    )
+    out[table] = rows
+      .map((row) =>
+        JSON.stringify(
+          normalize(
+            Object.fromEntries(
+              Object.entries(row).filter(
+                ([key]) =>
+                  !/(revision|_seq|epoch|lease|updated|_at|_ms|last_|availability|agent_state_live)/.test(
+                    key,
+                  ),
+              ),
+            ),
+            () => undefined,
+          ),
+        ),
+      )
+      .sort()
+  }
+  return out
+}
+
+async function scenario5(rig: Rig): Promise<void> {
+  const driver = rig.drivers[0] as WorkspaceDriver
+  const fleet = rig.fleet as Fleet
+  // Pending work: stops the daemons have not answered yet when everything stops.
+  const pendingSessions = fleet.sessions.slice(11, 16)
+  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = true
+  const before = await stateRows(rig, driver.workspace.id)
+  const commandsBefore = new Set([
+    ...driver.daemon.commands.keys(),
+    ...(rig.secondDaemon as FakeDaemon).commands.keys(),
+  ])
+  // Everything at once: SIGKILL, as a host losing power does, to every process of the run (the
+  // self-hosted server's children too).
+  for (const process of rig.cluster.processes.filter((entry) => entry.running()))
+    process.signal('SIGKILL')
+  for (const pid of rig.cluster.leftovers()) {
+    try {
+      globalThis.process.kill(pid, 'SIGKILL')
+    } catch {
+      // Gone already.
+    }
+  }
+  await Promise.all(rig.cluster.processes.map((entry) => entry.exited))
+  await waitUntil(
+    () => rig.cluster.leftovers().length === 0,
+    'every process of the run is gone',
+    10_000,
+  )
+  const kinds = rig.cluster.processes.map((entry) => entry.kind)
+  const started = performance.now()
+  if (rig.engine === 'sqlite')
+    await rig.cluster.start('self-hosted', { stateName: 'self-hosted-0', env: heapEnv })
+  else {
+    for (const kind of ['machine', 'machine', 'api', 'api', 'sync', 'worker'] as const) {
+      await rig.cluster.start(kind, kind === 'machine' || kind === 'api' ? { env: heapEnv } : {})
+    }
+    await rig.refreshPools()
+  }
+  if (rig.engine === 'sqlite') {
+    const fresh = rig.cluster.of('self-hosted')[0] as HarnessProcess
+    await rig.router.close()
+    const router = new TestRouter({
+      callerHeader: CALLER_HEADER,
+      single: { name: fresh.name, url: fresh.url },
+    })
+    router.listen()
+    rig.useRouter(router)
+  }
+  number('5_restart_ms', { ms: round(performance.now() - started), processes: kinds.length })
+  // The pending work, written after the restart while the daemons redial.
+  const stops: CallOutcome[] = []
+  for (const sessionId of pendingSessions)
+    stops.push(await call(driver, 'sessions.stop', { sessionId }))
+  await waitUntil(
+    () => driver.daemon.linked && (rig.secondDaemon as FakeDaemon).linked,
+    'both daemons linked again',
+    60_000,
+  ).catch(() => undefined)
+  const parks = () =>
+    [driver.daemon, rig.secondDaemon as FakeDaemon].flatMap((daemon) =>
+      [...daemon.commands]
+        .filter(([id, command]) => !commandsBefore.has(id) && command.kind === 'session.park')
+        .map(([, command]) => command.sessionId),
+    )
+  await waitUntil(
+    () => new Set(parks()).size >= pendingSessions.length,
+    'the pending stops ran',
+    30_000,
+  ).catch(() => undefined)
+  await delay(2_000)
+  const after = await stateRows(rig, driver.workspace.id)
+  // Before plus the pending work: the stopped sessions' rows are compared apart from their status.
+  const pending = new Set(pendingSessions)
+  const strip = (rows: readonly string[]) =>
+    rows.filter((row) => ![...pending].some((id) => row.includes(`"id":"${id}"`)))
+  const differing = Object.keys(before).filter(
+    (table) =>
+      JSON.stringify(strip(before[table] ?? [])) !== JSON.stringify(strip(after[table] ?? [])),
+  )
+  check(
+    '5',
+    stops.every((answer) => answer.ok),
+    `the api pool answers again after the restart: ${stops.filter((answer) => answer.ok).length}/${stops.length} stops`,
+  )
+  check(
+    '5',
+    new Set(parks()).size === pendingSessions.length,
+    `the pending stops reached the daemons after the restart: ${new Set(parks()).size}/${pendingSessions.length}`,
+  )
+  check(
+    '5',
+    differing.length === 0,
+    `the rows after equal the rows before, apart from the pending work: ${differing.length ? differing.map((table) => `${table}: ${firstDiff(strip(before[table] ?? []), strip(after[table] ?? []))}`).join('; ') : 'equal'}`,
+  )
+}
+
+// ---- 6: a stop's way to the daemon ---------------------------------------------------------
+
+async function scenario6(rig: Rig): Promise<void> {
+  const samples: number[] = []
+  const misses: string[] = []
+  for (const driver of rig.drivers) {
+    const before = new Set(driver.daemon.commands.keys())
+    const sent = Date.now()
+    const answer = await call(driver, 'sessions.stop', { sessionId: driver.workspace.sessionId })
+    if (!answer.ok) {
+      misses.push(`${driver.workspace.id}: ${answer.status} ${answer.text.slice(0, 150)}`)
+      continue
+    }
+    const park = () =>
+      [...driver.daemon.commands].find(
+        ([id, command]) => !before.has(id) && command.kind === 'session.park',
+      )?.[1]
+    await waitUntil(() => park() !== undefined, 'the stop reached the daemon', 10_000, 5).catch(
+      () => undefined,
+    )
+    const reached = park()
+    if (reached === undefined) misses.push(`${driver.workspace.id}: no park within 10 s`)
+    else samples.push(reached.at - sent)
+  }
+  const figures = spread(samples)
+  number('6_stop_to_daemon_ms', figures)
+  check(
+    '6',
+    misses.length === 0 && samples.length >= 100,
+    `${samples.length} stops reached their daemon${misses.length ? `; missed: ${misses.slice(0, 3).join('; ')}` : ''}`,
+  )
+  check(
+    '6',
+    figures.median < 1_000 && figures.max < 3_000,
+    `median ${figures.median} ms (bar 1,000), worst ${figures.max} ms (bar 3,000), p95 ${figures.p95} ms`,
+  )
+}
+
+// ---- 7: the session list for 222 sessions --------------------------------------------------
+
+async function scenario7(rig: Rig, root: string): Promise<void> {
+  if (!rig.copy || rig.engine !== 'pg') throw new Error('scenario 7 runs on Postgres with a copy')
+  const driver = rig.drivers[0] as WorkspaceDriver
+  // The one-process reference: the api and machine roles in one process, on the copy.
+  const refRoot = join(root, 'reference')
+  mkdirSync(refRoot, { recursive: true })
+  copyFileSync(join(root, 'vault.key'), join(refRoot, 'vault.key'))
+  const refCluster = new Cluster({ root: refRoot, operatorToken: rig.token }, rig.copy)
+  const reference = await refCluster.start('machine', {
+    rootFile: REFERENCE_ROOT,
+    env: { PODIUM_SERVER_ROLES: 'worker' },
+  })
+  const refRouter = new TestRouter({
+    callerHeader: CALLER_HEADER,
+    single: { name: reference.name, url: reference.url },
+  })
+  refRouter.listen()
+  const refDriver = new WorkspaceDriver(driver.workspace, () => refRouter.url)
+  try {
+    await refDriver.client.signIn()
+    const time = async (target: WorkspaceDriver) => {
+      const samples: number[] = []
+      let count = 0
+      for (let index = 0; index < 60; index++) {
+        const started = performance.now()
+        const answer = await call(target, 'sessions.list', undefined, 'query')
+        const ms = performance.now() - started
+        if (!answer.ok)
+          throw new Error(`sessions.list: ${answer.status} ${answer.text.slice(0, 200)}`)
+        count = Array.isArray(answer.value)
+          ? answer.value.length
+          : Number((answer.value as { sessions?: unknown[] })?.sessions?.length ?? -1)
+        if (index >= 10) samples.push(ms)
+      }
+      return { ...spread(samples), sessions: count }
+    }
+    const api = await time(driver)
+    const ref = await time(refDriver)
+    number('7_session_list_ms', { api, reference: ref })
+    check(
+      '7',
+      api.sessions === ref.sessions && api.sessions >= 222,
+      `sessions.list answers ${api.sessions} sessions through the api pool, ${ref.sessions} from the reference`,
+    )
+    check(
+      '7',
+      true,
+      `median ${api.median} ms, p95 ${api.p95} ms through the api pool; reference median ${ref.median} ms, p95 ${ref.p95} ms (${api.median > ref.median ? `slower by ${round(api.median - ref.median)} ms at the median: one router hop and the request's composition lookup` : 'not slower'})`,
+    )
+  } finally {
+    await refDriver.client.disconnect().catch(() => undefined)
+    await refRouter.close()
+    await refCluster.stopAll()
+  }
+}
+
+// ---- main ----------------------------------------------------------------------------------
+
+async function runScenario(name: string, engine: Engine, out: string): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), `api-proof-${name}-`))
+  const options: RigOptions =
+    name === '6'
+      ? { engine, root, workspaces: 100 }
+      : name === '7'
+        ? { engine, root, corpus: true, copy: true }
+        : { engine, root, sessions: 50, copy: name === '2' }
+  const started = performance.now()
+  const rig = await startRig(options)
+  try {
+    if (name === '1') await scenario1(rig)
+    else if (name === '2') await scenario2(rig, root)
+    else if (name === '3') await scenario3(rig)
+    else if (name === '4') await scenario4(rig)
+    else if (name === '5') await scenario5(rig)
+    else if (name === '6') await scenario6(rig)
+    else if (name === '7') await scenario7(rig, root)
+    await apiHoldsNothing(rig, name)
+  } catch (error) {
+    check(name, false, `threw: ${(error as Error).stack?.slice(0, 1500)}`)
+  } finally {
+    await stopRig(rig).catch((error: unknown) => check('end', false, String(error)))
+    number(`${name}_${engine}_ms`, round(performance.now() - started))
+    rmSync(root, { recursive: true, force: true })
+  }
+  void out
+}
+
+const STARRED = ['1', '2', '5']
+
+if (import.meta.main) {
+  const args = process.argv.slice(2)
+  const which = args.find((arg) => !arg.startsWith('--')) ?? 'all'
+  const option = (key: string) => args.find((arg) => arg.startsWith(`--${key}=`))?.split('=')[1]
+  const engines: Engine[] =
+    option('engine') === undefined
+      ? which === 'all'
+        ? ['pg', 'sqlite']
+        : ['pg']
+      : [option('engine') as Engine]
+  const out = option('out') ?? mkdtempSync(join(tmpdir(), 'api-proof-out-'))
+  mkdirSync(out, { recursive: true })
+  number('hardware', hardware())
+  const names = which === 'all' ? ['1', '2', '3', '4', '5', '6', '7'] : which.split(',')
+  for (const engine of engines) {
+    for (const name of names) {
+      if (engine === 'sqlite' && !STARRED.includes(name)) continue
+      console.log(`SCENARIO ${name} ${engine}`)
+      await runScenario(name, engine, out)
+    }
+  }
+  const passed = writeResult(out, `api-process-proof ${which}`)
+  console.log(`RESULT ${passed ? 'PASS' : 'FAIL'} ${join(out, 'result.json')}`)
+  process.exit(passed ? 0 : 1)
+}

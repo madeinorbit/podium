@@ -103,6 +103,17 @@ function recorded(
 
 const enabled = process.env.API_PROCESS_PROOF === '1'
 
+/**
+ * `API_PROCESS_PROOF_ROWS=<entry>,<entry>`: drive only these rows (a family's repeat after its
+ * fix, or the broken build of acceptance 4). The table then holds them alone, and the run does
+ * not claim the whole surface.
+ */
+const only = process.env.API_PROCESS_PROOF_ROWS?.split(',')
+  .map((entry) => entry.trim())
+  .filter(Boolean)
+const surface =
+  only === undefined ? API_SURFACE : API_SURFACE.filter((row) => only.includes(row.entry))
+
 for (const engine of ENGINES) {
   test.skipIf(!enabled)(
     `${engine}: every entry point answers from an api process as from a combined one, and the api processes hold nothing live`,
@@ -119,7 +130,7 @@ for (const engine of ENGINES) {
           liveDials,
         )
         const results = new Map<string, RowResult>()
-        for (const row of API_SURFACE) {
+        for (const row of surface) {
           results.set(row.entry, {
             entry: row.entry,
             verdict: row.verdict,
@@ -137,7 +148,9 @@ for (const engine of ENGINES) {
           result.result = 'fail'
           result.problems.push(problem)
         }
-        const wrapped = rows.map((row) => recorded(harness, row, results))
+        const wrapped = rows
+          .filter((row) => results.has(row.entry))
+          .map((row) => recorded(harness, row, results))
         const first = wrapped.filter((row) => !LAST_ENTRIES.includes(row.entry))
         const last = wrapped.filter((row) => LAST_ENTRIES.includes(row.entry))
 
@@ -161,7 +174,7 @@ for (const engine of ENGINES) {
             }
           }
         }
-        for (const row of API_SURFACE) {
+        for (const row of surface) {
           if (
             row.verdict === 'e' &&
             !liveDials.has(row.entry) &&
@@ -254,7 +267,7 @@ for (const engine of ENGINES) {
             console.error(`FAIL ${result.entry}: ${result.problems.join(' | ')}`)
         }
 
-        expect(counts.rows).toBe(API_SURFACE.length)
+        expect(counts.rows).toBe(only === undefined ? API_SURFACE.length : only.length)
         expect(table.filter((row) => row.result === 'fail').map((row) => row.entry)).toEqual([])
         for (const [name, census] of Object.entries(censuses)) {
           expect(harness.liveProblems(census), `api process ${name} after the run`).toEqual([])

@@ -22,6 +22,7 @@
  * (`provision.ts`); each one found is counted in {@link Isolation}.
  */
 import { setTimeout as delay } from 'node:timers/promises'
+import type { SessionId } from '@podium/model'
 import {
   type BinaryEnvelopeHeader,
   CAP_MACHINE_QUERIES_V1,
@@ -191,8 +192,16 @@ export class FakeDaemon {
   private redial: Promise<void> | undefined
   /** Redial after a close this daemon did not ask for. */
   keepLinked = false
-  /** Machine commands received, by id: kind and how many times. */
-  readonly commands = new Map<string, { kind: string; count: number }>()
+  /**
+   * The sessions it holds, as it says after a link (POD-8169: a machine with many); unset, the
+   * workspace's one session.
+   */
+  heldSessions: readonly SessionId[] | undefined
+  /** Machine commands received, by id: kind, how many times, and when first (ms epoch). */
+  readonly commands = new Map<
+    string,
+    { kind: string; count: number; at: number; sessionId: string | undefined }
+  >()
   readonly closes: CloseRecord[] = []
   /** Machine queries asked, by kind. */
   readonly queries: Record<string, number> = {}
@@ -395,19 +404,23 @@ export class FakeDaemon {
   private onFrame(frame: ControlMessage): void {
     if (frame.type === 'machineSessionsHeldRequest') {
       const { sessionId, cwd } = this.workspace
+      const held = this.heldSessions ?? [sessionId]
       this.send({
         type: 'machineSessionsHeld',
         requestId: frame.requestId,
         sessions: this.parked
           ? []
-          : [
-              {
-                sessionId,
-                durableLabel: `podium-${sessionId}`,
-                state: 'running',
-                bind: { cmd: 'shell', cwd, agentKind: 'shell', geometry: { cols: 80, rows: 24 } },
+          : held.map((id, index) => ({
+              sessionId: id,
+              durableLabel: `podium-${id}`,
+              state: 'running' as const,
+              bind: {
+                cmd: 'shell',
+                cwd: id === sessionId ? cwd : `${cwd}-${index}`,
+                agentKind: 'shell',
+                geometry: { cols: 80, rows: 24 },
               },
-            ],
+            })),
         otherDurableLabels: [],
       })
       return
@@ -447,7 +460,12 @@ export class FakeDaemon {
 
   private onCommand(command: MachineCommandMessage): void {
     const seen = this.commands.get(command.id)
-    this.commands.set(command.id, { kind: command.kind, count: (seen?.count ?? 0) + 1 })
+    this.commands.set(command.id, {
+      kind: command.kind,
+      count: (seen?.count ?? 0) + 1,
+      at: seen?.at ?? Date.now(),
+      sessionId: (command.body as { sessionId?: string } | undefined)?.sessionId,
+    })
     this.commandEpoch = command.epoch
     this.commandMark = Math.max(this.commandMark, command.seq)
     this.send({
@@ -473,6 +491,18 @@ export class FakeDaemon {
         },
       ])
       .catch(() => undefined)
+  }
+
+  /**
+   * Reports of any kind on the link, numbered after the last (POD-8169: a session's agent state,
+   * which the machine process writes on the session's row). Resolves once the server saved them.
+   */
+  async sendReports(
+    items: ReadonlyArray<{ kind: string; body?: unknown }>,
+  ): Promise<{ through: number }> {
+    const saved = await this.reports.send(items)
+    this.confirmedReport = Math.max(this.confirmedReport, saved.through)
+    return { through: saved.through }
   }
 
   /**

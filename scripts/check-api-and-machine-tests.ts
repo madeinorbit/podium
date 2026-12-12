@@ -33,6 +33,7 @@ export const DEFINITION_FILES: readonly string[] = [
  * sockets and a request side by side, as these tests were written before the split.
  */
 export const ALLOWED_HELPERS: readonly string[] = [
+  'apps/server/src/test-support/api-process-proof/reference-root.ts',
   'apps/server/src/test-support/core-test-process.ts',
   'apps/server/src/test-support/enrolled-server.ts',
   'apps/server/src/test-support/sync-worker-server-process.ts',
