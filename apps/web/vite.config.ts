@@ -43,6 +43,7 @@ const proxy = {
   '/health': { target: BACKEND, changeOrigin: true },
   // The update story reads these frozen server contracts directly. Keep them on the
   // same backend origin in source-mode Vite, just as the production server does.
+  '/readiness': { target: BACKEND, changeOrigin: true },
   '/version': { target: BACKEND, changeOrigin: true },
   '/podium-build.json': { target: BACKEND, changeOrigin: true },
   '/trpc': { target: BACKEND, changeOrigin: true },

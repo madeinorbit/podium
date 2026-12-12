@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 // Per-machine update actions owned by Settings → Updates.
 import { useCommands } from '@podium/client-core/react'
 import { observer } from '@podium/client-graph/react'
@@ -262,7 +263,8 @@ export const MachineUpdateControls = observer(function MachineUpdateControls({
   const targetVersion = machine.targetVersion ?? null
   // Transient, so not on the record: the update reader's machines.list answer
   // while an update view is open (POD-6765).
-  const unavailableReason = updateStatus().machineReasons?.[machine.id] ?? null
+  const { serverUpdates } = useServerCapabilities()
+  const unavailableReason = serverUpdates ? updateStatus().machineReasons?.[machine.id] ?? null : null
   const { setUpdateChannel: setMachineUpdateChannel } = useCommands().machines
   const developing = useFeature('podium-development')
   const action = useMemo(
@@ -298,7 +300,7 @@ export const MachineUpdateControls = observer(function MachineUpdateControls({
     action.clear()
     try {
       await setMachineUpdateChannel(machine.id, nextChannel)
-      void updateStatus().refresh()
+      if (serverUpdates) void updateStatus().refresh()
     } catch (error) {
       runInAction(() => {
         action.error = error instanceof Error ? error.message : String(error)
@@ -425,7 +427,8 @@ export const MachineUpdateMessages = observer(function MachineUpdateMessages({
   machine: MachineFacts
   action: MachineUpdateAction
 }) {
-  const unavailableReason = updateStatus().machineReasons?.[machine.id] ?? null
+  const { serverUpdates } = useServerCapabilities()
+  const unavailableReason = serverUpdates ? updateStatus().machineReasons?.[machine.id] ?? null : null
   const deliveryUnavailable =
     machine.presenceSource === 'supervisor' && (machine.deliveryCaps?.length ?? 0) === 0
   const deliveryUnavailableReason =

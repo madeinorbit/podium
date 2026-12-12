@@ -1,5 +1,5 @@
 import type { Capabilities } from '@podium/identity'
-import { UserId } from '@podium/model'
+import { isServerReadiness, type ServerReadiness, UserId } from '@podium/model'
 import {
   httpsRequiredRefusal,
   NativeClientLoginResponse,
@@ -22,6 +22,7 @@ export interface AuthStatus {
   userId: UserId | null
   syncBoundaryId?: string
   memberId?: string
+  server?: ServerReadiness['server']
   capabilities?: AuthCapabilities
   prompt?: SignInPrompt
   denied?: 'not_workspace_member'
@@ -170,6 +171,7 @@ function projectAuthStatus(row: Record<string, unknown>): AuthStatus {
     needsAuth: row.needsAuth === true,
     authed: row.authed === true,
     userId: typeof row.userId === 'string' ? UserId.parse(row.userId) : null,
+    ...(isServerReadiness(row.readiness) && row.readiness.server ? { server: row.readiness.server } : {}),
     ...(row.capabilities === undefined ? {} : { capabilities: readCapabilities(row.capabilities) }),
     ...(row.prompt === 'password' || row.prompt === 'email-password' ? { prompt: row.prompt } : {}),
     ...(typeof row.syncBoundaryId === 'string' && row.syncBoundaryId

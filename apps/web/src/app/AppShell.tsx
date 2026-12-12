@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { cookieCredentials, watchAccountSwitch } from '@podium/client-core/accounts'
 import { createSocketLogin, observeLiveConnection } from '@podium/client-core/live-connection'
 import type { ClientPrincipal } from '@podium/client-core/principal'
@@ -271,8 +272,10 @@ function SignInEndedObserver({
  * holds the installation key; a transfer frame moves at once.
  */
 function ServerFollowObserver(): null {
+  const { serverTransfer } = useServerCapabilities()
   const hub = useSocketHub()
   useEffect(() => {
+    if (!serverTransfer) return
     let stop: (() => void) | undefined
     let cancelled = false
     void import('./server-follow')
@@ -291,7 +294,7 @@ function ServerFollowObserver(): null {
       cancelled = true
       stop?.()
     }
-  }, [hub])
+  }, [hub, serverTransfer])
   return null
 }
 
@@ -566,8 +569,9 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // nothing of anyone else's, and that emptiness sent them into the installer's
   // wizard with no way out. Undefined until the server has answered.
   const adminViewer = useAdminSections()
+  const { setupRoutes } = useServerCapabilities()
   const setsUpServer =
-    adminViewer.status === 'ready' ? adminViewer.capabilities?.setUpServer : undefined
+    !setupRoutes ? false : adminViewer.status === 'ready' ? adminViewer.capabilities?.setUpServer : undefined
   const setupFinished = adminViewer.setupFinished
   const shouldContinueRemoteActivation =
     vpsActivation.ready &&
@@ -606,7 +610,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
     setsUpServer: setsUpServer === true,
   })
   // Only a window that could open setup waits for the shared viewer read.
-  const awaitingSetupViewer =
+  const awaitingSetupViewer = setupRoutes &&
     (setsUpServer === undefined || setupFinished === undefined) &&
     isActivationEligible({ ...activationFacts, loaded: reposLoaded, setsUpServer: true })
   // Setup owns the window outright (POD-1174). There is no exploring mode and no

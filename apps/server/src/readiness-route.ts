@@ -3,6 +3,20 @@ import type { Hono } from 'hono'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import type { MembershipCatchUpStatus } from './identity/identity-changes'
 
+export function publicServerInfo(capabilities: ServerCapabilities) {
+  // Unbound and public even on hosted. Never spread internal flags or workspace data.
+  return {
+    capabilities: {
+      hosted: capabilities.mode === 'hosted',
+      serverUpdates: capabilities.serverUpdates,
+      serverTransfer: capabilities.serverTransfer,
+      setupRoutes: capabilities.setupRoutes,
+      hostSignIn: capabilities.hostSignIn,
+      hostMachine: capabilities.hostMachine,
+    } satisfies ClientServerCapabilities,
+  }
+}
+
 /** Public, non-secret lifecycle status. This route stays independent from the
  * setup compatibility route so setup composition can evolve in its owner lane. */
 export function registerReadinessRoute(
@@ -14,17 +28,7 @@ export function registerReadinessRoute(
   ) => MembershipCatchUpStatus | undefined | Promise<MembershipCatchUpStatus | undefined>,
   capabilities: ServerCapabilities = SELF_HOSTED_CAPABILITIES,
 ): void {
-  // Unbound and public even on hosted. Never spread internal flags or workspace data.
-  const server = {
-    capabilities: {
-      hosted: capabilities.mode === 'hosted',
-      serverUpdates: capabilities.serverUpdates,
-      serverTransfer: capabilities.serverTransfer,
-      setupRoutes: capabilities.setupRoutes,
-      hostSignIn: capabilities.hostSignIn,
-      hostMachine: capabilities.hostMachine,
-    } satisfies ClientServerCapabilities,
-  }
+  const server = publicServerInfo(capabilities)
   /**
    * 503 WHILE THE DATA PLANE IS BLOCKED (PDM-26), body unchanged.
    *

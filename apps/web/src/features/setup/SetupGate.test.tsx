@@ -85,7 +85,7 @@ describe('SetupGate', () => {
           versionResolvers.push(resolve)
         })
       }
-      if (path === '/setup/config') {
+      if (path === '/readiness') {
         return new Promise<Response>((resolve) => {
           resolveSetup = resolve
         })
@@ -96,10 +96,10 @@ describe('SetupGate', () => {
 
     render(<SetupGate>{child}</SetupGate>)
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
-    expect(order).toEqual(['/version', '/setup/config', '/version'])
+    expect(order).toEqual(['/version', '/readiness', '/version'])
 
     resolveSetup(
-      new Response(JSON.stringify({ needsSetup: false }), {
+      new Response(JSON.stringify({ state:'ready',reason:null,dataPlane:'available' }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       }),

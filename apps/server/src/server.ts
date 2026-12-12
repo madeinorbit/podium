@@ -172,7 +172,7 @@ import {
   isHostSetupBootstrap,
   readinessBoundary,
 } from './readiness-boundary'
-import { registerReadinessRoute } from './readiness-route'
+import { publicServerInfo, registerReadinessRoute } from './readiness-route'
 import { createProcessReadiness, processReadinessResponse, registerReadyRoute } from './ready-route'
 import { inferRepoFromRoots } from './repo-registry'
 import { clientAddressForRequest } from './request-scheme'
@@ -1749,7 +1749,8 @@ async function bootServer(
       memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
       allowedOrigins,
       isLocalRequest: isHostLocal,
-      readiness,
+      // Browser sign-in precedes the public readiness gate.
+      readiness: () => ({ ...readiness(), server: publicServerInfo(capabilities) }),
       onDeviceSignInEnded: signInEndedFor(data),
       onLogin: (event) => data.events.emit('auth.login', event),
       ...(installation?.signInCarryOver ? { carryOver: installation.signInCarryOver } : {}),

@@ -161,6 +161,7 @@ export function LoginView({
   prompt,
   membershipError,
   signedOutNotice,
+  server,
 }: {
   httpOrigin: string
   onLoggedIn: (principal: string) => void | Promise<void>
@@ -170,6 +171,7 @@ export function LoginView({
   membershipError?: string
   /** Why the server ended this device's previous sign-in (POD-6910). */
   signedOutNotice?: string
+  server?: AuthStatus['server']
 }): ReactNode {
   const withEmail = prompt === 'email-password'
   const [email, setEmail] = useState('')
@@ -274,7 +276,7 @@ export function LoginView({
       '→'
     )
 
-  const host = originHost(httpOrigin)
+  const host = server?.capabilities.hosted ? 'Podium Cloud' : originHost(httpOrigin)
   const reduced = prefersReducedMotion()
 
   return (
@@ -478,7 +480,7 @@ export function LoginView({
       )}
       {!ok && capabilities.passwordReset === 'admin-link' && !membershipError && (
         <p style={{ fontFamily: MONO, fontSize: 11, color: C.textDim, textAlign: 'center' }}>
-          {prompt === 'password' ? (
+          {prompt === 'password' && server?.capabilities.setupRoutes !== false ? (
             <>
               Forgot it? Run <code>podium setup</code> on the machine that runs Podium.
             </>
@@ -719,6 +721,7 @@ export function LoginGate({
       <LoginView
         httpOrigin={httpOrigin}
         capabilities={status.capabilities}
+        server={status.server}
         prompt={status.prompt}
         membershipError={membershipError}
         {...(signedOutReason ? { signedOutNotice: SIGNED_OUT_COPY[signedOutReason] } : {})}

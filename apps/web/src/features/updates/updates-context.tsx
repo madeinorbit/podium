@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 /**
  * THE UPDATE SURFACE'S FRONT DOOR — and deliberately nothing else (POD-2190).
  *
@@ -69,7 +70,8 @@ export function UpdatesProvider({
   iterating = isIterationMode(),
   children,
 }: UpdatesProviderProps): JSX.Element {
-  if (iterating) return <>{children}</>
+  const { serverUpdates } = useServerCapabilities()
+  if (iterating || !serverUpdates) return <>{children}</>
   return (
     <>
       {/* `null` is the correct fallback, not a spinner: there is nothing to

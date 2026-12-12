@@ -1,3 +1,4 @@
+import {legacyServerCapabilities, offlineServerCapabilities, ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
 import type { LiveStore } from '@podium/client-core/live'
 import { isServerReadiness, type ServerReadiness } from '@podium/model'
 import { reaction } from 'mobx'
@@ -11,6 +12,8 @@ import {
   useRef,
   useState,
 } from 'react'
+import { BootScreen } from '@/app/BootScreen'
+import { useServerAuthStatus } from '@/lib/server-auth-status'
 import { LoadingScreen } from '@/app/LoadingScreen'
 import { serverConfig } from '@/app/trpc'
 import { throughRestarts } from '@/lib/chunk-recovery'
@@ -29,6 +32,7 @@ const SetupView = lazy(() =>
 
 type Phase =
   | 'loading'
+  | 'service-unavailable'
   | 'setup'
   | 'local-setup'
   | 'remote-setup'
@@ -83,15 +87,6 @@ function onSetupSaved(): void {
   void restartPodiumShell()
 }
 
-/**
- * Probe /setup/config. Returns the next phase, or throws when the backend is unreachable
- * (network/CORS failure) so the caller retries instead of silently proceeding.
- *
- * The distinction matters: a `fetch` rejection means we never reached the server (e.g. the
- * desktop webview blocked a cross-origin request before CORS was added) — proceeding as
- * "ready" there hides onboarding outright. A 404 is the opposite: we DID reach a backend, it
- * just predates the setup route, so it can't need setup and must not block the app.
- */
 export function isTrustedLocalSetupOrigin(loc: Pick<Location, 'protocol' | 'hostname'>): boolean {
   if (loc.protocol === 'tauri:' || loc.hostname === 'tauri.localhost') return true
   return (
@@ -124,6 +119,7 @@ export function classifySetupStatus(
 ): Exclude<Phase, 'loading' | 'unreachable' | 'stale-build'> {
   if (isServerReadiness(status)) {
     if (status.state === 'ready' || status.state === 'degraded') return 'ready'
+    if (status.server?.capabilities.setupRoutes === false) return 'service-unavailable'
     if (status.state === 'activation_pending') return 'restart-required'
     if (!isTrustedLocalSetupOrigin(loc)) return 'remote-setup'
     return shouldApplyLocalSetupDefault(status, loc, injectedRequest, responseHint)
@@ -151,7 +147,7 @@ interface ProbeResult {
   readonly modeForcedByEnv?: boolean
 }
 
-async function probeSetup(httpOrigin: string): Promise<ProbeResult> {
+async function probeSetupConfig(httpOrigin: string): Promise<ProbeResult> {
   const res = await workspaceFetch(`${httpOrigin}/setup/config`) // rejects only when unreachable → caller retries
   if (res.status === 404) return { phase: 'ready' } // backend without the route → don't block the app
   if (!res.ok) throw new Error(`setup probe failed: ${res.status}`)
@@ -173,36 +169,38 @@ async function probeSetup(httpOrigin: string): Promise<ProbeResult> {
   }
 }
 
-/** Remote desktop modes must not expose setup mutations, but they still need the server-owned
- * readiness boundary. Older servers predate the public CORS-enabled endpoint, so an absent,
- * invalid, or unreachable probe retains their historical pass-through behavior. */
-async function probeRemoteReadiness(httpOrigin: string): Promise<ProbeResult> {
-  try {
-    const response = await workspaceFetch(`${httpOrigin}/readiness`)
-    // 503 IS AN ANSWER, not a failure (PDM-26): a blocked data plane now says so
-    // in the status code as well as the body, and the body is exactly what it
-    // always was. Treating it as unreachable here would wave a remote desktop
-    // straight past the setup screen it exists to show.
-    if (!response.ok && response.status !== 503) return { phase: 'ready' }
-    const status: unknown = await response.json()
-    if (!isServerReadiness(status)) {
-      return {
-        phase: status && typeof status === 'object' && 'state' in status ? 'remote-setup' : 'ready',
-      }
+/**
+ * All clients read the same public answer. Only an unconfigured local install
+ * needs the launcher's setup hint and mode source. Keep the compatibility
+ * route for older installations that have no public readiness endpoint.
+ */
+async function probeSetup(httpOrigin: string, remote = false): Promise<ProbeResult> {
+  const response = await workspaceFetch(`${httpOrigin}/readiness`)
+  const legacy = (): Promise<ProbeResult> =>
+    remote ? Promise.resolve({ phase: 'ready' }) : probeSetupConfig(httpOrigin)
+  if (response.status === 404) return legacy()
+  if (!response.ok && response.status !== 503) throw new Error(`readiness failed: ${response.status}`)
+  const status: unknown = await response.json().catch(() => undefined)
+  if (!isServerReadiness(status)) {
+    if (status && typeof status === 'object' && ('state' in status || 'server' in status)) {
+      return {phase:'service-unavailable'}
     }
-    if (status.state === 'ready' || status.state === 'degraded') return { phase: 'ready' }
-    return status.state === 'activation_pending'
-      ? { phase: 'restart-required', readiness: status }
-      : { phase: 'remote-setup', readiness: status }
-  } catch {
-    return { phase: 'ready' }
+    return legacy()
   }
+  if (status.state === 'unconfigured' && status.server?.capabilities.setupRoutes !== false) {
+    if (remote) return {phase:'remote-setup', readiness:status}
+    const setup = await probeSetupConfig(httpOrigin)
+    if (!setup.readiness || !status.server) return { ...setup, readiness: setup.readiness ?? status }
+    return { ...setup, readiness: { ...setup.readiness, server: status.server } }
+  }
+  return { phase: classifySetupStatus(status, window.location), readiness: status }
 }
 
 /** Shown after retries are exhausted: the backend never answered, so we cannot tell whether
  *  setup is needed. Better to say so than to silently render the app in an unknown state. */
 /** Gates the app on setup: shows SetupView until a deployment mode is configured. */
 export function SetupGate({ children }: { children: ReactNode }): ReactNode {
+  const authServer = useServerAuthStatus()?.server
   const [phase, setPhase] = useState<Phase>('loading')
   /** The readiness behind the phase, so the restart-required screen can say WHICH
    *  setting this process is stale on instead of "something changed" (POD-2766). */
@@ -227,7 +225,7 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     if ((window as unknown as { __PODIUM_SKIP_SETUP__?: boolean }).__PODIUM_SKIP_SETUP__) {
       let alive = true
       setPhase('loading')
-      void probeRemoteReadiness(httpOrigin).then((next) => {
+      void probeSetup(httpOrigin, true).catch((): ProbeResult => ({phase:'degraded'})).then((next) => {
         if (!alive) return
         setPhase(next.phase)
         setReadiness(next.readiness)
@@ -337,7 +335,7 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const reprobe = (): void => {
-      probeSetup(httpOrigin)
+      probeSetup(httpOrigin, Boolean((window as { __PODIUM_SKIP_SETUP__?: boolean }).__PODIUM_SKIP_SETUP__))
         .then((next) => {
           if (!alive) return
           setPhase(next.phase)
@@ -383,6 +381,9 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     }
     return <SetupUnreachable httpOrigin={httpOrigin} onRetry={() => setAttempt((n) => n + 1)} />
   }
+  if (phase === 'service-unavailable') {
+    return <BootScreen eyebrow="Workspace unavailable" headline={readiness?.server?.capabilities.hosted ? 'Podium Cloud' : 'Podium'} prose="This workspace is temporarily unavailable. Please try again in a moment." primary={{ label:'Retry', onClick: () => setAttempt((n) => n + 1) }} />
+  }
   if (phase === 'local-setup') {
     return (
       <Suspense fallback={null}>
@@ -421,7 +422,13 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
     )
   }
   // 'ready', and 'degraded' — the offline fall-through.
-  return <SetupRecovery.Provider value={reconnected}>{children}</SetupRecovery.Provider>
+  const capabilities = readiness?.server?.capabilities ?? authServer?.capabilities ??
+    (phase === 'degraded' ? offlineServerCapabilities : legacyServerCapabilities)
+  return (
+    <ServerCapabilitiesContext.Provider value={capabilities}>
+      <SetupRecovery.Provider value={reconnected}>{children}</SetupRecovery.Provider>
+    </ServerCapabilitiesContext.Provider>
+  )
 }
 
 /**
