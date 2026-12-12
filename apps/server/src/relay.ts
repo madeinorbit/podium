@@ -129,14 +129,12 @@ import {
   NATIVE_LOGIN_REPORT_NUDGE,
   NativeLoginService,
   nativeLoginInventoryReported,
-  nativeLoginTerminalExited,
 } from './modules/credentials/native-login'
 import { Placements } from './modules/credentials/placements'
 import { judgeSessionAccess } from './modules/credentials/session-judgment'
 import {
   SIGN_IN_REPORT_NUDGE,
   signInInventoryReported,
-  signInTerminalExited,
 } from './modules/credentials/sign-in-attempts'
 import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
 import { desktopFrameRead } from './modules/desktop/live-control'
@@ -2265,13 +2263,11 @@ export class SessionRegistry {
       custodianOf: async (machineId) => await this.store.machines.custodian(machineId),
     })
     // ADDING A SUBSCRIPTION ON A MACHINE (credential management §6 way 2; POD-8117): the
-    // attempt is a row moved on by machine commands and reports (`sign-in-attempts.ts`). This
-    // process holds the machines' links, so it hears a sign-in terminal's exit and the nudge
-    // an exit 0 writes to ask the machine for its inventory (registered with the nudges below).
-    this.bus.on('session.exited', async ({ sessionId, code }) => {
-      await signInTerminalExited(commandEndedContext(this.store), sessionId, code, this.now())
-      await nativeLoginTerminalExited(this.store, sessionId, code, this.now())
-    })
+    // attempt is a row moved on by machine commands and reports (`sign-in-attempts.ts`). A
+    // sign-in terminal's saved exit moves it on in the background worker, whichever process
+    // saved the exit (the reaction `credentials.terminal-exited`, POD-7810). This process holds
+    // the machines' links, so it hears the nudge an exit 0 writes to ask the machine for its
+    // inventory (registered with the nudges below).
     this.bus.on('machine.metadataChanged', async ({ machineId, inventory }) => {
       if (!inventory) return
       const machine = await this.store.machines.getMachine(machineId)
@@ -2910,7 +2906,7 @@ export class SessionRegistry {
         await messagesSvc.onWakeUnavailable(sessionId, reason),
       woke: async (sessionId) => await sessionsSvc.inbox.drain(sessionId),
       // A failed first start's row and its event were written by the run's end (POD-8068); the
-      // in-process listeners of an exit (sign-in attempts, parking facts) are told here.
+      // in-process listeners of an exit (parking facts, the working-agent count) are told here.
       startEnded: async (sessionId) => {
         this.bus.emit('session.exited', { sessionId, code: -1 })
       },

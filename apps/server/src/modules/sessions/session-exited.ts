@@ -1,8 +1,9 @@
 /**
  * A SESSION'S PROCESS DIED, AS ITS MACHINE REPORTED IT (POD-904; moved out of the kill by
- * POD-8066): the in-process bus event of the machine process that heard it (sign-in attempts,
- * parking facts, the working-agent count) AND a saved `session.exited` row for the steward's
- * parent wake. A delete writes its own saved row in its transaction
+ * POD-8066): the in-process bus event of the machine process that heard it (parking facts, the
+ * working-agent count) AND a saved `session.exited` row for the steward's parent wake. What a
+ * saved exit sets off in any process (a sign-in attempt, a session's locks) is a reaction on the
+ * session's status (`modules/reactions/server-reactions.ts`). A delete writes its own saved row in its transaction
  * (`session-remove-command.ts`) and emits nothing.
  *
  * `turnHadEnded` is the daemon's flag on its end report (POD-7757): the turn had ended and

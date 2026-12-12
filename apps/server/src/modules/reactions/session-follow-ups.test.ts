@@ -18,6 +18,7 @@ import {
 import { seedSessionRow, seedSessionRows } from '../../test-support/session-row-seed'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { concertmasterRecordDelivered } from '../concertmaster/reactions'
+import { credentialsTerminalExited } from '../credentials/reactions'
 import { effectPublication } from '../effects/published-input'
 import { answerCommandId, orderAnswerCommand, settleAnswer } from '../interactions/answer-command'
 import { interactionsCloseForEndedSession } from '../interactions/reactions'
@@ -38,6 +39,7 @@ const endedReactions = [
   locksReleaseForEndedSession,
   interactionsCloseForEndedSession,
   activityCloseForEndedSession,
+  credentialsTerminalExited,
 ]
 let store: SessionStore
 let stores: ReturnType<typeof testRecordWritingStores>

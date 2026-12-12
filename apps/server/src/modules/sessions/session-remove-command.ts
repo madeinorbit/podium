@@ -264,8 +264,9 @@ async function writeSessionExited(
   const { signInTerminalExited } = await import('../credentials/sign-in-attempts')
   const { nativeLoginTerminalExited } = await import('../credentials/native-login')
   const { commandEndedContext } = await import('../machine-commands')
-  // The server's own reactions to the exit, as the bus listeners were: outside the provenance of
-  // a person's delete, in its transaction.
+  // The server's own moves on the exit, as the reaction `credentials.terminal-exited` makes them
+  // for a saved exit (a removal is no status change): outside the provenance of a person's
+  // delete, in its transaction.
   await outsideWriteProvenance(async () => {
     await signInTerminalExited(commandEndedContext(store), row.id, code, now)
     await nativeLoginTerminalExited(store, row.id, code, now)

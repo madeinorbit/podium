@@ -15,6 +15,7 @@ import '../concertmaster/reactions'
 import '../messages/reactions'
 import '../housekeeping/reactions'
 import '../notices/reactions'
+import '../credentials/reactions'
 import { type ReactionRegistry, reactions } from './define'
 
 /** The server's reaction registry, with every reaction declared. */

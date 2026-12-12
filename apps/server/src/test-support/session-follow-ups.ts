@@ -12,6 +12,7 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SESSION_PHASE_EVENT } from '../modules/sessions/activity-history'
 import type { SessionRow, SessionStore } from '../store'
+import { newCredentialId } from '../store/credentials'
 import { seedSessionRow } from './session-row-seed'
 
 export const FOLLOW_UP_REPO = '/session-follow-ups'
@@ -154,15 +155,64 @@ export async function seedPersonMessage(
   return id
 }
 
+/**
+ * A sign-in attempt whose terminal is `sessionId`, on `machineId` (saved here when missing), as
+ * the person sees it once the terminal started: `waiting-for-person`, in a home that was there
+ * before, so its end asks for no removal (POD-7810). Answers the attempt's id.
+ */
+export async function seedSignInTerminal(
+  store: SessionStore,
+  sessionId: SessionId,
+  machineId: string,
+): Promise<string> {
+  const owner = (await store.users.earliestAdmin())?.id
+  if (owner === undefined) throw new Error('test store has no administrator')
+  if ((await store.machines.getMachine(asMachineId(machineId))) === undefined) {
+    await store.machines.upsertMachine({
+      id: asMachineId(machineId),
+      name: machineId,
+      hostname: machineId,
+      tokenHash: machineId,
+      ownerUserId: asUserId(owner),
+    })
+  }
+  const now = Date.now()
+  const id = `signin_${sessionId}`
+  const saved = await store.credentialSignInAttempts.insertOrOpen({
+    id,
+    credentialId: newCredentialId(),
+    renews: false,
+    userId: asUserId(owner),
+    machineId: asMachineId(machineId),
+    credentialType: 'anthropic.claude-login',
+    harness: 'claude-code',
+    label: null,
+    expiresAt: now + 10 * 60_000,
+    now,
+  })
+  if (saved?.inserted !== true) throw new Error('test sign-in attempt was not saved')
+  if (!(await store.credentialSignInAttempts.homeReady(id, `home-${sessionId}`, false, now)))
+    throw new Error('test sign-in attempt has no home')
+  if (!(await store.credentialSignInAttempts.sessionStarted(id, sessionId, now)))
+    throw new Error('test sign-in attempt has no terminal')
+  return id
+}
+
 export type CoreSessionFollowUpOp =
   | { op: 'seedFollowUps' | 'readFollowUps' | 'seedPersonMessage'; sessionId: string }
   | { op: 'confirmPersonMessage'; sessionId: string; messageId: string }
+  | { op: 'seedSignInTerminal'; sessionId: string; machineId: string }
+  | { op: 'readSignInAttempt'; attemptId: string }
 
 export async function coreSessionFollowUp(
   store: SessionStore,
   op: CoreSessionFollowUpOp,
 ): Promise<unknown> {
+  if (op.op === 'readSignInAttempt')
+    return (await store.credentialSignInAttempts.get(op.attemptId)) ?? null
   const sessionId = asSessionId(op.sessionId)
+  if (op.op === 'seedSignInTerminal')
+    return await seedSignInTerminal(store, sessionId, op.machineId)
   if (op.op === 'seedFollowUps') {
     await seedSessionFollowUps(store, sessionId)
     return null

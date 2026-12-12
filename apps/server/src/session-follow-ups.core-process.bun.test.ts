@@ -1,4 +1,7 @@
-/** Session end follow-ups survive machine-process and worker-only writes, on both engines. */
+/**
+ * Session end follow-ups survive machine-process, api-process and worker-only writes, on both
+ * engines.
+ */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
@@ -159,6 +162,79 @@ for (const engine of ['pg', 'sqlite'] as const) {
       await delay(150)
       expect((await rowsOf(cluster, row.sessionId)).conversation).toEqual(once.conversation)
       await machineRunsNoFollowUp(cluster)
+    } finally {
+      await cluster.close()
+    }
+  }, 180_000)
+
+  test(`a terminal exit saved by an api process moves its sign-in on, once, in the worker (${engine})`, async () => {
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: { 0: 'api', 1: 'machine', 2: 'worker' },
+      jobPollMs: 100,
+    })
+    const KIND = 'reaction.credentials.terminal-exited'
+    const machineId = 'machine-sign-in-terminal'
+    const attemptOf = async (attemptId: string) =>
+      (await cluster.sessionRow(0, { op: 'readSignInAttempt', attemptId })) as {
+        state: string
+        exitCode: number | null
+      } | null
+    /** A sign-in attempt whose terminal runs: its session `live`, saved by the api process. */
+    const terminal = async (sessionId: string) => {
+      const attemptId = (await cluster.sessionRow(0, {
+        op: 'seedSignInTerminal',
+        sessionId,
+        machineId,
+      })) as string
+      await cluster.sessionRow(0, { op: 'seed', row: { sessionId, machineId, status: 'live' } })
+      expect(await attemptOf(attemptId)).toMatchObject({ state: 'waiting-for-person' })
+      return attemptId
+    }
+    const exit = async (sessionId: string, status: 'live' | 'exited' = 'exited') =>
+      await cluster.sessionRow(0, { op: 'seed', row: { sessionId, machineId, status } })
+    const runsIn = async (index: number) =>
+      (await cluster.jobDiagnostics(index)).runners.reduce(
+        (sum, runner) => sum + (runner.kinds[KIND]?.runs ?? 0),
+        0,
+      )
+    const failed = async (attemptId: string) =>
+      await until(
+        () => attemptOf(attemptId),
+        (attempt) => attempt?.state === 'failed',
+        5_000,
+      ).catch(async (cause: unknown) => {
+        throw new Error(
+          `the sign-in ${attemptId} did not fail: ${JSON.stringify(await cluster.jobDiagnostics(2))}\n${cluster.output(2)}`,
+          { cause },
+        )
+      })
+    try {
+      // One exit, saved by the api process: one run, on the worker only.
+      const one = await terminal('terminal-exit-once')
+      await exit('terminal-exit-once')
+      // No exit code saved: the -1 of a start that never ran.
+      expect(await failed(one)).toMatchObject({ exitCode: -1 })
+      await delay(300)
+      expect(await runsIn(2)).toBe(1)
+      expect(await runsIn(0)).toBe(0)
+      expect(await runsIn(1)).toBe(0)
+
+      // A burst of exits saved while no worker runs: one pending row, one run once it is back.
+      const burst = await terminal('terminal-exit-burst')
+      await cluster.stop(2)
+      for (let i = 0; i < 5; i++) {
+        if (i > 0) await exit('terminal-exit-burst', 'live')
+        await exit('terminal-exit-burst')
+      }
+      expect(await attemptOf(burst)).toMatchObject({ state: 'waiting-for-person' })
+      await cluster.start(2)
+      await failed(burst)
+      await delay(300)
+      expect(await runsIn(2)).toBe(1)
+      expect(await runsIn(0)).toBe(0)
+      expect(await runsIn(1)).toBe(0)
     } finally {
       await cluster.close()
     }
