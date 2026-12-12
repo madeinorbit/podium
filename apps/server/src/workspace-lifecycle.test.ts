@@ -8,9 +8,12 @@
  * answers `operator-routes.test.ts`; who may import the system write pass
  * `workspace-lifecycle-system-write.test.ts`.
  */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { sql } from 'drizzle-orm'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from './store'
 import { WorkspaceSuspendedError } from './store/executor/errors'
 import { systemWriteQueries } from './store/executor/sync-drizzle'
@@ -21,10 +24,12 @@ import { LifecycleRefusal, systemWrite, type WorkspaceLifecycle } from './worksp
 
 const engine = testStoreEngine()
 const opened: SessionStore[] = []
+const directory = mkdtempSync(join(tmpdir(), 'workspace-lifecycle-'))
 
 afterEach(async () => {
   for (const store of opened.splice(0).reverse()) await store.close()
 })
+afterAll(() => rmSync(directory, { recursive: true, force: true }))
 
 async function storeOf(workspace?: string): Promise<SessionStore> {
   const store = await openTestStore(':memory:', undefined, undefined, {
@@ -33,6 +38,31 @@ async function storeOf(workspace?: string): Promise<SessionStore> {
   opened.push(store)
   await store.database.workspaceLifecycle.provision(store.workspaceId)
   return store
+}
+
+/**
+ * The holder, the suspension and the waiter of the lock test, each in a process of its own.
+ * On Postgres a process queues the writes of one workspace in its scheduler before they reach
+ * the database's lock, so the three are three stores on one database, and each waits at the
+ * lock. On SQLite the process's writer queue is the lock: one store plays all three.
+ */
+async function processesOf(workspace: string): Promise<[SessionStore, SessionStore, SessionStore]> {
+  if (engine !== 'pg') {
+    const store = await storeOf(workspace)
+    return [store, store, store]
+  }
+  const path = join(directory, `${workspace}.db`)
+  const stores: SessionStore[] = []
+  for (let i = 0; i < 3; i++) {
+    const store = await openTestStore(path, undefined, undefined, {
+      workspace: asWorkspaceId(workspace),
+    })
+    opened.push(store)
+    stores.push(store)
+  }
+  const [holder, suspender, waiter] = stores as [SessionStore, SessionStore, SessionStore]
+  await holder.database.workspaceLifecycle.provision(holder.workspaceId)
+  return [holder, suspender, waiter]
 }
 
 let entities = 0
@@ -114,31 +144,38 @@ describe(`the workspace lifecycle (${engine})`, () => {
   })
 
   it('a writer waiting on the lock is refused once a suspend commits', async () => {
-    const store = await storeOf('ws_lifecycle_waiter')
-    const lifecycle = store.database.workspaceLifecycle
+    const [holder, suspender, waiter] = await processesOf('ws_lifecycle_waiter')
     const held = gate()
     const inside = gate()
-    // The first writer holds the workspace's lock until the test lets it go.
-    const first = write(store, async () => {
-      inside.open()
-      await held.opened
-    })
-    await inside.opened
-    // The suspension waits for it, and a second writer waits behind the suspension.
-    const suspended = suspend(lifecycle, store.workspaceId, 'abuse')
-    await lockWaiters(store, 1)
-    const second = write(store).then(
-      () => 'written',
-      (error: unknown) => error,
-    )
-    await lockWaiters(store, 2)
-    held.open()
-    // The writer that started first finishes; the suspension commits; the waiter is refused.
-    await expect(first).resolves.toBeUndefined()
-    await expect(suspended).resolves.toBe(true)
-    const refused = await second
-    expect(refused).toBeInstanceOf(WorkspaceSuspendedError)
-    expect(refused).toMatchObject({ code: 'workspace_suspended', level: 'suspended' })
+    try {
+      // The first writer holds the workspace's lock until the test lets it go.
+      const first = write(holder, async () => {
+        inside.open()
+        await held.opened
+      })
+      await inside.opened
+      // The suspension waits for it, and a second writer waits behind the suspension.
+      const suspended = suspend(
+        suspender.database.workspaceLifecycle,
+        suspender.workspaceId,
+        'abuse',
+      )
+      await lockWaiters(holder, 1)
+      const second = write(waiter).then(
+        () => 'written',
+        (error: unknown) => error,
+      )
+      await lockWaiters(holder, 2)
+      held.open()
+      // The writer that started first finishes; the suspension commits; the waiter is refused.
+      await expect(first).resolves.toBeUndefined()
+      await expect(suspended).resolves.toBe(true)
+      const refused = await second
+      expect(refused).toBeInstanceOf(WorkspaceSuspendedError)
+      expect(refused).toMatchObject({ code: 'workspace_suspended', level: 'suspended' })
+    } finally {
+      held.open()
+    }
   })
 
   it('refuses every write of a suspended workspace and allows them again after the lift', async () => {

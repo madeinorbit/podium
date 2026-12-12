@@ -159,6 +159,11 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['offers', 'At most one live offer per session, removed when cleared.'],
   ['sync_kind', 'One generation row per record kind per workspace: a few dozen.'],
   ['sync_feed', 'One row per workspace.'],
+  ['workspace_state', 'One row per workspace, like sync_feed (POD-8490).'],
+  [
+    'workspace_suspensions',
+    'At most one row per suspension kind of a workspace, three kinds; most workspaces have none (POD-8490).',
+  ],
   [
     'runtime_event_projection_cursors',
     'One cursor per projector (store/retention.ts): read whole by the projector-lag watch (POD-7765).',
