@@ -54,7 +54,9 @@ export function BootTroubleScreen(
               : 'This app needs an update to continue.'}
         </Text>
         <Text style={styles.body}>
-          {cloudMismatch ? 'Please try connecting to Podium Cloud again later.' : props.notice.message}
+          {cloudMismatch
+            ? 'Please try connecting to Podium Cloud again later.'
+            : props.notice.message}
         </Text>
         <PressableScale
           onPress={reload ? refreshToServedBuild : props.onRetry}
