@@ -119,16 +119,13 @@ it('shows the workspace refusal instead of a repeat-sign-in loop', async () => {
   const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () =>
-      Response.json({
-        capabilities: { ...accountCapabilities, accountUrl: 'https://app.example/account' },
-        prompt: 'email-password',
-        needsAuth: true,
-        authed: false,
-        userId: null,
-
-        denied: 'not_workspace_member',
-      }),
+    vi.fn(async (url: string) =>
+      url.endsWith('/platform/sign-in-options')
+        ? Response.json({
+            capabilities: { ...accountCapabilities, accountUrl: 'https://app.example/account' },
+            prompt: 'email-password',
+          })
+        : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
     ),
   )
   render(

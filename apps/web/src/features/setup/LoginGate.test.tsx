@@ -522,16 +522,14 @@ describe('LoginGate success reveal', () => {
 })
 
 describe('account capability sign-in', () => {
-  it('shows membership denial from the shared envelope and keeps account switching available', async () => {
+  it('shows membership denial on workspace_not_found and keeps account switching available', async () => {
     vi.stubGlobal(
       'fetch',
-      statusFetch({
-        needsAuth: true,
-        authed: false,
-        capabilities: accountCapabilities,
-        prompt: 'email-password',
-        denied: 'not_workspace_member',
-      }),
+      vi.fn(async (url: string) =>
+        url.endsWith('/platform/sign-in-options')
+          ? Response.json({ capabilities: accountCapabilities, prompt: 'email-password' })
+          : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
+      ),
     )
     render(<LoginGate>{child}</LoginGate>)
     expect((await screen.findByRole('alert')).textContent).toBe(

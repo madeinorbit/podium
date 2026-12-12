@@ -257,7 +257,7 @@ export async function resolveAccountPrincipal(args: {
   } catch {
     return resolveOfflinePrincipal(args.inspectNamespaces())
   }
-  if (!response.ok) await throwHttpsRequired(response)
+  if (!response.ok) await readAuthRefusal(response)
   if (!response.ok)
     throw new ReplicaGateError(
       'authenticated account is unavailable',
@@ -315,10 +315,29 @@ export function createAuthClient(options: {
     )
   }
 
+  // A workspace 404 carries no account details. Read just the public sign-in
+  // options for account switching, without a workspace selector or a credential.
+  async function signInOptions(origin: string) {
+    try {
+      const response = await request(origin + '/platform/sign-in-options', {
+        credentials: 'omit',
+        signal: timeoutSignal(options.timeoutMs ?? 10_000),
+      })
+      if (response.ok) {
+        const { capabilities, prompt } = await response.json()
+        return { capabilities: readCapabilities(capabilities), prompt }
+      }
+    } catch {
+      // The refusal remains authoritative even if sign-in options are unavailable.
+    }
+    return {}
+  }
+
   async function fetchStatusBody(
     origin: string,
     bearer: string | null = null,
     workspaceId?: string,
+    includeOptions = true,
   ): Promise<unknown> {
     let response: Response
     try {
@@ -340,14 +359,23 @@ export function createAuthClient(options: {
       }
       throw cause
     }
-    if (!response.ok) await throwHttpsRequired(response)
-    if (!response.ok)
+    if (!response.ok) {
+      const body = await readAuthRefusal(response)
+      if (response.status === 404 && body?.error === 'workspace_not_found') {
+        return {
+          needsAuth: true,
+          authed: false,
+          denied: 'not_workspace_member',
+          ...(includeOptions ? await signInOptions(origin) : {}),
+        }
+      }
       throw new ReplicaGateError(
         'auth status failed: ' + response.status,
         response.status === 400
           ? { kind: 'auth-insecure' }
           : { kind: 'auth-refused', status: response.status },
       )
+    }
     if (bearer && !origin.startsWith('https://'))
       throw new ReplicaGateError(httpsRequiredRefusal().message, {
         kind: 'auth-insecure',
@@ -398,7 +426,7 @@ export function createAuthClient(options: {
     workspaceId?: string,
   ): Promise<LiveAuthCheck> {
     try {
-      const status = await fetchAuthStatus(origin, bearer, workspaceId)
+      const status = parseAuthStatus(await fetchStatusBody(origin, bearer, workspaceId, false))
       return status.needsAuth && !status.authed
         ? { kind: 'expired', status }
         : { kind: 'valid', status }
@@ -486,7 +514,9 @@ export function createAuthClient(options: {
   return { fetchAuthStatus, probeAuth, checkLiveAuth, login, logout }
 }
 
-async function throwHttpsRequired(response: Response): Promise<void> {
-  const guidance = readHttpsRequiredRefusal(await response.json().catch(() => null))
+async function readAuthRefusal(response: Response): Promise<{ error?: unknown } | null> {
+  const body = await response.json().catch(() => null)
+  const guidance = readHttpsRequiredRefusal(body)
   if (guidance) throw new ReplicaGateError(guidance.message, { kind: 'auth-insecure', guidance })
+  return body
 }

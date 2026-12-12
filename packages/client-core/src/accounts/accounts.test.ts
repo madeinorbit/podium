@@ -235,6 +235,34 @@ describe('one sign-in decision for both credential deliveries', () => {
     })
   })
 
+  it.each([
+    'browser',
+    'native',
+  ] as const)('maps a workspace 404 to lost access on boot and reconnect with %s credentials', async (delivery) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url) => {
+      if (String(url).endsWith('/platform/sign-in-options')) {
+        return new Response(null, { status: 503 })
+      }
+      return Response.json({ error: 'workspace_not_found' }, { status: 404 })
+    })
+    const client = createAuthClient({ credentials: { ...nativeCredentials(), delivery }, fetch })
+    const denied = { authed: false, denied: 'not_workspace_member', userId: null }
+    expect(await client.probeAuth('https://a.example', 'token', 'ws_a')).toMatchObject({
+      kind: 'membership-denied',
+      status: denied,
+    })
+    expect(await client.checkLiveAuth('https://a.example', 'token', 'ws_a')).toMatchObject({
+      kind: 'expired',
+      status: denied,
+    })
+    expect(fetch).toHaveBeenCalledTimes(3)
+    const [url, init] = fetch.mock.calls[1] ?? []
+    expect(url).toBe('https://a.example/platform/sign-in-options')
+    expect(init?.credentials).toBe('omit')
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false)
+    expect(new Headers(init?.headers).has('Podium-Workspace-Id')).toBe(false)
+  })
+
   it('does not let a signed-out answer reuse a tuple left in reporting fields', async () => {
     const client = createAuthClient({
       credentials: cookieCredentials,
@@ -243,7 +271,7 @@ describe('one sign-in decision for both credential deliveries', () => {
     expect(await client.probeAuth('https://a.example')).toMatchObject({ kind: 'login' })
   })
 
-  it.each([400, 401, 403])('keeps HTTP %s authoritative', async (code) => {
+  it.each([400, 401, 403, 404])('keeps HTTP %s authoritative', async (code) => {
     const client = createAuthClient({
       credentials: cookieCredentials,
       fetch: async () => new Response(null, { status: code }),

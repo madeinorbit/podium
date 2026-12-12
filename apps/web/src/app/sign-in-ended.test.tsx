@@ -186,8 +186,8 @@ describe("Bob's open client when his sign-in ends (POD-6910)", () => {
 
   it('a removal seen only through the status answer still says access ended', async () => {
     const fetchMock = await bobIsWorking()
-    fetchMock.mockResolvedValue(
-      statusAnswer({ needsAuth: true, authed: false, denied: 'not_workspace_member' }),
+    fetchMock.mockImplementation(async () =>
+      Response.json({ error: 'workspace_not_found' }, { status: 404 }),
     )
     // The device was asleep when Bob was removed: its socket just died.
     act(() => newest('/client')?.closedBy(1006))

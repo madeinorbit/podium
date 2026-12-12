@@ -166,8 +166,8 @@ export function LoginView({
   httpOrigin: string
   onLoggedIn: (principal: string) => void | Promise<void>
   leaving?: boolean
-  capabilities: AuthCapabilities
-  prompt: SignInPrompt
+  capabilities: AuthCapabilities | undefined
+  prompt: SignInPrompt | undefined
   membershipError?: string
   /** Why the server ended this device's previous sign-in (POD-6910). */
   signedOutNotice?: string
@@ -190,7 +190,7 @@ export function LoginView({
   }, [withEmail])
 
   const submit = async (): Promise<void> => {
-    if (!password || busy || ok || !capabilities.passwordSignIn) return
+    if (!password || busy || ok || !capabilities?.passwordSignIn) return
     setBusy(true)
     setError(null)
     try {
@@ -328,7 +328,7 @@ export function LoginView({
       {!ok && new URLSearchParams(window.location.search).get('handoff') === 'failed' && (
         <p role="alert">That sign-in link expired or was already used. Please try again.</p>
       )}
-      {capabilities.passwordSignIn && !membershipError && (
+      {capabilities?.passwordSignIn && !membershipError && (
         <>
           <form
             onSubmit={(e) => {
@@ -478,7 +478,7 @@ export function LoginView({
           </div>
         </>
       )}
-      {!ok && capabilities.passwordReset === 'admin-link' && !membershipError && (
+      {!ok && capabilities?.passwordReset === 'admin-link' && !membershipError && (
         <p style={{ fontFamily: MONO, fontSize: 11, color: C.textDim, textAlign: 'center' }}>
           {prompt === 'password' && server?.capabilities.setupRoutes !== false ? (
             <>
@@ -489,7 +489,7 @@ export function LoginView({
           )}
         </p>
       )}
-      {!ok && capabilities.accountUrl && (
+      {!ok && capabilities?.accountUrl && (
         <>
           {prompt === 'email-password' &&
             capabilities.providers.map((provider) => (
@@ -699,7 +699,7 @@ export function LoginGate({
     )
   if (phase === 'ready') return <>{app}</>
 
-  if (!status?.capabilities || !status.prompt)
+  if (!status || (!membershipError && (!status.capabilities || !status.prompt)))
     return <p role="alert">Sign-in options are unavailable. Reload to try again.</p>
   const reduced = prefersReducedMotion()
   const appMounted = phase === 'success' || phase === 'reveal'
