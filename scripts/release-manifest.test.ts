@@ -1,6 +1,7 @@
 import { UpdateTarget } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { DAEMON_MIGRATIONS } from '../apps/daemon/src/db/drizzle-manifest.generated'
+import { DAEMON_WIRE_VERSION } from '../packages/protocol/src/version'
 import { bundledDaemonMigrations } from './release'
 import { buildManifest } from './release-manifest'
 
@@ -19,6 +20,11 @@ function headlessDigest(manifest: ReturnType<typeof buildManifest>, target = 'li
 }
 
 describe('buildManifest', () => {
+  it('advertises the released daemon wire version for the hosted release gate', () => {
+    const manifest = buildManifest({ version: '0.4.2', platforms, notes: null, critical: false })
+    expect(manifest.daemonWireVersion).toBe(DAEMON_WIRE_VERSION)
+  })
+
   it('keeps the shape existing consumers already read', () => {
     // `podium update` and the Tauri updater both read this today. Every addition
     // is additive; nothing may be renamed or retyped.

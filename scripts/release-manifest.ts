@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { MinRequired } from '@podium/protocol'
+import { DAEMON_WIRE_VERSION } from '../packages/protocol/src/version'
 
 export type PreparedManifestPlatform = {
   target: string
@@ -17,6 +18,8 @@ type FeedArtifact = {
 
 export type ReleaseManifest = {
   version: string
+  /** The daemon shipped by this release, independent of the server's support floor. */
+  daemonWireVersion: number
   /** The legacy updater shape consumed by `podium update` and the Tauri updater. */
   platforms: Record<string, Omit<PlatformAsset, 'digest'>>
   /** The additive target-descriptor shape consumed by the update story. */
@@ -85,6 +88,7 @@ export function buildManifest(input: {
 
   return {
     version: input.version,
+    daemonWireVersion: DAEMON_WIRE_VERSION,
     platforms,
     ...(input.schemaMigrations
       ? {

@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { basename, join } from 'node:path'
 import { releaseNotesFor } from '../packages/protocol/src/update/changelog'
+import { CLIENT_WIRE_VERSION } from '../packages/protocol/src/version'
 import {
   PRIMARY_RELEASE_ORIGIN,
   releaseTagPath,
@@ -44,6 +45,8 @@ export type DesktopReleaseArtifact = {
 type DesktopManifest = {
   version: string
   bridgeVersion: number
+  /** Kept with the actual shell when its manifest is carried into a newer release. */
+  clientWireVersion: number
   notes?: string
   platforms: Record<string, { url: string; signature: string }>
   downloads?: string[]
@@ -228,6 +231,7 @@ export function buildDesktopManifest(input: {
     {
       version: input.version,
       bridgeVersion: NATIVE_DESKTOP_BRIDGE_VERSION,
+      clientWireVersion: CLIENT_WIRE_VERSION,
       ...(input.notes ? { notes: input.notes } : {}),
       platforms,
       ...(input.downloads?.length
@@ -260,6 +264,9 @@ export function validateDesktopManifest(
   }
   if (parsed.bridgeVersion !== NATIVE_DESKTOP_BRIDGE_VERSION) {
     throw new Error('manifest bridge version mismatch: expected ' + NATIVE_DESKTOP_BRIDGE_VERSION)
+  }
+  if (parsed.clientWireVersion !== CLIENT_WIRE_VERSION) {
+    throw new Error('manifest client wire version mismatch: expected ' + CLIENT_WIRE_VERSION)
   }
   const expectedTargets = expected.artifacts.map((artifact) => artifact.target).sort()
   const actualTargets = Object.keys(parsed.platforms ?? {}).sort()

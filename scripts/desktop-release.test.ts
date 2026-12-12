@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CLIENT_WIRE_VERSION } from '../packages/protocol/src/version'
 import { INTEL_MAC_APP_BUILT } from './desktop-build-legs'
 import {
   buildDesktopManifest,
@@ -11,6 +12,7 @@ import {
   resolveNotes,
   staleDesktopAssets,
   validateDesktopManifest,
+  validateReferencedDesktopManifest,
 } from './desktop-release'
 
 const scratch: string[] = []
@@ -42,6 +44,36 @@ const macIntelArtifact = {
 const releaseArtifacts = [linuxArtifact, windowsArtifact, macArtifact, macIntelArtifact]
 
 describe('desktop release manifest', () => {
+  it('keeps the older shell wire version when referencing a carried desktop manifest', () => {
+    const manifest = JSON.parse(
+      buildDesktopManifest({
+        version: '0.2.0',
+        channel: 'stable',
+        stableTag: 'v0.2.0',
+        artifacts: releaseArtifacts,
+      }),
+    )
+    manifest.clientWireVersion = CLIENT_WIRE_VERSION - 1
+    expect(validateReferencedDesktopManifest(JSON.stringify(manifest)).clientWireVersion).toBe(
+      CLIENT_WIRE_VERSION - 1,
+    )
+  })
+
+  it('publishes the stable desktop client wire version and validates it before publication', () => {
+    const input = {
+      version: '0.2.0',
+      channel: 'stable' as const,
+      stableTag: 'v0.2.0',
+      artifacts: releaseArtifacts,
+    }
+    const manifest = JSON.parse(buildDesktopManifest(input))
+    expect(manifest.clientWireVersion).toBe(CLIENT_WIRE_VERSION)
+    manifest.clientWireVersion = CLIENT_WIRE_VERSION + 1
+    expect(() => validateDesktopManifest(JSON.stringify(manifest), input)).toThrow(
+      `manifest client wire version mismatch: expected ${CLIENT_WIRE_VERSION}`,
+    )
+  })
+
   it('publishes Windows, Linux, and both macOS updater architectures to the rolling edge release', () => {
     const text = buildDesktopManifest({
       version: '0.2.0-edge.1',
@@ -52,6 +84,7 @@ describe('desktop release manifest', () => {
     expect(JSON.parse(text)).toEqual({
       version: '0.2.0-edge.1',
       bridgeVersion: 1,
+      clientWireVersion: CLIENT_WIRE_VERSION,
       notes: 'CRITICAL: signing-key migration',
       platforms: {
         'linux-x86_64': {
@@ -223,6 +256,7 @@ describe('desktop release manifest', () => {
     expect(readFileSync(result.downloadPaths[1] ?? '', 'utf8')).toBe('INTEL-DMG')
     const manifest = JSON.parse(readFileSync(result.manifestPath, 'utf8'))
     expect(manifest.bridgeVersion).toBe(1)
+    expect(manifest.clientWireVersion).toBe(CLIENT_WIRE_VERSION)
     expect(manifest.downloads).toEqual([
       'https://github.com/madeinorbit/podium/releases/download/v0.2.0/Podium_0.2.0_aarch64.dmg',
       'https://github.com/madeinorbit/podium/releases/download/v0.2.0/Podium_0.2.0_x64.dmg',
