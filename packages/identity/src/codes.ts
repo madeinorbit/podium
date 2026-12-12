@@ -54,7 +54,7 @@ const LONGEST_MS = 24 * 60 * MINUTE
 /** What the `device` column holds: the receiving device and how its sign-in is made. */
 interface StoredDevice {
   /** The workspace that issued a phone pairing code. Absent codes cannot be paired. */
-  workspaceId?: string
+  workspaceId?: string | undefined
   device?: DeviceDescription
   delivery?: 'cookie' | 'bearer'
   phrase?: [string, string, string]
