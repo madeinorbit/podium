@@ -4,7 +4,7 @@
  *
  * - `/version` reports process totals only: the hosts' counts, the holder id and how many
  *   registries were built, never a workspace id (design point 19, acceptance 9);
- * - an unknown workspace id is `404 workspace_not_served` and opens nothing (acceptance 9);
+ * - an unknown workspace id is `404 workspace_not_found` and opens nothing (acceptance 9);
  * - a request naming a provisioned workspace loads its data composition, and it is dropped once
  *   idle (acceptance 9);
  * - a `/daemon` or `/machine` dial with a machine key that is not enrolled, a pairing frame with
@@ -140,7 +140,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(body.process.registriesConstructed).toBe(SessionRegistry.constructed)
     })
 
-    it('answers an unknown workspace 404 workspace_not_served with one read and opens nothing', async () => {
+    it('answers an unknown workspace 404 workspace_not_found with one read and opens nothing', async () => {
       const loads = server.hosts.data.counts().loads
       const statements: string[] = []
       const detach = probeStatements(server.database, (observation) => {
@@ -156,7 +156,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       }
       expect(statements).toHaveLength(1)
       expect(response.status).toBe(404)
-      expect(await response.json()).toMatchObject({ error: 'workspace_not_served' })
+      expect(await response.json()).toMatchObject({ error: 'workspace_not_found' })
       expect(server.hosts.data.counts().loads).toBe(loads)
       expect(server.hosts.data.loadedIds()).toEqual([])
     })

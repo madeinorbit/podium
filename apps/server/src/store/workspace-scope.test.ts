@@ -29,13 +29,13 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiServices } from '../api-services'
 import { createServerFileStorage } from '../file-storage'
-import type { MemberOfRequest } from '../identity/member-of-request'
 import { createJobMachineQueries } from '../modules/machine-queries/job-queries'
 import type { MachineQueryService } from '../modules/machine-queries/service'
 import { PortableStateFence } from '../modules/server-transfer/portable-fence'
 import { PROCESS_STATE, PROCESS_STATE_BY_HAND } from '../process-state'
 import type { SessionStore } from '../store'
 import { seedSessionRow } from '../test-support/session-row-seed'
+import { memberResolution, stubMemberOfRequest } from '../test-support/test-identity'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { createWorkerServices } from '../worker-services'
 import {
@@ -195,15 +195,12 @@ describe('process-level state with the same ids in two workspaces', () => {
   })
 
   it('edge bindings: a request bound to B is served B', async () => {
-    const nobody = Object.assign(async () => ({ kind: 'unauthenticated' as const }), {
-      factsOf: () => {
-        throw new Error('not asked')
-      },
-    }) as unknown as MemberOfRequest
     const compositions = (['a', 'b'] as const).map((tag) => ({
       id: WS[tag],
       slug: null,
-      memberOfRequest: nobody,
+      memberOfRequest: stubMemberOfRequest(() =>
+        memberResolution('mem_same', 'member', null, WS[tag]),
+      ),
       store: stores[tag],
     }))
     const host: EdgeHost<(typeof compositions)[number]> = {

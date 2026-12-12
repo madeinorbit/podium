@@ -188,12 +188,12 @@ describe('/client WS auth gate', () => {
       undefined,
       undefined,
       () => ({
-        refused: { status: 403, body: { error: 'not_workspace_member' } },
+        refused: { status: 404, body: { error: 'workspace_not_found' } },
       }),
     )
     const response = await rejectedHandshake(url)
-    expect(response.status).toBe(403)
-    expect(JSON.parse(response.body)).toEqual({ error: 'not_workspace_member' })
+    expect(response.status).toBe(404)
+    expect(JSON.parse(response.body)).toEqual({ error: 'workspace_not_found' })
   })
 
   test('accepts the client when the gate authorizes it', async () => {
@@ -499,7 +499,7 @@ describe('the workspace binding of an upgrade (POD-7309)', () => {
     for (const path of PATHS) {
       const response = await fetch(`http://${host}${path}`)
       expect(response.status, path).toBe(404)
-      expect(await response.json(), path).toEqual({ error: 'workspace_not_served' })
+      expect(await response.json(), path).toEqual({ error: 'workspace_not_found' })
       expect(await attempt(`ws://${host}${path}`), path).toBe('rejected')
     }
   })

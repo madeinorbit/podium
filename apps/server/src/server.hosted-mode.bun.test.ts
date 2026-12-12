@@ -257,12 +257,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           },
         })
       const expectRefusal = async (response: Response, entry: EntryPoint, error: string) => {
-        // Desktop upgrades preserve the edge's status but return a plain refusal body.
-        if (entry.transport === 'socket' && entry.path.startsWith('/desktop-stream/')) {
-          expect(await response.text(), entry.path).toBe('Not Found')
-        } else {
-          expect(await response.json(), entry.path).toMatchObject({ error })
-        }
+        expect(await response.json(), entry.path).toMatchObject({ error })
       }
 
       it('refuses every served bound entry point a request that names no workspace', async () => {
@@ -279,7 +274,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           for (const naming of [{ 'Podium-Workspace-Id': MISSING_WORKSPACE }]) {
             const response = await send(entry, naming)
             expect(response.status, entry.path).toBe(404)
-            await expectRefusal(response, entry, 'workspace_not_served')
+            await expectRefusal(response, entry, 'workspace_not_found')
           }
           const query = await send(entry, {}, { workspace: MISSING_WORKSPACE })
           expect(query.status, entry.path).toBe(404)
@@ -293,13 +288,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(f.server.hosts.data.loaded(asWorkspaceId(MISSING_WORKSPACE))).toBeUndefined()
       })
 
-      it('loads another workspace of its database on demand, where a member of the first is no member', async () => {
+      it('hides a non-member’s workspace before reporting readiness', async () => {
         const loadsBefore = f.server.hosts.data.counts().loads
         const response = await fetch(`${f.origin()}/trpc/machines.list`, {
           headers: { ...asMember, 'Podium-Workspace-Id': OTHER_WORKSPACE },
         })
-        // Past the edge: never the edge's refusal of a workspace it does not serve.
-        expect(response.status).not.toBe(404)
+        // This fixture has no shared identity core. Only the composition can judge membership.
+        expect(response.status).toBe(404)
+        expect(await response.text()).toBe('{"error":"workspace_not_found"}')
         expect(f.server.hosts.data.counts().loads).toBe(loadsBefore + 1)
       })
 

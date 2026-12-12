@@ -101,16 +101,18 @@ import { readRelayFacts, relaySecretMatches } from './gateway/relay-facts'
 import { WS_MAX_PAYLOAD_BYTES } from './gateway/ws-send'
 import type { HostMachine } from './host-machine'
 import {
+  connectionFactsOf,
   createMemberOfRequest,
   type MemberOfRequest,
   refusalAnswer,
 } from './identity/member-of-request'
-import { type IdentitySeam, openServerIdentity } from './identity/server-identity'
+import { openServerIdentity } from './identity/server-identity'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { composeReadLedger } from './read-composition'
 import { createProcessReadiness, processReadinessResponse } from './ready-route'
 import { type ReportServerError, type ServerErrorHook, serverErrors } from './server-errors'
 import type { ServerMode } from './server-mode'
+import type { StartServerOptions } from './server-options'
 import { syncStopWindowMs } from './stop-grace'
 import type { SessionStore } from './store'
 import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
@@ -147,7 +149,7 @@ export interface SyncProcessOptions {
   readonly port?: number
   readonly host?: string
   /** The identity seam of each hosted workspace, asked at every load. Self-hosted: none. */
-  readonly workspaces?: { identity(workspaceId: WorkspaceId): IdentitySeam }
+  readonly workspaces?: StartServerOptions['workspaces']
   /** The effect kinds the server serves, for `kindTokens`. Default {@link SERVED_EFFECT_KINDS}. */
   readonly effectKinds?: readonly string[]
   /** The machine a self-hosted server runs on, for the same-machine rule. Hosted: null. */
@@ -586,7 +588,21 @@ async function bootSyncProcess(
         { routers: routerAddresses },
       )
     : undefined
-  const edge = createWorkspaceEdge({ mode, host, ...(admission ? { admission } : {}) })
+  const edge = createWorkspaceEdge({
+    mode,
+    host,
+    ...(options.workspaces?.identityCore
+      ? {
+          sharedIdentity: {
+            core: options.workspaces.identityCore,
+            factsOf: options.privateListener
+              ? readRelayFacts
+              : connectionFactsOf({ trustedProxyHops, hostMachine }),
+          },
+        }
+      : {}),
+    ...(admission ? { admission } : {}),
+  })
   const observed = (request: Request): Request => {
     const headers = new Headers(request.headers)
     const peer = peerAddresses.get(request)

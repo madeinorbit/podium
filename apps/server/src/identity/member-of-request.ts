@@ -127,16 +127,22 @@ export type MemberResolution =
 
 export type MemberRefusal = Exclude<MemberResolution, { kind: 'member' }>
 
+/** A signed-in outsider sees the same answer as for an unknown workspace. */
+export const WORKSPACE_NOT_FOUND = {
+  status: 404,
+  body: { error: 'workspace_not_found' },
+} as const
+
 /** The HTTP answer for a caller who is not admitted (specification, section 5.2). */
 export function refusalAnswer(refusal: MemberRefusal): {
-  status: 400 | 401 | 403
+  status: 400 | 401 | 404
   body: { error: string } | HttpsRequiredRefusal
 } {
   switch (refusal.kind) {
     case 'unauthenticated':
       return { status: 401, body: { error: 'unauthorized' } }
     case 'not-a-member':
-      return { status: 403, body: { error: 'not_workspace_member' } }
+      return WORKSPACE_NOT_FOUND
     case 'https_required':
       return { status: 400, body: httpsRequiredRefusal(refusal.httpsUrl) }
   }

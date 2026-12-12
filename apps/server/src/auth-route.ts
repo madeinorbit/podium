@@ -42,6 +42,7 @@ export function clientAuthGuard(opts: {
     const resolution = await opts.memberOfRequest(request)
     if (resolution.kind !== 'member') {
       const { status, body } = refusalAnswer(resolution)
+      c.header('cache-control', 'no-store')
       return c.json(body, status)
     }
     // THE MEMBER FENCE (POD-6292, MU-12): a client opened for one member never
@@ -189,13 +190,14 @@ export function registerAuthRoute(app: Hono, deps: (request: Request) => AuthRou
     if (carried) {
       for (const cookie of carried.setCookies) c.header('set-cookie', cookie, { append: true })
     }
+    if (resolution.kind === 'not-a-member') {
+      const { body, status } = refusalAnswer(resolution)
+      return c.json(body, status)
+    }
     const member = resolution.kind === 'member' ? resolution : undefined
     return c.json({
       needsAuth,
       authed: member !== undefined,
-      // Signed in, and not a member of this workspace: the screen says so and
-      // offers another account instead of the sign-in form again.
-      ...(resolution.kind === 'not-a-member' ? { denied: 'not_workspace_member' as const } : {}),
       ...(member
         ? {
             userId: member.memberId,

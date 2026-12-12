@@ -179,7 +179,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(await none.json(), path).toMatchObject({ error: 'workspace_required' })
         const other = await get(path, { 'Podium-Workspace-Id': 'ws_somebody_else' })
         expect(other.status, path).toBe(404)
-        expect(await other.json(), path).toMatchObject({ error: 'workspace_not_served' })
+        expect(await other.json(), path).toMatchObject({ error: 'workspace_not_found' })
       }
     })
   })

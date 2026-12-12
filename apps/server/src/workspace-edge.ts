@@ -15,32 +15,29 @@
  *    (podium-cloud apps/front-router, cloud-requirements R4), so a request that still carries
  *    `Podium-Workspace` is refused `400 workspace_selector_invalid`. Every selector present must
  *    name the same workspace, else `workspace_selector_conflict`.
- * 3. The process's data host holds the workspace's data composition for the request, loading it
- *    on the first request; a workspace the database does not hold is refused with
- *    `workspace_not_served`, one that cannot load now with `workspace_unavailable`.
- * 4. Membership is verified in the bound workspace, through that workspace's
- *    own `memberOfRequest` (identity/member-of-request.ts): the device
- *    sign-in, its account, and an active membership OF THIS WORKSPACE. A
- *    sign-in is account-wide on hosted, so a sign-in made for workspace A
- *    resolves to "not a member" in workspace B. The check runs where each
- *    entry point already admits its caller (the client guard on `/trpc`,
- *    `/sync` and `/files`, the socket upgrade, {@link WorkspaceEdge.signedInGate}
- *    on the people routes), after CORS and the readiness gate, so a refusal
- *    reaches a cross-origin client in a form it can read.
+ * 3. On hosted the edge checks every member and signed-in row, including plugin rows.
+ *    For a cold workspace a shared identity core can refuse an outsider before the load.
+ *    Unknown and inaccessible workspaces both answer 404 workspace_not_found.
+ * 4. A bound request holds the process's data composition. Its memberOfRequest verifies the
+ *    sign-in and the workspace's own active member row. The route and the socket upgrade
+ *    reuse that resolution for the member fence, renewal and the caller's principal.
  *
  * A self-hosted server holds exactly one workspace and needs no selector: it reads none, and
  * binds every request to that workspace.
  *
  * The binding is kept per `Request` object, so it ends with the request.
  */
+import type { IdentityCore } from '@podium/identity'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { Context, MiddlewareHandler } from 'hono'
 import { getPath } from 'hono/utils/url'
 import { actsInOrReport } from './command-principal'
 import {
   type MemberOfRequest,
+  type MemberRefusal,
   type MemberResolution,
   refusalAnswer,
+  WORKSPACE_NOT_FOUND,
 } from './identity/member-of-request'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
@@ -181,8 +178,8 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   {
     transport: 'http',
     path: '/auth/status',
-    binding: 'credential',
-    why: "reports the caller's membership in the bound workspace, so a non-member is told so",
+    binding: 'signed-in',
+    why: 'reports sign-in options to an anonymous caller and status to a member',
   },
   {
     transport: 'http',
@@ -496,6 +493,7 @@ export interface EdgeComposition {
 
 /** What the edge needs of the process's data host (`workspace-host.ts`). */
 export interface EdgeHost<C extends EdgeComposition> {
+  holdLoaded?(id: WorkspaceId, why: 'request'): WorkspaceHold<C> | undefined
   acquire(id: WorkspaceId, why: 'request'): Promise<WorkspaceHold<C>>
 }
 
@@ -503,7 +501,8 @@ export type EdgeRefusalCode =
   | 'workspace_required'
   | 'workspace_selector_invalid'
   | 'workspace_selector_conflict'
-  | 'workspace_not_served'
+  | 'workspace_loading'
+  | 'server_at_capacity'
   | 'workspace_unavailable'
   | 'workspace_moving'
   | 'admission_refused'
@@ -556,6 +555,11 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
    * keeps loaded.
    */
   readonly host: EdgeHost<C>
+  /** Hosted identity can resolve a sign-in without opening the workspace's store. */
+  readonly sharedIdentity?: {
+    readonly core: Pick<IdentityCore, 'workspace'>
+    readonly factsOf: MemberOfRequest['factsOf']
+  }
   /**
    * Answers a refusal of the HTTP middleware. The server passes its CORS
    * handling here, so a cross-origin client can read the refusal.
@@ -595,8 +599,8 @@ export interface WorkspaceEdge {
   readonly middleware: MiddlewareHandler
   /**
    * For `signed-in` entry points: refuses a signed-in account that is not a
-   * member of the bound workspace (403 `not_workspace_member`). Registered
-   * after the routes' CORS and readiness middleware.
+   * member of the bound workspace. Self-hosted runs this after CORS and
+   * readiness. Hosted runs the same check during binding.
    */
   readonly signedInGate: MiddlewareHandler
   readonly mode: ServerMode
@@ -669,9 +673,10 @@ const ADMISSION_REFUSAL: EdgeRefusal = {
 }
 
 /** The answer to a host's refusal (POD-8102): unknown workspace 404, otherwise 503. */
-function hostRefusal(code: string, id: string): EdgeRefusal {
-  if (code === 'workspace_not_served')
-    return refusal(404, 'workspace_not_served', `This server does not serve the workspace "${id}".`)
+function hostRefusal(code: string): EdgeRefusal {
+  if (code === 'workspace_not_served') return WORKSPACE_NOT_FOUND
+  if (code === 'workspace_loading') return { status: 503, body: { error: code }, retryAfter: 2 }
+  if (code === 'server_at_capacity') return { status: 503, body: { error: code } }
   if (code === 'workspace_moving')
     return refusal(503, 'workspace_moving', 'The workspace is moving; retry shortly.')
   return refusal(503, 'workspace_unavailable', 'The workspace cannot be loaded now; retry shortly.')
@@ -680,7 +685,28 @@ function hostRefusal(code: string, id: string): EdgeRefusal {
 export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>(
   options: WorkspaceEdgeOptions<C>,
 ): WorkspaceEdge {
-  const { mode, host } = options
+  const { mode, host, sharedIdentity } = options
+
+  // A signed-in row leaves an anonymous caller to its handler. Both checks
+  // apply to plugin rows, even when the plugin installed no middleware.
+  const gate = (
+    entry: EntryPoint,
+    request: Request,
+    id: WorkspaceId,
+    caller: MemberRefusal | { kind: 'member' },
+  ): EdgeRefusal | undefined => {
+    if (caller.kind === 'member') return
+    if (entry.binding === 'signed-in' && caller.kind !== 'not-a-member') return
+    // Keep the existing failed-admission budget for dials, people routes and
+    // unlisted paths. Ordinary client reads and status probes never consumed it.
+    if (
+      entry.transport === 'socket' ||
+      entry.path === '*' ||
+      (entry.binding === 'signed-in' && entry.path !== '/auth/status')
+    )
+      options.admission?.record(request, id)
+    return refusalAnswer(caller)
+  }
 
   type Found =
     | {
@@ -691,11 +717,29 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     | { refusal: EdgeRefusal }
 
   /** Hold `id` in the host for this request; a refusal when the host says no. */
-  const hold = async (id: WorkspaceId, request: Request): Promise<Found> => {
+  const hold = async (id: WorkspaceId, request: Request, entry: EntryPoint): Promise<Found> => {
     // A caller over its failed admissions loads nothing (POD-8093).
     if (options.admission?.blocked(request, id)) return { refusal: ADMISSION_REFUSAL }
+    const loaded = host.holdLoaded?.(id, 'request')
+    if (
+      !loaded &&
+      mode === 'hosted' &&
+      sharedIdentity &&
+      (entry.binding === 'member' || entry.binding === 'signed-in')
+    ) {
+      // Detached identity reads memberships directly. It can refuse, never admit:
+      // a load may take time and only the composition can check the member row.
+      const identity = sharedIdentity.core.workspace(id)
+      try {
+        const caller = await identity.resolve(request, sharedIdentity.factsOf(request))
+        const denied = gate(entry, request, id, caller)
+        if (denied) return { refusal: denied }
+      } finally {
+        identity.release()
+      }
+    }
     try {
-      const held = await host.acquire(id, 'request')
+      const held = loaded ?? (await host.acquire(id, 'request'))
       const composition = held.workspace
       return {
         workspace: { id: composition.id, slug: null, memberOfRequest: composition.memberOfRequest },
@@ -704,15 +748,15 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       }
     } catch (error) {
       if (error instanceof Error && 'code' in error && typeof error.code === 'string')
-        return { refusal: hostRefusal(error.code, id) }
+        return { refusal: hostRefusal(error.code) }
       throw error
     }
   }
 
-  const workspaceOfSelectors = async (request: Request): Promise<Found> => {
+  const workspaceOfSelectors = async (request: Request, entry: EntryPoint): Promise<Found> => {
     // Self-hosted: the one workspace; a selector, if any, was an outer router's.
     if (mode === 'self-hosted') {
-      return await hold(SELF_HOSTED_WORKSPACE_ID, request)
+      return await hold(SELF_HOSTED_WORKSPACE_ID, request, entry)
     }
     const read = readWorkspaceSelectors(request)
     if (read.kind === 'invalid') {
@@ -753,7 +797,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         ),
       }
     }
-    return await hold(asWorkspaceId(first.value), request)
+    return await hold(asWorkspaceId(first.value), request, entry)
   }
 
   const answers = new WeakMap<Request, Promise<EdgeAnswer>>()
@@ -773,20 +817,15 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     if (entry.binding === 'unbound' || (request.method === 'OPTIONS' && !upgrade)) {
       return { kind: 'unbound', entry }
     }
-    const found = await workspaceOfSelectors(request)
+    const found = await workspaceOfSelectors(request, entry)
     if ('refusal' in found) return { kind: 'refused', entry, refusal: found.refusal }
     bindings.set(request, found.workspace)
     if (found.composition) compositions.set(request, found.composition)
     if (found.release) requestHolds.set(request, found.release)
-    // A route nobody listed has no admission step of its own the edge knows
-    // of, so on hosted the edge admits only a member: it fails closed. A
-    // self-hosted server's plugins keep admitting their own callers.
-    if (mode === 'hosted' && entry.path === '*') {
-      const member = await found.workspace.memberOfRequest(request)
-      if (member.kind !== 'member') {
-        options.admission?.record(request, found.workspace.id)
-        return { kind: 'refused', entry, refusal: refusalAnswer(member) }
-      }
+    if (mode === 'hosted' && (entry.binding === 'member' || entry.binding === 'signed-in')) {
+      const caller = await resolveBoundMember(request, found.workspace)
+      const denied = gate(entry, request, found.workspace.id, caller)
+      if (denied) return { kind: 'refused', entry, refusal: denied }
     }
     return { kind: 'bound', entry, workspace: found.workspace }
   }
@@ -922,19 +961,34 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   }
 
   const signedInGate: MiddlewareHandler = async (c: Context, next) => {
+    if (mode === 'hosted') return await next()
     const answer = await bind(c.req.raw)
     if (answer.kind !== 'bound' || answer.entry.binding !== 'signed-in') return await next()
-    const member: MemberResolution = await answer.workspace.memberOfRequest(c.req.raw)
-    // Signed in, not a member here: refused. Nobody signed in: the route asks.
-    if (member.kind === 'not-a-member') {
+    const caller = await resolveBoundMember(c.req.raw, answer.workspace)
+    const denied = gate(answer.entry, c.req.raw, answer.workspace.id, caller)
+    if (denied) {
       refusedByGate.add(c.req.raw)
-      options.admission?.record(c.req.raw, answer.workspace.id)
-      return await respond(c, refusalAnswer(member))
+      return await respond(c, denied)
     }
     return await next()
   }
 
   return { bind, release, middleware, signedInGate, mode }
+}
+
+async function resolveBoundMember(
+  request: Request,
+  workspace: ServedWorkspace,
+): Promise<MemberResolution> {
+  const resolution = await workspace.memberOfRequest(request)
+  if (resolution.kind !== 'member') return resolution
+  // A member is a member OF the workspace it was resolved in, and its
+  // principal says so (POD-7483). A resolver that stamps another workspace is
+  // a configuration defect: logged, and the caller is nobody here.
+  if (!actsInOrReport(resolution.principal, workspace.id, 'edge-member')) {
+    return { kind: 'not-a-member', accountId: resolution.accountId }
+  }
+  return { ...resolution, workspaceId: workspace.id }
 }
 
 /**
@@ -956,15 +1010,7 @@ export function boundMemberOfRequest(deps: {
     const workspace =
       bindings.get(request) ?? (deps.mode === 'self-hosted' ? deps.fallback?.() : undefined)
     if (!workspace) return { kind: 'unauthenticated' }
-    const resolution = await workspace.memberOfRequest(request)
-    if (resolution.kind !== 'member') return resolution
-    // A member is a member OF the workspace it was resolved in, and its
-    // principal says so (POD-7483). A resolver that stamps another workspace is
-    // a configuration defect: logged, and the caller is nobody here.
-    if (!actsInOrReport(resolution.principal, workspace.id, 'edge-member')) {
-      return { kind: 'not-a-member', accountId: resolution.accountId }
-    }
-    return { ...resolution, workspaceId: workspace.id }
+    return await resolveBoundMember(request, workspace)
   }
   return Object.assign(memberOfRequest, { factsOf: deps.factsOf })
 }

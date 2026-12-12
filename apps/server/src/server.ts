@@ -1317,10 +1317,14 @@ async function bootServer(
    * upgrade is bound to a workspace before any handler runs; a bound HTTP request holds its
    * workspace's data composition until its response body ended.
    */
+  const factsOf = connectionFactsOf({ trustedProxyHops, hostMachine })
   const workspaceEdge = createWorkspaceEdge<DataComposition>({
     mode: capabilities.mode,
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     host: dataHost,
+    ...(opts.workspaces?.identityCore
+      ? { sharedIdentity: { core: opts.workspaces.identityCore, factsOf } }
+      : {}),
     ...(admission ? { admission } : {}),
     // A refusal carries the CORS answer of the route it refused, so a
     // cross-origin client (the desktop shell) can read it.
@@ -1334,7 +1338,7 @@ async function bootServer(
   // Resolves a request in the workspace it is bound to.
   const memberOfRequest = boundMemberOfRequest({
     mode: capabilities.mode,
-    factsOf: connectionFactsOf({ trustedProxyHops, hostMachine }),
+    factsOf,
     fallback: () =>
       permanent
         ? { id: permanent.data.id, slug: null, memberOfRequest: permanent.data.memberOfRequest }

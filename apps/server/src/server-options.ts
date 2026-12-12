@@ -1,3 +1,4 @@
+import type { IdentityCore } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import type { IdentitySeam } from './identity/server-identity'
@@ -44,7 +45,11 @@ export interface StartServerOptions {
    * load of its data or Sync composition, and released when that composition closes. A
    * self-hosted server takes none: it builds its identity core on its own database.
    */
-  workspaces?: { identity(workspaceId: WorkspaceId): IdentitySeam }
+  workspaces?: {
+    identity(workspaceId: WorkspaceId): IdentitySeam
+    /** When accounts are shared, check membership before loading a workspace. */
+    readonly identityCore?: Pick<IdentityCore, 'workspace'>
+  }
   /**
    * TESTS ONLY (NODE_ENV=test, refused otherwise): workspaces this hosted process holds for
    * its whole life, as a self-hosted server holds its one (`permanent` holds in each host the

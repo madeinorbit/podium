@@ -19,7 +19,6 @@ import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CLIENT_PLANE_LIVENESS } from './gateway/plane-liveness'
-import type { MemberOfRequest } from './identity/member-of-request'
 import { createJobKinds, NO_PAYLOAD } from './modules/jobs/kinds'
 import { JobRunner } from './modules/jobs/runner'
 import { scheduleJob } from './modules/jobs/schedule'
@@ -28,6 +27,7 @@ import type { SessionStore } from './store'
 import { currentQueryRoute, type QueryRoute, runWithQueryRoute } from './store/executor/query-tags'
 import { inProcessWakeUpTransport, WakeUpHub } from './store/workspace-wake-up'
 import { type CapturedLogs, captureLogs } from './test-support/capture-logs'
+import { memberResolution, stubMemberOfRequest } from './test-support/test-identity'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 import type { Context } from './trpc'
 import {
@@ -311,7 +311,8 @@ describe('the socket heartbeat and the versions interval', () => {
 })
 
 describe('a bound HTTP request', () => {
-  const member = (async () => ({ kind: 'nobody' })) as unknown as MemberOfRequest
+  const member = (id: WorkspaceId) =>
+    stubMemberOfRequest(() => memberResolution('mem_user', 'member', null, id))
 
   it("names its workspace, and its wall time to settle counts toward that workspace's requests", async () => {
     let clock = 0
@@ -320,7 +321,7 @@ describe('a bound HTTP request', () => {
       mode: 'hosted',
       host: {
         acquire: async (id) => ({
-          workspace: { id, memberOfRequest: member },
+          workspace: { id, memberOfRequest: member(id) },
           release: () => undefined,
         }),
       },
@@ -372,7 +373,7 @@ describe('a bound HTTP request', () => {
       mode: 'hosted',
       host: {
         acquire: async (id) => ({
-          workspace: { id, memberOfRequest: member },
+          workspace: { id, memberOfRequest: member(id) },
           release: () => undefined,
         }),
       },

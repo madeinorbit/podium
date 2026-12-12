@@ -194,12 +194,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
           (await request(cluster, workspace, '/auth/members/list', cookie)).body.members,
         ).toContainEqual(expect.objectContaining({ id: person.memberId }))
         const denied = await request(cluster, other, '/auth/members/list', cookie)
-        expect(denied.status).toBe(403)
-        expect(denied.body).toEqual({ error: 'not_workspace_member' })
-        expect((await request(cluster, other, '/auth/status', cookie)).body).toMatchObject({
-          authed: false,
-          denied: 'not_workspace_member',
-        })
+        expect(denied.status).toBe(404)
+        expect(denied.body).toEqual({ error: 'workspace_not_found' })
+        const hidden = await request(cluster, other, '/auth/status', cookie)
+        expect(hidden.status).toBe(404)
+        expect(hidden.body).toEqual(denied.body)
 
         const invite = await request(cluster, workspace, '/auth/members/invite', cookie, {
           email: `invite-${name}@example.com`,
@@ -304,8 +303,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
           .join('; ')
         expect(renewedCookie).toContain('session_token=')
         const cross = await request(cluster, other, '/auth/members/list', renewedCookie)
-        expect(cross.status).toBe(403)
-        expect(cross.body.error).toBe('not_workspace_member')
+        expect(cross.status).toBe(404)
+        expect(cross.body.error).toBe('workspace_not_found')
       }
       expect(await cluster.workspace(P, { op: 'authLogins' })).toEqual([
         { workspaceId: A, userId: alice.memberId, delivery: 'cookie' },

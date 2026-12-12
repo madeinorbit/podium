@@ -410,8 +410,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     let mostCompositions = 0
     for (let i = 0; i < 10; i++) {
       const response = await upgradeFrom(P, cookies.get(BETA) as string)
-      expect(response.status).toBeGreaterThanOrEqual(401)
-      expect(response.status).toBeLessThanOrEqual(403)
+      expect(response.status).toBe(404)
       await response.arrayBuffer()
       mostCompositions = Math.max(mostCompositions, sync.status().compositions)
     }

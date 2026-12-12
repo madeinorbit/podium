@@ -190,7 +190,7 @@ describe('memberOfRequest', () => {
     })
   })
 
-  it('answers 403 not_workspace_member for a signed-in account whose member row is missing or disabled', async () => {
+  it('answers 404 workspace_not_found for a signed-in account whose member row is missing or disabled', async () => {
     const cookie = cookieOf(await signIn('bob@example.test', 'bob pw 22'))
     // The hosted window before a membership is applied: the membership is
     // active and the workspace database has no usable row for it yet.
@@ -205,19 +205,19 @@ describe('memberOfRequest', () => {
     )
     expect(resolution).toMatchObject({ kind: 'not-a-member' })
     expect(refusalAnswer(resolution as MemberRefusal)).toEqual({
-      status: 403,
-      body: { error: 'not_workspace_member' },
+      status: 404,
+      body: { error: 'workspace_not_found' },
     })
   })
 
-  it('answers 403 for a membership the package reports as not active', async () => {
+  it('answers 404 for a membership the package reports as not active', async () => {
     const identity: WorkspaceIdentity = {
       ...workspace,
       resolve: async () => ({ kind: 'not-a-member', accountId: 'acct', membership: 'disabled' }),
     }
     const resolution = await resolver(identity)(request('https://podium.example.test/trpc/x'))
     expect(resolution).toEqual({ kind: 'not-a-member', accountId: 'acct' })
-    expect(refusalAnswer(resolution as MemberRefusal).status).toBe(403)
+    expect(refusalAnswer(resolution as MemberRefusal).status).toBe(404)
   })
 
   it('refuses a disabled member: the sign-in is gone and the answer is 401', async () => {

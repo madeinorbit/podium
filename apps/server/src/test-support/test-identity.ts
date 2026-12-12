@@ -110,13 +110,14 @@ export function memberResolution(
   memberId: string,
   role: UserRole,
   deviceSignInId: string | null = 'test-device-sign-in',
+  workspaceId = SELF_HOSTED_WORKSPACE_ID,
 ): Extract<MemberResolution, { kind: 'member' }> {
   const id = asUserId(memberId)
   return {
     kind: 'member',
     memberId: id,
     role,
-    principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, id, role),
+    principal: userCommandPrincipal(workspaceId, id, role),
     accountId: `account-of-${memberId}`,
     deviceSignIn: deviceSignInId
       ? { id: deviceSignInId, kind: 'browser', expiresAt: new Date('2999-01-01T00:00:00Z') }

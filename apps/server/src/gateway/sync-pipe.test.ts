@@ -333,7 +333,7 @@ describe('the Sync pipe', () => {
   it.each([
     [426, 'upgrade_required_version'],
     [403, 'forbidden'],
-    [404, 'workspace_not_served'],
+    [404, 'workspace_not_found'],
     [401, 'unauthorized'],
     [503, 'server_not_ready'],
   ])('answers the child refusal %i with its status and body', async (status, error) => {

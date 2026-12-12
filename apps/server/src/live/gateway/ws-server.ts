@@ -41,6 +41,7 @@ import {
   DAEMON_WIRE_SUPPORT,
   type HeldRole,
   isAllowedWsOrigin,
+  jsonRefusal,
   originRefusal,
   outdatedClientRejection,
   type WsClientPrincipal,
@@ -281,7 +282,7 @@ function hostRefusalResponse(error: unknown): Response {
   const response = new Response(
     JSON.stringify(
       held === undefined
-        ? { error: code }
+        ? { error: status === 404 ? 'workspace_not_found' : code }
         : {
             error: code,
             holder: held.holder,
@@ -783,7 +784,8 @@ export function attachWebSockets(
         const binding = await auth.bindWorkspace(request)
         if ('refused' in binding) {
           auth.releaseBinding?.(request, { linger: false })
-          return new Response('Not Found', { status: binding.refused.status })
+          const { status, body, retryAfter } = binding.refused
+          return jsonRefusal(status, body, retryAfter)
         }
         // A stream's credential is a view grant, held in memory by the transport of the live
         // composition that issued it: a workspace not live here has none, and is not loaded

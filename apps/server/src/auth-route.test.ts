@@ -189,13 +189,13 @@ describe('GET /auth/status', () => {
     })
   })
 
-  test('says that a signed-in caller is not a member of this workspace', async () => {
+  test('hides the workspace from a signed-in non-member', async () => {
     const app = makeApp({
       memberOfRequest: stubMemberOfRequest(() => ({ kind: 'not-a-member', accountId: 'acct' })),
     })
-    const body = await (await get(app, '/auth/status')).json()
-    expect(body).toMatchObject({ authed: false, denied: 'not_workspace_member' })
-    expect(body).not.toHaveProperty('userId')
+    const response = await get(app, '/auth/status')
+    expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({ error: 'workspace_not_found' })
   })
 
   test('carries readiness and recognises nobody while the control plane is not available', async () => {
@@ -789,13 +789,13 @@ describe('clientAuthGuard', () => {
     expect((await ping(app, { cookie: `podium_session=${token}` })).status).toBe(401)
   })
 
-  test('answers 403 for a signed-in caller who is not a member, and 400 over plain HTTP', async () => {
+  test('answers 404 for a signed-in caller who is not a member, and 400 over plain HTTP', async () => {
     const notMember = guarded(
       stubMemberOfRequest(() => ({ kind: 'not-a-member', accountId: 'acct' })),
     )
     const refused = await ping(notMember)
-    expect(refused.status).toBe(403)
-    expect(await refused.json()).toEqual({ error: 'not_workspace_member' })
+    expect(refused.status).toBe(404)
+    expect(await refused.json()).toEqual({ error: 'workspace_not_found' })
     const plain = await guarded().request('http://192.168.1.20:18787/trpc/ping', {
       headers: { 'x-podium-peer-address': '192.168.1.44', authorization: 'Bearer secret' },
     })

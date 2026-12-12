@@ -9,7 +9,7 @@
  * 1. the wire version offered (`v`, `vmin`): 426 `Upgrade Required`, with the window it speaks;
  * 2. the `sync.http.v1` capability in the query: 426 `Upgrade Required: sync.http.v1`;
  * 3. the Origin (`wsOriginVerdict`): 403 `Forbidden`;
- * 4. the workspace binding (workspace-edge.ts): its refusal, or 404 `workspace_not_served`;
+ * 4. the workspace binding (workspace-edge.ts): its refusal, or 404 `workspace_not_found`;
  * 5. readiness: 503 `server_not_ready`;
  * 6. the person and the member fence: their refusal, or 401 `Unauthorized`.
  *
@@ -55,7 +55,7 @@ export interface HeldRole {
 
 /** An upgrade that is refused with its own HTTP answer instead of the plain 401. */
 export interface WsClientRefusal {
-  refused: { status: 400 | 401 | 403; body: { error: string } }
+  refused: { status: 400 | 401 | 403 | 404; body: { error: string } }
 }
 
 /** The upgrade's workspace, or the edge's refusal (workspace-edge.ts). */
@@ -243,7 +243,7 @@ export async function bindingOf(
     }
   }
   if (!(await serves(binding.workspaceId))) {
-    return { refused: jsonRefusal(404, { error: 'workspace_not_served' }) }
+    return { refused: jsonRefusal(404, { error: 'workspace_not_found' }) }
   }
   return { workspaceId: binding.workspaceId }
 }
