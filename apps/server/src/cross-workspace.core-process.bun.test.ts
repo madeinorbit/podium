@@ -184,15 +184,23 @@ async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspac
       const { marker, machineId, cwd } = workspace
       const store = await database.workspace(workspace.id)
       await store.attachChangeLog()
-      composeWorkspaceLedger(store, { now: Date.now })
-      // Direct writes, as provision.ts makes its own: no server has run, so no capture guard
-      // row exists for a ledger commit to name.
-      await step('repository', () => store.repos.addRepo(cwd, machineId))
+      const { ledger } = composeWorkspaceLedger(store, { now: Date.now })
+      // A write to a captured table commits through the ledger, which drains its capture rows
+      // in the same transaction (sync/capture-pg.ts: an undrained one cannot commit).
+      const commit = (name: string, write: () => Promise<unknown>) =>
+        step(name, () =>
+          ledger.writes.system('boot.reconcile').commit({
+            write: async () => {
+              await write()
+            },
+          }),
+        )
+      await commit('repository', () => store.repos.addRepo(cwd, machineId))
       const repoId = await step('repository id', () =>
         store.repos.resolveRepoIdForPath(cwd, machineId),
       )
       const at = new Date().toISOString()
-      await step('issue', () =>
+      await commit('issue', () =>
         store.issues.upsertIssue(
           scope,
           issueRowFixture({
@@ -222,7 +230,7 @@ async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspac
           }),
         ),
       )
-      await step('conversation', () =>
+      await commit('conversation', () =>
         store.conversations.index.upsert(scope, [
           {
             id: SAME_CONVERSATION,
@@ -238,7 +246,7 @@ async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspac
         ]),
       )
       if (workspace.index === 0) {
-        await step('session only in A', () =>
+        await commit('session only in A', () =>
           seedSessionRow(store, scope, {
             id: ONLY_A_SESSION,
             ownerUserId: owner,
