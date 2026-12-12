@@ -271,6 +271,7 @@ import {
   DEFAULT_IDLE_DROP_MS,
   DEFAULT_LOAD_WAIT_MS,
   HostRefusal,
+  type WorkspaceAdmission,
   WorkspaceHost,
   type WorkspaceHostCounts,
 } from './workspace-host'
@@ -283,6 +284,7 @@ import {
   type WorkspaceRates,
 } from './workspace-rates'
 import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
+import { accountMemberTest, followSuspensions } from './workspace-suspension'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
 
@@ -1148,9 +1150,10 @@ async function bootServer(
     machineChildPlacementOf(serverProcess),
     (request) => daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
   )
-  // A WORKSPACE EXISTS WHEN IT IS PROVISIONED: its feed identity row (POD-7766).
-  const workspaceExists = async (id: WorkspaceId): Promise<boolean> =>
-    (await database.readWorkspaceFeedIdentity(id)) !== null
+  // A WORKSPACE EXISTS WHEN IT IS PROVISIONED: its feed identity row (POD-7766); a suspended or
+  // deleted one is refused (POD-8491). One read per load, never per request.
+  const workspaceExists = async (id: WorkspaceId): Promise<WorkspaceAdmission> =>
+    await database.workspaceLifecycle.admission(id)
   const idleDropMs = opts.idleDropMs ?? DEFAULT_IDLE_DROP_MS
   // THE LIMITS (POD-8093, workspace-limits.ts): read once; a malformed setting fails the start.
   const workspaceLimits = resolveWorkspaceLimits(process.env, opts.workspaceLimits)
@@ -1465,6 +1468,18 @@ async function bootServer(
       log.warn('draining an unhealthy workspace failed', { workspaceId: id, err }),
     )
   })
+  // A SUSPENSION THAT LANDS ON A WORKSPACE THIS PROCESS HOLDS (POD-8491) drains it in both hosts,
+  // the live host first as the `'live'` hold requires: its client sockets and daemon links close
+  // with 4451 (or 4410 for a deletion), and its next load is refused by its state.
+  const stopFollowingSuspensions = followSuspensions({
+    wakeUps: database.wakeUps,
+    statesOf: (ids) => database.workspaceLifecycle.statesOf(ids),
+    present: () => [...new Set([...(liveHost?.presentIds() ?? []), ...dataHost.presentIds()])],
+    drain: async (id, reason) => {
+      await liveHost?.drain(id, reason)
+      await dataHost.drain(id, reason)
+    },
+  })
   let permanent:
     | {
         readonly data: DataComposition
@@ -1485,7 +1500,15 @@ async function bootServer(
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     host: dataHost,
     ...(opts.workspaces?.identityCore
-      ? { sharedIdentity: { core: opts.workspaces.identityCore, factsOf } }
+      ? {
+          sharedIdentity: { core: opts.workspaces.identityCore, factsOf },
+          // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491): one read, no load.
+          accountMember: accountMemberTest({
+            credentials: opts.workspaces.identityCore.credentials,
+            factsOf,
+            activeMemberOfAccount: (id, accountId) => database.activeMemberOfAccount(id, accountId),
+          }),
+        }
       : {}),
     ...(admission ? { admission } : {}),
     // A refusal carries the CORS answer of the route it refused, so a
@@ -3197,6 +3220,7 @@ async function bootServer(
               [
                 'hosts.close',
                 async () => {
+                  stopFollowingSuspensions()
                   await liveHost?.close()
                   await dataHost.close()
                 },

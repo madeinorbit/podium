@@ -12,7 +12,12 @@
  * reaches that workspace's sockets only.
  */
 import type { UserId, UserRole } from '@podium/model'
-import { SIGN_IN_ENDED_CLOSE, WORKSPACE_MOVED_CLOSE } from '@podium/protocol'
+import {
+  SIGN_IN_ENDED_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
+} from '@podium/protocol'
 import type { DrainReason } from '../workspace-host'
 import type { NativeGatewaySocket } from './native-socket'
 import { type OrderedSendBudget, workspaceSendBudget } from './ordered-client-send'
@@ -162,12 +167,12 @@ export class WorkspaceSockets {
 
   /**
    * CLOSE EVERY SOCKET OF THE WORKSPACE, after its composition closed (design 3.6 step 4):
-   * `4503 workspace_moved` whatever the reason; their close handlers find a closed composition
-   * and do nothing.
+   * `4451 workspace_suspended` or `4410 workspace_deleted` when its state ended it (POD-8491),
+   * else `4503 workspace_moved`; their close handlers find a closed composition and do nothing.
    */
-  endSockets(_reason: DrainReason): void {
+  endSockets(why: DrainReason): void {
     this.draining = true
-    const { code, reason } = WORKSPACE_MOVED_CLOSE
+    const { code, reason } = drainCloseOf(why)
     for (const socket of [...this.clients, ...this.daemons]) socket.end(code, reason)
   }
 
@@ -180,4 +185,11 @@ export class WorkspaceSockets {
     this.principalValidity.clear()
     this.clientsByCredential.clear()
   }
+}
+
+/** The close a drain ends a workspace's sockets with (POD-8491): its state's, else 4503. */
+export function drainCloseOf(why: DrainReason): { readonly code: number; readonly reason: string } {
+  if (why === 'suspended') return WORKSPACE_SUSPENDED_CLOSE
+  if (why === 'deleted') return WORKSPACE_DELETED_CLOSE
+  return WORKSPACE_MOVED_CLOSE
 }

@@ -82,6 +82,8 @@ export function defineUsageMeasureJob(
     ...USAGE_MEASURE_JOB,
     maxItems,
     recurring: { everyMs },
+    // A suspended workspace's storage is still measured (POD-8505): its commits are system writes.
+    runsWhileSuspended: true,
     run: (ctx) => runUsageMeasure(ctx, everyMs, now),
   })
 }

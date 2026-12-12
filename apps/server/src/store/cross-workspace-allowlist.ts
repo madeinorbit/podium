@@ -191,6 +191,23 @@ export const WORKSPACE_MEMBER_EXISTS: CrossWorkspaceAllowlistEntry = Object.free
   issue: 'POD-8418',
 })
 
+/**
+ * The membership test of a suspended or deleting workspace (POD-8491): the edge answers a
+ * member why the workspace is refused, and everybody else as for an unknown workspace, without
+ * loading it.
+ */
+export const WORKSPACE_ACTIVE_MEMBER_OF_ACCOUNT: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/database.ts',
+  name: 'workspaceActiveMemberOfAccount',
+  reason:
+    'A suspended workspace is never loaded, yet its members must be told why it is refused. ' +
+    'This unique-index lookup reads only whether the signed-in account has an active member row ' +
+    'in the named workspace, and opens or retains no workspace store.',
+  index: 'users_account_id_unique (workspace_id, account_id)',
+  issue: 'POD-8491',
+})
+
 /** Global upload accounting statements; both bind the workspace_usage primary key. */
 export const RESERVE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'workspace-usage',
@@ -253,6 +270,7 @@ export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] 
   JOB_NEXT_DUE,
   JOB_NEXT_DUE_OF_SET,
   WORKSPACE_MEMBER_EXISTS,
+  WORKSPACE_ACTIVE_MEMBER_OF_ACCOUNT,
   RESERVE_UPLOAD_BYTES,
   RELEASE_UPLOAD_BYTES,
   LIVE_HOLDERS_RECHECK,

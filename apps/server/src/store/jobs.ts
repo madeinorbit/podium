@@ -482,6 +482,31 @@ function notOfKinds(db: StoreDrizzle, kind: SQL | GlobalTables['jobs']['kind']):
 }
 
 /**
+ * A SUSPENDED WORKSPACE'S ROWS WAIT (POD-8491; filter name `suspended`): a row of a workspace
+ * with a suspension at level `suspended` or `deleting` is not due for a scan, a look-ahead or the
+ * lag, unless its kind is in the bound JSON array `whileSuspended` (the kinds flagged
+ * `runsWhileSuspended`: the purge, the identity catch-up). One NOT EXISTS seek on the
+ * `workspace_suspensions` primary key per candidate row, in the same statement; an
+ * install-level row (`workspace_id = ''`) has no suspension. `lift` publishes the workspace's
+ * job wake-up, so its rows run at once after it.
+ */
+function notSuspended(
+  db: StoreDrizzle,
+  t: GlobalTables,
+  workspace: SQL | GlobalTables['jobs']['workspaceId'],
+  kind: SQL | GlobalTables['jobs']['kind'],
+): SQL {
+  const runsWhileSuspended =
+    dialectOf(db) === 'pg'
+      ? sql`(SELECT json_array_elements_text(CAST(${P('whileSuspended')} AS json)) COLLATE "C")`
+      : sql`(SELECT value FROM json_each(${P('whileSuspended')}))`
+  return sql`(NOT EXISTS (SELECT 1 FROM ${t.workspaceSuspensions} AS suspended
+    WHERE suspended.workspace_id = ${workspace}
+      AND suspended.level IN ('suspended', 'deleting'))
+    OR ${kind} IN ${runsWhileSuspended})`
+}
+
+/**
  * THE DUE SCAN (cross-workspace allowlist: `JOB_DUE_SCAN`): the next due rows of a lane, of every workspace, in due order, bounded by
  * `limit`. A held row is due at the end of its hold, so this range finds the rows whose holder
  * died too; it skips rows a running hold covers, and the kinds the runner has no room for.
@@ -504,6 +529,7 @@ const dueScan = preparedGlobal((db, t) => {
           lte(j(t).dueAt, now),
           sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
           notOfKinds(db, j(t).kind),
+          notSuspended(db, t, j(t).workspaceId, j(t).kind),
         ),
       )
       // NULLS FIRST is SQLite's own order for ASC, written out for Postgres, whose index on
@@ -553,6 +579,7 @@ const dueScanOfSet = preparedGlobal((db, t) => {
           WHERE lane = ${P('lane')} AND workspace_id = served.id COLLATE "C"
             AND due_at <= ${now} AND (hold_until IS NULL OR hold_until <= ${now})
             AND ${notOfKinds(db, sql`kind`)}
+            AND ${notSuspended(db, t, j(t).workspaceId, j(t).kind)}
           ORDER BY due_at ASC NULLS FIRST
           LIMIT ${P('limit')}
         ) AS due`,
@@ -578,6 +605,7 @@ const dueScanOfSet = preparedGlobal((db, t) => {
         sql`${c.dueAt} <= ${now}`,
         sql`(${c.holdUntil} IS NULL OR ${c.holdUntil} <= ${now})`,
         notOfKinds(db, c.kind),
+        notSuspended(db, t, j(t).workspaceId, j(t).kind),
       ),
     )
     .orderBy(sql`${c.dueAt} ASC NULLS FIRST`)
@@ -591,7 +619,13 @@ const lagOfLane = preparedGlobal((db, t) => {
   return db
     .select({ kind: j(t).kind, lagMs: sql<number>`${now} - MIN(${j(t).dueAt})`.mapWith(Number) })
     .from(j(t))
-    .where(and(eq(j(t).lane, P('lane')), lte(j(t).dueAt, now)))
+    .where(
+      and(
+        eq(j(t).lane, P('lane')),
+        lte(j(t).dueAt, now),
+        notSuspended(db, t, j(t).workspaceId, j(t).kind),
+      ),
+    )
     .groupBy(j(t).kind)
     .orderBy(j(t).kind)
     .limit(256)
@@ -609,6 +643,7 @@ const lagOfSet = preparedGlobal((db, t) => {
       .from(sql`${SERVED_WORKSPACES(db)} CROSS JOIN LATERAL (
         SELECT kind, MIN(due_at) AS oldest_due_at FROM ${j(t)}
         WHERE lane = ${P('lane')} AND workspace_id = served.id COLLATE "C" AND due_at <= ${now}
+          AND ${notSuspended(db, t, j(t).workspaceId, j(t).kind)}
         GROUP BY kind
       ) AS due`)
       .groupBy(sql`due.kind`)
@@ -625,6 +660,7 @@ const lagOfSet = preparedGlobal((db, t) => {
         sql`${c.lane} = ${P('lane')}`,
         sql`${c.dueAt} <= ${now}`,
         sql`${c.workspaceId} IN ${SERVED_WORKSPACES(db)}`,
+        notSuspended(db, t, j(t).workspaceId, j(t).kind),
       ),
     )
     .groupBy(c.kind)
@@ -649,7 +685,7 @@ const nextDueOfLane = preparedGlobal((db, t) =>
       now: sql<number>`${dbNow(db)}`.mapWith(Number).as('db_now'),
     })
     .from(j(t))
-    .where(eq(j(t).lane, P('lane')))
+    .where(and(eq(j(t).lane, P('lane')), notSuspended(db, t, j(t).workspaceId, j(t).kind)))
     .prepare(),
 )
 
@@ -666,6 +702,7 @@ const nextDueOfSet = preparedGlobal((db, t) => {
         sql`${SERVED_WORKSPACES(db)} CROSS JOIN LATERAL (
           SELECT MIN(due_at) AS due_at FROM ${j(t)}
           WHERE lane = ${P('lane')} AND workspace_id = served.id COLLATE "C"
+            AND ${notSuspended(db, t, j(t).workspaceId, j(t).kind)}
         ) AS next`,
       )
       .prepare()
@@ -674,7 +711,13 @@ const nextDueOfSet = preparedGlobal((db, t) => {
   return db
     .select({ dueAt: dueAt(c.dueAt), now })
     .from(throughIndex(db, j(t), 'idx_jobs_due_workspace'))
-    .where(and(sql`${c.lane} = ${P('lane')}`, sql`${c.workspaceId} IN ${SERVED_WORKSPACES(db)}`))
+    .where(
+      and(
+        sql`${c.lane} = ${P('lane')}`,
+        sql`${c.workspaceId} IN ${SERVED_WORKSPACES(db)}`,
+        notSuspended(db, t, j(t).workspaceId, j(t).kind),
+      ),
+    )
     .prepare()
 })
 
@@ -834,23 +877,32 @@ export class JobsRepository {
    * The next due rows of `lane`, in due order: one statement. With `workspaces`, only the rows
    * of those workspaces (a runner that serves a set, POD-8092); the caller issues no statement
    * for an empty set. Rows of the kinds in `skip` are passed over (a runner with no room for
-   * them, POD-7905, or kinds of another build it does not know, POD-8484).
+   * them, POD-7905, or kinds of another build it does not know, POD-8484). Rows of a suspended
+   * workspace are passed over too, except of the kinds in `whileSuspended` (POD-8491).
    */
   async due(
     lane: JobLane,
     limit: number,
     workspaces?: readonly string[],
     skip: readonly string[] = [],
+    whileSuspended: readonly string[] = [],
   ): Promise<DueJob[]> {
     const kinds = JSON.stringify(skip)
+    const runsWhileSuspended = JSON.stringify(whileSuspended)
     const rows =
       workspaces === undefined
-        ? await dueScan(this.db).all({ lane, limit, skip: kinds })
+        ? await dueScan(this.db).all({
+            lane,
+            limit,
+            skip: kinds,
+            whileSuspended: runsWhileSuspended,
+          })
         : await dueScanOfSet(this.db).all({
             lane,
             workspaces: JSON.stringify(workspaces),
             limit,
             skip: kinds,
+            whileSuspended: runsWhileSuspended,
           })
     return rows.map((r) => ({
       workspaceId: r.workspaceId,
@@ -861,28 +913,48 @@ export class JobsRepository {
     }))
   }
 
-  /** One bounded aggregate; no workspace ids leave this repository. */
-  async lag(lane: JobLane, workspaces?: readonly string[]): Promise<JobLagFigures[]> {
+  /**
+   * One bounded aggregate; no workspace ids leave this repository. A suspended workspace's rows
+   * are not late (POD-8491), except of the kinds in `whileSuspended`.
+   */
+  async lag(
+    lane: JobLane,
+    workspaces?: readonly string[],
+    whileSuspended: readonly string[] = [],
+  ): Promise<JobLagFigures[]> {
     if (workspaces?.length === 0) return []
+    const runsWhileSuspended = JSON.stringify(whileSuspended)
     const rows =
       workspaces === undefined
-        ? await lagOfLane(this.db).all({ lane })
-        : await lagOfSet(this.db).all({ lane, workspaces: JSON.stringify(workspaces) })
+        ? await lagOfLane(this.db).all({ lane, whileSuspended: runsWhileSuspended })
+        : await lagOfSet(this.db).all({
+            lane,
+            workspaces: JSON.stringify(workspaces),
+            whileSuspended: runsWhileSuspended,
+          })
     return rows.map(({ kind, lagMs }) => ({ lane, kind, lagMs: Math.max(0, lagMs) }))
   }
 
   /**
    * When the next row of `lane` is due, by the database's clock, with that clock (POD-7947); of
    * the `workspaces` named, or of every workspace. `dueAt` is null when no such row will come due.
+   * A suspended workspace's rows are left out (POD-8491), except of the kinds in
+   * `whileSuspended`: their past due times would wake a sleeping runner at once, over and over.
    */
   async nextDue(
     lane: JobLane,
     workspaces?: readonly string[],
+    whileSuspended: readonly string[] = [],
   ): Promise<{ dueAt: number | null; now: number }> {
+    const runsWhileSuspended = JSON.stringify(whileSuspended)
     const [row] =
       workspaces === undefined
-        ? await nextDueOfLane(this.db).all({ lane })
-        : await nextDueOfSet(this.db).all({ lane, workspaces: JSON.stringify(workspaces) })
+        ? await nextDueOfLane(this.db).all({ lane, whileSuspended: runsWhileSuspended })
+        : await nextDueOfSet(this.db).all({
+            lane,
+            workspaces: JSON.stringify(workspaces),
+            whileSuspended: runsWhileSuspended,
+          })
     return { dueAt: row?.dueAt ?? null, now: row?.now ?? 0 }
   }
 

@@ -99,6 +99,7 @@ import {
 } from './gateway/plane-liveness'
 import { readRelayFacts, relaySecretMatches } from './gateway/relay-facts'
 import { CLIENT_MESSAGE_BYTES } from './gateway/socket-limits'
+import { drainCloseOf } from './gateway/workspace-sockets'
 import type { HostMachine } from './host-machine'
 import {
   connectionFactsOf,
@@ -120,7 +121,8 @@ import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './st
 import { catchUpAtStartup } from './sync/catch-up'
 import { readKindTokens } from './sync/kind-tokens'
 import { createWorkspaceEdge, routedPath } from './workspace-edge'
-import { type WorkspaceHold, WorkspaceHost } from './workspace-host'
+import { type DrainReason, type WorkspaceHold, WorkspaceHost } from './workspace-host'
+import { accountMemberTest, followSuspensions } from './workspace-suspension'
 
 const log = createLogger('server:sync-process')
 
@@ -293,6 +295,20 @@ export class SyncWorkspace {
       }
     })()
     return this.closing
+  }
+
+  /**
+   * A drain's last step (POD-8491): its feed sockets close with the drain's code, 4451 or 4410
+   * when the workspace's state ended it.
+   */
+  endSockets(why: DrainReason): void {
+    const { code, reason } = drainCloseOf(why)
+    for (const conn of [...this.connections]) {
+      this.connections.delete(conn)
+      this.feed.detach(conn.id)
+      conn.held.release()
+      conn.socket.end(code, reason)
+    }
   }
 
   /** Whether the workspace has its feed identity; read again while it has none. */
@@ -571,10 +587,11 @@ async function bootSyncProcess(
   // per workspace alone. Hosted only, as in the serving processes.
   const host = new WorkspaceHost<SyncWorkspace>({
     compose: (id) => options.composeForTests?.(id, () => compose(id)) ?? compose(id),
-    // Self-hosted knows its one workspace, including before its feed identity exists.
+    // Self-hosted knows its one workspace, including before its feed identity exists. Hosted:
+    // provisioned, and neither suspended nor deleted (POD-8491).
     exists:
       mode === 'hosted'
-        ? async (id) => (await database.readWorkspaceFeedIdentity(id)) !== null
+        ? async (id) => await database.workspaceLifecycle.admission(id)
         : async () => true,
     idleDropMs: 0,
     failedLoadBackoffMs: 0,
@@ -597,21 +614,37 @@ async function bootSyncProcess(
         { routers: routerAddresses },
       )
     : undefined
+  const edgeFactsOf = options.privateListener
+    ? readRelayFacts
+    : connectionFactsOf({ trustedProxyHops, hostMachine })
+  const identityCore = options.workspaces?.identityCore
   const edge = createWorkspaceEdge({
     mode,
     host,
-    ...(options.workspaces?.identityCore
+    ...(identityCore
       ? {
-          sharedIdentity: {
-            core: options.workspaces.identityCore,
-            factsOf: options.privateListener
-              ? readRelayFacts
-              : connectionFactsOf({ trustedProxyHops, hostMachine }),
-          },
+          sharedIdentity: { core: identityCore, factsOf: edgeFactsOf },
+          // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491): one read, no load.
+          accountMember: accountMemberTest({
+            credentials: identityCore.credentials,
+            factsOf: edgeFactsOf,
+            activeMemberOfAccount: (id, accountId) => database.activeMemberOfAccount(id, accountId),
+          }),
         }
       : {}),
     ...(admission ? { admission } : {}),
   })
+  // A SUSPENSION THAT LANDS ON A WORKSPACE THIS PROCESS SERVES drains it (POD-8491): its feed
+  // sockets close with 4451 or 4410.
+  const stopFollowingSuspensions =
+    mode === 'hosted'
+      ? followSuspensions({
+          wakeUps: database.wakeUps,
+          statesOf: (ids) => database.workspaceLifecycle.statesOf(ids),
+          present: () => host.presentIds(),
+          drain: (id, reason) => host.drain(id, reason),
+        })
+      : undefined
   const observed = (request: Request): Request => {
     const headers = new Headers(request.headers)
     const peer = peerAddresses.get(request)
@@ -983,6 +1016,7 @@ async function bootSyncProcess(
       stopping = true
       closing ??= (async () => {
         heartbeat.stop()
+        stopFollowingSuspensions?.()
         await closeFeedSocketsOver(stopWindow)
         runtimeHealth.close()
         for (const socket of sockets) socket.terminate()

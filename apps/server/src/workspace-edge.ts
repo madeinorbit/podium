@@ -43,7 +43,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
 import { runWithQueryRoute } from './store/executor/query-tags'
 import { measureWorkspaceLoop, recordWorkspaceEntry } from './workspace-activity'
-import type { WorkspaceHold } from './workspace-host'
+import { HostRefusal, type WorkspaceHold } from './workspace-host'
 import {
   type LogPrincipal,
   requestIdOf,
@@ -501,6 +501,7 @@ export interface EdgeHost<C extends EdgeComposition> {
 }
 
 export type EdgeRefusalCode =
+  | 'workspace_deleted'
   | 'workspace_required'
   | 'workspace_selector_invalid'
   | 'workspace_selector_conflict'
@@ -511,8 +512,9 @@ export type EdgeRefusalCode =
   | 'admission_refused'
 
 export interface EdgeRefusal {
-  readonly status: 400 | 401 | 403 | 404 | 429 | 503
-  readonly body: { error: string; message?: string }
+  readonly status: 400 | 401 | 403 | 404 | 410 | 429 | 503
+  /** `reason`: the kind of a suspended workspace's suspension, to its members (POD-8491). */
+  readonly body: { error: string; message?: string; reason?: string }
   /** Seconds, sent as `Retry-After`. */
   readonly retryAfter?: number
 }
@@ -583,6 +585,16 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
     blocked(request: Request, workspaceId: WorkspaceId): boolean
     record(request: Request, workspaceId: WorkspaceId): void
   }
+  /**
+   * THE MEMBERSHIP TEST OF A SUSPENDED OR DELETED WORKSPACE (POD-8491, workspace-suspension.ts):
+   * whether the request's signed-in account is an active member of it, read without loading it.
+   * Only a member is told why it is refused; anybody else gets the answer for an unknown
+   * workspace. Absent: nobody is a member (self-hosted never suspends).
+   */
+  readonly accountMember?: (
+    request: Request,
+    workspaceId: WorkspaceId,
+  ) => Promise<MemberRefusal | { kind: 'member' }>
 }
 
 export interface WorkspaceEdge {
@@ -675,6 +687,23 @@ const ADMISSION_REFUSAL: EdgeRefusal = {
   retryAfter: 60,
 }
 
+/**
+ * A suspended or deleted workspace, as its members are told (POD-8491): 403 with the kind of
+ * its strongest suspension and its member-visible text, or 410.
+ */
+function memberStateAnswer(error: HostRefusal): EdgeRefusal {
+  if (error.code === 'workspace_deleted')
+    return refusal(410, 'workspace_deleted', 'This workspace is being deleted.')
+  return {
+    status: 403,
+    body: {
+      error: 'workspace_suspended',
+      reason: error.suspension?.kind ?? 'billing',
+      message: error.suspension?.message ?? '',
+    },
+  }
+}
+
 /** The answer to a host's refusal (POD-8102): unknown workspace 404, otherwise 503. */
 function hostRefusal(code: string): EdgeRefusal {
   if (code === 'workspace_not_served') return WORKSPACE_NOT_FOUND
@@ -750,10 +779,39 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         release: (options) => held.release(options),
       }
     } catch (error) {
+      if (
+        error instanceof HostRefusal &&
+        (error.code === 'workspace_suspended' || error.code === 'workspace_deleted')
+      )
+        return { refusal: await stateRefusal(error, request, entry, id) }
       if (error instanceof Error && 'code' in error && typeof error.code === 'string')
         return { refusal: hostRefusal(error.code) }
       throw error
     }
+  }
+
+  /**
+   * A SUSPENDED OR DELETED WORKSPACE (POD-8491): a member is told so; anybody else gets exactly
+   * what an unknown workspace answers them (POD-8453): the member gate's refusal where it would
+   * have refused them before the load (an anonymous caller's 401), else 404.
+   */
+  const stateRefusal = async (
+    error: HostRefusal,
+    request: Request,
+    entry: EntryPoint,
+    id: WorkspaceId,
+  ): Promise<EdgeRefusal> => {
+    const caller = options.accountMember
+      ? await options.accountMember(request, id)
+      : ({ kind: 'unauthenticated' } as const)
+    if (caller.kind === 'member') return memberStateAnswer(error)
+    if (
+      mode === 'hosted' &&
+      sharedIdentity &&
+      (entry.binding === 'member' || entry.binding === 'signed-in')
+    )
+      return gate(entry, request, id, caller) ?? WORKSPACE_NOT_FOUND
+    return WORKSPACE_NOT_FOUND
   }
 
   const workspaceOfSelectors = async (request: Request, entry: EntryPoint): Promise<Found> => {

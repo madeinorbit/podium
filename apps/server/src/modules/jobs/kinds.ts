@@ -172,6 +172,14 @@ export interface JobKindDefinition<Payload = unknown> {
    * Not temporary: with identity in a database of its own, only that process can reach it.
    */
   readonly needsIdentity?: true
+  /**
+   * THE KIND RUNS WHILE ITS WORKSPACE IS SUSPENDED (POD-8491): the due scan passes over every
+   * other kind's rows of a workspace suspended at level `suspended` or `deleting` until the
+   * suspension is lifted. Such a kind's writes must pass the suspension: it opens them as system
+   * writes (`systemWriteQueries` with the pass of `workspace-lifecycle.ts`, as `usage.measure`
+   * does), its file listed in `workspace-lifecycle-system-write.test.ts`.
+   */
+  readonly runsWhileSuspended?: true
   /** Run once. Return the outcome, unless `ctx.commit` already finished the row. */
   run(ctx: JobRunContext<Payload>): Promise<JobOutcome | undefined>
 }

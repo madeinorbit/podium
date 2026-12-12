@@ -62,6 +62,7 @@ import { countLiveConstruction } from '../../live/live-census'
 import type { JobLagFigures } from '../../runtime-health'
 import type { ReportServerError } from '../../server-errors'
 import type { SessionStore, StoreDatabase } from '../../store'
+import { workspaceSuspendedIn } from '../../store/executor/errors'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
 import {
@@ -513,7 +514,7 @@ export class JobRunner {
         return
       }
       const sleeping = ++this.sleeps
-      void this.database.jobs.nextDue(this.lane, set).then(
+      void this.database.jobs.nextDue(this.lane, set, this.kindsWhileSuspended()).then(
         ({ dueAt, now }) => {
           if (sleeping !== this.sleeps || this.closing || this.scanning) return
           // A row already due that the scan left (a kind this build does not know, a hold of
@@ -551,6 +552,18 @@ export class JobRunner {
       : this.active.size - this.activeHeld < this.concurrency
   }
 
+  /**
+   * The kinds of this lane flagged `runsWhileSuspended` (POD-8491): the only rows of a suspended
+   * workspace its scan and its look-ahead see.
+   */
+  private kindsWhileSuspended(): string[] {
+    return this.kinds
+      .all()
+      .filter((kind) => kind.lane === this.lane && kind.runsWhileSuspended === true)
+      .map((kind) => kind.kind)
+      .sort()
+  }
+
   /** The kinds of this lane whose pool is full: the scan skips them (POD-7905). */
   private kindsWithoutRoom(): string[] {
     const heldFull = !this.hasRoom(true)
@@ -580,10 +593,13 @@ export class JobRunner {
     // statement: they would otherwise fill the scan's limit and keep this runner's own due rows
     // out of every scan.
     const due = shuffle(
-      await this.database.jobs.due(this.lane, this.scanLimit, set, [
-        ...this.kindsWithoutRoom(),
-        ...this.unknownKinds,
-      ]),
+      await this.database.jobs.due(
+        this.lane,
+        this.scanLimit,
+        set,
+        [...this.kindsWithoutRoom(), ...this.unknownKinds],
+        this.kindsWhileSuspended(),
+      ),
       this.random,
     )
     this.options.afterScan?.()
@@ -611,7 +627,11 @@ export class JobRunner {
 
   /** Fresh oldest-due figures, including kinds and workspaces at capacity. */
   async lag(): Promise<JobLagFigures[]> {
-    return await this.database.jobs.lag(this.lane, this.options.workspaces?.())
+    return await this.database.jobs.lag(
+      this.lane,
+      this.options.workspaces?.(),
+      this.kindsWhileSuspended(),
+    )
   }
 
   private async claimAndStart(kind: JobKind, row: DueJob): Promise<void> {
@@ -890,6 +910,26 @@ export class JobRunner {
         return result(await this.releaseAfterAbort(hold), describeError(error))
       }
       const message = describeError(error)
+      // ITS WORKSPACE WAS SUSPENDED DURING THE RUN (POD-8491): the lock refused its write. Not a
+      // fault: the row backs off with its attempts kept whole, never parks, and the scan passes
+      // it over until the lift.
+      if (workspaceSuspendedIn(error) !== undefined) {
+        try {
+          await this.database.jobs.finish(hold, {
+            kind: 'again',
+            delayMs: backoffMs(kind, hold.attempt, this.random),
+            lastError: message,
+          })
+          return result('failed', message)
+        } catch (finishError) {
+          if (finishError instanceof JobHoldLostError) return result('lost', message)
+          log.warn('a job refused by its suspended workspace could not be backed off', {
+            kind: kind.kind,
+            err: finishError,
+          })
+          return result('failed', message)
+        }
+      }
       this.options.reportError?.('job-failed', error, { jobKind: kind.kind })
       try {
         return result(await this.failed(kind, hold, message), message)

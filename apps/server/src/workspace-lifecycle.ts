@@ -50,6 +50,7 @@ import {
   writeRefusingLevel,
 } from './store/workspace-lifecycle'
 import { storedBytesOf, WorkspaceUsageStatements } from './store/workspace-usage'
+import type { SuspensionAnswer, WorkspaceAdmission } from './workspace-host'
 
 export {
   SUSPENSION_KINDS,
@@ -144,6 +145,31 @@ export class LifecycleRefusal extends Error {
 }
 
 const SETTABLE_LEVELS: readonly SettableLevel[] = Object.freeze(['read_only', 'suspended'])
+
+/**
+ * WHAT A STATE REFUSES (POD-8491): `deleted` for a workspace at level `deleting` or whose purge
+ * finished, `suspended` with its strongest suspension at level `suspended`, else nothing. Level
+ * `read_only` is not refused here (POD-8493).
+ */
+export function stateRefusal(
+  state: WorkspaceState,
+):
+  | { readonly refused: 'workspace_deleted' }
+  | { readonly refused: 'workspace_suspended'; readonly suspension: SuspensionAnswer }
+  | undefined {
+  if (!state.exists) return undefined
+  if (state.deletedAt !== null || state.level === 'deleting')
+    return { refused: 'workspace_deleted' }
+  if (state.level !== 'suspended') return undefined
+  // The strongest: the first suspension at the workspace's level, in the kinds' own order.
+  const strongest = [...state.suspensions]
+    .filter((row) => row.level === 'suspended')
+    .sort((a, b) => SUSPENSION_KINDS.indexOf(a.kind) - SUSPENSION_KINDS.indexOf(b.kind))[0]
+  return {
+    refused: 'workspace_suspended',
+    suspension: { kind: strongest?.kind ?? 'billing', message: strongest?.reason ?? '' },
+  }
+}
 
 /** Whether `error` is, or wraps, the Postgres driver's refusal of a workspace with no feed row. */
 function missingFeedRow(error: unknown): boolean {
@@ -274,6 +300,9 @@ export class WorkspaceLifecycle {
       }
       await this.statements.deleteSuspension(id, kind)
       await this.writeDerivedLevel(id, queries)
+      // THE ROWS THE DUE SCAN PASSED OVER run now (POD-8491): every runner hears the
+      // workspace's job wake-up after the commit, a sleeping one included.
+      afterCommit(() => this.database.wakeUps.publishJob(id), 'job wake-up after a lift')
       await this.event(id, {
         event: 'suspension lifted',
         at: this.clock(),
@@ -289,6 +318,18 @@ export class WorkspaceLifecycle {
   /** What the service knows of `id`, in one read. */
   async stateOf(id: WorkspaceId): Promise<WorkspaceState> {
     return (await this.statesOf([id])).get(id) as WorkspaceState
+  }
+
+  /**
+   * WHETHER A HOST MAY LOAD `id` (POD-8491, `WorkspaceHost`'s `exists`): one read of its state;
+   * a suspended or deleted workspace is refused. A workspace with no state row (a feed made
+   * before POD-8490 on an install that has not migrated it, or by a test) is served when its
+   * feed identity exists, as before: one more read, never on a provisioned workspace.
+   */
+  async admission(id: WorkspaceId): Promise<WorkspaceAdmission> {
+    const state = await this.stateOf(id)
+    if (!state.exists) return (await this.database.readWorkspaceFeedIdentity(id)) !== null
+    return stateRefusal(state) ?? true
   }
 
   /** Cheap reads only: machine count (POD-8439) and the latest saved usage row. */

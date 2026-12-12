@@ -104,8 +104,17 @@ export type HoldReason =
 /**
  * Why a workspace ends in this process. `lost` (POD-8469): another process took it over, so its
  * writes here are refused (`WorkspaceOwnershipLost`); the drain ends it without waiting longer.
+ * `suspended` and `deleted` (POD-8491): a suspension at level `suspended`, or at `deleting` (or
+ * a finished purge), landed on it; its sockets close with 4451 or 4410.
  */
-export type DrainReason = 'stopping' | 'failed' | 'limit' | 'moved' | 'lost'
+export type DrainReason =
+  | 'stopping'
+  | 'failed'
+  | 'limit'
+  | 'moved'
+  | 'lost'
+  | 'suspended'
+  | 'deleted'
 
 export type HostRefusalCode =
   | 'workspace_moving'
@@ -117,6 +126,27 @@ export type HostRefusalCode =
   | 'workspace_loading'
   /** The host holds `maxLoaded` workspaces and none of them is idle (POD-8093). */
   | 'server_at_capacity'
+  /** The workspace is suspended (POD-8491): {@link HostRefusal.suspension} says why. */
+  | 'workspace_suspended'
+  /** The workspace is being deleted, or was (POD-8491). */
+  | 'workspace_deleted'
+
+/**
+ * What {@link WorkspaceHostOptions.exists} answers (POD-8491): served, not a workspace, or a
+ * workspace its state refuses. A refusal is not a failure to back off from.
+ */
+export type WorkspaceAdmission =
+  | boolean
+  | { readonly refused: 'workspace_deleted' }
+  | { readonly refused: 'workspace_suspended'; readonly suspension: SuspensionAnswer }
+
+/** The strongest suspension of a suspended workspace, as its members are told (POD-8491). */
+export interface SuspensionAnswer {
+  /** Its kind: `billing`, `abuse` or `deletion`. */
+  readonly kind: string
+  /** The member-visible text the suspension was set with. */
+  readonly message: string
+}
 
 /**
  * Another live process holds the workspace (POD-8180, design 3.2 check 2): `holder` is its id;
@@ -132,13 +162,16 @@ export class HostRefusal extends Error {
   override readonly name = 'HostRefusal'
   /** Set with the code `workspace_held_elsewhere`. */
   readonly heldElsewhere: HeldElsewhere | undefined
+  /** Set with the code `workspace_suspended` (POD-8491). */
+  readonly suspension: SuspensionAnswer | undefined
   constructor(
     readonly code: HostRefusalCode,
     readonly workspaceId: WorkspaceId,
-    options?: { cause?: unknown; heldElsewhere?: HeldElsewhere },
+    options?: { cause?: unknown; heldElsewhere?: HeldElsewhere; suspension?: SuspensionAnswer },
   ) {
     super(`${code}: workspace ${workspaceId}`, options)
     this.heldElsewhere = options?.heldElsewhere
+    this.suspension = options?.suspension
   }
 }
 
@@ -155,8 +188,12 @@ export interface WorkspaceHostOptions<C extends Hosted> {
    * does not clean up a half-built composition.
    */
   compose(id: WorkspaceId): Promise<C>
-  /** Whether this process may serve `id` at all (it is provisioned). Asked before each load. */
-  exists(id: WorkspaceId): Promise<boolean>
+  /**
+   * Whether this process may serve `id` at all: it is provisioned, and (POD-8491) not suspended
+   * or deleted. Asked before each load, never per request: a suspension that lands on a loaded
+   * workspace drains it ({@link WorkspaceHost.drain}, reason `suspended` or `deleted`).
+   */
+  exists(id: WorkspaceId): Promise<WorkspaceAdmission>
   /** How long a composition with no hold stays loaded. Default 60 000. */
   idleDropMs?: number
   /** How long after a failed load the next one may start. Default 5 000. */
@@ -412,6 +449,14 @@ export class WorkspaceHost<C extends Hosted> {
     return this.entries.has(id)
   }
 
+  /**
+   * The ids of every entry, loading, serving or draining (POD-8491: a suspension that lands
+   * while a workspace loads drains it once loaded).
+   */
+  presentIds(): readonly WorkspaceId[] {
+    return [...this.entries.keys()]
+  }
+
   /** The ids serving now. */
   loadedIds(): readonly WorkspaceId[] {
     return [...this.entries.values()]
@@ -534,14 +579,21 @@ export class WorkspaceHost<C extends Hosted> {
       await this.enterGate()
       entry.loadStartedAt = this.clock.now()
       try {
-        let served: boolean
+        let served: WorkspaceAdmission
         try {
           served = await this.options.exists(id)
         } catch (error) {
           throw new HostRefusal('workspace_unavailable', id, { cause: error })
         }
-        // An unknown workspace composes nothing, and is not a failure to back off from.
-        if (!served) throw new HostRefusal('workspace_not_served', id)
+        // An unknown workspace composes nothing, and is not a failure to back off from; nor is
+        // a suspended or deleted one (POD-8491).
+        if (served === false) throw new HostRefusal('workspace_not_served', id)
+        if (served !== true)
+          throw new HostRefusal(
+            served.refused,
+            id,
+            served.refused === 'workspace_suspended' ? { suspension: served.suspension } : {},
+          )
         try {
           return await this.options.compose(id)
         } catch (error) {

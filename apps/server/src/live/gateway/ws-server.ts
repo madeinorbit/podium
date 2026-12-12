@@ -13,10 +13,12 @@ import {
   type PeerHelloRejected,
   SIGN_IN_ENDED_CLOSE,
   WORKSPACE_CONNECTION_LIMIT_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
   WORKSPACE_RATE_LIMITED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
 import {
@@ -299,17 +301,33 @@ function hostRefusalResponse(error: unknown): Response {
     error instanceof Error && 'code' in error && typeof error.code === 'string'
       ? error.code
       : 'workspace_unavailable'
-  const status = code === 'workspace_not_served' ? 404 : 503
+  // A SUSPENDED OR DELETED WORKSPACE (POD-8491): met here only by a caller the upgrade already
+  // admitted (a member, a daemon past its handshake) whose data composition was still loaded.
+  const status =
+    code === 'workspace_not_served'
+      ? 404
+      : code === 'workspace_suspended'
+        ? 403
+        : code === 'workspace_deleted'
+          ? 410
+          : 503
   const held = error instanceof HostRefusal ? error.heldElsewhere : undefined
+  const suspension = error instanceof HostRefusal ? error.suspension : undefined
   const response = new Response(
     JSON.stringify(
-      held === undefined
-        ? { error: status === 404 ? 'workspace_not_found' : code }
-        : {
+      held !== undefined
+        ? {
             error: code,
             holder: held.holder,
             ...(held.reason === 'holder_not_answering' ? { reason: held.reason } : {}),
-          },
+          }
+        : code === 'workspace_suspended'
+          ? {
+              error: code,
+              reason: suspension?.kind ?? 'billing',
+              message: suspension?.message ?? '',
+            }
+          : { error: status === 404 ? 'workspace_not_found' : code },
     ),
     {
       status,
@@ -326,6 +344,14 @@ function hostRefusalResponse(error: unknown): Response {
   if (held !== undefined) heldElsewhereOf.set(response, held)
   refusalCodeOf.set(response, code)
   return response
+}
+
+/** The close of a socket refused because its workspace's state refuses it (POD-8491). */
+function stateCloseOf(response: Response): { code: number; reason: string } | undefined {
+  const code = refusalCodeOf.get(response)
+  if (code === 'workspace_suspended') return WORKSPACE_SUSPENDED_CLOSE
+  if (code === 'workspace_deleted') return WORKSPACE_DELETED_CLOSE
+  return undefined
 }
 
 /** The close of a socket whose workspace another process holds: 4504, with the reason. */
@@ -484,7 +510,9 @@ export function attachWebSockets(
     const liveHold = await holdIn(hosts.live, data.workspaceId, 'daemon-socket')
     if (liveHold instanceof Response) {
       const held = heldElsewhereOf.get(liveHold)
-      const close = held ? heldElsewhereClose(held) : WORKSPACE_MOVED_CLOSE
+      const close = held
+        ? heldElsewhereClose(held)
+        : (stateCloseOf(liveHold) ?? WORKSPACE_MOVED_CLOSE)
       socket.end(close.code, close.reason)
       return
     }
@@ -965,10 +993,13 @@ export function attachWebSockets(
           // only the close code of an accepted socket, so the socket opens and closes with 4504.
           // ITS LOAD OUTLIVED THE WAIT (POD-8093): the same, with 4503, so the app redials.
           // A request that is no socket upgrade reads the 503 and its body.
+          // ITS WORKSPACE IS SUSPENDED OR DELETED (POD-8491): the member's socket closes with
+          // 4451 or 4410.
           const held = heldElsewhereOf.get(holds)
           const loading = refusalCodeOf.get(holds) === 'workspace_loading'
+          const stateClose = stateCloseOf(holds)
           if (
-            (held === undefined && !loading) ||
+            (held === undefined && !loading && stateClose === undefined) ||
             request.headers.get('upgrade')?.toLowerCase() !== 'websocket'
           )
             return holds
@@ -976,9 +1007,9 @@ export function attachWebSockets(
             kind: 'client',
             url: request.url,
             workspaceId: admitted.workspaceId,
-            ...(held === undefined
-              ? { closeAtOpen: WORKSPACE_LOADING_CLOSE }
-              : { heldElsewhere: held }),
+            ...(held !== undefined
+              ? { heldElsewhere: held }
+              : { closeAtOpen: stateClose ?? WORKSPACE_LOADING_CLOSE }),
           })
         }
         return upgradeOr400(server, request, {

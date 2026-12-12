@@ -59,3 +59,11 @@ export const WORKSPACE_RATE_LIMITED_RETRY_MS = 5_000
 export const SERVICE_RESTART_CLOSE = { code: 1012, reason: 'service_restart' } as const
 /** The longest random delay before a client app redials a socket closed with 1012. */
 export const SERVICE_RESTART_REDIAL_MAX_MS = 2_000
+/**
+ * THE WORKSPACE IS SUSPENDED (POD-8491): billing, abuse or a deletion pending. Sent to a socket
+ * of a workspace drained by its suspension. A client app or a daemon keeps its binding and asks
+ * again later (POD-8492); only a member ever sees it.
+ */
+export const WORKSPACE_SUSPENDED_CLOSE = { code: 4451, reason: 'workspace_suspended' } as const
+/** THE WORKSPACE IS BEING DELETED, or was (POD-8491). Only a member ever sees it. */
+export const WORKSPACE_DELETED_CLOSE = { code: 4410, reason: 'workspace_deleted' } as const

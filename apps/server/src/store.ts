@@ -61,7 +61,11 @@ import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
 import { CredentialSignInAttemptsRepository } from './store/credential-sign-in-attempts'
 import { CredentialsRepository, type VaultKeyCheck } from './store/credentials'
-import { workspaceFeedIdentity, workspaceMemberExists } from './store/database'
+import {
+  workspaceActiveMemberOfAccount,
+  workspaceFeedIdentity,
+  workspaceMemberExists,
+} from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
@@ -909,6 +913,18 @@ export class StoreDatabase {
    */
   async memberExists(workspaceId: WorkspaceId, memberId: string): Promise<boolean> {
     const [row] = await workspaceMemberExists(fleetDb(this.queries)).all({ workspaceId, memberId })
+    return row !== undefined
+  }
+
+  /**
+   * Whether `accountId` has an active member row in `workspaceId` (POD-8491): the membership test
+   * of a suspended workspace, one allowlisted indexed read that opens no store.
+   */
+  async activeMemberOfAccount(workspaceId: WorkspaceId, accountId: string): Promise<boolean> {
+    const [row] = await workspaceActiveMemberOfAccount(fleetDb(this.queries)).all({
+      workspaceId,
+      accountId,
+    })
     return row !== undefined
   }
 

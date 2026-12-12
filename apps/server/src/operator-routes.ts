@@ -8,7 +8,9 @@
  *   socket frames, job runs) the count and the summed wall time from start to settle; the
  *   process's event-loop delay beside them (when the process measures it). Per workspace its
  *   loop time in the last minute, and beside the process the ten workspaces that took the most
- *   loop time in the last minute (`topLoopTime`, POD-8459): the noisy neighbour, by name.
+ *   loop time in the last minute (`topLoopTime`, POD-8459): the noisy neighbour, by name. Per
+ *   workspace its level (POD-8491): `none`, `read_only`, `suspended` or `deleting`, read in one
+ *   statement for all of them.
  * - `POST /operator/workspaces/<id>/drain`: drain the workspace from this process, reason
  *   `moved`, in the order of POD-8102 (the live host first, whose close releases its hold on the
  *   data composition, then the data host). Its next connection loads it again, here or elsewhere.
@@ -47,6 +49,7 @@ import type { HoldReason, HostedWorkspaceFigures } from './workspace-host'
 import {
   LifecycleRefusal,
   type SettableLevel,
+  type WorkspaceLevel,
   type WorkspaceLifecycle,
 } from './workspace-lifecycle'
 
@@ -85,7 +88,7 @@ export interface OperatorRouteDeps {
   readonly holderId: string
   /** The workspace lifecycle over this process's database (POD-8490). */
   readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift' | 'usageOf'> &
-    Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob'>>
+    Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob' | 'statesOf'>>
 }
 
 /** The suspension kinds the operator sets and lifts here (POD-8490). */
@@ -123,6 +126,8 @@ export interface OperatorWorkspaceFigures {
   readonly statementsLastMinute: number
   /** Event-loop time spent on it in the last minute, ms (POD-8459; a lower bound). */
   readonly loopMsLastMinute: number
+  /** Its level (POD-8491); null where the routes were given no state reader. */
+  readonly level: WorkspaceLevel | null
 }
 
 const NO_ENTRIES: Readonly<Record<WorkspaceEntryPoint, EntryFigures>> = {
@@ -159,7 +164,7 @@ const hostFigures = (figures: HostedWorkspaceFigures | undefined): HostFigures |
     ? null
     : { state: figures.state, holds: figures.holds, loadMs: figures.loadMs ?? null }
 
-/** The figures of every workspace this process holds or did work for, by id. */
+/** The figures of every workspace this process holds or did work for, by id; `level` unread. */
 export function operatorWorkspaceFigures(hosts: OperatorHosts): OperatorWorkspaceFigures[] {
   const data = new Map(hosts.data.figures().map((entry) => [entry.id, entry]))
   const live = new Map((hosts.live?.figures() ?? []).map((entry) => [entry.id, entry]))
@@ -178,6 +183,7 @@ export function operatorWorkspaceFigures(hosts: OperatorHosts): OperatorWorkspac
       entries: activity?.entries ?? NO_ENTRIES,
       statementsLastMinute: activity?.statementsLastMinute ?? 0,
       loopMsLastMinute: activity?.loopMsLastMinute ?? 0,
+      level: null,
     }
   })
 }
@@ -189,16 +195,21 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     if (!hasOperatorToken(c.req.raw, deps.token)) return c.json({ error: 'unauthorized' }, 401)
     return await next()
   })
-  app.get('/operator/workspaces', (c) =>
-    c.json({
+  app.get('/operator/workspaces', async (c) => {
+    const figures = operatorWorkspaceFigures(deps.hosts)
+    const states = await deps.lifecycle.statesOf?.(figures.map((entry) => entry.workspaceId))
+    return c.json({
       process: {
         holderId: deps.holderId,
         loopDelayMs: processLoopDelay() ?? null,
         topLoopTime: topWorkspacesByLoopTime(),
       },
-      workspaces: operatorWorkspaceFigures(deps.hosts),
-    }),
-  )
+      workspaces: figures.map((entry) => ({
+        ...entry,
+        level: states?.get(entry.workspaceId)?.level ?? null,
+      })),
+    })
+  })
   app.post('/operator/workspaces/:id/drain', async (c) => {
     const id = asWorkspaceId(c.req.param('id'))
     const before = {

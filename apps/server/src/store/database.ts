@@ -7,8 +7,12 @@
  * existence reads that open no workspace store (POD-7766, POD-8418).
  */
 
-import { and, eq, sql } from 'drizzle-orm'
-import { WORKSPACE_FEED_IDENTITY, WORKSPACE_MEMBER_EXISTS } from './cross-workspace-allowlist'
+import { and, eq, isNull, sql } from 'drizzle-orm'
+import {
+  WORKSPACE_ACTIVE_MEMBER_OF_ACCOUNT,
+  WORKSPACE_FEED_IDENTITY,
+  WORKSPACE_MEMBER_EXISTS,
+} from './cross-workspace-allowlist'
 import { preparedAcross, preparedGlobal, type StoreTables } from './executor/sync-drizzle'
 
 /**
@@ -73,4 +77,26 @@ export const workspaceMemberExists = preparedAcross(WORKSPACE_MEMBER_EXISTS, (db
       ),
     )
     .prepare(),
+)
+
+/**
+ * THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491): whether an account has an active
+ * member row (not disabled, not removed) in the named workspace. One seek on
+ * `users_account_id_unique (workspace_id, account_id)`; opens no store and loads nothing.
+ */
+export const workspaceActiveMemberOfAccount = preparedAcross(
+  WORKSPACE_ACTIVE_MEMBER_OF_ACCOUNT,
+  (db, t) =>
+    db
+      .select({ id: t.users.id })
+      .from(t.users)
+      .where(
+        and(
+          eq(t.users.workspaceId, sql.placeholder('workspaceId')),
+          eq(t.users.cloudAccountId, sql.placeholder('accountId')),
+          isNull(t.users.disabledAt),
+          isNull(t.users.removedAt),
+        ),
+      )
+      .prepare(),
 )
