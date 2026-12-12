@@ -2364,6 +2364,24 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         jobRunners.push(runner)
         runner.start()
         started.add('worker.jobs')
+        if (opts.workspaces) {
+          const { identityJobRunner } = await import('./identity/identity-changes')
+          if (jobsClosing) return
+          const identityRunner = identityJobRunner({
+            database,
+            workspaceStore,
+            identityOf: async (workspaceId) => {
+              // The job's data hold owns this load's binding until the run ends; teardown
+              // releases it with the store. A worker process builds no live composition.
+              const data = dataHost.loaded(workspaceId)
+              if (!data) throw new Error(`identity job has no data composition for ${workspaceId}`)
+              return { identity: data.identity.workspace, release: () => undefined }
+            },
+          })
+          jobRunners.push(identityRunner)
+          identityRunner.start()
+          started.add('worker.identityChanges')
+        }
         return
       }
       const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS, withServedEffectKinds } =

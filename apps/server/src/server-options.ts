@@ -51,9 +51,9 @@ export interface StartServerOptions {
    */
   identity?: IdentitySeam
   /**
-   * A HOSTED SERVER'S WORKSPACES (POD-8102): what a workspace loaded on demand takes from the
+   * A HOSTED PROCESS'S WORKSPACES (POD-8102): what a workspace loaded on demand takes from the
    * composition root. `identity(id)` is the identity seam of workspace `id`, asked at each
-   * load of its data composition.
+   * load of its data or Sync composition, and released when that composition closes.
    */
   workspaces?: { identity(workspaceId: WorkspaceId): IdentitySeam }
   /**

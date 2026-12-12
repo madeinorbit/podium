@@ -220,6 +220,7 @@ export async function startBackgroundWorker(
   let identity: IdentityFollowing | undefined
   let identityRunner: JobRunner | undefined
   let identityLane: IdentityLane | undefined
+  let releaseIdentity: () => void = () => undefined
   try {
     if (options.workspaces) {
       // LANE `identity` OVER EVERY WORKSPACE (POD-8092): a run opens the seam of its job's
@@ -232,8 +233,10 @@ export async function startBackgroundWorker(
       identityRunner = identityJobRunner({
         database,
         workspaceStore,
-        identityOf: async (workspaceId, store) =>
-          await seams.identity(workspaceId)(identitySeamDeps(store)),
+        identityOf: async (workspaceId, store) => {
+          const identity = await seams.identity(workspaceId)(identitySeamDeps(store))
+          return { identity, release: () => identity.release() }
+        },
         onRun: (result) => {
           for (const listener of ran) listener(result)
         },
@@ -257,6 +260,7 @@ export async function startBackgroundWorker(
       // Opening catches the member rows up before the lane takes over (section 11). The seam
       // names its own workspace, as it does for the server it was handed to.
       const opened = await openServerIdentity(store, { seam: options.identity })
+      releaseIdentity = () => opened.workspace.release()
       identity = await startIdentityFollowing({
         database,
         identity: opened.workspace,
@@ -269,6 +273,7 @@ export async function startBackgroundWorker(
   } catch (err) {
     await identityRunner?.close(0)
     await runner.close(0)
+    releaseIdentity()
     await stores.close()
     await database.close()
     throw err
@@ -289,6 +294,7 @@ export async function startBackgroundWorker(
         await identity?.stop(boundMs)
         await identityRunner?.close(boundMs)
         await runner.close(boundMs)
+        releaseIdentity()
         await stores.close()
         await database.close()
       })()

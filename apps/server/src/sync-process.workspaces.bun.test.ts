@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { IdentityCore, WorkspaceIdentity } from '@podium/identity'
 import {
   asMachineId,
   asSessionId,
@@ -26,7 +27,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import WebSocket from 'ws'
 import { MemberAccessFollower } from './gateway/member-access-follower'
-import { openServerIdentity } from './identity/server-identity'
+import { type IdentitySeamDeps, openServerIdentity } from './identity/server-identity'
 import { effectPublication } from './modules/effects/published-input'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { StoreDatabase } from './store'
@@ -365,14 +366,20 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await until('the member socket drops', () => sync.status().compositions === 0)
   })
 
-  test('the production process entry does not forward the composition fixture', async () => {
+  test('the production process entry forwards workspace seams without the composition fixture', async () => {
     const processEntry = await import('./server-process')
     const syncEntry = await import('./sync-process')
     const start = spyOn(syncEntry, 'startSyncProcess').mockResolvedValue(sync)
+    const workspaces = {
+      identity: () => {
+        throw new Error('the mock does not load a workspace')
+      },
+    }
     try {
       await processEntry.startServerProcess({
         roles: ['sync'],
         mode: 'hosted',
+        workspaces,
         ...{
           composeForTests: () => {
             throw new Error('fixture reached production config')
@@ -381,9 +388,84 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       })
       expect(start).toHaveBeenCalledTimes(1)
       expect(start.mock.calls[0]?.[0]).not.toHaveProperty('composeForTests')
+      expect(start.mock.calls[0]?.[0].workspaces).toBe(workspaces)
     } finally {
       start.mockRestore()
     }
+  })
+
+  test('one Sync process serves two different identity seams and rebinds a dropped workspace', async () => {
+    const cores = new Map<WorkspaceId, IdentityCore>()
+    for (const id of [ALPHA, BETA]) {
+      const identity = await openServerIdentity(await writer.workspace(id), {
+        workspaceId: id,
+        readOnly: true,
+      })
+      cores.set(id, identity.workspace.core)
+      identity.workspace.release()
+    }
+    const opened: { id: WorkspaceId; deps: IdentitySeamDeps; identity: WorkspaceIdentity }[] = []
+    const pooled = await startSyncProcess({
+      location: database.url,
+      mode: 'hosted',
+      trustedProxyHops: 1,
+      workspaces: {
+        identity: (id) => async (deps) => {
+          const core = cores.get(id)
+          if (!core) throw new Error(`unexpected workspace ${id}`)
+          expect(deps.recoveryOnly).toBe(true)
+          const expected = await (await writer.workspace(id)).users.earliestAdmin()
+          expect((await deps.existingMembers()).map((row) => row.memberId)).toContain(expected?.id)
+          const identity = core.workspace(id, {
+            sameDatabase: false,
+            rows: deps.memberRows,
+            cursor: deps.appliedCursor,
+          })
+          spyOn(identity, 'release')
+          opened.push({ id, deps, identity })
+          return identity
+        },
+      },
+    })
+    const clients: Awaited<ReturnType<typeof openFeedClient>>[] = []
+    const connect = async (id: WorkspaceId) => {
+      const client = await openFeedClient(`ws://127.0.0.1:${pooled.port}/feed?cap=sync.http.v1`, {
+        'x-forwarded-proto': 'https',
+        [WORKSPACE_ID_HEADER]: id,
+        cookie: cookies.get(id) as string,
+      })
+      clients.push(client)
+      await client.frame('welcome')
+      return client
+    }
+    try {
+      const alpha = await connect(ALPHA)
+      await connect(BETA)
+      expect(opened.map((entry) => entry.id)).toEqual([ALPHA, BETA])
+      expect(pooled.status().compositions).toBe(2)
+      await alpha.close()
+      await until('the pooled Alpha binding drops', () => pooled.status().compositions === 1)
+      expect(opened[0]?.identity.release).toHaveBeenCalledTimes(1)
+      await connect(ALPHA)
+      expect(opened.map((entry) => entry.id)).toEqual([ALPHA, BETA, ALPHA])
+      expect(opened[2]?.deps.memberRows).not.toBe(opened[0]?.deps.memberRows)
+    } finally {
+      for (const client of clients) await client.close()
+      await pooled.close()
+    }
+    for (const entry of opened) expect(entry.identity.release).toHaveBeenCalledTimes(1)
+  })
+
+  test('a hosted Sync process refuses one identity seam for every workspace', async () => {
+    await expect(
+      startSyncProcess({
+        location: database.url,
+        mode: 'hosted',
+        identity: () => {
+          throw new Error('a refused seam must not open')
+        },
+      }),
+    ).rejects.toThrow('workspaces.identity')
   })
 
   test('self-hosted with no feed identity keeps the activation_pending answer', async () => {
@@ -408,10 +490,16 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   })
 
   test('process close releases the loaded stores', async () => {
+    const identity = await openServerIdentity(await writer.workspace(ALPHA), {
+      workspaceId: ALPHA,
+      readOnly: true,
+    })
+    const releaseIdentity = spyOn(identity.workspace, 'release')
     const closing = await startSyncProcess({
       location: database.url,
       mode: 'hosted',
       trustedProxyHops: 1,
+      workspaces: { identity: () => () => identity.workspace },
     })
     const releases = spyOn(closing.database, 'releaseWorkspace')
     const client = await openFeedClient(`ws://127.0.0.1:${closing.port}/feed?cap=sync.http.v1`, {
@@ -423,11 +511,14 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       await client.frame('welcome')
       await closing.close()
       expect(releases.mock.calls.map(([id]) => id)).toEqual([ALPHA])
+      expect(releaseIdentity).toHaveBeenCalledTimes(1)
       expect(closing.database.workspaceDiagnostics.stores).toBe(0)
     } finally {
       await client.close()
       await closing.close()
       releases.mockRestore()
+      releaseIdentity.mockRestore()
+      identity.workspace.release()
     }
   })
 
@@ -481,6 +572,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
           { admitted() {}, close: async () => {} } as unknown as MemberAccessFollower,
           scale.database,
           template.sendBudget,
+          () => undefined,
         )
       },
     })

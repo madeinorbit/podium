@@ -164,12 +164,10 @@ export interface JobRunnerOptions {
   readonly modulesOf?: (workspaceId: WorkspaceId) => JobModulesHold | undefined
   /**
    * Lane `identity` (required there, refused elsewhere): the identity seam of the job's
-   * workspace, opened for one run and handed to it as `ctx.identity` (POD-7947, POD-8092).
+   * workspace, held for one run and handed to it as `ctx.identity` (POD-7947, POD-8092).
+   * Its hold ends before the store's, on success, failure and abort.
    */
-  readonly identityOf?: (
-    workspaceId: WorkspaceId,
-    store: SessionStore,
-  ) => Promise<WorkspaceIdentity>
+  readonly identityOf?: (workspaceId: WorkspaceId, store: SessionStore) => Promise<JobIdentityHold>
   readonly pollMs?: number
   /**
    * Instead of polling every `pollMs`, sleep until the next due row of this lane among the
@@ -231,6 +229,12 @@ export interface JobModulesHold {
   /** The live composition's modules: the run's `ctx.modules`. */
   readonly modules: RegistryModules
   /** End the hold: called once, when the run ends (also on a throw and on an abort). */
+  release(): void
+}
+
+/** An identity run's hold on the member-row binding of its workspace's current load. */
+export interface JobIdentityHold {
+  readonly identity: WorkspaceIdentity
   release(): void
 }
 
@@ -331,6 +335,7 @@ export class JobRunner {
   private readonly active = new Set<ActiveRun>()
   /** Each run's hold on its workspace's store, by its job hold, while the run has it (POD-8296). */
   private readonly storeHolds = new Map<JobHold, JobStoreHold>()
+  private readonly identityHolds = new Map<JobHold, JobIdentityHold>()
   /** Runs of held kinds among `active`. */
   private activeHeld = 0
   /** Lane `machine-link`: the workspaces with a run now, which run nothing else meanwhile. */
@@ -677,6 +682,7 @@ export class JobRunner {
     let live: JobModulesHold | undefined
     /** The run's hold on its workspace's store, ended with the run (POD-8296). */
     let storeHold: JobStoreHold | undefined
+    let identity: JobIdentityHold | undefined
     // A reaction's handler runs inside its depth scope (POD-7842, design D11).
     let reaction: ReactionScope | undefined
     const result = (outcome: JobRunResult['outcome'], error?: string): JobRunResult => ({
@@ -731,6 +737,22 @@ export class JobRunner {
             : { store: await this.database.workspace(workspaceId), release: () => undefined }
       if (storeHold) this.storeHolds.set(hold, storeHold)
       const store = storeHold?.store
+      if (this.lane === 'identity' && workspaceId !== undefined && store !== undefined) {
+        const opened = await this.options.identityOf?.(workspaceId, store)
+        if (opened) {
+          let released = false
+          identity = {
+            identity: opened.identity,
+            release: () => {
+              if (released) return
+              released = true
+              opened.release()
+            },
+          }
+          this.identityHolds.set(hold, identity)
+        }
+        if (abort.signal.aborted) return result(await this.releaseAfterAbort(hold))
+      }
       if (isReactionKind(kind.kind)) {
         const depth = (payload.data as { depth?: unknown } | undefined)?.depth
         reaction = { reaction: kind.kind, depth: typeof depth === 'number' ? depth : 0, braked: 0 }
@@ -749,10 +771,7 @@ export class JobRunner {
           workspaceId === undefined || store === undefined
             ? undefined
             : this.options.machineQueries?.(workspaceId, store),
-        identity:
-          this.lane === 'identity' && workspaceId !== undefined && store !== undefined
-            ? await this.options.identityOf?.(workspaceId, store)
-            : undefined,
+        identity: identity?.identity,
         payload: payload.data,
         attempt: hold.attempt,
         maxItems: kind.maxItems,
@@ -812,6 +831,8 @@ export class JobRunner {
         return result('failed', message)
       }
     } finally {
+      this.identityHolds.delete(hold)
+      identity?.release()
       live?.release()
       this.storeHolds.delete(hold)
       storeHold?.release()
@@ -1129,7 +1150,10 @@ export class JobRunner {
       ])
       if (timer) clearTimeout(timer)
       // A run still going past the bound keeps no store: the process closes it (POD-8296).
-      for (const run of this.active) this.storeHolds.get(run.hold)?.release()
+      for (const run of this.active) {
+        this.identityHolds.get(run.hold)?.release()
+        this.storeHolds.get(run.hold)?.release()
+      }
       await Promise.all(
         [...this.active]
           .filter((run) => !run.keepHoldAtStop)

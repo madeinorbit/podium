@@ -35,6 +35,7 @@ import {
 import {
   defineIdentityChangeJobs,
   type IdentityFollowing,
+  identityJobRunner,
   membershipCatchUpOfJob,
   startIdentityFollowing,
 } from './identity-changes'
@@ -200,6 +201,98 @@ async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: I
 }
 
 describe('a separate identity database followed by its notices', () => {
+  it('a failed identity job releases its binding before its store hold', async () => {
+    const f = await twoDatabases()
+    const released: string[] = []
+    const runner = identityJobRunner({
+      database: f.app.database,
+      kinds: quickKinds(),
+      workspaceStore: async () => ({ store: f.app, release: () => void released.push('store') }),
+      identityOf: async () => ({
+        identity: {
+          ...f.workspace,
+          catchUp: async () => {
+            throw new Error('identity unavailable')
+          },
+        },
+        release: () => {
+          f.workspace.release()
+          released.push('identity')
+        },
+      }),
+    })
+    try {
+      await f.app.database.jobs.schedule({
+        workspace: f.app.workspaceId,
+        kind: IDENTITY_MEMBERSHIP_CATCH_UP.kind,
+        key: '',
+        lane: 'identity',
+        delayMs: 0,
+        payloadJson: null,
+      })
+      expect(
+        await runner.runNow(IDENTITY_MEMBERSHIP_CATCH_UP.kind, f.app.workspaceId),
+      ).toMatchObject({
+        outcome: 'failed',
+        error: 'identity unavailable',
+      })
+      expect(released).toEqual(['identity', 'store'])
+    } finally {
+      await runner.close(0)
+    }
+  })
+
+  it('shutdown releases an unfinished identity job before its store, once', async () => {
+    const f = await twoDatabases()
+    const released: string[] = []
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const runner = identityJobRunner({
+      database: f.app.database,
+      kinds: quickKinds(),
+      workspaceStore: async () => ({ store: f.app, release: () => void released.push('store') }),
+      identityOf: async () => ({
+        identity: {
+          ...f.workspace,
+          catchUp: async () => {
+            entered()
+            await gate
+            return { applied: 0 }
+          },
+        },
+        release: () => {
+          f.workspace.release()
+          released.push('identity')
+        },
+      }),
+    })
+    await f.app.database.jobs.schedule({
+      workspace: f.app.workspaceId,
+      kind: IDENTITY_MEMBERSHIP_CATCH_UP.kind,
+      key: '',
+      lane: 'identity',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    const running = runner.runNow(IDENTITY_MEMBERSHIP_CATCH_UP.kind, f.app.workspaceId)
+    try {
+      await started
+      await runner.close(0)
+      expect(released).toEqual(['identity', 'store'])
+    } finally {
+      finish()
+      await running
+      await runner.close(0)
+    }
+    expect(released.filter((resource) => resource === 'identity')).toHaveLength(1)
+  })
+
   it('a change made elsewhere reaches the member rows by its notice, through a job', async () => {
     const f = await twoDatabases()
     const following = await follow(f)

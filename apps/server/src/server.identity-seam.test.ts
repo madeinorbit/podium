@@ -41,6 +41,7 @@ describe('startServer identity seam', () => {
         // Only what the server calls at boot is stood in; nothing else is reached here.
         return {
           workspaceId: 'ws_seam',
+          release: () => undefined,
           core: {
             accounts: {},
             capabilities: () => ({ adminEndDeviceSignIn: false }),
@@ -145,6 +146,7 @@ describe('startServer identity seam: memberships pending at boot', () => {
       identity: async (deps) =>
         ({
           workspaceId: 'ws_seam_pending',
+          release: () => undefined,
           core: {
             accounts: {},
             capabilities: () => ({ adminEndDeviceSignIn: false }),
@@ -223,6 +225,7 @@ function announcingSeam(state: {
   return async (deps: IdentitySeamDeps) =>
     ({
       workspaceId: 'ws_seam_notices',
+      release: () => undefined,
       membershipStorage: 'separate',
       core: {
         accounts: {},

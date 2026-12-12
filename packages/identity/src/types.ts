@@ -183,8 +183,11 @@ export interface IdentityCore {
    * `resolve` joins the membership onto the same statement.
    */
   credentials: CredentialOperations
-  /** The workspace-bound half. A server process holds exactly one. */
-  workspace(id: string, members: MemberRowsBinding): WorkspaceIdentity
+  /**
+   * With member rows: hold their current load's binding until release. Without them: a
+   * platform handle that keeps no binding, so it cannot capture a concurrent or later load.
+   */
+  workspace(id: string, members?: MemberRowsBinding): WorkspaceIdentity
   /**
    * The account's member in every workspace it has a live (active or disabled) membership of,
    * in one statement: the workspaces a sign-in of this account could have open sockets in
@@ -207,6 +210,11 @@ export interface IdentityCore {
 }
 
 export interface WorkspaceIdentity {
+  /**
+   * End this hold once its work has settled, before its member-row store closes. Idempotent.
+   * The last release lets the next load bind anew.
+   */
+  release(): void
   /** Whether memberships and application member rows commit in the same database. */
   readonly membershipStorage?: 'shared' | 'separate'
   /**

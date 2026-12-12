@@ -135,8 +135,10 @@ export interface SyncProcessOptions {
   readonly mode?: ServerMode
   readonly port?: number
   readonly host?: string
-  /** Hosted: the identity seam the cloud's root passes (`startServer({ identity })`). */
+  /** The identity seam of a self-hosted process. Hosted processes use `workspaces`. */
   readonly identity?: IdentitySeam
+  /** The identity seam of each hosted workspace, asked at every load. */
+  readonly workspaces?: { identity(workspaceId: WorkspaceId): IdentitySeam }
   /** The effect kinds the server serves, for `kindTokens`. Default {@link SERVED_EFFECT_KINDS}. */
   readonly effectKinds?: readonly string[]
   /** The machine a self-hosted server runs on, for the same-machine rule. Hosted: null. */
@@ -258,6 +260,7 @@ export class SyncWorkspace {
     private readonly database: StoreDatabase,
     /** The queued bytes its sockets may hold (POD-8093): a share of the process's. */
     readonly sendBudget: OrderedSendBudget,
+    private readonly releaseIdentity: () => void,
   ) {}
 
   close(): Promise<void> {
@@ -265,6 +268,7 @@ export class SyncWorkspace {
       try {
         await this.follower.close()
       } finally {
+        this.releaseIdentity()
         await this.database.releaseWorkspace(this.id)
       }
     })()
@@ -294,6 +298,11 @@ async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
 
 export async function startSyncProcess(options: SyncProcessOptions): Promise<SyncProcessHandle> {
   const mode = options.mode ?? 'self-hosted'
+  if (mode === 'hosted' && options.identity !== undefined) {
+    throw new Error(
+      'a hosted Sync process takes its identity seams per workspace: workspaces.identity',
+    )
+  }
   const routerAddresses = resolveRouterAddresses(process.env, options.routerAddresses)
   const effectKinds = options.effectKinds ?? SERVED_EFFECT_KINDS
   const hostMachine: HostMachine = mode === 'hosted' ? null : (options.hostMachine ?? null)
@@ -320,15 +329,17 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
   async function compose(id: WorkspaceId): Promise<SyncWorkspace> {
     const store = await step('opening the workspace store', () => database.workspace(id))
     let workspace: SyncWorkspace | undefined
+    let releaseIdentity: () => void = () => undefined
     try {
       const identity = await step('opening the identity', () =>
         openServerIdentity(store, {
           ...(mode === 'hosted' ? { workspaceId: id } : {}),
-          seam: options.identity,
+          seam: mode === 'hosted' ? options.workspaces?.identity(id) : options.identity,
           // Resolving a sign-in here stamps no last-seen time: this process writes nothing.
           readOnly: true,
         }),
       )
+      releaseIdentity = () => identity.workspace.release()
       const memberOfRequest = createMemberOfRequest({
         workspaceId: id,
         identity: identity.workspace,
@@ -393,6 +404,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
         follower,
         database,
         workspaceSendBudget(mode !== 'hosted'),
+        releaseIdentity,
       )
       const composed = workspace
       follower.recheckSockets = (memberId) => {
@@ -405,7 +417,10 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       return workspace
     } catch (error) {
       if (workspace) await workspace.close()
-      else await database.releaseWorkspace(id)
+      else {
+        releaseIdentity()
+        await database.releaseWorkspace(id)
+      }
       throw error
     }
   }

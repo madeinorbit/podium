@@ -129,143 +129,151 @@ export async function composeData(process: DataProcess, id: WorkspaceId): Promis
 
 async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<DataComposition> {
   const store = await process.database.workspace(id)
-  if (process.capabilities.mode === 'hosted' && store.vaultProblem !== undefined) {
-    log.error("this process cannot open the workspace's vault key; it does not serve it", {
-      workspaceId: id,
-      problem: store.vaultProblem,
-    })
-    await process.database.releaseWorkspace(id)
-    throw new Error(`the vault of workspace ${id} cannot use its key`)
-  }
-  // The Ledger drains the store's change capture (POD-6920); once per database.
-  await store.attachChangeLog()
-  // HOW THIS PROCESS WRITES THE WORKSPACE'S RECORDS (POD-7755), composed before the identity
-  // opens: opening it writes member rows (the hosted boot catch-up, the seam's membership
-  // operations, the self-hosted upgrade), and a member write is a change-log commit the store
-  // refuses until this composition exists (POD-6939). The registry takes it rather than
-  // composing a second one on the same store.
-  const { ledger, effectExecutors } = composeWorkspaceLedger(store, { now: Date.now })
-  const files = process.files.forWorkspace(id)
-  const transcriptLake = await transcriptLakeStorage(process, store, files, id)
-  // THE IDENTITY OF THIS WORKSPACE (POD-6746): one workspace-bound core, built on this store
-  // or handed in through the seam. Everything that signs someone in or asks who a request is
-  // goes through it.
-  const hosted = process.capabilities.mode === 'hosted'
-  const identity = await openServerIdentity(store, {
-    ...(hosted ? { workspaceId: id } : {}),
-    // A hosted workspace's seam is asked per workspace; a server that is not hosted has one.
-    seam: hosted ? process.options.workspaces?.identity(id) : process.options.identity,
-    readOnly: process.recoveryOnly,
-    newMemberId: process.options.newMemberIdForTests,
-  })
-  const credentials = memberCredentials(store.users, () => identity.workspace.core.accounts)
-  /**
-   * WHO A REQUEST IS: ONE FUNCTION FOR EVERY TRANSPORT (POD-6746).
-   *
-   * HTTP, tRPC, the file routes, sync, the socket upgrade and the auth routes all call
-   * `memberOfRequest`: device sign-in, account, active membership, member. A request without
-   * a sign-in is the sole active member only under the same-machine rule, which lives in the
-   * identity package (section 5.5) and ends when a second membership is active.
-   *
-   * The request must be the one the HTTP app sees: its `x-podium-peer-address` is the peer
-   * the native server reported.
-   */
-  const memberOfRequest = createMemberOfRequest({
-    workspaceId: store.workspaceId,
-    identity: identity.workspace,
-    users: store.users,
-    trustedProxyHops: process.trustedProxyHops,
-    hostMachine: process.hostMachine,
-    publicUrl: process.claimedPublicUrl,
-  })
-  // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the write
-  // receipt and the live feed answer identity, floor and access moves from one unit.
-  const serving = workspaceFeedPosition(store, ledger.ledger.authority, Date.now)
-  // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
-  // A Sync process only reads it, and no socket of this process admits saved data any more, so
-  // a first `/feed` on a fresh database would otherwise wait for a first HTTP read to mint it.
-  if (process.runs.api && !process.recoveryOnly && !process.rehearsal) await serving.identity()
-  const events = new DataEvents()
-  // WHAT A REQUEST MAY REACH (POD-8186), on this composition's ledger: a live composition takes
-  // the same set and registers the families it still serves on it.
-  const { services, ports } = await composeApiServices({
-    store,
-    ledger,
-    serving,
-    now: Date.now,
-    events,
-    files,
-    ...(transcriptLake ? { transcriptLake } : {}),
-    capabilities: process.capabilities,
-    logIngest: process.logWriters.logs,
-    ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
-    ...(process.pairingCodes ? { pairingCodes: process.pairingCodes } : {}),
-    hostMachine: store.hostMachine,
-    servesHub: process.role.hub,
-    // The installation's id where this workspace is the installation's, as the live
-    // composition reads it; the database's otherwise.
-    installationId: async () => {
-      const facts = process.installation.peek()
-      return facts?.workspaceId === id
-        ? facts.identity.installationId
-        : (await store.secrets.installationIdentity()).installationId
-    },
-    memberCredentials: credentials,
-  })
-  // A PLUGIN'S HOOKS (POD-8184): ended first at the close, before the events stop.
-  let endPlugins: () => void = () => undefined
-  const composition: DataComposition = {
-    id,
-    store,
-    ledger,
-    effectExecutors,
-    services,
-    ports,
-    capabilities: process.capabilities,
-    files,
-    ...(transcriptLake ? { transcriptLake } : {}),
-    issueCreator: issueCreator(store),
-    identity,
-    memberOfRequest,
-    credentials,
-    events,
-    syncServing: { authority: ledger.ledger.authority, serving },
-    signInEnded: async (_deviceSignInId, accountId) => {
-      if (accountId === null) return
-      try {
-        const members = await identity.workspace.core.membersOfAccount(accountId)
-        for (const member of members) {
-          store.database.wakeUps.publishMemberAccess(
-            asWorkspaceId(member.workspaceId),
-            asUserId(member.memberId),
-          )
-        }
-      } catch (err) {
-        log.warn('could not announce a sign-in ended; the socket heartbeat will recheck', { err })
-      }
-    },
-    // The identity holds nothing to close: its core lives on the store's database.
-    close: async () => {
-      endPlugins()
-      try {
-        await ledger.flush()
-      } finally {
-        events.close()
-        await process.database.releaseWorkspace(id)
-      }
-    },
-  }
-  // EVERY PLUGIN, PER WORKSPACE (POD-8184): its services and data events, in every process that
-  // builds this composition. A hook that throws fails the load: the composition closes.
+  let identityToRelease: ServerIdentity | undefined
   try {
-    endPlugins = openPluginHooks(process.options.plugins, id, (plugin) =>
-      plugin.onWorkspace?.({ id, services, events }),
-    )
+    if (process.capabilities.mode === 'hosted' && store.vaultProblem !== undefined) {
+      log.error("this process cannot open the workspace's vault key; it does not serve it", {
+        workspaceId: id,
+        problem: store.vaultProblem,
+      })
+      await process.database.releaseWorkspace(id)
+      throw new Error(`the vault of workspace ${id} cannot use its key`)
+    }
+    // The Ledger drains the store's change capture (POD-6920); once per database.
+    await store.attachChangeLog()
+    // HOW THIS PROCESS WRITES THE WORKSPACE'S RECORDS (POD-7755), composed before the identity
+    // opens: opening it writes member rows (the hosted boot catch-up, the seam's membership
+    // operations, the self-hosted upgrade), and a member write is a change-log commit the store
+    // refuses until this composition exists (POD-6939). The registry takes it rather than
+    // composing a second one on the same store.
+    const { ledger, effectExecutors } = composeWorkspaceLedger(store, { now: Date.now })
+    const files = process.files.forWorkspace(id)
+    const transcriptLake = await transcriptLakeStorage(process, store, files, id)
+    // THE IDENTITY OF THIS WORKSPACE (POD-6746): one workspace-bound core, built on this store
+    // or handed in through the seam. Everything that signs someone in or asks who a request is
+    // goes through it.
+    const hosted = process.capabilities.mode === 'hosted'
+    const identity = await openServerIdentity(store, {
+      ...(hosted ? { workspaceId: id } : {}),
+      // A hosted workspace's seam is asked per workspace; a server that is not hosted has one.
+      seam: hosted ? process.options.workspaces?.identity(id) : process.options.identity,
+      readOnly: process.recoveryOnly,
+      newMemberId: process.options.newMemberIdForTests,
+    })
+    identityToRelease = identity
+    const credentials = memberCredentials(store.users, () => identity.workspace.core.accounts)
+    /**
+     * WHO A REQUEST IS: ONE FUNCTION FOR EVERY TRANSPORT (POD-6746).
+     *
+     * HTTP, tRPC, the file routes, sync, the socket upgrade and the auth routes all call
+     * `memberOfRequest`: device sign-in, account, active membership, member. A request without
+     * a sign-in is the sole active member only under the same-machine rule, which lives in the
+     * identity package (section 5.5) and ends when a second membership is active.
+     *
+     * The request must be the one the HTTP app sees: its `x-podium-peer-address` is the peer
+     * the native server reported.
+     */
+    const memberOfRequest = createMemberOfRequest({
+      workspaceId: store.workspaceId,
+      identity: identity.workspace,
+      users: store.users,
+      trustedProxyHops: process.trustedProxyHops,
+      hostMachine: process.hostMachine,
+      publicUrl: process.claimedPublicUrl,
+    })
+    // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the write
+    // receipt and the live feed answer identity, floor and access moves from one unit.
+    const serving = workspaceFeedPosition(store, ledger.ledger.authority, Date.now)
+    // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
+    // A Sync process only reads it, and no socket of this process admits saved data any more, so
+    // a first `/feed` on a fresh database would otherwise wait for a first HTTP read to mint it.
+    if (process.runs.api && !process.recoveryOnly && !process.rehearsal) await serving.identity()
+    const events = new DataEvents()
+    // WHAT A REQUEST MAY REACH (POD-8186), on this composition's ledger: a live composition takes
+    // the same set and registers the families it still serves on it.
+    const { services, ports } = await composeApiServices({
+      store,
+      ledger,
+      serving,
+      now: Date.now,
+      events,
+      files,
+      ...(transcriptLake ? { transcriptLake } : {}),
+      capabilities: process.capabilities,
+      logIngest: process.logWriters.logs,
+      ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
+      ...(process.pairingCodes ? { pairingCodes: process.pairingCodes } : {}),
+      hostMachine: store.hostMachine,
+      servesHub: process.role.hub,
+      // The installation's id where this workspace is the installation's, as the live
+      // composition reads it; the database's otherwise.
+      installationId: async () => {
+        const facts = process.installation.peek()
+        return facts?.workspaceId === id
+          ? facts.identity.installationId
+          : (await store.secrets.installationIdentity()).installationId
+      },
+      memberCredentials: credentials,
+    })
+    // A PLUGIN'S HOOKS (POD-8184): ended first at the close, before the events stop.
+    let endPlugins: () => void = () => undefined
+    const composition: DataComposition = {
+      id,
+      store,
+      ledger,
+      effectExecutors,
+      services,
+      ports,
+      capabilities: process.capabilities,
+      files,
+      ...(transcriptLake ? { transcriptLake } : {}),
+      issueCreator: issueCreator(store),
+      identity,
+      memberOfRequest,
+      credentials,
+      events,
+      syncServing: { authority: ledger.ledger.authority, serving },
+      signInEnded: async (_deviceSignInId, accountId) => {
+        if (accountId === null) return
+        try {
+          const members = await identity.workspace.core.membersOfAccount(accountId)
+          for (const member of members) {
+            store.database.wakeUps.publishMemberAccess(
+              asWorkspaceId(member.workspaceId),
+              asUserId(member.memberId),
+            )
+          }
+        } catch (err) {
+          log.warn('could not announce a sign-in ended; the socket heartbeat will recheck', { err })
+        }
+      },
+      close: async () => {
+        endPlugins()
+        try {
+          await ledger.flush()
+        } finally {
+          events.close()
+          identity.workspace.release()
+          await process.database.releaseWorkspace(id)
+        }
+      },
+    }
+    // EVERY PLUGIN, PER WORKSPACE (POD-8184): its services and data events, in every process that
+    // builds this composition. A hook that throws fails the load: the composition closes.
+    try {
+      endPlugins = openPluginHooks(process.options.plugins, id, (plugin) =>
+        plugin.onWorkspace?.({ id, services, events }),
+      )
+    } catch (error) {
+      await composition.close()
+      throw error
+    }
+    return composition
   } catch (error) {
-    await composition.close()
+    identityToRelease?.workspace.release()
+    await process.database.releaseWorkspace(id)
     throw error
   }
-  return composition
 }
 
 /** What a feed position reads of the workspace's authority. */

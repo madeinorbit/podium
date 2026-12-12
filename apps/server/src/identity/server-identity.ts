@@ -2,15 +2,15 @@
  * THE SERVER'S IDENTITY (POD-6746; docs/design/people-and-sign-in.md, sections
  * 2.1 and 3).
  *
- * One `WorkspaceIdentity` per server process, and the server does not know
+ * One `WorkspaceIdentity` per loaded workspace, and the server does not know
  * which database is behind it:
  *
  * - a self-hosted server builds the core on its own store, with the
  *   self-hosted edition configuration, and binds the workspace `local`;
  * - a hosted composition root builds one identity core on Postgres for its
- *   process and hands the server the workspace half of it through
- *   `startServer({ identity })`. The option is a function because what it
- *   needs from the server exists only after the server has opened its store.
+ *   process and hands each load its workspace half through `workspaces.identity`.
+ *   Each seam is called once its load's store exists, and the load releases the
+ *   binding before dropping that store.
  *
  * Nothing else in the server chooses between the two. What the server gives
  * the hosted function is over the workspace database; none of it is a secret
@@ -53,7 +53,7 @@ export interface IdentitySeamDeps {
   /**
    * Every member row of the workspace database, disabled ones included, IN
    * CREATION ORDER, EARLIEST FIRST (rows created at the same instant are
-   * ordered by member id). Read-only. A hosted root calls it once per boot,
+   * ordered by member id). Read-only. A hosted root calls it at each load,
    * before the server serves, to adopt the rows that carry an account id and
    * to find the earliest enabled admin row without one.
    */
@@ -133,15 +133,20 @@ export async function openServerIdentity(
   }
   if (opts.seam) {
     const workspace = await opts.seam(identitySeamDeps(store, { recoveryOnly: opts.readOnly }))
-    if (opts.workspaceId !== undefined && workspace.workspaceId !== opts.workspaceId) {
-      throw new Error(
-        `the identity seam bound workspace ${workspace.workspaceId}, but this server loaded ${workspaceId}`,
-      )
+    try {
+      if (opts.workspaceId !== undefined && workspace.workspaceId !== opts.workspaceId) {
+        throw new Error(
+          `the identity seam bound workspace ${workspace.workspaceId}, but this server loaded ${workspaceId}`,
+        )
+      }
+      // Hosted: the memberships live elsewhere, so bring the member rows up to date before
+      // anything is served. Later changes run as identity jobs in the background worker.
+      if (!opts.readOnly) await workspace.catchUp()
+      return { workspace, local: false }
+    } catch (error) {
+      workspace.release()
+      throw error
     }
-    // Hosted: the memberships live elsewhere, so the member rows are brought
-    // up to date before anything is served (section 11). startServer owns the timer.
-    if (!opts.readOnly) await workspace.catchUp()
-    return { workspace, local: false }
   }
 
   const core = await createIdentityCore({

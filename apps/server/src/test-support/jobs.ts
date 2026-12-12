@@ -67,7 +67,10 @@ function bound(lane: string, workspace: string, target: RunJobTarget) {
   if (lane !== 'identity') return {}
   const identity = target.identity
   if (!identity) throw new Error(`job ${target.kind} runs on lane identity: pass identity`)
-  return { workspaces: () => [workspace as WorkspaceId], identityOf: async () => identity }
+  return {
+    workspaces: () => [workspace as WorkspaceId],
+    identityOf: async () => ({ identity, release: () => undefined }),
+  }
 }
 
 /** A runner over `kinds` that never polls: tests call `runNow`. */

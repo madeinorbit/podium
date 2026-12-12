@@ -75,7 +75,7 @@ export function membershipOperations(
 ): MembershipOperations & LegacyLinkImporter {
   const { runtime } = engine
   const { workspaceId } = workspace
-  const rows = workspace.binding.rows
+  const rows = workspace.binding?.rows
   const localAccounts = runtime.config.accounts === 'local'
   const db = () => runtime.db()
 
@@ -208,7 +208,7 @@ export function membershipOperations(
         if (input.by === 'upgrade') {
           // A member row that exists and has no membership (section 8.2).
           if (id === undefined || (await membership(id))) return refuse('not-allowed')
-          if (!(await rows.exists?.(id))) return refuse('not-allowed')
+          if (!(await rows?.exists?.(id))) return refuse('not-allowed')
         } else {
           // The first membership of a workspace that has none: its admin.
           if (input.role !== 'admin' || input.status !== 'active') return refuse('not-allowed')
@@ -268,7 +268,7 @@ export function membershipOperations(
         const existing = link.memberId === null ? undefined : await membership(memberId)
         if (existing && existing.status !== 'invited') return refuse('not-allowed')
         if (!existing) {
-          if (link.memberId !== null && !(await rows.exists?.(memberId)))
+          if (link.memberId !== null && !(await rows?.exists?.(memberId)))
             return refuse('not-allowed')
           await engine.write(
             {
@@ -328,7 +328,7 @@ export function membershipOperations(
           const existing = await membership(memberId)
           if (!existing) {
             // A member row without a membership (a move): the invitation binds to it.
-            if (!(await rows.exists?.(memberId))) return refuse('not-allowed')
+            if (!(await rows?.exists?.(memberId))) return refuse('not-allowed')
             await engine.write({ ...facts, memberId }, 'insert', input.actor)
           } else if (
             existing.status === 'removed' ||

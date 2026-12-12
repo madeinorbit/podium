@@ -5,12 +5,12 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { MemberWrite } from '@podium/identity'
+import { createIdentityCore, type MemberWrite } from '@podium/identity'
 import { firstAdminMemberId, newMemberId } from '@podium/model'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
-import { identitySeamDeps } from './server-identity'
+import { identitySeamDeps, openServerIdentity } from './server-identity'
 
 describe('the identity seam', () => {
   let dir: string
@@ -78,5 +78,106 @@ describe('the identity seam', () => {
     expect(await identitySeamDeps(store).appliedCursor.read()).toBe(7)
     await deps.appliedCursor.write(8)
     expect(await store.settings.appliedMembershipVersion()).toBe(8)
+  })
+
+  async function coreOnStore() {
+    return await createIdentityCore({
+      database: store.identityDatabase(),
+      secret: 'test-identity-binding-secret-with-no-production-use',
+      loginMethods: { password: true },
+      mail: null,
+      selfSignUp: false,
+      accounts: 'local',
+      hosts: { kind: 'self-hosted' },
+      sameMachine: null,
+      rateLimit: { storage: 'memory' },
+      newMemberId,
+    })
+  }
+
+  it('keeps overlapping binding holds until the last release and ignores a repeated old release', async () => {
+    const core = await coreOnStore()
+    const firstWrite = vi.fn(async (_write: MemberWrite) => {})
+    const nextWrite = vi.fn(async (_write: MemberWrite) => {})
+    const first = core.workspace(store.workspaceId, {
+      rows: { write: firstWrite },
+      sameDatabase: true,
+    })
+    const overlapping = core.workspace(store.workspaceId, {
+      rows: { write: firstWrite },
+      sameDatabase: true,
+    })
+    first.release()
+    const member = await overlapping.memberships.adopt({
+      by: 'setup',
+      role: 'admin',
+      status: 'active',
+      account: { kind: 'new', name: 'Binding member' },
+    })
+    expect(firstWrite).toHaveBeenCalledTimes(1)
+    overlapping.release()
+    const next = core.workspace(store.workspaceId, {
+      rows: { write: nextWrite },
+      sameDatabase: true,
+    })
+    first.release()
+    overlapping.release()
+    try {
+      if (!member.account) throw new Error('an active member needs an account')
+      await core.accounts.updateProfile(member.account.id, { name: 'New binding' })
+      expect(firstWrite).toHaveBeenCalledTimes(1)
+      expect(nextWrite).toHaveBeenCalledTimes(1)
+    } finally {
+      next.release()
+    }
+  })
+
+  it('releases a seam binding when its opening catch-up fails', async () => {
+    const core = await coreOnStore()
+    const workspace = core.workspace(store.workspaceId, {
+      rows: store.users.memberRows,
+      sameDatabase: false,
+      cursor: identitySeamDeps(store).appliedCursor,
+    })
+    const release = vi.spyOn(workspace, 'release')
+    vi.spyOn(workspace, 'catchUp').mockRejectedValue(new Error('catch-up unavailable'))
+    await expect(openServerIdentity(store, { seam: () => workspace })).rejects.toThrow(
+      'catch-up unavailable',
+    )
+    expect(release).toHaveBeenCalledOnce()
+  })
+
+  it('a platform handle never captures a load, even while the handle remains alive', async () => {
+    const core = await coreOnStore()
+    const elsewhere = core.workspace(store.workspaceId)
+    const member = await elsewhere.memberships.adopt({
+      by: 'setup',
+      role: 'admin',
+      status: 'active',
+      account: { kind: 'new', name: 'Platform member' },
+    })
+    const loaded = await openServerIdentity(store, {
+      seam: (deps) =>
+        core.workspace(store.workspaceId, {
+          sameDatabase: false,
+          rows: deps.memberRows,
+          cursor: deps.appliedCursor,
+        }),
+    })
+    try {
+      elsewhere.release()
+      expect(await store.users.get(member.memberId as never)).toMatchObject({
+        displayName: 'Platform member',
+      })
+      expect(await store.settings.appliedMembershipVersion()).toBe(1)
+      if (!member.account) throw new Error('an active member needs an account')
+      await core.accounts.updateProfile(member.account.id, { name: 'Changed while loaded' })
+      await loaded.workspace.catchUp()
+      expect(await store.users.get(member.memberId as never)).toMatchObject({
+        displayName: 'Changed while loaded',
+      })
+    } finally {
+      loaded.workspace.release()
+    }
   })
 })

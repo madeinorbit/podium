@@ -366,6 +366,7 @@
     "apps/server/src/relay.model-catalog.test.ts": "Saved model reports publish USE-level machine access records and survive server restart on both engines (POD-8008).",
     "apps/server/src/repo-registry.test.ts": "Registration writes and their machine setting revisions run on both engines.",
     "apps/server/src/router.setup.test.ts": "A lean-gate boot-wiring file: the server router's construction and required wiring over a store, held on both engines (POD-6994). The gate's other three boot-wiring files open no store.",
+    "apps/server/src/server.identity-lifecycle.test.ts": "Hosted data reloads and worker identity jobs must release their bindings and use fresh workspace stores on both engines.",
     "apps/server/src/session-companions.test.ts": "Personal session state and machine companion records must preserve publication and visibility behavior on both store engines.",
     "apps/server/src/session-create.statement-count.test.ts": "The session create statement pins (in process and tRPC sessions.create, POD-6983). The in-process pins hold the same counts on both engines; the three tRPC pins run on SQLite only, with the reason in the file (POD-6994).",
     "apps/server/src/setup-enrollment.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

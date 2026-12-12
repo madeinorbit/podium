@@ -126,10 +126,18 @@ export function workspaceIdentity(
 
   // A separate identity database announces its changes (section 11.3); member rows in the
   // identity database itself change in the membership's own transaction and need none.
-  const notices = workspace.binding.sameDatabase ? undefined : runtime.config.changeNotices
+  const notices =
+    workspace.binding && !workspace.binding.sameDatabase ? runtime.config.changeNotices : undefined
   return {
+    release: () => workspace.release(),
     workspaceId,
-    membershipStorage: workspace.binding.sameDatabase ? 'shared' : 'separate',
+    ...(workspace.binding
+      ? {
+          membershipStorage: workspace.binding.sameDatabase
+            ? ('shared' as const)
+            : ('separate' as const),
+        }
+      : {}),
     ...(notices
       ? {
           followChanges: (follower) => followWorkspaceChanges(notices, workspaceId, follower),

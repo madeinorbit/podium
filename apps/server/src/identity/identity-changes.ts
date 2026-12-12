@@ -245,7 +245,8 @@ export async function startIdentityFollowing(
     : identityJobRunner({
         database,
         workspaces: () => [workspaceId],
-        identityOf: async () => identity,
+        // The following's caller owns this binding until the following stops.
+        identityOf: async () => ({ identity, release: () => undefined }),
         workspaceStore: keptJobStore(store),
         ...(options.sleepCapMs === undefined ? {} : { sleepCapMs: options.sleepCapMs }),
         ...(options.kinds ? { kinds: options.kinds } : {}),

@@ -355,6 +355,7 @@ describe('boundaries that do carry, next to the ones that do not', () => {
     // workspace where nobody is signed in.
     const hosted = {
       workspaceId: 'ws_hosted',
+      release: () => undefined,
       core: {
         accounts: {},
         capabilities: () => ({ adminEndDeviceSignIn: false }),

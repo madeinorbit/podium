@@ -133,6 +133,7 @@ test('opens the identity of a fresh hosted workspace whose catch-up writes a mem
   const seam: IdentitySeam = async (deps) =>
     ({
       workspaceId: CATCH_UP,
+      release: () => undefined,
       core: {
         accounts: {},
         capabilities: () => ({ adminEndDeviceSignIn: false }),
