@@ -36,13 +36,17 @@
  * they are gone already, and the next machine process runs the recovery pass of an unclean end.
  */
 
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createLogger } from '@podium/logger'
-import type { ChildCommand } from '@podium/runtime/child-supervisor'
+import { createLogger, describeError } from '@podium/logger'
+import type { ChildCommand, ChildSupervisorOptions } from '@podium/runtime/child-supervisor'
 import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
-import { setParentControlLink } from '@podium/runtime/parent-control'
+import {
+  type ParentControlLink,
+  parentControlLink,
+  setParentControlLink,
+} from '@podium/runtime/parent-control'
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
 import { LOCAL_PIPE_SECRET_ENV } from './modules/machine-queries/pipe'
@@ -131,6 +135,30 @@ export function machineChildCommand(input: {
 }
 
 /** The child's address once it said `ready` (`port` from its `ready`, Windows only). */
+/**
+ * THE PARENT'S ANSWER TO ITS MACHINE CHILD'S ASK (POD-8168 E). The child runs the operations
+ * engine, but an update's swap and handover replace the whole server, the parent included: the
+ * ask goes on to this process's own supervisor, and its answer comes back down. A parent with no
+ * supervisor refuses, so the operation reads "cannot restart" instead of waiting.
+ */
+export function forwardToSupervisor(
+  link: () => ParentControlLink | undefined = parentControlLink,
+): NonNullable<ChildSupervisorOptions['onControlRequest']> {
+  return (request, respond) => {
+    const requestId = typeof request.requestId === 'string' ? request.requestId : randomUUID()
+    const refused = (error: string) => respond({ requestId, kind: request.kind, ok: false, error })
+    const line = link()
+    if (line?.open() !== true) {
+      refused('this server has no supervisor to ask')
+      return
+    }
+    line.request(requestId, request).then(
+      (result) => respond(result),
+      (error: unknown) => refused(describeError(error)),
+    )
+  }
+}
+
 export function machineChildAddress(
   location: string,
   command: ChildCommand,

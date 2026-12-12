@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
-import { createLogger, describeError } from '@podium/logger'
+import { createLogger } from '@podium/logger'
 import {
   asMachineId,
   asUserId,
@@ -56,7 +56,7 @@ import {
   type LoopProfileCapture,
   takeProfileRequest,
 } from '@podium/runtime/loop-profile-capture'
-import { parentControlLink, supervisorLineOpen } from '@podium/runtime/parent-control'
+import { supervisorLineOpen } from '@podium/runtime/parent-control'
 import {
   drainHeavyStatementReads,
   formatQueryCost,
@@ -140,7 +140,7 @@ import { composeLive, type LiveComposition } from './live/live-composition'
 import { OwnershipRecheck } from './live/ownership-recheck'
 import { SessionRegistry } from './live/relay'
 import { registerLocateProofRoute } from './locate-proof-route'
-import { machineChildCommand } from './machine-child'
+import { forwardToSupervisor, machineChildCommand } from './machine-child'
 import { runsInMachineChild } from './machine-child-procedures'
 import { registerMcpRoute } from './mcp-route'
 import { memberLinks } from './member-links'
@@ -2802,20 +2802,7 @@ async function bootServer(
             ? {}
             : { pipeSecret: machineQueryPipe.pipe.secret }),
         }),
-      (request, respond) => {
-        const requestId = typeof request.requestId === 'string' ? request.requestId : randomUUID()
-        const refused = (error: string) =>
-          respond({ requestId, kind: request.kind, ok: false, error })
-        const line = parentControlLink()
-        if (line?.open() !== true) {
-          refused('this server has no supervisor to ask')
-          return
-        }
-        line.request(requestId, request).then(
-          (result) => respond(result),
-          (error: unknown) => refused(describeError(error)),
-        )
-      },
+      forwardToSupervisor(),
     )
     // Bootstrap reads have their own thread; jobs run in the background worker process.
     syncWorkerStarting = (async () => {
