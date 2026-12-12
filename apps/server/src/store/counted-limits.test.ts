@@ -66,10 +66,10 @@ describe('shared counted limits', () => {
       )
       const [first, second, observer] = clients
       if (!first || !second || !observer) throw new Error('three test connections are required')
-      const port = (client: ReturnType<typeof postgres> | postgres.TransactionSql) => {
-        const db = drizzle({ client: client as ReturnType<typeof postgres> }) as unknown as PgDb
-        return createCountedLimits({ dialect: 'pg', db, transaction: async (fn) => await fn(db) })
-      }
+      const port = (db: PgDb) =>
+        createCountedLimits({ dialect: 'pg', db, transaction: async (fn) => await fn(db) })
+      const firstDb = drizzle({ client: first }) as unknown as PgDb
+      const secondDb = drizzle({ client: second })
       const [firstBackend] = await first<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
       if (!firstBackend) throw new Error('the first connection needs a backend')
       const firstPid = firstBackend.pid
@@ -82,18 +82,20 @@ describe('shared counted limits', () => {
       const proceed = new Promise<void>((resolve) => {
         continueSecond = resolve
       })
-      const b = second.begin(async (tx) => {
-        const [row] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
+      const b = secondDb.transaction(async (tx) => {
+        const [row] = await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`)
         secondPid = row?.pid ?? 0
-        await tx`SELECT key FROM counted_limits WHERE scope = ${source.scope} AND key = ${source.key} FOR UPDATE`
+        await tx.execute(
+          sql`SELECT key FROM counted_limits WHERE scope = ${source.scope} AND key = ${source.key} FOR UPDATE`,
+        )
         sourceLocked()
         await proceed
-        return await port(tx).count([{ ...identifier, key: 'b' }, source], NOW)
+        return await port(tx as unknown as PgDb).count([{ ...identifier, key: 'b' }, source], NOW)
       })
       let a: Promise<unknown> | undefined
       try {
         await locked
-        a = port(first).count([identifier, source], NOW)
+        a = port(firstDb).count([identifier, source], NOW)
         // The first failure has locked its identifier's expiry job, and now waits for B's
         // source row. With one shared expiry job, B's source-trigger write then waits for A:
         // the old lock cycle. Separate scope jobs let B commit and release the source.
@@ -152,6 +154,18 @@ describe('shared counted limits', () => {
     expect(await limits.lockedFor([attempt()], NOW + 10_001)).toBe(50)
     expect(await other.lockedFor([attempt()], NOW + 60_001)).toBe(0)
     expect((await limits.count([attempt()], NOW + 60_001))[0]?.count).toBe(1)
+  })
+
+  it('does not reset a budget when another process clock is slightly behind', async () => {
+    const other = createCountedLimits(store.database.identityCodesDatabase())
+    for (const policy of [
+      { ...attempt('fixed'), lockMs: 0 },
+      { ...attempt('identifier'), windowMs: null },
+      { ...attempt('sliding'), sliding: true },
+    ]) {
+      await limits.count([policy], NOW + 10)
+      expect((await other.count([policy], NOW))[0]?.count).toBe(2)
+    }
   })
 
   it('keeps first-attempt windows and mobile pairing retention, with no clock-boundary reset', async () => {

@@ -61,7 +61,9 @@ const countStatement = (size: number) =>
             THEN ${number(`${name}0`)} ELSE ${number(`${name}1`)} END`
     const now = number('now')
     const liveLock = sql`${table.lockedUntil} > ${now}`
-    const reset = sql`(${table.lockedUntil} > 0 OR (${table.due} IS NOT NULL AND ${table.due} <= ${now}) OR ${table.windowStart} > ${now})`
+    // A second process can be slightly behind the first one's clock. That never buys
+    // another budget: only an ended lock or window resets the count.
+    const reset = sql`(${table.lockedUntil} > 0 OR (${table.due} IS NOT NULL AND ${table.due} <= ${now}))`
     const count = sql`CASE WHEN ${liveLock} THEN ${table.count} WHEN ${reset} THEN 1 ELSE ${table.count} + 1 END`
     const locks = sql`${rule('lock')} > 0 AND ${count} >= ${rule('max')}`
     const lockedUntil = sql`CASE WHEN ${liveLock} THEN ${table.lockedUntil} WHEN ${locks} THEN ${now} + ${rule('lock')} ELSE 0 END`

@@ -204,7 +204,7 @@ function editionConfig(
       hosts: { kind: 'self-hosted' },
       sameMachine: { waived: () => false },
       passwordHashing: harness.passwordHashing ?? standInHashing,
-      rateLimit: { storage: 'memory' },
+      rateLimit: { storage: 'database' },
       newMemberId: harness.newMemberId ?? standInMemberId,
       now: clock,
     }
