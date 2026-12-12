@@ -47,11 +47,7 @@ function bindsName(clause: string, name: string): boolean {
 }
 
 /** The files of `sources` that import `name` (or the whole module) from `module`. */
-function importersOf(
-  sources: ReadonlyMap<string, string>,
-  module: string,
-  name: string,
-): string[] {
+function importersOf(sources: ReadonlyMap<string, string>, module: string, name: string): string[] {
   const found: string[] = []
   for (const [file, text] of sources) {
     if (`${file.replace(/\.(ts|tsx)$/, '')}` === module) continue

@@ -109,7 +109,7 @@ export class LifecycleRefusal extends Error {
   }
 }
 
-const SETTABLE_LEVELS: readonly SettableLevel[] = ['read_only', 'suspended']
+const SETTABLE_LEVELS: readonly SettableLevel[] = Object.freeze(['read_only', 'suspended'])
 
 /** Whether `error` is, or wraps, the Postgres driver's refusal of a workspace with no feed row. */
 function missingFeedRow(error: unknown): boolean {

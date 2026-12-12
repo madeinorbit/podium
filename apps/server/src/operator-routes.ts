@@ -84,7 +84,7 @@ export interface OperatorRouteDeps {
 /** The suspension kinds the operator sets and lifts here (POD-8490). */
 export const OPERATOR_SUSPENSION_KINDS = ['abuse', 'billing'] as const
 type OperatorSuspensionKind = (typeof OPERATOR_SUSPENSION_KINDS)[number]
-const OPERATOR_LEVELS: readonly SettableLevel[] = ['read_only', 'suspended']
+const OPERATOR_LEVELS: readonly SettableLevel[] = Object.freeze(['read_only', 'suspended'])
 
 const operatorKind = (kind: string): OperatorSuspensionKind | undefined =>
   (OPERATOR_SUSPENSION_KINDS as readonly string[]).includes(kind)

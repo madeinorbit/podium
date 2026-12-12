@@ -273,6 +273,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'requests, frames, jobs and statements per workspace (POD-8104); a drop ends its entry',
     { perWorkspace: true },
   ),
+  nothing(
+    `${S}workspace-lifecycle.ts`,
+    'systemWrite',
+    'none: one value',
+    'the system write pass of this process (POD-8490); holds no data',
+  ),
   // --- The edge: a request's binding to its workspace ---
   scoped(
     `${S}workspace-edge.ts`,
@@ -358,6 +364,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'marks a busy error raised at acquisition',
   ),
   nothing(`${S}store/executor/read-batch.ts`, 'storage', ALS, "this call chain's read batch"),
+  nothing(
+    `${S}store/executor/transaction-context.ts`,
+    'mintedSystemWrite',
+    'none: one value',
+    'the system write pass of this process (POD-8490), minted once; holds no data',
+  ),
   nothing(
     `${S}store/executor/read-scope.ts`,
     'storage',

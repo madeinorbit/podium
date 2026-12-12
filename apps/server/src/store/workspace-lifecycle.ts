@@ -31,11 +31,19 @@ const P = (name: string) => sql.placeholder(name)
 
 /** Who suspends a workspace, each setting and lifting only its own kind. */
 export type SuspensionKind = 'billing' | 'abuse' | 'deletion'
-export const SUSPENSION_KINDS: readonly SuspensionKind[] = ['billing', 'abuse', 'deletion']
+export const SUSPENSION_KINDS: readonly SuspensionKind[] = Object.freeze([
+  'billing',
+  'abuse',
+  'deletion',
+])
 
 /** How strongly, weakest first. Only `suspended` and `deleting` refuse writes. */
 export type SuspensionLevel = 'read_only' | 'suspended' | 'deleting'
-export const SUSPENSION_LEVELS: readonly SuspensionLevel[] = ['read_only', 'suspended', 'deleting']
+export const SUSPENSION_LEVELS: readonly SuspensionLevel[] = Object.freeze([
+  'read_only',
+  'suspended',
+  'deleting',
+])
 
 /** The lifecycle events the history records. */
 export type LifecycleEvent =
