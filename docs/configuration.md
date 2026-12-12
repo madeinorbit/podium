@@ -593,10 +593,10 @@ while the listener reads their bodies. At either limit the listener immediately 
 `busy` and the client app asks the person to try again. The machine stays connected.
 The `holds` ownership check bypasses both limits and goes directly to the live workspace lookup.
 
-When introducing these limits, upgrade callers first. Each `/machine-query` request must now
-name its workspace in the `x-podium-internal-workspace` header so the listener can check both
+Each `/machine-query` request names its workspace in the `x-podium-internal-workspace` header so the listener can check both
 limits before reading the body. The listener rejects a missing header or a mismatch with the
-workspace in the body.
+workspace in the body. Callers and listeners ship in the same release; mixed versions are not
+supported.
 
 A `machine` process with the secret but without a listen address and an advertised address, a
 short secret, an equal current and previous secret, or a malformed value fails the boot,
