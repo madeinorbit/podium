@@ -17,11 +17,17 @@ import {
   useSettingsFrame,
 } from '@/features/settings/settings-frame'
 import { useSettingsShortcut } from '@/lib/hooks/use-settings-shortcut'
+import { installWebLogging } from '@/lib/logging/install'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import { hosted } from './settings-frame-store'
 import '@/index.css'
 import '@/styles.css'
 const params = new URLSearchParams(location.search)
+// Give the real window diagnostics row its normal controller, with a local sink.
+installWebLogging({
+  transport: { forward: async () => {}, crash: async () => {} },
+  console: false,
+})
 if (hosted) history.replaceState(null, '', '/w/example/settings/' + location.search)
 localStorage.setItem('podium.theme.mode', params.get('theme') === 'light' ? 'light' : 'dark')
 document.documentElement.setAttribute('data-theme', 'podium')

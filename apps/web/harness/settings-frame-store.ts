@@ -433,13 +433,17 @@ if (populated) {
       value: {
         ...machine,
         hostname: `${machine.id}.example.com`,
+        targetVersion: machine.id === 'builder' ? '0.3.2' : machine.appVersion,
+        versionState: machine.id === 'builder' ? 'behind' : 'current',
         os: 'linux',
         arch: 'x64',
         loggedOutHarnesses: [],
         grants: [],
         serviceAssignment: { server: !hosted && machine.id === 'studio', agentExecution: true },
         services: {
-          server: { policy: 'enabled', state: 'available' },
+          server: hosted
+            ? { policy: 'disabled', state: 'unavailable' }
+            : { policy: 'enabled', state: 'available' },
           agentExecution: { policy: 'enabled', state: 'available' },
         },
         installedAgents: [],

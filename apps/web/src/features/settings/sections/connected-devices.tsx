@@ -989,7 +989,7 @@ export function PhonePairingFlow({
       }
       if (result.mode === 'open') {
         if (!setupRoutes) {
-          setFlow({kind:'error',reason:'unavailable'})
+          setFlow({ kind: 'error', reason: 'unavailable' })
           return
         }
         const canonical = canonicalOrigin(result.canonicalOrigin)

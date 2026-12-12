@@ -191,8 +191,10 @@ export function LoginScreen({
       )}
       {repairNeeded && (
         <Text accessibilityRole="alert" style={[styles.status, { color: C.textDim }]}>
-          {hosted ? 'Pair this phone again.' : 'This phone needs to pair again after the server upgrade.'} On a signed-in computer, open
-          Settings → Account to create a new pairing code.
+          {hosted
+            ? 'Pair this phone again.'
+            : 'This phone needs to pair again after the server upgrade.'}{' '}
+          On a signed-in computer, open Settings → Account to create a new pairing code.
         </Text>
       )}
       {capabilities.passwordSignIn && (
@@ -318,7 +320,9 @@ export function LoginScreen({
           }}
           style={styles.changeServer}
         >
-          <Text style={styles.changeServerText}>{hosted ? 'Change connection' : 'Change server'}</Text>
+          <Text style={styles.changeServerText}>
+            {hosted ? 'Change connection' : 'Change server'}
+          </Text>
         </PressableScale>
       ) : null}
     </KeyboardAvoidingRoot>

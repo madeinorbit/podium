@@ -1,9 +1,9 @@
 import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
-import { cloudServer } from '@/test-support/auth-capabilities'
 import type { SettingsPage } from '@podium/client-core/ui-state'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { lazy, Suspense, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import { SETTINGS_PAGES, searchSettings } from './page-definitions'
 import { Row, useSettingsPermitted } from './sections/shared'
 import { SettingsPageSection } from './settings-anchors'
@@ -85,14 +85,29 @@ function OpensDetail() {
 }
 
 describe('settings frame', () => {
-  it.each([true,false])('matches search to the visible server controls (hosted %s)',hosted => {
-    render(hosted ? <ServerCapabilitiesContext.Provider value={cloudServer}><Harness /></ServerCapabilitiesContext.Provider> : <Harness />)
-    const input=screen.getByRole('searchbox')
-    for (const label of ['Podium address','Require sign-in','Server-to-server links','Add a network','Update channel','Repair this installation']) {
-      fireEvent.change(input, {target:{value:label}})
+  it.each([true, false])('matches search to the visible server controls (hosted %s)', (hosted) => {
+    render(
+      hosted ? (
+        <ServerCapabilitiesContext.Provider value={cloudServer}>
+          <Harness />
+        </ServerCapabilitiesContext.Provider>
+      ) : (
+        <Harness />
+      ),
+    )
+    const input = screen.getByRole('searchbox')
+    for (const label of [
+      'Podium address',
+      'Require sign-in',
+      'Server-to-server links',
+      'Add a network',
+      'Update channel',
+      'Repair this installation',
+    ]) {
+      fireEvent.change(input, { target: { value: label } })
       expect(Boolean(screen.queryByText(label)), label).toBe(!hosted)
     }
-    fireEvent.change(input,{target:{value:'Signed in now'}})
+    fireEvent.change(input, { target: { value: 'Signed in now' } })
     expect(screen.getByText('Signed in now')).toBeTruthy()
   })
 
