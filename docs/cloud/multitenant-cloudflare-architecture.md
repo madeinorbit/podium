@@ -1,6 +1,9 @@
 # Podium Cloud: multi-tenant hosting on Cloudflare
 
-Status: proposal (POD-1085) · 2026-07-29
+Status: proposal (POD-1085) · 2026-07-29 · **superseded.** Hosting is many workspaces per server
+process ([POD-6954 runtime design 3](../design/POD-6954-runtime-design-3.md)), not a container per
+tenant. Agents run on cloud machines, one virtual machine per member
+([cloud machines design](../design/cloud-machines.md)). Kept for its platform facts and history.
 
 Goal: users pay a subscription and get a hosted Podium instance, later with cloud-hosted
 agents. This doc proposes an architecture on Cloudflare that scales to thousands of tenants
@@ -57,6 +60,9 @@ as remote daemons joining via the existing pairing flow.
 ## Recommended architecture
 
 ### Phase 1 — instance-per-tenant in Containers (MVP)
+
+> **Superseded** by [POD-6954 runtime design 3](../design/POD-6954-runtime-design-3.md): many
+> workspaces per server process, no container per tenant.
 
 ```
                     ┌────────────────────────────────────────────┐
@@ -123,6 +129,8 @@ and re-wake on the next message.
 
 ### Phase 2 — control plane deepens, hub moves toward Workers
 
+> **Superseded** with phase 1, which it builds on.
+
 Only if/when economics or latency demand it: port the **hub-role server** (already
 boundary-checked to exclude daemon concerns) to Workers + TenantDO-SQLite. The audit says
 the blockers are bun:sqlite/migrator, FTS5-on-DO, and the `ws`/node:http layer — a real but
@@ -130,6 +138,10 @@ bounded rewrite; `packages/sync`'s oplog is the portable federation asset. Payof
 and issue/state reads served without waking any container. **Not needed for launch.**
 
 ### Phase 3 — cloud agents on Sandboxes
+
+> **Superseded** by the [cloud machines design](../design/cloud-machines.md): one virtual machine
+> per member of one workspace, a Podium machine like any other; the per-session runtime kind is
+> removed.
 
 Each cloud agent workspace = a **Sandbox** (native PTY over WebSocket, xterm.js-compatible;
 preview URLs; `waitForPort`; backup/restore) running the podium daemon + agent CLI, joining
