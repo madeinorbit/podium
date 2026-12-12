@@ -1689,9 +1689,7 @@ async function bootServer(
       const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
       return await membershipCatchUpOfJob(database, id)
     },
-    {
-      setupPage: capabilities.setupRoutes,
-    },
+    capabilities,
   )
   if (capabilities.setupRoutes) {
     registerSetupRoute(app, {

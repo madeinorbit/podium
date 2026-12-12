@@ -165,6 +165,11 @@
       "types": "./src/code-highlight.ts",
       "import": "./src/code-highlight.ts"
     },
+    "./react/server-capabilities": {
+      "@podium/source": "./src/react/server-capabilities.ts",
+      "types": "./src/react/server-capabilities.ts",
+      "import": "./src/react/server-capabilities.ts"
+    },
     "./react/transcript-scroll": {
       "@podium/source": "./src/react/use-dom-transcript-scroll.ts",
       "types": "./src/react/use-dom-transcript-scroll.ts",

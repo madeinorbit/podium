@@ -2591,6 +2591,23 @@ mod tests {
     }
 
     #[test]
+    fn cloud_workspace_never_launches_a_server_sidecar() {
+        let api = "wss://api.podium.do";
+        for ui in [None, Some("https://app.podium.do/w/example")] {
+            for mode in ["client", "supervisor", "daemon"] {
+                let action = resolve_launch(Some(mode), Some(api), ui);
+                match action {
+                    LaunchAction::LocalSupervisor { server_url, .. }
+                    | LaunchAction::LocalDaemon { server_url, .. } => assert_eq!(server_url, api),
+                    LaunchAction::LocalServerOnly | LaunchAction::LocalAllInOne => {
+                        panic!("cloud {mode} must never start a local server")
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn resolve_launch_client_with_url_owns_a_supervisor() {
         assert_eq!(
             resolve_launch(Some("client"), Some("ws://h:1"), None),

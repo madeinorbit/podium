@@ -1,5 +1,6 @@
-import type { ServerReadiness } from '@podium/model'
+import type { ClientServerCapabilities, ServerReadiness } from '@podium/model'
 import type { Hono } from 'hono'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import type { MembershipCatchUpStatus } from './identity/identity-changes'
 
 /** Public, non-secret lifecycle status. This route stays independent from the
@@ -11,9 +12,19 @@ export function registerReadinessRoute(
   membershipCatchUp?: (
     request: Request,
   ) => MembershipCatchUpStatus | undefined | Promise<MembershipCatchUpStatus | undefined>,
-  /** `setupPage: false` (a hosted server) leaves `/setup/mobile` out. Default: served. */
-  opts: { setupPage?: boolean } = {},
+  capabilities: ServerCapabilities = SELF_HOSTED_CAPABILITIES,
 ): void {
+  // Unbound and public even on hosted. Never spread internal flags or workspace data.
+  const server = {
+    capabilities: {
+      hosted: capabilities.mode === 'hosted',
+      serverUpdates: capabilities.serverUpdates,
+      serverTransfer: capabilities.serverTransfer,
+      setupRoutes: capabilities.setupRoutes,
+      hostSignIn: capabilities.hostSignIn,
+      hostMachine: capabilities.hostMachine,
+    } satisfies ClientServerCapabilities,
+  }
   /**
    * 503 WHILE THE DATA PLANE IS BLOCKED (PDM-26), body unchanged.
    *
@@ -31,12 +42,13 @@ export function registerReadinessRoute(
     return c.json(
       {
         ...status,
+        server,
         ...(followed ? { membershipCatchUp: followed } : {}),
       },
       status.dataPlane === 'available' ? 200 : 503,
     )
   })
-  if (opts.setupPage === false) return
+  if (!capabilities.setupRoutes) return
   app.get('/setup/mobile', async (c) => {
     const status = await readiness()
     if (status.dataPlane === 'available') return c.redirect('/')
