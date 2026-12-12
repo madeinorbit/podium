@@ -59,7 +59,7 @@ import {
   MachineQueryReason,
 } from '@podium/protocol'
 import { z } from 'zod'
-import { countPipeBusy } from '../../workspace-activity'
+import { recordPipeCall } from '../../workspace-activity'
 
 const log = createLogger('server:machine-query-pipe')
 
@@ -240,9 +240,10 @@ class PipeLoad {
   admit(id: string): boolean {
     const active = this.byWorkspace.get(id) ?? 0
     if (this.total >= this.limits.total || active >= this.limits.perWorkspace) {
-      countPipeBusy(id)
+      recordPipeCall(id, 'busy')
       return false
     }
+    recordPipeCall(id, 'admitted')
     this.total++
     this.byWorkspace.set(id, active + 1)
     return true

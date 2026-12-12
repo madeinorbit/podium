@@ -2,10 +2,11 @@
  * THE OPERATOR ROUTES (POD-8104, acceptance 5): the token, the figures, the drain's order, and
  * when they exist at all. The hosted process's own answers are `server.operator-routes.bun.test.ts`.
  */
-import { asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { PerfSnapshot } from '@podium/protocol'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { PERF_QUERIES } from './modules/perf/queries'
 import { PerfRegistry } from './modules/perf/registry'
 import {
@@ -19,7 +20,6 @@ import {
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import {
-  countPipeBusy,
   countWorkspaceStatement,
   recordWorkspaceEntry,
   resetWorkspaceActivity,
@@ -49,7 +49,6 @@ function hosts(events: string[]): OperatorHosts {
     },
   ]
   return {
-    pipeInFlight: new Map([[A, 3]]),
     data: {
       figures: () => data,
       drain: async (id, reason) => void events.push(`data ${id} ${reason}`),
@@ -109,7 +108,6 @@ describe('the operator routes', () => {
     countWorkspaceStatement(A)
     countWorkspaceStatement(A)
     recordWorkspaceEntry(B, 'request', 5)
-    countPipeBusy(B)
     const response = await app().request('/operator/workspaces', {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
@@ -123,7 +121,7 @@ describe('the operator routes', () => {
     expect(body.workspaces).toEqual([
       {
         workspaceId: A,
-        pipe: { inFlight: 3, busy: 0 },
+        pipe: { inFlight: 0, busy: 0 },
         data: { state: 'serving', holds: { live: 1, request: 2 }, loadMs: 12 },
         live: {
           state: 'serving',
@@ -142,7 +140,7 @@ describe('the operator routes', () => {
       },
       {
         workspaceId: B,
-        pipe: { inFlight: 0, busy: 1 },
+        pipe: { inFlight: 0, busy: 0 },
         data: { state: 'serving', holds: { request: 1 }, loadMs: 7 },
         live: null,
         entries: {
@@ -153,6 +151,73 @@ describe('the operator routes', () => {
         statementsLastMinute: 0,
       },
     ])
+  })
+
+  it('lists live control in flight and a busy query even with no other workspace activity', async () => {
+    const pipe = linkHolderPipeFor({
+      env: { PODIUM_INTERNAL_MAX_IN_FLIGHT: '1' },
+      listens: true,
+      holder: 'holder',
+      platform: 'win32',
+      stateDir: 'unused',
+    })
+    const routes = new Hono()
+    registerOperatorRoutes(routes, {
+      token: TOKEN,
+      holderId: 'holder',
+      hosts: { data: { figures: () => [], drain: async () => {} }, pipeInFlight: pipe.inFlight },
+      lifecycle: NO_LIFECYCLE,
+    })
+    const read = async () => {
+      const response = await routes.request('/operator/workspaces', {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      return ((await response.json()) as { workspaces: unknown[] }).workspaces
+    }
+    const query = {
+      workspaceId: B,
+      machineId: asMachineId('machine'),
+      kind: 'test.echo',
+      request: {},
+      timeoutMs: 1000,
+    }
+    const options = { signal: new AbortController().signal }
+    try {
+      await pipe.listen(
+        async (call) => {
+          if (!call.callId) return { ok: true, answer: 'sent' }
+          const second = await pipe.call(pipe.address as string, query, options)
+          return { ok: true, answer: { second, during: await read() } }
+        },
+        () => ({ holder: 'holder', loaded: false }),
+      )
+      const result = await pipe.call(
+        pipe.address as string,
+        {
+          ...query,
+          workspaceId: A,
+          callId: crypto.randomUUID(),
+          kind: 'test.control',
+        },
+        options,
+      )
+      expect(result).toMatchObject({
+        ok: true,
+        answer: {
+          second: { ok: false, reason: 'busy' },
+          during: [
+            { workspaceId: A, pipe: { inFlight: 1, busy: 0 } },
+            { workspaceId: B, pipe: { inFlight: 0, busy: 1 } },
+          ],
+        },
+      })
+      expect(await read()).toMatchObject([
+        { workspaceId: A, pipe: { inFlight: 0, busy: 0 } },
+        { workspaceId: B, pipe: { inFlight: 0, busy: 1 } },
+      ])
+    } finally {
+      await pipe.close()
+    }
   })
 
   it('drain a workspace from the live host first, then the data host, reason moved', async () => {

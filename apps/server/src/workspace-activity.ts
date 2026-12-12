@@ -150,9 +150,10 @@ export function recordWorkspaceEntry(
   if (now - record.windowStart >= settings.intervalMs) report(id, record, now)
 }
 
-/** Keep refusals with the bounded activity figures, separate from the listener's active slots. */
-export function countPipeBusy(workspaceId: string): void {
-  touch(workspaceId as WorkspaceId, settings.now(), true).pipeBusy++
+/** Include a workspace with only pipe activity, even while the first call is still arriving. */
+export function recordPipeCall(workspaceId: string, outcome: 'admitted' | 'busy'): void {
+  const record = touch(workspaceId as WorkspaceId, settings.now(), true)
+  if (outcome === 'busy') record.pipeBusy++
 }
 
 /** One statement ran in `workspaceId`'s log context. */

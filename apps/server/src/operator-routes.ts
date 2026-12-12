@@ -159,7 +159,6 @@ export function operatorWorkspaceFigures(hosts: OperatorHosts): OperatorWorkspac
   const data = new Map(hosts.data.figures().map((entry) => [entry.id, entry]))
   const live = new Map((hosts.live?.figures() ?? []).map((entry) => [entry.id, entry]))
   const ids = new Set<WorkspaceId>([...data.keys(), ...live.keys(), ...workspacesWithActivity()])
-  for (const id of hosts.pipeInFlight?.keys() ?? []) ids.add(asWorkspaceId(id))
   return [...ids].sort().map((id) => {
     const activity = workspaceActivityFigures(id)
     const liveEntry = live.get(id)
