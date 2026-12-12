@@ -363,8 +363,9 @@ registry, scheduling and the runner.
 - **The finish** is guarded by holder and attempt. A handler that writes finishes through
   `ctx.commit(write, outcome)`, so its last write and the finish commit together or not at all.
   A run is short (one batch, `maxItems`); work left over returns `'more'`.
-- **The due scan** is the one statement an idle process issues per poll (with jitter); nothing
-  names an idle workspace.
+- **The due scan** reads one bounded page per poll (with jitter), alongside one bounded
+  per-kind lag aggregate (POD-8485). The lag read includes kinds and workspaces at capacity;
+  neither read names an idle workspace.
 - **Where they run.** Lane `worker` runs in a worker-only process, or, in a self-hosted server
   with no role list, in one supervised background worker child (`background-worker.ts`), for every
   workspace of the database. A run that acts as a request of its workspace would asks for that

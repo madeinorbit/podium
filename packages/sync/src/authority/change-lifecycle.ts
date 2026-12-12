@@ -100,7 +100,7 @@ export type ChangeLogWriteRow = Omit<StoredChangeRow, 'eventTime'>
  */
 export type ChangeLogReadRow = ChangeLogWriteRow & {
   seq: number
-  /** Internal append clock for delivery diagnostics; absent from sequenced/wire changes. */
+  /** Non-enumerable append clock for diagnostics; absent from row payloads and wire changes. */
   eventTime?: number
 }
 

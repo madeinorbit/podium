@@ -206,6 +206,10 @@ describe('runtime delivery health', () => {
       }),
     )
     await writer.authority.settled()
+    const rows = await store.sync.changesInRange(0, Number.MAX_SAFE_INTEGER, 1000)
+    expect(rows[0]?.eventTime).toBe(1000)
+    expect(JSON.stringify(rows)).not.toContain('eventTime')
+    expect((await reader.authority.committedAfter(0, 1000)).oldestCommittedAt).toBe(1000)
     expect(sent.filter((message) => message.type === 'feedDelta')).toHaveLength(0)
     await hub.poll()
     await reader.serving.logTail().settled()

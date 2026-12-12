@@ -76,6 +76,12 @@ export const GUARD_HELPERS: readonly GuardHelper[] = [
 
 export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   {
+    file: 'apps/server/src/runtime-health.ts',
+    name: 'ProcessRuntimeHealth.summarizing',
+    reason: 'own-transactions',
+    why: "Coalesces this process's own diagnostic reads and minute log line; every other process must publish its own counters and native delay histogram independently.",
+  },
+  {
     file: 'apps/server/src/server.ts',
     name: 'startServer:tempSweepWork',
     reason: 'own-transactions',

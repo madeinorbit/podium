@@ -1026,7 +1026,8 @@ function mapChangeLogReadRow(r: {
   if (r.originId != null) row.originId = r.originId
   if (r.causationId != null) row.causationId = r.causationId
   if (r.mutationId != null) row.mutationId = r.mutationId
-  if (r.eventTime !== undefined) row.eventTime = r.eventTime
+  // The clock is diagnostic metadata, not part of a change row's payload or provenance.
+  if (r.eventTime !== undefined) Object.defineProperty(row, 'eventTime', { value: r.eventTime })
   return row
 }
 
