@@ -63,17 +63,21 @@ for (const engine of ['sqlite', 'pg'] as const) {
         workspaceId: A,
         name: 'locked',
         role: 'admin',
-      })) as { cookie: string }
-      const other = (await cluster.workspace(1, {
+      })) as { cookie: string; memberId: string }
+      await cluster.workspace(1, {
         op: 'member',
         workspaceId: B,
         name: 'other',
         role: 'admin',
-      })) as { cookie: string }
-      const mint = (index: number) =>
-        cluster
-          .clientIn(index, A, owner.cookie)
-          .machines.pairingCode.mutate({ podiumManaged: false })
+      })
+      // The public API pairing route is still machine-only (POD-8588). Exercise the actual
+      // manager through the API's data scope, without constructing a live registry.
+      const mint = async (index: number, workspaceId = A) =>
+        (await cluster.workspace(index, {
+          op: 'mintPairingBudget',
+          workspaceId,
+          ownerUserId: owner.memberId,
+        })) as { code: string }
 
       // Eight total failures, alternating API processes and sources, lock the identifier.
       for (let n = 0; n < 8; n++)
@@ -98,13 +102,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       for (let n = 0; n < 5; n++) expect((await mint(n % 2)).code).toEqual(expect.any(String))
       for (const index of [0, 1])
         await expect(mint(index)).rejects.toThrow('pairing code rate limit exceeded')
-      expect(
-        (
-          await cluster
-            .clientIn(1, B, other.cookie)
-            .machines.pairingCode.mutate({ podiumManaged: false })
-        ).code,
-      ).toEqual(expect.any(String))
+      expect((await mint(1, B)).code).toEqual(expect.any(String))
 
       // better-auth's three-per-ten-second limiter counts the same peer across APIs.
       for (let n = 0; n < 3; n++)

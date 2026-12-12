@@ -2,7 +2,7 @@
 import { type CountedAttempt, type CountedLimits, createCountedLimits } from '@podium/identity'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { signInBudget } from '../../../../../packages/identity/src/sign-in'
+import { signInBudget } from '../../../../packages/identity/src/sign-in'
 import { COUNTED_LIMIT_EXPIRY_KIND } from '../migrations/counted-limit-expiry'
 import { createJobKinds } from '../modules/jobs/kinds'
 import { defineCountedLimitExpiry } from '../modules/limits/expiry-job'

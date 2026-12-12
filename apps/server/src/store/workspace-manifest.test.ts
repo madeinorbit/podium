@@ -267,6 +267,7 @@ describe('workspace table manifest', () => {
     expect(WORKSPACE_TABLES.has('workspace_meta')).toBe(true)
     expect([...INSTALL_TABLES].sort()).toEqual([
       '__drizzle_migrations',
+      'counted_limits',
       'jobs',
       'member_invites',
       'member_window_presence',

@@ -13,6 +13,7 @@ import { asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model
 import { logDir } from '@podium/runtime/run-registry'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { DataEventMap } from '../data-events'
+import { PairingManager } from '../hub/pairing'
 import { SessionRegistry } from '../live/relay'
 import { jobKinds } from '../modules/jobs/kinds'
 import { scheduleJob } from '../modules/jobs/schedule'
@@ -132,6 +133,15 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
   if (op.op === 'logRecords') return coreLogRecords(op.msgs)
   if (op.op === 'logDir') return logDir()
   const id = asWorkspaceId(op.workspaceId)
+  if (op.op === 'mintPairingBudget') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      const pairing = new PairingManager({ store: held.workspace.store })
+      return { code: await pairing.mint({ ownerUserId: asUserId(op.ownerUserId) }) }
+    } finally {
+      held.release()
+    }
+  }
   if (op.op === 'seedSession') {
     const held = await server.hosts.data.acquire(id, 'request')
     try {
