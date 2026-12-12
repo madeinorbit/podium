@@ -1,7 +1,8 @@
 # Cloud machines
 
-Status: **awaiting the operator's approval.** Nothing of this is built. Until the operator approves
-it (date recorded here), no implementation task of POD-6968 starts.
+Status: **approved 2026-12-12 by the design session POD-7368**, under the operator's standing design
+mandate. The operator is told and can overrule. Nothing of this is built yet. Cloud machines come
+after the hosted launch: no launch task waits on POD-6968.
 
 This record is the design for machines that Podium hosts for a member, so that a customer needs no
 computer of their own to run agents. It binds the implementation tasks under POD-8434. Where it
@@ -372,7 +373,7 @@ session move. Removed in Podium:
 
 `cloud.stop` is renamed `cloud.sleep`. In podium-cloud, `POST /v1/cloud-agents` is removed. The
 header comments of `modules/cloud/service.ts` and `cloud-runtime.ts` are rewritten for this shape
-by the task that changes them (POD-8516). Phases 1 to 3 of
+by the task that changes them (POD-8516). The removal itself is POD-8586. Phases 1 to 3 of
 `docs/cloud/multitenant-cloudflare-architecture.md` are marked superseded by this record.
 
 ## 5. Settled questions
@@ -534,8 +535,9 @@ or `generation` moved on. Otherwise it calls the control plane once, with
   retries with back-off for up to 24 hours. Podium writes `power_observed`, `observed_at` and the
   failure fields, but only if the report's operation id equals `operation_ref`; a stale report
   changes nothing.
-- **Reconcile** (`cloud-machine-reconcile`, recurring every 5 minutes, only in workspaces with a
-  `cloud_machines` row) lists the tenant's runtimes once (`GET /v1/runtimes?tenantId=`). It
+- **Reconcile** (`cloud-machine-reconcile`) is a recurring row of the jobs table that the
+  background worker runs every 5 minutes. It is not a timer in any process. It exists only in
+  workspaces with a `cloud_machines` row. It lists the tenant's runtimes once (`GET /v1/runtimes?tenantId=`). It
   corrects `power_observed` both ways. It marks an operation that ran past its deadline as failed
   (create 10 minutes, the others 5). A runtime unknown to the control plane makes the machine
   failed, "machine lost".
@@ -694,19 +696,19 @@ machine.
 
 ### 5.11 Tracker outcomes
 
-These are not designed here; this section records what was decided and by whom. State on
-2026-12-12, asked of POD-7368:
+These are not designed here; this section records what was decided and by whom. All four were
+decided by the design session POD-7368 on 2026-12-12:
 
 - **Repository and parent branch of the podium-cloud tasks** (POD-8507, POD-8510 to POD-8515,
-  POD-8520, POD-8522, POD-8524, POD-8527, POD-8529, POD-8530). They still carry repository podium
-  and parent `integrate/6951-cloud-hosting`. Recommended: podium-cloud, parent `main`.
-  **Decided:** open.
-- **POD-8516 split** (the removal of 4.12 as its own EASY task). Recommended: yes.
-  **Decided:** open.
-- **POD-8511 split** (CI runner with virtualization as its own task). Recommended: only if
-  POD-8508 answers C. **Decided:** open.
-- **POD-8508 answer.** **Decided:** open. The provider spike POD-8507 has not reported. This
-  record does not depend on the answer.
+  POD-8520, POD-8522, POD-8524, POD-8527, POD-8529, POD-8530). **Decided: no move.** They stay in
+  the tracker as they are, as in the other hosted plans; the REPOSITORY section of each brief
+  names the repository and branch the lane works in.
+- **POD-8516 split.** **Decided: yes.** The removal of 4.12 is POD-8586 (Per-session cloud
+  surface removal), an EASY task under POD-6968 that runs after POD-8516.
+- **POD-8511 split** (a CI runner with virtualization as its own task). **Decided: only if
+  POD-8508 answers C.**
+- **POD-8508 answer.** **Decided:** it stays open; the provider spike POD-8507 has not reported.
+  This record does not depend on the answer.
 
 ## 6. What a member sees
 
@@ -883,7 +885,9 @@ Where this record differs from a brief, the record wins. The differences:
   - Use one operations route for every kind (9.1).
   - Remove `/activity`, `PATCH`, `/stop` and `/wake`.
   - Accept two internal tokens.
+- **POD-8586** (new, split from POD-8516): the removal of 4.12.
 - **POD-8516:**
+  - The removal of 4.12 moves to POD-8586.
   - Jobs post and end, with no polling (5.5).
   - Columns `operation_ref`, `operation_kind`, `failure_code`; state `sleeping`.
   - The pending credential kind and its CHECK migrations (5.1).
