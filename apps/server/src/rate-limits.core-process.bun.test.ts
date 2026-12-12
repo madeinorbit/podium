@@ -64,21 +64,17 @@ for (const engine of ['sqlite', 'pg'] as const) {
         name: 'locked',
         role: 'admin',
       })) as { cookie: string; memberId: string }
-      await cluster.workspace(1, {
+      const other = (await cluster.workspace(1, {
         op: 'member',
         workspaceId: B,
         name: 'other',
         role: 'admin',
-      })
+      })) as { cookie: string; memberId: string }
       await cluster.workspace(0, { op: 'member', workspaceId: A, name: 'library', role: 'member' })
-      // POD-8377 replaces this narrow test call with the public API when its conversion lands.
-      // Exercise the actual manager through the API's data scope without a live registry.
-      const mint = async (index: number, workspaceId = A) =>
-        (await cluster.workspace(index, {
-          op: 'mintPairingBudget',
-          workspaceId,
-          ownerUserId: owner.memberId,
-        })) as { code: string }
+      const mint = (index: number, workspaceId = A) =>
+        cluster
+          .clientIn(index, workspaceId, workspaceId === A ? owner.cookie : other.cookie)
+          .machines.pairingCode.mutate({ podiumManaged: false })
 
       // Eight total failures, alternating API processes and sources, lock the identifier.
       for (let n = 0; n < 8; n++)

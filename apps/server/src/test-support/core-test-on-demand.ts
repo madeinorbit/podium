@@ -101,8 +101,6 @@ export type CoreWorkspaceOp =
   | { op: 'replayDetach'; workspaceId: string; machineId: string; epoch: string }
   /** A pairing code of the workspace's first administrator, minted by its live registry here. */
   | { op: 'pairingCode'; workspaceId: string }
-  /** POD-8377 replaces this narrow data-only call once the public API pairing route lands. */
-  | { op: 'mintPairingBudget'; workspaceId: string; ownerUserId: string }
   /** A shell session of the workspace on `machineId`, created by its live registry here. */
   | { op: 'createSession'; workspaceId: string; machineId: string }
   /**
