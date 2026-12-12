@@ -579,13 +579,28 @@ crosses it.
 
 | Variable | Set on | Meaning |
 |---|---|---|
-| `PODIUM_INTERNAL_SECRET` | every process | The shared secret every call carries and every listener requires, compared in constant time; at least 32 characters. A call without it, or with another, is answered 401. |
+| `PODIUM_INTERNAL_SECRET` | every process | The current shared secret every call carries; at least 32 characters. Listeners compare both accepted secrets in constant time. A call without an accepted secret is answered 401. |
+| `PODIUM_INTERNAL_SECRET_PREVIOUS` | every process, optional | An additional secret listeners accept during rotation; at least 32 characters and different from `PODIUM_INTERNAL_SECRET`. Callers always send the current secret. Unset outside rotation. |
 | `PODIUM_INTERNAL_LISTEN` | `machine` processes | Where the internal listener binds, `<host>:<port>` (for example `0.0.0.0:18790`). A listener of its own, apart from the public one. |
 | `PODIUM_INTERNAL_URL` | `machine` processes | The address the other processes reach this one at, `http://` or `https://`, with no credentials (for example `http://10.0.3.7:18790`). Each process advertises its own. |
 | `PODIUM_INTERNAL_ENCRYPTED` | every process, optional | `1` or `true` when the deployment's internal network is encrypted (a mesh with mTLS, a private link). Default `0`. |
 
 A `machine` process with the secret but without a listen address and an advertised address, a
-short secret, or a malformed value fails the boot, naming the variable.
+short secret, an equal current and previous secret, or a malformed value fails the boot,
+naming the variable. A previous secret without a current one also fails the boot.
+
+**Rolling secret rotation:** first deploy support for both settings everywhere while retaining
+the existing current secret. Then finish each roll across every pool before starting the next:
+
+1. Keep `PODIUM_INTERNAL_SECRET` at the old value and set `PODIUM_INTERNAL_SECRET_PREVIOUS`
+   to the new value. Roll every process: callers still send old, and listeners learn new.
+2. Set `PODIUM_INTERNAL_SECRET` to new and `PODIUM_INTERNAL_SECRET_PREVIOUS` to old on every
+   pool; roll every process. All listeners accept either value while callers switch to new.
+3. After every process sends new, remove `PODIUM_INTERNAL_SECRET_PREVIOUS` and roll again.
+   Listeners now refuse old.
+
+The first roll is necessary even though the optional setting is named "previous": switching
+callers before every listener accepts new would cause 401 responses during the roll.
 
 The deployment must keep the internal port off the public listener and its load balancer: only
 other server processes reach it. A query kind that may carry a secret (a login file) crosses the

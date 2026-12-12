@@ -195,11 +195,22 @@ export interface LinkHolderPipe {
   close(): Promise<void>
 }
 
-/** Does `request` carry `secret`? Compared in constant time. */
-export function pipeSecretMatches(request: Request, secret: string): boolean {
-  const sent = Buffer.from(request.headers.get(PIPE_SECRET_HEADER) ?? '')
-  const expected = Buffer.from(secret)
-  return sent.length === expected.length && timingSafeEqual(sent, expected)
+/** Does `request` carry either accepted secret? Both are compared in constant time. */
+export function pipeSecretMatches(
+  request: Request,
+  secret: string,
+  previousSecret?: string,
+): boolean {
+  // Fixed-size digests let different-length secrets use the same constant-time comparison.
+  const sent = createHash('sha256')
+    .update(request.headers.get(PIPE_SECRET_HEADER) ?? '')
+    .digest()
+  const currentMatches = timingSafeEqual(sent, createHash('sha256').update(secret).digest())
+  // Evaluate both configured secrets even when the current one matches.
+  const previousMatches =
+    previousSecret !== undefined &&
+    timingSafeEqual(sent, createHash('sha256').update(previousSecret).digest())
+  return currentMatches || previousMatches
 }
 
 /** What a listener answers with. */
@@ -213,11 +224,12 @@ async function answer(
   request: Request,
   handlers: PipeHandlers,
   secret: string | undefined,
+  previousSecret?: string,
 ): Promise<Response> {
   const url = new URL(request.url)
   if (url.pathname !== MACHINE_QUERY_PIPE_PATH && url.pathname !== HOLDS_PIPE_PATH)
     return new Response('not found', { status: 404 })
-  if (secret !== undefined && !pipeSecretMatches(request, secret)) {
+  if (secret !== undefined && !pipeSecretMatches(request, secret, previousSecret)) {
     return new Response('unauthorized', { status: 401 })
   }
   if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
@@ -477,6 +489,8 @@ export interface NetworkPipeSettings {
   readonly advertise?: string
   /** Every call carries it; every listener requires it. */
   readonly secret: string
+  /** Accepted by listeners during rotation; never sent by callers. */
+  readonly previousSecret?: string
   /** The deployment declares the internal path encrypted: a secret may cross plain http. */
   readonly encrypted: boolean
 }
@@ -500,7 +514,8 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
       server = serve({
         hostname: settings.listen.hostname,
         port: settings.listen.port,
-        fetch: (request) => answer(request, { query, holds }, settings.secret),
+        fetch: (request) =>
+          answer(request, { query, holds }, settings.secret, settings.previousSecret),
       })
       address = settings.advertise
       log.info('machine query pipe listening', {
@@ -537,6 +552,7 @@ export const LOCAL_PIPE_SECRET_ENV = 'PODIUM_MACHINE_QUERY_PIPE_SECRET'
 export const INTERNAL_LISTEN_ENV = 'PODIUM_INTERNAL_LISTEN'
 export const INTERNAL_URL_ENV = 'PODIUM_INTERNAL_URL'
 export const INTERNAL_SECRET_ENV = 'PODIUM_INTERNAL_SECRET'
+export const INTERNAL_SECRET_PREVIOUS_ENV = 'PODIUM_INTERNAL_SECRET_PREVIOUS'
 export const INTERNAL_ENCRYPTED_ENV = 'PODIUM_INTERNAL_ENCRYPTED'
 
 /** The shortest secret a deployment may set. */
@@ -555,8 +571,14 @@ export function resolveLinkHolderPipeSettings(
   const listenText = env[INTERNAL_LISTEN_ENV]?.trim() || undefined
   const advertise = env[INTERNAL_URL_ENV]?.trim() || undefined
   const secret = env[INTERNAL_SECRET_ENV] || undefined
+  const previousSecret = env[INTERNAL_SECRET_PREVIOUS_ENV] || undefined
   const encryptedText = env[INTERNAL_ENCRYPTED_ENV]?.trim().toLowerCase() || undefined
-  if (listenText === undefined && advertise === undefined && secret === undefined) {
+  if (
+    listenText === undefined &&
+    advertise === undefined &&
+    secret === undefined &&
+    previousSecret === undefined
+  ) {
     if (encryptedText !== undefined) {
       throw new Error(`${INTERNAL_ENCRYPTED_ENV} is set without ${INTERNAL_SECRET_ENV}`)
     }
@@ -565,6 +587,16 @@ export function resolveLinkHolderPipeSettings(
   if (secret === undefined || secret.length < MIN_SECRET_LENGTH) {
     throw new Error(`${INTERNAL_SECRET_ENV} must be set, at least ${MIN_SECRET_LENGTH} characters`)
   }
+  if (previousSecret !== undefined) {
+    if (previousSecret.length < MIN_SECRET_LENGTH) {
+      throw new Error(
+        `${INTERNAL_SECRET_PREVIOUS_ENV} must be at least ${MIN_SECRET_LENGTH} characters`,
+      )
+    }
+    if (previousSecret === secret) {
+      throw new Error(`${INTERNAL_SECRET_PREVIOUS_ENV} must differ from ${INTERNAL_SECRET_ENV}`)
+    }
+  }
   let encrypted = false
   if (encryptedText !== undefined) {
     if (!['1', 'true', '0', 'false'].includes(encryptedText)) {
@@ -572,7 +604,8 @@ export function resolveLinkHolderPipeSettings(
     }
     encrypted = encryptedText === '1' || encryptedText === 'true'
   }
-  if (!listens) return { secret, encrypted }
+  if (!listens)
+    return { secret, ...(previousSecret === undefined ? {} : { previousSecret }), encrypted }
   if (listenText === undefined || advertise === undefined) {
     throw new Error(
       `a process with the machine role needs ${INTERNAL_LISTEN_ENV} and ${INTERNAL_URL_ENV} beside ${INTERNAL_SECRET_ENV}`,
@@ -604,6 +637,7 @@ export function resolveLinkHolderPipeSettings(
     listen: { hostname: (match[1] as string).replace(/^\[|\]$/g, ''), port },
     advertise: advertise.replace(/\/+$/, ''),
     secret,
+    ...(previousSecret === undefined ? {} : { previousSecret }),
     encrypted,
   }
 }

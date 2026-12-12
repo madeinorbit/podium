@@ -9,11 +9,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  HOLDS_PIPE_PATH,
   type HoldsAnswer,
   type HoldsCall,
   INTERNAL_ENCRYPTED_ENV,
   INTERNAL_LISTEN_ENV,
   INTERNAL_SECRET_ENV,
+  INTERNAL_SECRET_PREVIOUS_ENV,
   INTERNAL_URL_ENV,
   type LinkHolderPipe,
   linkHolderPipeFor,
@@ -266,7 +268,7 @@ describe('the holds question (POD-8180)', () => {
 })
 
 describe('the network adapter', () => {
-  async function listening(encrypted = false) {
+  async function listening(encrypted = false, secret = SECRET, previousSecret?: string) {
     const probe = createServer()
     await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
     const port = (probe.address() as AddressInfo).port
@@ -275,7 +277,8 @@ describe('the network adapter', () => {
       networkLinkHolderPipe({
         listen: { hostname: '127.0.0.1', port },
         advertise: `http://127.0.0.1:${port}`,
-        secret: SECRET,
+        secret,
+        ...(previousSecret === undefined ? {} : { previousSecret }),
         encrypted,
       }),
     )
@@ -305,6 +308,72 @@ describe('the network adapter', () => {
     })
     expect(other.status).toBe(404)
   })
+
+  const oldSecret = 'a'.repeat(32)
+  const newSecret = 'b'.repeat(40)
+  for (const { phase, secret, previousSecret, accepted } of [
+    {
+      phase: 'expand acceptance while sending old',
+      secret: oldSecret,
+      previousSecret: newSecret,
+      accepted: [oldSecret, newSecret],
+    },
+    {
+      phase: 'switch callers to new',
+      secret: newSecret,
+      previousSecret: oldSecret,
+      accepted: [oldSecret, newSecret],
+    },
+    {
+      phase: 'drop old',
+      secret: newSecret,
+      previousSecret: undefined,
+      accepted: [newSecret],
+    },
+  ]) {
+    it(`rotation: ${phase}; accepts the right secrets and sends current only`, async () => {
+      const pipe = await listening(false, secret, previousSecret)
+      for (const sent of [oldSecret, newSecret, 'c'.repeat(40), 'short', undefined]) {
+        for (const path of [MACHINE_QUERY_PIPE_PATH, HOLDS_PIPE_PATH]) {
+          const response = await fetch(`${pipe.address}${path}`, {
+            method: 'POST',
+            headers: sent === undefined ? {} : { [PIPE_SECRET_HEADER]: sent },
+            body: JSON.stringify(
+              path === HOLDS_PIPE_PATH ? { workspaceId: 'ws-1', holder: 'network' } : CALL,
+            ),
+          })
+          expect(response.status).toBe(sent !== undefined && accepted.includes(sent) ? 200 : 401)
+          await response.text()
+        }
+      }
+
+      const caller = networkLinkHolderPipe({
+        secret,
+        ...(previousSecret === undefined ? {} : { previousSecret }),
+        encrypted: false,
+      })
+      const currentOnly = await listening(false, secret)
+      const options = { signal: new AbortController().signal }
+      const holds = { workspaceId: 'ws-1', holder: 'network' }
+      await expect(caller.call(currentOnly.address as string, CALL, options)).resolves.toEqual({
+        ok: true,
+        answer: 'yes',
+      })
+      await expect(caller.holds(currentOnly.address as string, holds, options)).resolves.toEqual({
+        holder: 'network',
+        loaded: false,
+      })
+      if (previousSecret !== undefined) {
+        const previousOnly = await listening(false, previousSecret)
+        await expect(caller.call(previousOnly.address as string, CALL, options)).rejects.toThrow(
+          '401',
+        )
+        await expect(caller.holds(previousOnly.address as string, holds, options)).rejects.toThrow(
+          '401',
+        )
+      }
+    })
+  }
 
   it('a caller with the wrong secret gets PipeBroken', async () => {
     const pipe = await listening()
@@ -371,6 +440,44 @@ describe('the settings', () => {
       secret: SECRET,
       encrypted: false,
     })
+  })
+
+  it('accepts a distinct previous secret of at least 32 characters on listeners and callers', () => {
+    const previousSecret = 'p'.repeat(32)
+    for (const listens of [false, true]) {
+      expect(
+        resolveLinkHolderPipeSettings(
+          {
+            [INTERNAL_SECRET_ENV]: SECRET,
+            [INTERNAL_SECRET_PREVIOUS_ENV]: previousSecret,
+            [INTERNAL_LISTEN_ENV]: '127.0.0.1:18790',
+            [INTERNAL_URL_ENV]: 'http://127.0.0.1:18790',
+          },
+          listens,
+        ),
+      ).toMatchObject({ secret: SECRET, previousSecret, encrypted: false })
+    }
+  })
+
+  it('refuses a short or equal previous secret at boot, without printing its value', () => {
+    for (const listens of [false, true]) {
+      for (const previousSecret of ['p'.repeat(31), SECRET]) {
+        const env = {
+          [INTERNAL_SECRET_ENV]: SECRET,
+          [INTERNAL_SECRET_PREVIOUS_ENV]: previousSecret,
+        }
+        expect(() => resolveLinkHolderPipeSettings(env, listens)).toThrow(
+          INTERNAL_SECRET_PREVIOUS_ENV,
+        )
+        expect(() => resolveLinkHolderPipeSettings(env, listens)).not.toThrow(previousSecret)
+      }
+    }
+  })
+
+  it('a previous secret alone needs the current one instead of falling back to the local pipe', () => {
+    expect(() =>
+      resolveLinkHolderPipeSettings({ [INTERNAL_SECRET_PREVIOUS_ENV]: SECRET }, false),
+    ).toThrow(INTERNAL_SECRET_ENV)
   })
 
   it('refuses a malformed listen address, advertised address or encrypted flag', () => {
