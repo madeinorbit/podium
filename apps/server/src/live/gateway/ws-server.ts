@@ -188,6 +188,15 @@ export interface WsTransportDeps {
    * Not applied to a workspace held permanently. Absent: none.
    */
   limits?: { readonly clientSockets: number; readonly daemonLinks: number }
+  /**
+   * THE OWNERSHIP RE-CHECK (POD-8469, `live/ownership-recheck.ts`), machine processes with the
+   * holder check only: told every frame's wall time, and asked before every frame whether a
+   * stall made a re-read of the live holders due. Frames wait for it in arrival order.
+   */
+  ownershipRecheck?: {
+    noteFrame(wallMs: number): void
+    gate(): Promise<void> | undefined
+  }
 }
 
 /** The process's two hosts, as the socket plane reads them (POD-8102). */
@@ -607,6 +616,42 @@ export function attachWebSockets(
       if (admission.queued.length === 1) void admitDaemon(native, socket, message)
       return
     }
+    // AFTER A STALL (POD-8469): the frames behind it wait, in order, for the re-read of the
+    // live holders, and a frame of a workspace found lost is dropped below.
+    if (deferredFrames.length > 0) {
+      deferredFrames.push([native, message])
+      return
+    }
+    const waiting = deps.ownershipRecheck?.gate()
+    if (waiting !== undefined) {
+      deferredFrames.push([native, message])
+      void waiting.then(replayDeferredFrames, replayDeferredFrames)
+      return
+    }
+    handleFrame(native, message)
+  }
+
+  /** The frames that waited for an ownership re-check, handled in arrival order. */
+  const deferredFrames: [NativeServerWebSocket<SocketData>, string | Buffer][] = []
+  function replayDeferredFrames(): void {
+    while (deferredFrames.length > 0) {
+      // A frame that took past the limit while these ran makes another re-read due.
+      const waiting = deps.ownershipRecheck?.gate()
+      if (waiting !== undefined) {
+        void waiting.then(replayDeferredFrames, replayDeferredFrames)
+        return
+      }
+      const [native, message] = deferredFrames.shift() as [
+        NativeServerWebSocket<SocketData>,
+        string | Buffer,
+      ]
+      if (!native.data.closed) handleFrame(native, message)
+    }
+  }
+
+  function handleFrame(native: NativeServerWebSocket<SocketData>, message: string | Buffer): void {
+    const socket = native.data.socket
+    if (!socket) return
     // WHILE ITS COMPOSITION CLOSES a frame is dropped and not acknowledged (design 3.6).
     if (native.data.liveHold?.workspace.sockets.closing) return
     // THE I/O-COMPLETION SEAM [POD-1931]. Every inbound frame's handling runs
@@ -625,7 +670,11 @@ export function attachWebSockets(
     const settled = measureTask(`ws.message.${native.data.kind ?? 'unknown'}`, () =>
       socket.emit('message', message),
     )
-    const done = () => recordWorkspaceEntry(workspaceId, 'frame', performance.now() - startedAt)
+    const done = () => {
+      const wallMs = performance.now() - startedAt
+      recordWorkspaceEntry(workspaceId, 'frame', wallMs)
+      deps.ownershipRecheck?.noteFrame(wallMs)
+    }
     if (!(settled instanceof Promise)) done()
     else
       settled.then(done, (error: unknown) => {

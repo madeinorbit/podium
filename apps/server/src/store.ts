@@ -78,7 +78,7 @@ import {
   workspaceIdentityDrizzle,
   workspaceQueries,
 } from './store/executor/sync-drizzle'
-import { GLOBAL_CONTEXT } from './store/executor/transaction-context'
+import { GLOBAL_CONTEXT, type LiveOwnership } from './store/executor/transaction-context'
 import { FileAuditRepository } from './store/file-audit'
 import { GitWatchRepository } from './store/git-watch'
 import { GrantsRepository } from './store/grants'
@@ -108,7 +108,7 @@ import {
   type LegacyPlaintextJobRunner,
   withProgressHeartbeat,
 } from './store/legacy-plaintext-jobs'
-import { LiveHolderMarkRepository } from './store/live-holder-mark'
+import { LiveHolderRepository, liveHoldersOf } from './store/live-holder'
 import { LocksRepository } from './store/locks'
 import { MachineCommandFilesRepository } from './store/machine-command-files'
 import { MachineCommandsRepository } from './store/machine-commands'
@@ -830,6 +830,16 @@ export class StoreDatabase {
   }
 
   /**
+   * The live holder and owner number of each of `workspaceIds` (POD-8469): one allowlisted
+   * fleet read, the ownership re-check's (`live/ownership-recheck.ts`).
+   */
+  async readLiveHolders(
+    workspaceIds: readonly WorkspaceId[],
+  ): Promise<ReadonlyMap<WorkspaceId, { holder: string | null; epoch: number }>> {
+    return await liveHoldersOf(fleetDb(this.queries), workspaceIds)
+  }
+
+  /**
    * Whether the named workspace has this member row, in any state. A detached identity
    * handle can check it without opening a store or holding the workspace in this process.
    */
@@ -1487,8 +1497,10 @@ export class SessionStore {
   readonly machineNudges: MachineNudgesRepository
   /** Which server process holds a machine's link, for the machine query relay (POD-8030). */
   readonly machineLinks: MachineLinksRepository
-  /** Which process has the workspace live, until its clean close (POD-8124). */
-  readonly liveHolderMark: LiveHolderMarkRepository
+  /** Which process has the workspace live, at which owner number (POD-8469). */
+  readonly liveHolder: LiveHolderRepository
+  /** This process's live ownership of the workspace: what its writes are fenced with (POD-8469). */
+  readonly liveOwnership: LiveOwnership
   /** Where queued input waits on a running session: the queued input retry's reads (POD-7916). */
   readonly queuedInput: QueuedInputRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1544,7 +1556,9 @@ export class SessionStore {
     // ONE OBJECT PER WORKSPACE: a workspace definition's bound view is cached
     // per handle, so the handle is made once here, never per call.
     this.queries = workspaceQueries(database.queries, workspaceId)
-    this.context = workspaceContext(workspaceId)
+    // The same ownership cell as the handle's: a write this store opens is fenced as theirs.
+    this.liveOwnership = this.queries.ownership
+    this.context = workspaceContext(workspaceId, this.liveOwnership)
     this.secrets = new ServerSecretsRepository(this.queries)
 
     // Compose the per-aggregate repositories. The three cross-aggregate edges are
@@ -1687,7 +1701,7 @@ export class SessionStore {
     this.sessionToolTokens = new SessionToolTokensRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
     this.machineLinks = new MachineLinksRepository(this.queries)
-    this.liveHolderMark = new LiveHolderMarkRepository(this.queries)
+    this.liveHolder = new LiveHolderRepository(this.queries)
     this.queuedInput = new QueuedInputRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
@@ -1927,7 +1941,11 @@ export class SessionStore {
    * this workspace and roll back together.
    */
   identityDatabase(): IdentityDatabase {
-    this.identityDrizzle ??= workspaceIdentityDrizzle(this.database.queries, this.workspaceId)
+    this.identityDrizzle ??= workspaceIdentityDrizzle(
+      this.database.queries,
+      this.workspaceId,
+      this.liveOwnership,
+    )
     const drizzle = this.identityDrizzle
     const { createOrJoinTransaction } = this.queries
     const expiryCreated: NonNullable<IdentityDatabase['expiryCreated']> = async (expiry) => {

@@ -23,6 +23,8 @@ export const ON_DEMAND_DRAIN_WAIT_MS_ENV = 'PODIUM_CORE_TEST_DRAIN_WAIT_MS'
  * recovery passes the composition ran.
  */
 export const ON_DEMAND_SEQUENCE_FILE_ENV = 'PODIUM_CORE_TEST_SEQUENCE_FILE'
+/** How long a frame may take before the ownership re-check runs, in ms (POD-8469; default the server's). */
+export const ON_DEMAND_RECHECK_LIMIT_MS_ENV = 'PODIUM_CORE_TEST_RECHECK_LIMIT_MS'
 /** `1`: the process measures its longest event-loop stall, reported by the `hosts` op (POD-8180). */
 export const ON_DEMAND_LOOP_STALL_ENV = 'PODIUM_CORE_TEST_LOOP_STALL'
 /**
@@ -90,6 +92,13 @@ export type CoreWorkspaceOp =
   /** A pending `machine.scan` effect record on `machineId`, written through this process. */
   | { op: 'createScanEffect'; workspaceId: string; machineId: string; effectId: string }
   | { op: 'getEffect'; workspaceId: string; effectId: string }
+  /** The workspace's live holder (`sync_feed`, POD-8469): holder, address and owner number. */
+  | { op: 'liveHolder'; workspaceId: string }
+  /**
+   * Take the workspace live for `holder` from whoever holds it now, as another process's load
+   * does (POD-8469): one compare-and-set. Answers the new owner number.
+   */
+  | { op: 'takeLive'; workspaceId: string; holder: string; address: string }
   /** The machine's `machine_links` row in the workspace, or null. */
   | { op: 'linkRow'; workspaceId: string; machineId: string }
   /** The machine's stored availability in the workspace (`epoch`, `daemon`, …), or null. */

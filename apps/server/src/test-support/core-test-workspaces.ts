@@ -293,6 +293,8 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     op.op === 'createScanEffect' ||
     op.op === 'getEffect' ||
     op.op === 'linkRow' ||
+    op.op === 'liveHolder' ||
+    op.op === 'takeLive' ||
     op.op === 'availability' ||
     op.op === 'replayDetach' ||
     op.op === 'peekPairingCode' ||
@@ -325,6 +327,11 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       if (op.op === 'getEffect') return (await store.effects.get(op.effectId)) ?? null
       if (op.op === 'linkRow')
         return (await store.machineLinks.of(asMachineId(op.machineId))) ?? null
+      if (op.op === 'liveHolder') return (await store.liveHolder.read()) ?? null
+      if (op.op === 'takeLive') {
+        const seen = (await store.liveHolder.read())?.holder ?? null
+        return (await store.liveHolder.take(op.holder, op.address, seen)) ?? null
+      }
       if (op.op === 'availability')
         return (await store.machines.getMachine(op.machineId))?.availability ?? null
       if (op.op === 'replayDetach') {

@@ -29,8 +29,94 @@ export type StoreContext =
        * every other transaction. See {@link SystemWrite}.
        */
       readonly systemWrite?: SystemWrite
+      /**
+       * THIS PROCESS'S LIVE OWNERSHIP OF THE WORKSPACE (POD-8469): one cell per workspace store,
+       * shared by every context its handles make. While it holds an epoch, every write
+       * transaction of the workspace is FENCED: its lock checks that `sync_feed.live_epoch` is
+       * still that epoch, ordinary and system writes alike. Absent, or holding none (an `api`
+       * process, the background worker, a workspace not live here): today's lock.
+       */
+      readonly owner?: LiveOwnership
     }
   | { readonly kind: 'global' }
+
+/**
+ * WHAT A WRITE OF THE WORKSPACE IS FENCED WITH (POD-8469), as {@link LiveOwnership.fence}
+ * answers it: nothing (not live here), the epoch the lock compares, or a refusal without a
+ * round trip once the workspace was lost.
+ */
+export type OwnerFence =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'held'; readonly epoch: number }
+  | { readonly kind: 'lost'; readonly epoch: number }
+
+const NOT_FENCED: OwnerFence = Object.freeze({ kind: 'none' })
+
+/**
+ * THE OWNER NUMBER THIS PROCESS HOLDS A WORKSPACE LIVE AT (POD-8469; `store/live-holder.ts`).
+ *
+ * The live load sets it with the epoch its compare-and-set on `sync_feed` returned
+ * ({@link take}); the live composition's close clears it ({@link release}). In between, the
+ * drivers fence every write of the workspace with it: Postgres in its workspace lock statement,
+ * SQLite inside the write transaction before its first write. A fenced write that finds another
+ * epoch marks the cell lost ({@link lose}): the listener given to {@link take} runs once (the
+ * live host drains the workspace), and every later write of the workspace in this process is
+ * refused at once, until the close releases it.
+ *
+ * Process memory about what this process holds, not a copy of a row: the row's epoch is read
+ * by the fence on every write.
+ */
+export class LiveOwnership {
+  private held: number | undefined
+  private lostEpoch: number | undefined
+  private onLost: (() => void) | undefined
+
+  /** The fence a write of the workspace takes now. */
+  fence(): OwnerFence {
+    if (this.lostEpoch !== undefined) return { kind: 'lost', epoch: this.lostEpoch }
+    if (this.held !== undefined) return { kind: 'held', epoch: this.held }
+    return NOT_FENCED
+  }
+
+  /** The epoch held, while it is held and not lost. */
+  get epoch(): number | undefined {
+    return this.lostEpoch === undefined ? this.held : undefined
+  }
+
+  /** Whether the workspace was lost and its close has not released it yet. */
+  get lost(): boolean {
+    return this.lostEpoch !== undefined
+  }
+
+  /** The live load took the workspace at `epoch`; `onLost` runs once if it is lost. */
+  take(epoch: number, onLost: () => void): void {
+    this.held = epoch
+    this.lostEpoch = undefined
+    this.onLost = onLost
+  }
+
+  /**
+   * Another process holds the workspace now: refuse every later write here and tell the
+   * listener, once. Only the epoch still held is lost: a refusal that names an older one (a
+   * write that began before a newer take) changes nothing.
+   */
+  lose(epoch?: number): void {
+    if (this.held === undefined || this.lostEpoch !== undefined) return
+    if (epoch !== undefined && epoch !== this.held) return
+    this.lostEpoch = this.held
+    const listener = this.onLost
+    this.onLost = undefined
+    // Not inside the refused write's own call: the listener drains the workspace.
+    if (listener) queueMicrotask(listener)
+  }
+
+  /** The live composition closed: its writes are not fenced any more. */
+  release(): void {
+    this.held = undefined
+    this.lostEpoch = undefined
+    this.onLost = undefined
+  }
+}
 
 declare const SYSTEM_WRITE: unique symbol
 
@@ -81,9 +167,21 @@ export function systemWriteContext(
 /** The context of work that belongs to no workspace. */
 export const GLOBAL_CONTEXT: StoreContext = Object.freeze({ kind: 'global' })
 
-/** The context of `workspaceId`'s work. */
+/** The context of `workspaceId`'s work; fenced by `owner` while it holds an epoch. */
 export function workspaceContext(
   workspaceId: WorkspaceId,
+  owner?: LiveOwnership,
 ): Extract<StoreContext, { kind: 'workspace' }> {
-  return Object.freeze({ kind: 'workspace', workspaceId })
+  return Object.freeze(
+    owner === undefined
+      ? { kind: 'workspace', workspaceId }
+      : { kind: 'workspace', workspaceId, owner },
+  )
+}
+
+/** The fence of a write in `context` (POD-8469): none outside a workspace or without an owner. */
+export function ownerFenceOf(context: StoreContext | undefined): OwnerFence {
+  return context?.kind === 'workspace' && context.owner !== undefined
+    ? context.owner.fence()
+    : NOT_FENCED
 }

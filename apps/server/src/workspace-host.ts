@@ -101,7 +101,11 @@ export type HoldReason =
   | 'live'
   | 'permanent'
 
-export type DrainReason = 'stopping' | 'failed' | 'limit' | 'moved'
+/**
+ * Why a workspace ends in this process. `lost` (POD-8469): another process took it over, so its
+ * writes here are refused (`WorkspaceOwnershipLost`); the drain ends it without waiting longer.
+ */
+export type DrainReason = 'stopping' | 'failed' | 'limit' | 'moved' | 'lost'
 
 export type HostRefusalCode =
   | 'workspace_moving'

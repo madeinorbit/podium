@@ -121,6 +121,7 @@ import { HolderCheck } from './live/holder-check'
 import { installLiveLookup, liveOf, liveProxy, MachineRoleRequired } from './live/live-bridge'
 import { type LiveCensus, liveCensus } from './live/live-census'
 import { composeLive, type LiveComposition } from './live/live-composition'
+import { OwnershipRecheck } from './live/ownership-recheck'
 import { SessionRegistry } from './live/relay'
 import { registerLocateProofRoute } from './locate-proof-route'
 import { registerMcpRoute } from './mcp-route'
@@ -206,7 +207,6 @@ import {
 import { setProcessQueryRole } from './store/executor/query-tags'
 import { probeStatements } from './store/executor/statement-probe'
 import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
-import type { LiveHolderMark } from './store/live-holder-mark'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -1021,28 +1021,89 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     runs.machine && machineQueryPipe && opts.holdForTests === undefined
       ? new HolderCheck({ holder: holderId, pipe: machineQueryPipe.pipe })
       : undefined
+  /**
+   * ANOTHER PROCESS TOOK A WORKSPACE THIS ONE HOLDS LIVE (POD-8469): a fenced write was refused
+   * (`WorkspaceOwnershipLost`) or the re-check after a stall found another holder. Its frames
+   * stop at once; the drain runs in the order of design 3.6, its writes refused without a round
+   * trip (the composition's flushes write nothing), and its sockets close with
+   * `4503 workspace_moved`: the client apps and daemons redial and reach the new holder.
+   */
+  const ownershipLost = (id: WorkspaceId): void => {
+    liveHost?.loaded(id)?.sockets.stopFrames()
+    void (async () => await liveHost?.drain(id, 'lost'))().catch((err: unknown) =>
+      log.warn('draining a workspace another process took over failed', { workspaceId: id, err }),
+    )
+  }
+  // AFTER A STALL, the frames of this process wait for one re-read of who holds what it holds
+  // (POD-8469, live/ownership-recheck.ts). Only beside the holder check: a process without it
+  // takes no workspace, so it has nothing to lose.
+  const ownershipRecheck = holderCheck
+    ? new OwnershipRecheck({
+        holder: holderId,
+        held: () =>
+          (liveHost?.loadedIds() ?? []).flatMap((id) => {
+            const epoch = liveHost?.loaded(id)?.data.store.liveOwnership.epoch
+            return epoch === undefined ? [] : [{ id, epoch }]
+          }),
+        read: async (ids) => await database.readLiveHolders(ids),
+        ...(opts.ownershipRecheckLimitMs === undefined
+          ? {}
+          : { limitMs: opts.ownershipRecheckLimitMs }),
+        lost: (id) => {
+          liveHost?.loaded(id)?.sockets.stopFrames()
+          liveHost?.loaded(id)?.data.store.liveOwnership.lose()
+        },
+      })
+    : undefined
   // THE LIVE HOST, only with the `machine` role: a workspace's live composition holds its data
   // composition (a `'live'` hold) and builds the registry and its repos on it.
   const liveHost: WorkspaceHost<LiveComposition> | undefined = runs.machine
     ? new WorkspaceHost<LiveComposition>({
         compose: async (id) => {
           const data = await dataHost.acquire(id, 'live')
-          const marks = data.workspace.store.liveHolderMark
-          let mark: LiveHolderMark | undefined
+          const { store } = data.workspace
+          const ownership = store.liveOwnership
+          let taken: number | undefined
           try {
-            const verdict = await holderCheck?.check(id, data.workspace.store.machineLinks, marks)
-            // THIS PROCESS HAS IT LIVE (POD-8124): the mark its clean close deletes. Written
-            // before the load, so a process that dies while it loads leaves it too.
+            const verdict = await holderCheck?.check(id, store.machineLinks, store.liveHolder)
+            // THIS PROCESS TAKES IT LIVE (POD-8469): one compare-and-set on the workspace's lock
+            // row, from the holder the check read. Another process that took it since wins, and
+            // this load is refused. Before the load, so a process that dies while it loads
+            // leaves its holder named too. From here every write of the workspace in this
+            // process is fenced with the owner number taken.
             const address = machineQueryPipe?.pipe.address
-            if (holderCheck && address !== undefined) mark = await marks.write(holderId, address)
-            const written = mark
+            if (verdict && address !== undefined) {
+              taken = await store.liveHolder.take(holderId, address, verdict.seen)
+              if (taken === undefined) {
+                const winner = (await store.liveHolder.read())?.holder ?? 'unknown'
+                log.warn('another process took the workspace live first: this load is refused', {
+                  workspaceId: id,
+                  holder: winner,
+                })
+                throw new HostRefusal('workspace_held_elsewhere', id, {
+                  heldElsewhere: { holder: winner, reason: 'workspace_held_elsewhere' },
+                })
+              }
+              ownership.take(taken, () => ownershipLost(id))
+            }
+            const epoch = taken
             const composition = await composeLive(serverProcess, data.workspace, {
-              releaseData: () => data.release(),
+              // The composition's close ended its writes: they are not fenced any more.
+              releaseData: () => {
+                ownership.release()
+                data.release()
+              },
               effect: async () => await holdFor(id, 'effect'),
               recovery: async () => await holdFor(id, 'recovery'),
-              ...(written ? { closedCleanly: async () => await marks.clear(written) } : {}),
+              ...(epoch !== undefined
+                ? {
+                    closedCleanly: async () => {
+                      await store.liveHolder.clear(holderId, epoch)
+                    },
+                  }
+                : {}),
             })
-            // AN UNCLEAN END (design 3.3): the load found rows or a mark another process left,
+            // AN UNCLEAN END (design 3.3): the load found rows or a holder another process left,
             // here or before this process started (a self-hosted server killed or crashed). The
             // pass runs once, after the load, holding the workspace for its run.
             if (verdict?.uncleanEnd)
@@ -1054,14 +1115,17 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
               )
             return composition
           } catch (error) {
-            // A load that failed left nothing running: its mark goes with it.
-            if (mark)
-              await marks.clear(mark).catch((err: unknown) =>
-                log.warn('could not delete the live-holder mark of a failed load', {
+            // A load that failed left nothing running: its holder goes with it.
+            if (taken !== undefined) {
+              const epoch = taken
+              await store.liveHolder.clear(holderId, epoch).catch((err: unknown) =>
+                log.warn('could not clear the live holder of a failed load', {
                   workspaceId: id,
                   err,
                 }),
               )
+            }
+            ownership.release()
             data.release({ linger: false })
             if (error instanceof HostRefusal && error.heldElsewhere)
               log.warn('a live load was refused: another process holds the workspace', {
@@ -2216,6 +2280,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
             // POD-8093: the failed-admission counts (hosted) and the limits per workspace.
             ...(admission ? { admission } : {}),
             limits: workspaceLimits,
+            ...(ownershipRecheck ? { ownershipRecheck } : {}),
           },
         )
       : undefined

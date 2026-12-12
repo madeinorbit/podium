@@ -543,7 +543,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   sync_capture_guard: {},
   sync_feed: {
-    text: 'workspace_id feed_id epoch suspended_level',
+    text: 'workspace_id feed_id epoch suspended_level live_holder live_address',
   },
   sync_access_moves: {
     text: 'workspace_id human_id',

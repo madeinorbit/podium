@@ -75,6 +75,12 @@ export interface StartServerOptions {
    */
   drainWaitMs?: number
   /**
+   * How long a frame may take before the ownership re-check runs before the next frame
+   * (POD-8469, live/ownership-recheck.ts). Default: `HOLDS_CALL_TIMEOUT_MS`. Tests set it to 0,
+   * so any frame counts as a stall.
+   */
+  ownershipRecheckLimitMs?: number
+  /**
    * The limits per workspace and in all (POD-8093, workspace-limits.ts); each one given here
    * overrides its `PODIUM_WORKSPACE_*` setting.
    */

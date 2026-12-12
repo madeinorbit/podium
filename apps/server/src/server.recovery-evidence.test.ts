@@ -1,12 +1,12 @@
 /**
  * A SELF-HOSTED START RUNS THE RECOVERY PASS ONLY AFTER AN UNCLEAN END (POD-8124; design
- * POD-8084 section 3.3). The live load writes this process's live-holder mark and the clean
- * close deletes it, so:
+ * POD-8084 section 3.3). The live load takes the workspace on its lock row (`sync_feed.live_holder`,
+ * POD-8469) and the clean close clears it, so:
  *
  * - a first start, and a start after a clean stop, run no recovery pass, and the stop leaves no
- *   mark;
- * - a start that finds the mark of a process that is gone (what a killed or crashed server
- *   leaves) deletes it, runs the pass once, and writes its own.
+ *   holder named;
+ * - a start that finds a holder that is gone (what a killed or crashed server leaves) takes
+ *   it over, runs the pass once, and names itself, at the next owner number.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,26 +26,31 @@ async function until(check: () => boolean, what: string, timeoutMs = 10_000): Pr
   }
 }
 
-/** The live-holder mark as stored, read with the server stopped. */
+/** The live holder as stored, read with the server stopped. */
 async function storedMark() {
   const database = await StoreDatabase.open(storeLocation(), null, {
     bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
   })
   try {
-    return await (await database.workspace(SELF_HOSTED_WORKSPACE_ID)).liveHolderMark.read()
+    return await (await database.workspace(SELF_HOSTED_WORKSPACE_ID)).liveHolder.read()
   } finally {
     await database.close()
   }
 }
 
-/** Leave the mark a killed process leaves: its holder id and a pipe nothing listens on. */
+/** Leave what a killed process leaves: its holder id and a pipe nothing listens on. */
 async function leaveDeadMark(stateDir: string): Promise<void> {
   const database = await StoreDatabase.open(storeLocation(), null, {
     bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
   })
   try {
     const store = await database.workspace(SELF_HOSTED_WORKSPACE_ID)
-    await store.liveHolderMark.write('a-killed-process', `unix:${join(stateDir, 'gone.sock')}`)
+    const taken = await store.liveHolder.take(
+      'a-killed-process',
+      `unix:${join(stateDir, 'gone.sock')}`,
+      null,
+    )
+    if (taken === undefined) throw new Error('a holder was still named after a clean stop')
   } finally {
     await database.close()
   }
@@ -69,29 +74,31 @@ describe('the recovery pass at a self-hosted start', () => {
     return composition
   }
 
-  it('runs none at a first start or after a clean stop; the stop leaves no mark', async () => {
+  it('runs none at a first start or after a clean stop; the stop leaves no holder', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'podium-recovery-evidence-clean-'))
     dirs.push(stateDir)
     process.env.PODIUM_STATE_DIR = stateDir
 
     server = await start()
-    const first = await live().data.store.liveHolderMark.read()
-    expect(first?.holder).toBeDefined()
+    const first = await live().data.store.liveHolder.read()
+    expect(first?.holder).toEqual(expect.any(String))
+    expect(live().data.store.liveOwnership.epoch).toBe(first?.epoch)
     expect(live().registry.recoveryPasses).toBe(0)
     await server.close()
     server = undefined
-    expect(await storedMark()).toBeUndefined()
+    expect(await storedMark()).toEqual({ holder: null, address: null, epoch: first?.epoch })
 
     server = await start()
-    const second = await live().data.store.liveHolderMark.read()
-    expect(second?.holder).toBeDefined()
+    const second = await live().data.store.liveHolder.read()
+    expect(second?.holder).toEqual(expect.any(String))
     expect(second?.holder).not.toBe(first?.holder)
+    expect(second?.epoch).toBe((first?.epoch ?? 0) + 1)
     // Owned work after the start had its chance to run.
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(live().registry.recoveryPasses).toBe(0)
   }, 60_000)
 
-  it('runs it once after a process that ended without closing, and takes the mark over', async () => {
+  it('runs it once after a process that ended without closing, and takes its holder over', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'podium-recovery-evidence-killed-'))
     dirs.push(stateDir)
     process.env.PODIUM_STATE_DIR = stateDir
@@ -105,8 +112,8 @@ describe('the recovery pass at a self-hosted start', () => {
     await until(() => live().registry.recoveryPasses >= 1, 'the recovery pass runs')
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(live().registry.recoveryPasses).toBe(1)
-    const mark = await live().data.store.liveHolderMark.read()
-    expect(mark?.holder).toBeDefined()
+    const mark = await live().data.store.liveHolder.read()
+    expect(mark?.holder).toEqual(expect.any(String))
     expect(mark?.holder).not.toBe('a-killed-process')
   }, 60_000)
 })

@@ -32,7 +32,7 @@ import type {
   StoreDriver,
 } from './driver'
 import { NO_BUSY_RETRY, queryClientOver, UNBOUNDED_WRITE_BUDGET_MS } from './driver'
-import { WorkspaceSuspendedError } from './errors'
+import { WorkspaceOwnershipLost, WorkspaceSuspendedError } from './errors'
 import { createStoreExecutor, type RootStoreExecutor, type StoreExecutorOptions } from './executor'
 import { attachLaneIntentAudit } from './lane-intent-audit'
 import {
@@ -40,7 +40,7 @@ import {
   instrumentDriver,
   statementProbeHubFor,
 } from './statement-probe'
-import { passesSuspension, type StoreContext } from './transaction-context'
+import { ownerFenceOf, passesSuspension, type StoreContext } from './transaction-context'
 
 /**
  * THE SUSPENSION CHECK ON SQLITE (POD-8490). Postgres refuses a suspended workspace in its
@@ -50,6 +50,14 @@ import { passesSuspension, type StoreContext } from './transaction-context'
  * (`SystemWrite`) passes. Driver-internal: the statement probe does not count it.
  */
 const SUSPENDED_LEVEL_SQL = 'SELECT suspended_level AS level FROM sync_feed WHERE workspace_id = ?'
+/**
+ * THE OWNER FENCE ON SQLITE (POD-8469): for a write of a workspace this process holds live
+ * (`LiveOwnership`, `transaction-context.ts`), the same read takes the row's owner number too,
+ * inside the write lock and before the first write, and the write is refused when another
+ * process took the workspace over. One statement either way: the fence adds none.
+ */
+const FENCED_SQL =
+  'SELECT suspended_level AS level, live_epoch AS epoch FROM sync_feed WHERE workspace_id = ?'
 
 /**
  * A database without the column (a test's own `sync_feed`, a file before its migration) has
@@ -405,19 +413,32 @@ function session(
     if (request.intent !== 'write' || role === 'owner') return
     throw new Error(`cannot write on a ${role} session: ${request.sql}`)
   }
-  /** Refuse a write of `context`'s workspace while it is suspended; see {@link SUSPENDED_LEVEL_SQL}. */
+  /**
+   * Refuse a write of `context`'s workspace while it is suspended ({@link SUSPENDED_LEVEL_SQL}),
+   * or once another process holds it live (the owner fence, {@link FENCED_SQL}).
+   */
   const refuseIfSuspended = (context: StoreContext | undefined): void => {
-    if (context?.kind !== 'workspace' || passesSuspension(context)) return
-    let row: { level?: unknown } | undefined | null
+    if (context?.kind !== 'workspace') return
+    const fence = ownerFenceOf(context)
+    if (fence.kind === 'lost') throw new WorkspaceOwnershipLost(context.workspaceId, fence.epoch)
+    const system = passesSuspension(context)
+    if (system && fence.kind === 'none') return
+    let row: { level?: unknown; epoch?: unknown } | undefined | null
     try {
-      row = statement(SUSPENDED_LEVEL_SQL).get(context.workspaceId) as typeof row
+      row = statement(fence.kind === 'held' ? FENCED_SQL : SUSPENDED_LEVEL_SQL).get(
+        context.workspaceId,
+      ) as typeof row
     } catch (error) {
       if (missingSuspensionColumn(error)) return
       throw error
     }
     const level = row?.level
-    if (level === 'suspended' || level === 'deleting') {
+    if (!system && (level === 'suspended' || level === 'deleting')) {
       throw new WorkspaceSuspendedError(context.workspaceId, level)
+    }
+    if (fence.kind === 'held' && row != null && Number(row.epoch) !== fence.epoch) {
+      context.owner?.lose(fence.epoch)
+      throw new WorkspaceOwnershipLost(context.workspaceId, fence.epoch)
     }
   }
   const runOne = (request: Statement): StatementResult => {

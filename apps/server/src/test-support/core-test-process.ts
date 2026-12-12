@@ -76,6 +76,7 @@ import {
   ON_DEMAND_HYDRATE_FAILS_ENV,
   ON_DEMAND_IDLE_DROP_MS_ENV,
   ON_DEMAND_LOOP_STALL_ENV,
+  ON_DEMAND_RECHECK_LIMIT_MS_ENV,
   ON_DEMAND_SEQUENCE_FILE_ENV,
   onDemandWorkspaces,
 } from './core-test-on-demand'
@@ -260,6 +261,7 @@ if (!storeIsSecondWriter(storeAt)) {
 const idleDropMs = Number(process.env[ON_DEMAND_IDLE_DROP_MS_ENV])
 const failedLoadBackoffMs = Number(process.env[ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV])
 const drainWaitMs = Number(process.env[ON_DEMAND_DRAIN_WAIT_MS_ENV])
+const recheckLimitMs = Number(process.env[ON_DEMAND_RECHECK_LIMIT_MS_ENV])
 if (onDemand !== undefined) countIntervals()
 if (process.env[ON_DEMAND_LOOP_STALL_ENV] === '1') measureLoopStalls()
 // THE RECORDS THIS CORE WRITES, for a test that asks whose workspace each names (POD-8104).
@@ -282,6 +284,11 @@ const startingServer = startServer({
     ? { failedLoadBackoffMs }
     : {}),
   ...(Number.isFinite(drainWaitMs) && drainWaitMs >= 0 ? { drainWaitMs } : {}),
+  ...(process.env[ON_DEMAND_RECHECK_LIMIT_MS_ENV] !== undefined &&
+  Number.isFinite(recheckLimitMs) &&
+  recheckLimitMs >= 0
+    ? { ownershipRecheckLimitMs: recheckLimitMs }
+    : {}),
   // The fixture's own effect runner replaces the server's (core-test-effects.ts).
   ...(process.env.PODIUM_CORE_TEST_EFFECTS === undefined ? {} : { effectsRunnerOffForTests: true }),
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),

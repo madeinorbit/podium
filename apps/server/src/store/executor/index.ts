@@ -60,9 +60,11 @@ export {
   StoreExecutorError,
   StoreUnhealthyError,
   TransactionPoisonedError,
+  WorkspaceOwnershipLost,
   WorkspaceSuspendedError,
   WriteInsideReadLeaseError,
   type WriteRefusingLevel,
+  workspaceOwnershipLostIn,
   workspaceSuspendedIn,
 } from './errors'
 export {

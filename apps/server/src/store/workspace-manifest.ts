@@ -443,7 +443,7 @@ export const TABLE_MANIFEST = {
   ),
   sync_feed: workspace(
     'natural',
-    "the workspace's feed head and floor; already keyed by tenant_id; it is also the workspace's provisioning row (contract C4)",
+    "the workspace's feed head and floor; already keyed by tenant_id; it is also the workspace's provisioning row (contract C4) and names the process that has it live, with its owner number (POD-8469)",
   ),
   sync_kind: workspace('natural', 'kind generations; already keyed (tenant_id, kind)'),
   sync_access_moves: workspace(
@@ -785,8 +785,6 @@ export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   // (store/update-recovery.ts, machine-record-context.ts): its own machines (POD-8192).
   { key: 'updates.execution.v1' },
   { key: 'machines.fleet-channel.v1' },
-  // The process that has the workspace live, until its clean close (store/live-holder-mark.ts).
-  { key: 'live-holder.v1' },
 ]
 
 /** THE INSTALL SECRETS of `server_secrets`; held to a migrated and booted database as `meta`. */

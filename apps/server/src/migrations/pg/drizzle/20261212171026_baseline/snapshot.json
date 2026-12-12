@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "edf344b5-2cb5-46c6-8728-b0d863651ac8",
+  "id": "09f57d16-35a7-4d82-85f7-53a6052d7ad8",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -16673,6 +16673,45 @@
       "generated": null,
       "identity": null,
       "name": "suspended_level",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sync_feed"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "live_holder",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sync_feed"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "live_address",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sync_feed"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "live_epoch",
       "entityType": "columns",
       "schema": "public",
       "table": "sync_feed"

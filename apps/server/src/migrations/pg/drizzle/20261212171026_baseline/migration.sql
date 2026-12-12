@@ -1719,6 +1719,9 @@ CREATE TABLE "sync_feed" (
 	"head_seq" bigint NOT NULL,
 	"floor_seq" bigint NOT NULL,
 	"suspended_level" text COLLATE "C",
+	"live_holder" text COLLATE "C",
+	"live_address" text COLLATE "C",
+	"live_epoch" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "sync_feed_pk" PRIMARY KEY("workspace_id")
 );
 --> statement-breakpoint

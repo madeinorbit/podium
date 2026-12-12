@@ -21,22 +21,35 @@
  *   that follows the previous one by more than 30 seconds starts a new run, since nobody asked
  *   in between and the holder may have answered.
  *
- * The workspace's live-holder mark (POD-8124, `store/live-holder-mark.ts`) names a holder too:
- * the process that loaded it live and has not closed it, also where it had no daemon link. Its
- * holder is asked as a row's is; a mark left over is deleted (only where it is still the one
- * read) and makes the load an unclean end. A mark that cannot be read is left over.
+ * The workspace's live holder (`sync_feed.live_holder`, POD-8469, `store/live-holder.ts`) names
+ * a holder too: the process that took it live and has not closed it, also where it had no daemon
+ * link. Its holder is asked as a row's is; a holder found left over makes the load an unclean end.
+ * The verdict carries the holder the check read ({@link HolderVerdict.seen}): the load takes the
+ * workspace only where it is still that one.
  *
- * THIS IS A CHECK, NOT A LOCK. What it cannot see (design 5.3, closed by the lease of POD-7710):
- * a holder silent for longer than 30 seconds that still holds its sockets; two first dials at
- * the same moment on two processes; a late write of an old holder (only the availability write
- * carries an epoch).
+ * THE CHECK IS THE LIVENESS TEST; THE FENCE IS THE LOCK (POD-8469). The check alone could not
+ * see three cases (design 5.3). Each is closed by the owner number on the lock row:
+ *
+ * 1. Two first dials at the same moment on two processes: both read no holder, both pass. The
+ *    take is ONE compare-and-set on `sync_feed` from the holder read (`LiveHolderRepository.take`):
+ *    one wins, the other changes no row and is refused `workspace_held_elsewhere`.
+ * 2. A late write of an old holder (a process that stalled past the take-over time, was taken
+ *    over and woke up): every write of a workspace a process holds live is fenced with the owner
+ *    number it took it at (`LiveOwnership`, `store/executor/transaction-context.ts`); the
+ *    workspace lock refuses it when the row carries another (`WorkspaceOwnershipLost`), before
+ *    any statement of it commits.
+ * 3. A holder silent past the take-over time that still holds its sockets: its first write is
+ *    refused as in 2, and the refusal drains the workspace and closes its sockets with
+ *    `4503 workspace_moved`. A process that only reads and fans out re-reads the holders of all
+ *    it holds in one statement after its event loop was blocked past {@link HOLDS_CALL_TIMEOUT_MS},
+ *    before it handles the next frame (`live/ownership-recheck.ts`), and drains each it lost.
  */
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
-import type { LiveHolderMarkRepository } from '../store/live-holder-mark'
+import type { LiveHolderRepository } from '../store/live-holder'
 import type { MachineLinksRepository } from '../store/machine-links'
 import { HostRefusal } from '../workspace-host'
 import { clearLiveTimer, type LiveTimer, liveTimeout } from './live-census'
@@ -66,18 +79,20 @@ export interface HolderCheckOptions {
   readonly takeOverAfterMs?: number
 }
 
-/** The holder named in a verdict for a live-holder mark that could not be read. */
-export const UNREADABLE_MARK = '(unreadable mark)'
-
 /** The check's verdict when the load may go on. */
 export interface HolderVerdict {
   /**
-   * Left-over rows or a left-over live-holder mark were found and deleted: the load runs the
-   * recovery pass once after it.
+   * Left-over rows or a left-over live holder were found: the load runs the recovery pass once
+   * after it.
    */
   readonly uncleanEnd: boolean
-  /** The holders whose rows were deleted, and why. */
+  /** The holders taken over, and why. */
   readonly tookOver: readonly { readonly holder: string; readonly why: TakeOverReason }[]
+  /**
+   * The live holder the check read (`sync_feed.live_holder`), null for none: the load's
+   * compare-and-set takes the workspace only where it is still this one.
+   */
+  readonly seen: string | null
 }
 
 export type TakeOverReason = 'left-over' | 'gone' | 'not-answering'
@@ -110,23 +125,23 @@ export class HolderCheck {
   }
 
   /**
-   * Run the check for `workspaceId` on its rows and its live-holder mark. Throws a
+   * Run the check for `workspaceId` on its rows and its live holder. Throws a
    * {@link HostRefusal} `workspace_held_elsewhere` when another process holds it or has not
    * answered for less than the take-over time.
    */
   async check(
     workspaceId: WorkspaceId,
     links: Pick<MachineLinksRepository, 'otherHolders' | 'releaseAll'>,
-    mark: Pick<LiveHolderMarkRepository, 'read' | 'clear'>,
+    live: Pick<LiveHolderRepository, 'read'>,
   ): Promise<HolderVerdict> {
     const others = await links.otherHolders(this.options.holder)
-    const marked = await mark.read()
-    // The mark's holder is asked once, with the rows' holders, unless it is this process.
+    const marked = await live.read()
+    const seen = marked?.holder ?? null
+    // The live holder is asked once, with the rows' holders, unless it is this process.
     const markedOther =
-      marked !== undefined &&
+      marked?.holder != null &&
+      marked.address != null &&
       marked.holder !== this.options.holder &&
-      marked.holder !== undefined &&
-      marked.address !== undefined &&
       !others.some((other) => other.holder === marked.holder)
         ? { holder: marked.holder, address: marked.address }
         : undefined
@@ -134,7 +149,6 @@ export class HolderCheck {
     for (const { holder, address } of markedOther ? [...others, markedOther] : others) {
       const why = await this.judge(workspaceId, holder, address)
       await links.releaseAll(holder)
-      if (marked?.holder === holder) await mark.clear(marked)
       tookOver.push({ holder, why })
       log.warn('rows of another process were left over: this load is an unclean end', {
         workspaceId,
@@ -142,15 +156,7 @@ export class HolderCheck {
         why,
       })
     }
-    // A mark this code did not write names nobody to ask: left over.
-    if (marked !== undefined && marked.holder === undefined) {
-      await mark.clear(marked)
-      tookOver.push({ holder: UNREADABLE_MARK, why: 'left-over' })
-      log.warn('an unreadable live-holder mark was left over: this load is an unclean end', {
-        workspaceId,
-      })
-    }
-    return { uncleanEnd: tookOver.length > 0, tookOver }
+    return { uncleanEnd: tookOver.length > 0, tookOver, seen }
   }
 
   /** Whether the rows of `holder` are left over; throws when it holds the workspace. */

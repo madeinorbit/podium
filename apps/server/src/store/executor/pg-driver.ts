@@ -113,7 +113,7 @@ import type {
   StoreDriver,
 } from './driver'
 import { queryClientOver } from './driver'
-import { WorkspaceSuspendedError, type WriteRefusingLevel } from './errors'
+import { WorkspaceOwnershipLost, WorkspaceSuspendedError, type WriteRefusingLevel } from './errors'
 import {
   createStoreExecutor,
   type RootStoreExecutor,
@@ -141,7 +141,7 @@ import {
   workspaceApplicationName,
 } from './query-tags'
 import type { WorkspaceReadLeases } from './scheduler'
-import { passesSuspension } from './transaction-context'
+import { ownerFenceOf, passesSuspension } from './transaction-context'
 import { PlainRoundTripBaseline, WorkspaceWriteTiming } from './workspace-write-metrics'
 
 export interface PgDriverOptions {
@@ -257,18 +257,49 @@ const WORKSPACE_LOCK =
 const WORKSPACE_LOCK_SYSTEM =
   'WITH locked AS (SELECT 1 FROM sync_feed WHERE workspace_id = $1 FOR UPDATE) ' +
   'SELECT 1 / (SELECT count(*)::int FROM locked) AS locked'
+/**
+ * THE FENCED LOCKS (POD-8469): the two forms above, for a write of a workspace this process holds
+ * live (`LiveOwnership`, `transaction-context.ts`). `$2` is the owner number this process took
+ * the workspace at; the locked row's `live_epoch` must still be it. Another process that took
+ * the workspace over raised it, and the cast of the marked epoch to an integer raises `22P02`
+ * as the suspension does ({@link OWNER_LOST_MARK}), so nothing pipelined behind it applies.
+ * Still one statement: the fence costs no round trip. Read from the row the lock returns, so a
+ * writer queued behind the take-over's update is refused.
+ */
+const WORKSPACE_LOCK_FENCED =
+  'WITH locked AS (SELECT suspended_level, live_epoch FROM sync_feed WHERE workspace_id = $1 FOR UPDATE) ' +
+  'SELECT 1 / (SELECT count(*)::int FROM locked) AS locked, ' +
+  "(SELECT ('podium_workspace_suspended:' || suspended_level)::int FROM locked " +
+  'WHERE suspended_level IS NOT NULL) AS suspended, ' +
+  "(SELECT ('podium_workspace_owner_lost:' || live_epoch)::int FROM locked " +
+  'WHERE live_epoch <> $2::bigint) AS owner'
+/** A fenced system write's lock: {@link WORKSPACE_LOCK_SYSTEM} with the owner check. */
+const WORKSPACE_LOCK_SYSTEM_FENCED =
+  'WITH locked AS (SELECT live_epoch FROM sync_feed WHERE workspace_id = $1 FOR UPDATE) ' +
+  'SELECT 1 / (SELECT count(*)::int FROM locked) AS locked, ' +
+  "(SELECT ('podium_workspace_owner_lost:' || live_epoch)::int FROM locked " +
+  'WHERE live_epoch <> $2::bigint) AS owner'
 /** What {@link WORKSPACE_LOCK} raises when the workspace has no feed row. */
 const NO_FEED_ROW = '22012'
 /**
  * What {@link WORKSPACE_LOCK} raises when the workspace is suspended: `invalid_text_representation`,
- * whose message quotes the marked level. Only the suspension cast can raise it in that statement.
+ * whose message quotes the marked level. In a fenced lock the owner check raises it too, its
+ * message quoting {@link OWNER_LOST_MARK}; nothing else in those statements can.
  */
 const SUSPENDED = '22P02'
+/** The marker of a fenced lock's refusal, in the message of its `22P02`. */
+const OWNER_LOST_MARK = 'podium_workspace_owner_lost:'
 
 /** The write-refusing level a suspension refusal names: `deleting` when its message says so. */
 function suspendedLevelOf(error: unknown): WriteRefusingLevel {
   const message = error instanceof Error ? error.message : String(error)
   return message.includes('podium_workspace_suspended:deleting') ? 'deleting' : 'suspended'
+}
+
+/** Whether a lock's `22P02` is the owner check's (POD-8469) rather than the suspension's. */
+function ownerLost(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.includes(OWNER_LOST_MARK)
 }
 /** `idle_in_transaction_session_timeout` takes an int of milliseconds. */
 const MAX_TIMEOUT_MS = 2_147_483_647
@@ -609,17 +640,28 @@ function createSession(
     state = OPEN
     return beginSteps(begin)
   }
-  /** The workspace lock's steps, for a write in `context`; none for a global write. */
-  const lockSteps = (context: StoreContext | undefined): Step[] =>
-    context?.kind === 'workspace'
-      ? [
-          { sql: setLockTimeout },
-          {
-            sql: tagged()(passesSuspension(context) ? WORKSPACE_LOCK_SYSTEM : WORKSPACE_LOCK),
+  /**
+   * The workspace lock's steps, for a write in `context`; none for a global write. A write of a
+   * workspace this process holds live takes the fenced form (POD-8469); one it lost is refused
+   * here, before any round trip.
+   */
+  const lockSteps = (context: StoreContext | undefined): Step[] => {
+    if (context?.kind !== 'workspace') return []
+    const fence = ownerFenceOf(context)
+    if (fence.kind === 'lost') throw new WorkspaceOwnershipLost(context.workspaceId, fence.epoch)
+    const system = passesSuspension(context)
+    const lock: Step =
+      fence.kind === 'held'
+        ? {
+            sql: tagged()(system ? WORKSPACE_LOCK_SYSTEM_FENCED : WORKSPACE_LOCK_FENCED),
+            params: [context.workspaceId, String(fence.epoch)],
+          }
+        : {
+            sql: tagged()(system ? WORKSPACE_LOCK_SYSTEM : WORKSPACE_LOCK),
             params: [context.workspaceId],
-          },
-        ]
-      : []
+          }
+    return [{ sql: setLockTimeout }, lock]
+  }
   /**
    * The failure of the lock steps, which end at index `lockAt` of `results`, or
    * undefined. A lock timeout there is busy: nothing of the body has applied.
@@ -635,6 +677,13 @@ function createSession(
       if (result?.status !== 'rejected') continue
       const code = errorCode(result.reason)
       if (code === NO_FEED_ROW) return new WorkspaceFeedRowMissingError(context.workspaceId)
+      if (code === SUSPENDED && ownerLost(result.reason)) {
+        // Another process took the workspace over (POD-8469): this one stops acting on it.
+        const fence = ownerFenceOf(context)
+        const epoch = fence.kind === 'none' ? 0 : fence.epoch
+        context.owner?.lose(epoch)
+        return new WorkspaceOwnershipLost(context.workspaceId, epoch)
+      }
       if (code === SUSPENDED)
         return new WorkspaceSuspendedError(context.workspaceId, suspendedLevelOf(result.reason))
       if (code === LOCK_NOT_AVAILABLE) markBusy(result.reason)

@@ -22,6 +22,7 @@ describe('transcript index cursor guard', () => {
     const index = new TranscriptIndexRepository({
       db: slice.queries.db,
       createOrJoinTransaction: fault.wrap(slice.queries.createOrJoinTransaction),
+      ownership: slice.queries.ownership,
     })
     index.adoptFts(true)
     return index

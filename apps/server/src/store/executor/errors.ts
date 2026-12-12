@@ -204,3 +204,37 @@ export function workspaceSuspendedIn(error: unknown): WorkspaceSuspendedError | 
   }
   return undefined
 }
+
+/**
+ * A WRITE OF A WORKSPACE THIS PROCESS NO LONGER HOLDS LIVE (POD-8469): the transaction was
+ * fenced with the owner number (`live_epoch`) this process took the workspace at, and the
+ * workspace's `sync_feed` row carries another one. Another process took it over; the lock
+ * refused the transaction before any statement of it ran, so nothing was written. The live host
+ * drains the workspace here and closes its sockets with `4503 workspace_moved`; the client apps
+ * and daemons redial and reach the new holder.
+ *
+ * Also raised without a round trip for every later write of the workspace in this process, once
+ * the first refusal marked it lost, until the drain's close releases it.
+ */
+export class WorkspaceOwnershipLost extends Error {
+  constructor(
+    readonly workspaceId: string,
+    /** The epoch this process held the workspace at. */
+    readonly epoch: number,
+  ) {
+    super(
+      `workspace ${workspaceId} is held live by another process now: this process held it at ` +
+        `owner number ${epoch}, so its write was refused and nothing of it was written`,
+    )
+    this.name = 'WorkspaceOwnershipLost'
+  }
+}
+
+/** The {@link WorkspaceOwnershipLost} `error` is or wraps (through `cause`), if any. */
+export function workspaceOwnershipLostIn(error: unknown): WorkspaceOwnershipLost | undefined {
+  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 8; depth++) {
+    if (at instanceof WorkspaceOwnershipLost) return at
+    at = at.cause
+  }
+  return undefined
+}

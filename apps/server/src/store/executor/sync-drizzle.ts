@@ -31,6 +31,7 @@ import { assertJoinable, currentScope, currentStoreContext, runRootStatementIn }
 import type { QueryClient, SqlRunResult, StatementIntent } from './driver'
 import {
   GLOBAL_CONTEXT,
+  LiveOwnership,
   type StoreContext,
   type SystemWrite,
   systemWriteContext,
@@ -366,6 +367,11 @@ export interface GlobalQueries {
 export interface WorkspaceQueries {
   readonly db: WorkspaceDb
   readonly createOrJoinTransaction: TransactionRunner
+  /**
+   * This handle's live ownership cell (POD-8469, `LiveOwnership`): its context carries it, so
+   * every write it opens or makes at the root is fenced while the cell holds an epoch.
+   */
+  readonly ownership: LiveOwnership
 }
 
 /** The executor's base query capability, before a workspace is selected. */
@@ -398,13 +404,15 @@ export function workspaceQueries(base: GlobalQueries, workspaceId: WorkspaceId):
   if (source === undefined) {
     throw new Error('workspace queries are made from the queries a store executor built')
   }
-  const context = workspaceContext(workspaceId)
+  const ownership = new LiveOwnership()
+  const context = workspaceContext(workspaceId, ownership)
   // A root statement of this workspace tells the executor and the driver its workspace,
   // on both engines: the executor refuses it while the workspace is unhealthy (POD-8089),
   // and on Postgres a root write takes the workspace's lock (POD-6958 design 2.4).
   return Object.freeze({
     db: queryHandle(base.rootDb, context, currentStoreContext, runRootStatementIn),
     createOrJoinTransaction: async <T>(fn: () => Promise<T>) => await source.transact(fn, context),
+    ownership,
   })
 }
 
@@ -428,6 +436,8 @@ export function systemWriteQueries(
   return Object.freeze({
     db: queryHandle(base.rootDb, context, currentStoreContext, runRootStatementIn),
     createOrJoinTransaction: async <T>(fn: () => Promise<T>) => await source.transact(fn, context),
+    // A system operation holds nothing live: its writes are not fenced.
+    ownership: new LiveOwnership(),
   })
 }
 
@@ -441,12 +451,14 @@ export function systemWriteQueries(
 export function workspaceIdentityDrizzle(
   base: GlobalQueries,
   workspaceId: WorkspaceId,
+  ownership?: LiveOwnership,
 ): StoreDrizzle {
   const source = querySources.get(base)
   if (source === undefined) {
     throw new Error('workspace identity queries need the queries a store executor built')
   }
-  const context = workspaceContext(workspaceId)
+  // The workspace store's ownership cell: identity writes are fenced as its others are.
+  const context = workspaceContext(workspaceId, ownership)
   const run = <T>(statement: () => T): T => {
     const scope = currentScope()
     if (scope.kind === 'transaction') {

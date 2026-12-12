@@ -148,6 +148,23 @@ export const JOB_NEXT_DUE_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
   issue: 'POD-8092',
 })
 
+/**
+ * A machine process re-reads who holds its live workspaces after its event loop stalled
+ * (POD-8469, `live/ownership-recheck.ts`).
+ */
+export const LIVE_HOLDERS_RECHECK: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/live-holder.ts',
+  name: 'readLiveHolders',
+  reason:
+    'After a frame that took longer than the holds call time limit, a machine process reads the ' +
+    'live holder and owner number of every workspace it holds live, in ONE statement however ' +
+    'many it holds, before it handles the next frame, and drains each one another process took ' +
+    'over. Ids, holder ids and owner numbers only; nothing is written through this read.',
+  index: 'sync_feed primary key (workspace_id)',
+  issue: 'POD-8469',
+})
+
 /** The Sync process checks a named workspace before opening its read-only store (POD-7766). */
 export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'read',
@@ -207,6 +224,7 @@ export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] 
   WORKSPACE_MEMBER_EXISTS,
   RESERVE_UPLOAD_BYTES,
   RELEASE_UPLOAD_BYTES,
+  LIVE_HOLDERS_RECHECK,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */

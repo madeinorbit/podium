@@ -1,7 +1,7 @@
 /**
  * THE CHECK BEFORE A LIVE LOAD (POD-8180): each outcome of the `holds` call on a fake pipe and
- * a fake clock, the bounded memory of holders that did not answer, the holder of a live-holder
- * mark (POD-8124), and its cost in statements on a real store.
+ * a fake clock, the bounded memory of holders that did not answer, the live holder on the
+ * workspace's lock row (POD-8124, POD-8469), and its cost in statements on a real store.
  */
 import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -9,16 +9,11 @@ import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
 import type { SessionStore } from '../store'
-import type { LiveHolderMark } from '../store/live-holder-mark'
+import type { LiveHolderRow } from '../store/live-holder'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { HostRefusal } from '../workspace-host'
-import {
-  HolderCheck,
-  NOT_ANSWERING_ENTRIES,
-  NOT_ANSWERING_TAKEOVER_MS,
-  UNREADABLE_MARK,
-} from './holder-check'
+import { HolderCheck, NOT_ANSWERING_ENTRIES, NOT_ANSWERING_TAKEOVER_MS } from './holder-check'
 
 const A = asWorkspaceId('ws_a')
 const ME = 'me'
@@ -64,26 +59,17 @@ function fakeLinks(rows: { holder: string; address: string }[]) {
   }
 }
 
-/** The workspace's live-holder mark, held in memory: none unless one is given. */
-function fakeMark(initial?: { holder: string; address: string } | { stored: string }) {
-  let current: LiveHolderMark | undefined =
-    initial === undefined
-      ? undefined
-      : 'stored' in initial
-        ? { holder: undefined, address: undefined, stored: initial.stored }
-        : { ...initial, stored: JSON.stringify(initial) }
-  const cleared: LiveHolderMark[] = []
+/** The workspace's live holder (`sync_feed`), held in memory: none unless one is given. */
+function fakeMark(initial?: { holder: string; address: string }) {
+  const current: LiveHolderRow = initial
+    ? { holder: initial.holder, address: initial.address, epoch: 1 }
+    : { holder: null, address: null, epoch: 0 }
   return {
-    cleared,
     get current() {
       return current
     },
     async read() {
       return current
-    },
-    async clear(mark: LiveHolderMark) {
-      cleared.push(mark)
-      if (current?.stored === mark.stored) current = undefined
     },
   }
 }
@@ -113,7 +99,11 @@ async function refusalOf(promise: Promise<unknown>): Promise<HostRefusal> {
 describe('the check before a live load', () => {
   it('no row of another process: no call, the load goes on clean', async () => {
     const { pipe, links, mark, check } = harness([], [{ holder: ME, address: 'unix:/run/me.sock' }])
-    expect(await check.check(A, links, mark)).toEqual({ uncleanEnd: false, tookOver: [] })
+    expect(await check.check(A, links, mark)).toEqual({
+      uncleanEnd: false,
+      tookOver: [],
+      seen: null,
+    })
     expect(pipe.calls).toEqual([])
     expect(links.released).toEqual([])
   })
@@ -132,6 +122,7 @@ describe('the check before a live load', () => {
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
       tookOver: [{ holder: OTHER, why: 'left-over' }],
+      seen: null,
     })
     expect(links.released).toEqual([OTHER])
   })
@@ -147,6 +138,7 @@ describe('the check before a live load', () => {
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
       tookOver: [{ holder: OTHER, why: 'gone' }],
+      seen: null,
     })
     expect(pipe.calls).toHaveLength(2)
     expect(links.released).toEqual([OTHER])
@@ -204,6 +196,7 @@ describe('the check before a live load', () => {
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
       tookOver: [{ holder: OTHER, why: 'not-answering' }],
+      seen: null,
     })
     expect(links.released).toEqual([OTHER])
     expect(check.notAnswering.size).toBe(0)
@@ -253,11 +246,11 @@ describe('the check before a live load', () => {
   })
 })
 
-describe('the live-holder mark (POD-8124)', () => {
+describe('the live holder (POD-8124, POD-8469)', () => {
   const MARKER = 'marker-process'
   const MARKER_ADDRESS = 'unix:/run/marker.sock'
 
-  it('its holder with no row is asked; gone: the mark is deleted and the load is an unclean end', async () => {
+  it('its holder with no row is asked; gone: the load is an unclean end and takes it from it', async () => {
     const { pipe, links, mark, check } = harness(['refused', 'refused'], [], {
       holder: MARKER,
       address: MARKER_ADDRESS,
@@ -265,20 +258,19 @@ describe('the live-holder mark (POD-8124)', () => {
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
       tookOver: [{ holder: MARKER, why: 'gone' }],
+      seen: MARKER,
     })
     expect(pipe.calls.map((call) => call.address)).toEqual([MARKER_ADDRESS, MARKER_ADDRESS])
-    expect(mark.current).toBeUndefined()
   })
 
-  it('its holder answers loaded (client sockets only, no row): refused; the mark stays', async () => {
+  it('its holder answers loaded (client sockets only, no row): refused', async () => {
     const { links, mark, check } = harness([{ holder: MARKER, loaded: true }], [], {
       holder: MARKER,
       address: MARKER_ADDRESS,
     })
     const refusal = await refusalOf(check.check(A, links, mark))
     expect(refusal.heldElsewhere).toEqual({ holder: MARKER, reason: 'workspace_held_elsewhere' })
-    expect(mark.current?.holder).toBe(MARKER)
-    expect(mark.cleared).toEqual([])
+    expect(mark.current.holder).toBe(MARKER)
   })
 
   it('its holder answers not loaded (a close that failed): left over', async () => {
@@ -289,11 +281,11 @@ describe('the live-holder mark (POD-8124)', () => {
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
       tookOver: [{ holder: MARKER, why: 'left-over' }],
+      seen: MARKER,
     })
-    expect(mark.current).toBeUndefined()
   })
 
-  it('its holder that also has rows is asked once; both the rows and the mark go', async () => {
+  it('its holder that also has rows is asked once; its rows go', async () => {
     const { pipe, links, mark, check } = harness(['refused', 'refused'], undefined, {
       holder: OTHER,
       address: ADDRESS,
@@ -301,30 +293,19 @@ describe('the live-holder mark (POD-8124)', () => {
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: true,
       tookOver: [{ holder: OTHER, why: 'gone' }],
+      seen: OTHER,
     })
     expect(pipe.calls).toHaveLength(2)
     expect(links.released).toEqual([OTHER])
-    expect(mark.current).toBeUndefined()
   })
 
-  it("this process's own mark is nobody else's: no call, clean, and it stays", async () => {
+  it("this process's own holder is nobody else's: no call, clean", async () => {
     const { pipe, links, mark, check } = harness([], [], {
       holder: ME,
       address: 'unix:/run/me.sock',
     })
-    expect(await check.check(A, links, mark)).toEqual({ uncleanEnd: false, tookOver: [] })
+    expect(await check.check(A, links, mark)).toEqual({ uncleanEnd: false, tookOver: [], seen: ME })
     expect(pipe.calls).toEqual([])
-    expect(mark.current?.holder).toBe(ME)
-  })
-
-  it('a mark it cannot read names nobody to ask: left over and deleted', async () => {
-    const { pipe, links, mark, check } = harness([], [], { stored: 'not json' })
-    expect(await check.check(A, links, mark)).toEqual({
-      uncleanEnd: true,
-      tookOver: [{ holder: UNREADABLE_MARK, why: 'left-over' }],
-    })
-    expect(pipe.calls).toEqual([])
-    expect(mark.current).toBeUndefined()
   })
 })
 
@@ -368,24 +349,24 @@ describe('its cost on a store (acceptance 7)', () => {
     store = undefined
   })
 
-  it('two statements when no other row or mark exists; two and one call per holder that holds it', async () => {
+  it('two statements when no other row or live holder exists; two and one call per holder that holds it', async () => {
     store = await openTestStore(':memory:')
     const opened = store
     const pipe = fakePipe([{ holder: OTHER, loaded: true }])
     const check = new HolderCheck({ holder: ME, pipe })
     await opened.machineLinks.hold(asMachineId('own-machine'), ME, 'unix:/run/me.sock', 1)
     const clean = await countStatements(opened, () =>
-      check.check(A, opened.machineLinks, opened.liveHolderMark),
+      check.check(A, opened.machineLinks, opened.liveHolder),
     )
     expect(clean.result.uncleanEnd).toBe(false)
-    // The rows of other holders and the mark: one read each.
+    // The rows of other holders and the live holder: one read each.
     expect(clean.statements).toBe(2)
     expect(pipe.calls).toHaveLength(0)
 
     await opened.machineLinks.hold(asMachineId('laptop'), OTHER, ADDRESS, 2)
     await opened.machineLinks.hold(asMachineId('desktop'), OTHER, ADDRESS, 3)
     const held = await countStatements(opened, () =>
-      check.check(A, opened.machineLinks, opened.liveHolderMark).then(
+      check.check(A, opened.machineLinks, opened.liveHolder).then(
         () => 'loaded',
         (error: unknown) => (error instanceof HostRefusal ? error.code : String(error)),
       ),

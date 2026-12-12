@@ -2,19 +2,18 @@
  * THE DATABASE'S OWN TIMELINE OF WHO HELD A WORKSPACE LIVE (POD-8096; design POD-8084, task 8b).
  *
  * Scenarios g, h, i and l assert an ORDER across processes: the old holder deleted its link rows
- * and its live-holder mark before its sockets closed; the new holder loaded afterwards; no two
+ * and cleared its live holder before its sockets closed; the new holder loaded afterwards; no two
  * processes held a workspace live at once; no workspace was loaded twice. No process logs those
  * steps, and the processes' clocks are one clock here but their logs are written late. So the
  * harness asks the database, which saw every one of those writes in commit order: two triggers,
  * installed by the harness on the run's own database (never by the server, never in a migration),
- * copy each write of a live-holder mark (`workspace_meta`, key `live-holder.v1`, POD-8124) and of
- * a `machine_links` row into `harness.audit`, with `clock_timestamp()` in epoch milliseconds.
+ * copy each change of a workspace's live holder (`sync_feed.live_holder`, POD-8469) and each write
+ * of a `machine_links` row into `harness.audit`, with `clock_timestamp()` in epoch milliseconds.
  *
- * A live-holder mark is written by a live load after the holder check, and deleted by the live
- * composition's close as its last step (store/live-holder-mark.ts): from its write to its delete
- * is that process's live interval of the workspace. The audit table lives in its own schema, so
- * no query of the server sees it. A trigger reads the mark's holder with a pattern, never a JSON
- * cast that could fail a server's write.
+ * A live holder is taken by a live load's compare-and-set after the holder check, and cleared by
+ * the live composition's close as its last step (store/live-holder.ts): from its take to its clear
+ * is that process's live interval of the workspace (the "mark" of the audit's names). The audit
+ * table lives in its own schema, so no query of the server sees it.
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import { connectPgTest, type PgTestClient } from '../pg-test-database'
@@ -62,22 +61,18 @@ const INSTALL = [
 )`,
   `CREATE OR REPLACE FUNCTION harness.audit_mark() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'DELETE' THEN
-    IF OLD.key = 'live-holder.v1' THEN
-      INSERT INTO harness.audit (workspace_id, what, holder)
-      VALUES (OLD.workspace_id, 'mark-cleared', substring(OLD.value FROM '"holder":"([^"]*)"'));
-    END IF;
-    RETURN OLD;
+  IF OLD.live_holder IS NOT DISTINCT FROM NEW.live_holder AND OLD.live_epoch = NEW.live_epoch THEN
+    RETURN NEW;
   END IF;
-  IF NEW.key = 'live-holder.v1' THEN
-    IF TG_OP = 'UPDATE' THEN
-      INSERT INTO harness.audit (workspace_id, what, holder, previous)
-      VALUES (NEW.workspace_id, 'mark-replaced', substring(NEW.value FROM '"holder":"([^"]*)"'),
-              substring(OLD.value FROM '"holder":"([^"]*)"'));
-    ELSE
-      INSERT INTO harness.audit (workspace_id, what, holder)
-      VALUES (NEW.workspace_id, 'mark-written', substring(NEW.value FROM '"holder":"([^"]*)"'));
-    END IF;
+  IF NEW.live_holder IS NULL THEN
+    INSERT INTO harness.audit (workspace_id, what, holder)
+    VALUES (NEW.workspace_id, 'mark-cleared', OLD.live_holder);
+  ELSIF OLD.live_holder IS NULL THEN
+    INSERT INTO harness.audit (workspace_id, what, holder)
+    VALUES (NEW.workspace_id, 'mark-written', NEW.live_holder);
+  ELSE
+    INSERT INTO harness.audit (workspace_id, what, holder, previous)
+    VALUES (NEW.workspace_id, 'mark-replaced', NEW.live_holder, OLD.live_holder);
   END IF;
   RETURN NEW;
 END $$`,
@@ -93,8 +88,8 @@ BEGIN
           NEW.holder, CASE WHEN TG_OP = 'UPDATE' THEN OLD.holder ELSE NULL END);
   RETURN NEW;
 END $$`,
-  'DROP TRIGGER IF EXISTS harness_audit_mark ON workspace_meta',
-  `CREATE TRIGGER harness_audit_mark AFTER INSERT OR UPDATE OR DELETE ON workspace_meta
+  'DROP TRIGGER IF EXISTS harness_audit_mark ON sync_feed',
+  `CREATE TRIGGER harness_audit_mark AFTER UPDATE OF live_holder, live_epoch ON sync_feed
   FOR EACH ROW EXECUTE FUNCTION harness.audit_mark()`,
   'DROP TRIGGER IF EXISTS harness_audit_link ON machine_links',
   `CREATE TRIGGER harness_audit_link AFTER INSERT OR UPDATE OR DELETE ON machine_links

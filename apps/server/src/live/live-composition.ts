@@ -85,8 +85,11 @@ export interface LiveComposition {
    * In order (design 3.5): stop the loops; flush drafts and the activity and access-move marks;
    * run the detach work of every daemon link still open; dispose the registry (it awaits its
    * owned work); await the workspace's after-commit effects; unsubscribe its wake-ups; when all
-   * of that succeeded, delete the live-holder mark (POD-8124); release the `'live'` hold on the
-   * data composition. Its sockets stay open: they close last.
+   * of that succeeded, clear this process's live holder (POD-8469, `store/live-holder.ts`);
+   * release the `'live'` hold on the data composition, which ends the owner fence of its writes.
+   * Its sockets stay open: they close last. A workspace another process took over (drain reason
+   * `lost`) closes in the same order; its writes are refused without a round trip, so its flushes
+   * write nothing and its holder stays the new one.
    */
   close(): Promise<void>
 }
@@ -100,9 +103,9 @@ export interface LiveCompositionHolds {
   /** The recovery pass's hold on the workspace; undefined while it closes here. */
   recovery(): Promise<(() => void) | undefined>
   /**
-   * Delete this process's live-holder mark (POD-8124): called once, after every close step
-   * succeeded and before the data hold ends. A close with a failed step keeps the mark, so the
-   * next holder in another process runs the recovery pass.
+   * Clear this process's live holder (POD-8469): called once, after every close step succeeded
+   * and before the data hold ends. A close with a failed step keeps it named, so the next holder
+   * in another process runs the recovery pass.
    */
   closedCleanly?(): Promise<void>
 }
@@ -330,7 +333,7 @@ async function composeOnRegistry(
       closed ??= (async () => {
         try {
           if ((await runPersistenceSteps(closing)) && holds.closedCleanly)
-            await runPersistenceSteps([['liveHolderMark.clear', holds.closedCleanly]])
+            await runPersistenceSteps([['liveHolder.clear', holds.closedCleanly]])
         } finally {
           holds.releaseData()
         }

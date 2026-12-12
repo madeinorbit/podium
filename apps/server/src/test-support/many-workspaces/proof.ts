@@ -1185,15 +1185,15 @@ async function scenarioH(rig: Rig): Promise<void> {
     [oldHolder],
   )
   const marksLeft = await rig.audit.query<{ workspace_id: string }>(
-    "SELECT workspace_id FROM workspace_meta WHERE key = 'live-holder.v1' AND value LIKE $1",
-    [`%${oldHolder}%`],
+    'SELECT workspace_id FROM sync_feed WHERE live_holder = $1',
+    [oldHolder],
   )
   check(
     'h',
     notGone.length === 0 && leftAfter.length === 0 && marksLeft.length === 0,
     `the new holder found the killed process's rows, asked it on the pipe and took over as 'gone' ` +
       `(refused twice) once per workspace: ${moving.length - notGone.length}/${moving.length}; the killed ` +
-      `process's link rows left: ${leftAfter.length}, live-holder marks left: ${marksLeft.length}` +
+      `process's link rows left: ${leftAfter.length}, live holders left: ${marksLeft.length}` +
       (notGone.length
         ? ` (not: ${notGone
             .slice(0, 3)
