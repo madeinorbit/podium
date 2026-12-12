@@ -369,11 +369,18 @@ describe('a bound HTTP request', () => {
   })
 
   it("names its request id, the router's when it sent one, and the caller its entry is for (POD-8545)", async () => {
+    const membershipRoutes: QueryRoute[] = []
     const edge = createWorkspaceEdge({
       mode: 'hosted',
       host: {
         acquire: async (id) => ({
-          workspace: { id, memberOfRequest: member(id) },
+          workspace: {
+            id,
+            memberOfRequest: stubMemberOfRequest(() => {
+              membershipRoutes.push(currentQueryRoute())
+              return memberResolution('mem_user', 'member', null, id)
+            }),
+          },
           release: () => undefined,
         }),
       },
@@ -418,6 +425,7 @@ describe('a bound HTTP request', () => {
     expect(named[1]?.requestId).not.toBe(named[2]?.requestId)
     // Its statements name the api role and the entry point.
     expect(routes).toEqual(Array(3).fill({ role: 'api', route: 'http /sync/' }))
+    expect(membershipRoutes).toEqual(routes)
     // An unbound request has an id too, and no workspace; nobody proved who called /version.
     const unbound = withMsg('unbound request named')[0]
     expect(unbound?.requestId).toMatch(/^[0-9a-f-]{36}$/)

@@ -258,19 +258,22 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     releases.mockRestore()
   }, 60_000)
 
-  test('a workspace the database does not hold is 404 on /feed', async () => {
-    const response = await fetch(`http://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
-      headers: {
-        'x-forwarded-proto': 'https',
-        [WORKSPACE_ID_HEADER]: 'ws-sync-missing',
-        cookie: cookies.get(ALPHA) as string,
-        connection: 'Upgrade',
-        upgrade: 'websocket',
-        'sec-websocket-version': '13',
-        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
-      },
-    })
-    expect(response.status).toBe(404)
+  test('a signed-in outsider sees the same /feed upgrade refusal as for a missing workspace', async () => {
+    for (const id of [BETA, 'ws-sync-missing']) {
+      const response = await fetch(`http://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
+        headers: {
+          'x-forwarded-proto': 'https',
+          [WORKSPACE_ID_HEADER]: id,
+          cookie: cookies.get(ALPHA) as string,
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        },
+      })
+      expect(response.status).toBe(404)
+      expect(await response.text()).toBe('{"error":"workspace_not_found"}')
+    }
   })
 
   test('a started Sync process reports an uncaught error through its callback with role sync', () => {

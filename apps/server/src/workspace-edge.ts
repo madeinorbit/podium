@@ -832,7 +832,12 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     if (found.composition) compositions.set(request, found.composition)
     if (found.release) requestHolds.set(request, found.release)
     if (mode === 'hosted' && (entry.binding === 'member' || entry.binding === 'signed-in')) {
-      const caller = await resolveBoundMember(request, found.workspace)
+      // The first resolution reads the member row. Keep that read under the
+      // request's workspace and HTTP query tags, as it was in the route guard.
+      const resolve = () => resolveBoundMember(request, found.workspace)
+      const caller = upgrade
+        ? await resolve()
+        : await runInWorkspaceLog(found.workspace.id, () => serveAsApi(entry, resolve))
       const denied = gate(entry, request, found.workspace.id, caller)
       if (denied) return { kind: 'refused', entry, refusal: denied }
     }
