@@ -69,7 +69,7 @@ import {
   type HeartbeatSocket,
   type SweepTimers,
 } from '../../gateway/plane-liveness'
-import { CLIENT_MESSAGE_BYTES, DAEMON_MESSAGE_BYTES, REPORT_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
+import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
@@ -604,10 +604,7 @@ export function attachWebSockets(
     const socket = native.data.socket
     if (!socket) return
     const admission = native.data.admission
-    const limit = native.data.kind === 'daemon' && !admission
-      ? DAEMON_MESSAGE_BYTES
-      : native.data.kind === 'machine' ? REPORT_MESSAGE_BYTES : CLIENT_MESSAGE_BYTES
-    if (refuseOversizedMessage(native, message, limit)) return
+    if (refuseOversizedMessage(native, message, admission ? 'client' : native.data.kind)) return
     if (admission) {
       // The frames behind the first wait for its check, within the pre-auth bound.
       admission.queued.push(message)

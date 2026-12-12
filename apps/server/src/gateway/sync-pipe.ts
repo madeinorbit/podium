@@ -42,7 +42,7 @@ import { jsonRefusal } from './client-upgrade'
 import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
 import type { NativeServer, NativeServerWebSocket, NativeWebSocketHandler } from './native-socket'
 import { RELAY_SECRET_HEADER, relayFactHeaders } from './relay-facts'
-import { CLIENT_MESSAGE_BYTES, refuseOversizedMessage } from './socket-limits'
+import { refuseOversizedMessage } from './socket-limits'
 import { shouldCompressWebSocketFrame } from './ws-send'
 
 const log = createLogger('server:sync-pipe')
@@ -322,7 +322,7 @@ export function createSyncPipe(options: SyncPipeOptions): SyncPipe {
     message(native, message) {
       const pair = native.data.pair
       if (pair.ended || pair.child.readyState !== SOCKET_OPEN) return
-      if (refuseOversizedMessage(native, message, CLIENT_MESSAGE_BYTES)) return
+      if (refuseOversizedMessage(native, message, 'client')) return
       if (typeof message === 'string') {
         pair.bytesToChild += Buffer.byteLength(message)
         pair.child.send(message)

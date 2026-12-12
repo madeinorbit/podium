@@ -48,7 +48,7 @@ export interface LlmUsage {
 
 export type LlmAnswer = LlmResponse & { usage?: LlmUsage }
 
-export type FetchLike = typeof fetch
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 const LLM_TIMEOUT_MS = 120_000
 

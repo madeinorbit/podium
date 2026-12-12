@@ -2187,6 +2187,7 @@ async function bootServer(
   // in-memory and offline deep links paint "Task not found."
   if (mobileWebDir) {
     registerWebStatic(app, mobileWebDir, {
+      hosted, allowedOrigins,
       basePath: '/mobile',
       networkEntryPath: MOBILE_WEB_RELOAD_PATH,
       lazy: true,
@@ -2198,7 +2199,7 @@ async function bootServer(
 
   const webDir = desktopWebDir()
   if (webDir) {
-    registerDesktopWebStatic(app, webDir)
+    registerDesktopWebStatic(app, webDir, { hosted, allowedOrigins })
     // Keep the build-pair grade as an operator diagnostic. The app owns the only
     // compatibility banner; the server must never stamp a second one into HTML.
     const bundle = describeBundleDiagnostic(gradeWebBundle(webDir))

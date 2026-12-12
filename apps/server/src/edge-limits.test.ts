@@ -23,7 +23,7 @@ describe('HTTP request limits', () => {
     handler()
     return c.json({ bytes: (await c.req.raw.arrayBuffer()).byteLength })
   })
-  afterEach(() => handler.mockClear())
+  afterEach(() => {handler.mockClear()})
 
   it('refuses oversized ordinary JSON before the handler, with or without a length', async () => {
     for (const path of ['/trpc/issues.create', '/trpc/sessions.uploadImage,issues.create', '/auth/login', '/other']) {
@@ -37,6 +37,20 @@ describe('HTTP request limits', () => {
       }
     }
     expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('reserves the extra create allowance for actual draft uploads', async () => {
+    const path = '/trpc/sessions.create'
+    const json = { prompt: 'a'.repeat(2 * MIB) }
+    const draftArtifacts = [{ dataBase64: 'a'.repeat(2 * MIB) }]
+    for (const batch of [true, false]) {
+      const post = (input: unknown) => app.request(path + (batch ? '?batch=1' : ''), {
+        method: 'POST', body: JSON.stringify(batch ? { 0: input } : input),
+      })
+      expect((await post(json)).status).toBe(413)
+      expect((await post({ ...json, draftArtifacts })).status).toBe(413)
+      expect((await post({ draftArtifacts })).status).toBe(200)
+    }
   })
 
   it('counts chunks and preserves the exact request for raw-body consumers', async () => {
@@ -68,7 +82,7 @@ describe('HTTP request limits', () => {
 })
 
 describe('socket limits', () => {
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {vi.useRealTimers()})
 
   function gateway() {
     return attachWebSockets({ live: { loadedIds: () => [] } } as never, {
@@ -95,18 +109,38 @@ describe('socket limits', () => {
       ({ seq: Number.MAX_SAFE_INTEGER - MACHINE_REPORT_BATCH_MAX_ITEMS + i, kind, body, removed: true }))
     const message = JSON.stringify(MachineReportsMessage.parse({ type: 'machineReports', epoch: Number.MAX_SAFE_INTEGER, items }))
     expect(Buffer.byteLength(message)).toBeGreaterThan(CLIENT_MESSAGE_BYTES)
-    expect(Buffer.byteLength(message)).toBeLessThanOrEqual(REPORT_MESSAGE_BYTES)
+    expect(Buffer.byteLength(message)).toBe(REPORT_MESSAGE_BYTES)
     const ws = gateway()
     expect(ws.maxPayloadLength).toBeGreaterThanOrEqual(REPORT_MESSAGE_BYTES)
     const emit = vi.fn()
-    ws.message({ data: { kind: 'daemon', workspaceId: SELF_HOSTED_WORKSPACE_ID, socket: { emit } } } as never, message)
+    const close = vi.fn()
+    const native = { close, data: { kind: 'daemon', workspaceId: SELF_HOSTED_WORKSPACE_ID, socket: { emit } } }
+    ws.message(native as never, message)
     expect(emit).toHaveBeenCalledWith('message', message)
+    // An actual model catalog can use the entire 1 MiB body allowance alone.
+    const catalog = { byAgent: { codex: [{ value: 'model', label: '' }] }, probedAt: 1 }
+    catalog.byAgent.codex[0]!.label = 'a'.repeat(MACHINE_REPORT_BATCH_MAX_BYTES - Buffer.byteLength(JSON.stringify(catalog)))
+    const modelBody = MACHINE_REPORT_KINDS.machineModels.body.parse(catalog)
+    const full = JSON.stringify({ type: 'machineReports', epoch: 1, items: [{ seq: 1, kind: 'machineModels', body: modelBody }] })
+    ws.message(native as never, full)
+    expect(emit).toHaveBeenCalledWith('message', full)
+    const answer = JSON.stringify({ type: 'machineQueryAnswer', answer: 'a'.repeat(4 * MIB) })
+    ws.message(native as never, answer)
+    expect(emit).toHaveBeenCalledWith('message', answer)
+    expect(close).not.toHaveBeenCalled()
+    ws.message(native as never, message + ' ')
+    expect(close).toHaveBeenCalledWith(1009, 'message too large')
   })
 
-  it('ends a silent upgrade at 10 seconds, even if it answered transport pings', () => {
+  it.each(['client','daemon'])('ends a silent %s upgrade at 10 seconds, even if it answered transport pings', (kind) => {
     vi.useFakeTimers()
     const close = vi.fn()
-    const native = { data: { kind: 'daemon', workspaceId: SELF_HOSTED_WORKSPACE_ID }, close }
+    const workspace = {
+      registry: {clientGateway: {attachClient: () => 'id', detachClient: vi.fn()}},
+      sockets: {clients:new Set(),forget:vi.fn()},
+    }
+    const native = { data: { kind, workspaceId: SELF_HOSTED_WORKSPACE_ID, userId:'user', userRole:'member',
+      ...(kind === 'client' ? {liveHold:{workspace,release:vi.fn()}} : {}) }, close }
     const ws = gateway()
     ws.open(native as never)
     vi.advanceTimersByTime(9999)

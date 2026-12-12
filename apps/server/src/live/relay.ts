@@ -284,6 +284,7 @@ import { privateResourceAccess } from '../private-resources'
 import { openProcessLogWriters, type ProcessLogWriters } from '../process-log-writers'
 import { MachineRepoDiscovery } from '../repo-discovery'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from '../server-mode'
+import { workspaceFetch } from '../workspace-fetch'
 import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from '../steward'
 import { SessionStore } from '../store'
 import type { EffectRow, EffectsRepository } from '../store/effects'
@@ -2253,10 +2254,11 @@ export class SessionRegistry {
     const planHealth = new LifecyclePort<Pick<CredentialHealth, 'noteFailure'>>(
       'credential plan health',
     )
+    const providerFetch = options.credentialProviderFetch ?? workspaceFetch(this.capabilities.mode)
     const chatgptPlan = composeChatgptPlan({
       store: this.store,
       now: () => this.now(),
-      fetch: options.credentialProviderFetch,
+      fetch: providerFetch,
     })
 
     // Podium's own model calls (credential management §9). A ChatGPT login's
@@ -2278,6 +2280,7 @@ export class SessionRegistry {
           store: this.store,
           onMachine,
           chatgptPlan: chatgptPlan.keeper,
+          fetch: providerFetch,
           // A provider that rejects the credential, or reports a limit (§7).
           onCredentialFailure: async (failure) => await planHealth.read().noteFailure(failure),
         },
@@ -2454,7 +2457,7 @@ export class SessionRegistry {
         resolve: async (key) => await asSystemWrite(async () => await notices.resolveNotices(key)),
       },
       now: () => this.now(),
-      ...(options.credentialProviderFetch ? { fetch: options.credentialProviderFetch } : {}),
+      fetch: providerFetch,
       sessions: {
         liveSessionIds: (credentialId) =>
           this.store.sessions.liveSessionIdsOnCredential(credentialId),

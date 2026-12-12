@@ -1,23 +1,42 @@
 import { MACHINE_QUERY_MAX_ANSWER_BYTES } from '@podium/protocol'
-import { MACHINE_REPORT_BATCH_MAX_BYTES, MACHINE_REPORT_BATCH_MAX_ITEMS } from '@podium/protocol/daemon'
+import { MACHINE_COMMAND_FILE_CHUNK_BYTES, MACHINE_REPORT_BATCH_MAX_BYTES, MACHINE_REPORT_BATCH_MAX_ITEMS, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
+import { frameEnvelopeType } from './ws-send'
 
 export const CLIENT_MESSAGE_BYTES = 1024 * 1024
 export const HELLO_TIMEOUT_MS = 10_000
 
-// MachineReportSender counts only JSON bodies. The longest declared ASCII
-// kind, seq, optional removal mark, punctuation and outer envelope fit in
-// 128 bytes per item plus 128 bytes for the batch itself.
-export const REPORT_MESSAGE_BYTES = MACHINE_REPORT_BATCH_MAX_BYTES + 128 * MACHINE_REPORT_BATCH_MAX_ITEMS + 128
-// Other traffic on the same link includes a 4 MiB query answer and a 1 MiB
-// command-file chunk in base64. Allow the same envelope as the query pipe.
-export const DAEMON_MESSAGE_BYTES = MACHINE_QUERY_MAX_ANSWER_BYTES + 64 * 1024
+// MachineReportSender counts only the JSON bodies. Budget the actual wrapper
+// for every item, including the longest kind, largest sequence and removal mark.
+// The zero used for each body stands in for the comma between successive items.
+const longestKind = Object.keys(MACHINE_REPORT_KINDS).sort((a,b) => b.length - a.length)[0]
+const itemBytes = Buffer.byteLength(JSON.stringify({
+  seq: Number.MAX_SAFE_INTEGER, kind: longestKind, body: 0, removed: true,
+}))
+const batchBytes = Buffer.byteLength(JSON.stringify({
+  type: 'machineReports', epoch: Number.MAX_SAFE_INTEGER, items: [],
+}))
+export const REPORT_MESSAGE_BYTES = MACHINE_REPORT_BATCH_MAX_BYTES + itemBytes * MACHINE_REPORT_BATCH_MAX_ITEMS + batchBytes - 1
+
+// Only these two messages can outgrow a full report batch. Leave the same
+// envelope allowance as the internal query pipe. Bun has one native ceiling
+// for the entire listener, so check the specific plane again before dispatch.
+const QUERY_MESSAGE_BYTES = MACHINE_QUERY_MAX_ANSWER_BYTES + 64 * 1024
+const FILE_MESSAGE_BYTES = 4 * Math.ceil(MACHINE_COMMAND_FILE_CHUNK_BYTES / 3) + 64 * 1024
+export const DAEMON_MESSAGE_BYTES = Math.max(REPORT_MESSAGE_BYTES, QUERY_MESSAGE_BYTES, FILE_MESSAGE_BYTES)
 
 export function refuseOversizedMessage(
   socket: { close(code: number, reason: string): void },
   frame: string | Buffer,
-  limit: number,
+  plane: 'client' | 'daemon' | 'machine' | 'desktop',
 ): boolean {
-  if ((typeof frame === 'string' ? Buffer.byteLength(frame) : frame.byteLength) <= limit) return false
+  const size = typeof frame === 'string' ? Buffer.byteLength(frame) : frame.byteLength
+  const daemon = plane === 'daemon' || plane === 'machine'
+  if (size <= (daemon ? REPORT_MESSAGE_BYTES : CLIENT_MESSAGE_BYTES)) return false
+  if (plane === 'daemon' && typeof frame === 'string' && size <= DAEMON_MESSAGE_BYTES) {
+    const type = frameEnvelopeType(frame)
+    if (type === 'machineQueryAnswer' && size <= QUERY_MESSAGE_BYTES) return false
+    if (type === 'machineCommandFileWrite' && size <= FILE_MESSAGE_BYTES) return false
+  }
   socket.close(1009, 'message too large')
   return true
 }

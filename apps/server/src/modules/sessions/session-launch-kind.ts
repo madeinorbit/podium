@@ -38,7 +38,7 @@ const IssueSessionLaunch = z
   .object({
     /** The model and effort the issue resolved, a deliberate `auto` included. */
     launchSelection: z
-      .object({ model: z.string().min(1), effort: z.string().min(1), forced: z.boolean() })
+      .object({ model: z.string().min(1).max(4096), effort: z.string().min(1).max(4096), forced: z.boolean() })
       .strict(),
     /** The issue's planned worktree: the run's first step makes it (POD-8068). */
     workFolder: IssueWorkFolderPlan.optional(),
@@ -50,15 +50,15 @@ const IssueSessionLaunch = z
         sourceRepo: z
           .object({
             machineId: MachineIdField,
-            path: z.string().min(1),
-            originUrl: z.string().nullable(),
+            path: z.string().min(1).max(4096),
+            originUrl: z.string().max(4096).nullable(),
             repoId: RepoIdField.nullable(),
-            prefix: z.string().nullable(),
+            prefix: z.string().max(4096).nullable(),
           })
           .strict(),
-        commit: z.string().min(1),
-        candidates: z.array(z.string()),
-        targetRepoPath: z.string().min(1).optional(),
+        commit: z.string().min(1).max(4096),
+        candidates: z.array(z.string().max(4096)).max(4096),
+        targetRepoPath: z.string().min(1).max(4096).optional(),
         startByMs: z.number().optional(),
       })
       .strict()
@@ -92,7 +92,7 @@ export const SessionLaunchInput = sessionCommandPlaneInputs.create
         z
           .object({
             id: draftIssueArtifactInput.shape.id,
-            uploadId: z.string().uuid(),
+            uploadId: z.string().max(36).uuid(),
           })
           .strict(),
       )
@@ -115,8 +115,8 @@ export const SessionLaunchInput = sessionCommandPlaneInputs.create
      */
     wake: z
       .object({
-        model: z.string().min(1).optional(),
-        effort: z.string().min(1).optional(),
+        model: z.string().min(1).max(4096).optional(),
+        effort: z.string().min(1).max(4096).optional(),
         forceUnknownModel: z.boolean().optional(),
       })
       .strict()
@@ -130,14 +130,14 @@ export const SessionLaunchInput = sessionCommandPlaneInputs.create
     spawnAgent: z
       .object({
         /** The session's owner: the issue's, else the spawner's human. */
-        ownerUserId: z.string().min(1),
+        ownerUserId: z.string().min(1).max(4096),
         /** The spawner (`session:<id>`, `user`, `agent`): the child's parent. */
-        spawnedBy: z.string().min(1),
+        spawnedBy: z.string().min(1).max(4096),
         /** The curated name the spawner gave it (`--title`). */
-        name: z.string().min(1).optional(),
-        workflowRunId: z.string().optional(),
-        workflowStepId: z.string().optional(),
-        agentProfileId: z.string().optional(),
+        name: z.string().min(1).max(4096).optional(),
+        workflowRunId: z.string().max(4096).optional(),
+        workflowStepId: z.string().max(4096).optional(),
+        agentProfileId: z.string().max(4096).optional(),
         /** The credential the spawn named, resolved by its write (`null`: none). */
         credentialId: CredentialIdField.nullable().optional(),
         /** Born a Concertmaster (POD-7720): a Concertmaster's teammate. */
@@ -147,7 +147,7 @@ export const SessionLaunchInput = sessionCommandPlaneInputs.create
          * that spawned this one in its place. It is handed to this session when the record is
          * created; the start queues it as the session's first turn in its own commit.
          */
-        wakeMessageId: z.string().min(1).optional(),
+        wakeMessageId: z.string().min(1).max(4096).optional(),
         /**
          * AN ISSUE'S SESSION (POD-8400): what the issue's start or add-session decided and wrote
          * in its own transaction with this record. The run starts the session with it; a launch

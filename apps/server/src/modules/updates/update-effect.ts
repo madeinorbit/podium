@@ -36,11 +36,11 @@ export { updateEffectTarget } from './effect-target'
 export const UpdateEffectInput = z
   .object({
     /** The surface that asked (`desktop`, `web`, …), for the asks it raises. */
-    surface: z.string().min(1).optional(),
+    surface: z.string().min(1).max(4096).optional(),
     /** A retry's remainder: only these machines. */
-    onlyMachines: z.array(z.string().min(1)).optional(),
+    onlyMachines: z.array(z.string().min(1).max(4096)).max(4096).optional(),
     /** The operation this retries the remainder of. */
-    retryOf: z.string().min(1).optional(),
+    retryOf: z.string().min(1).max(4096).optional(),
   })
   .strict()
 export type UpdateEffectInput = z.infer<typeof UpdateEffectInput>

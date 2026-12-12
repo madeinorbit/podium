@@ -242,6 +242,7 @@ import { asSystemWrite } from './plain-command-scope'
 import type { WorkspaceLimitsOf } from './plan-limits'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import type { ServerCapabilities } from './server-mode'
+import { workspaceFetch } from './workspace-fetch'
 import { soleMemberFor } from './sole-member'
 import type { SessionStore } from './store'
 import type { EffectRow } from './store/effects'
@@ -2213,7 +2214,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     chatgptSignIn: composeChatgptSignIn({
       store,
       now,
-      fetch: parts.credentialProviderFetch,
+      fetch: parts.credentialProviderFetch ?? workspaceFetch(parts.capabilities.mode),
       // A sign-in again to an existing credential: the provider issued the tokens.
       afterRenew: async (record) =>
         await credentialRenewal.afterRenew(record, { providerChecked: true }),

@@ -178,7 +178,7 @@ export type IssueBeginInput = z.infer<typeof IssueBeginInput>
 
 export const IssueAddSessionInput = z
   .object({
-    agentKind: z.string().optional(),
+    agentKind: z.string().max(4096).optional(),
     forceUnknownModel: z.boolean().optional(),
     /** The credential reference (`issues.addSession`'s own field); not a secret. */
     credential: z.string().trim().min(1).max(200).optional(),

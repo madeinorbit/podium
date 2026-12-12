@@ -17,23 +17,23 @@ export function bodyLimit(path: string): number {
 
 // A workspace and its principal are bound to the exact Request object. Count a
 // clone for unframed bodies so raw Request readers and Hono both see the original.
-async function fits(request: Request, limit: number): Promise<boolean> {
+async function bodyBytes(request: Request, limit: number): Promise<number> {
   const length = request.headers.get('content-length')
   if (length !== null && !request.headers.has('transfer-encoding')) {
-    return /^\d+$/.test(length) && Number(length) <= limit
+    return /^\d+$/.test(length) ? Number(length) : Infinity
   }
-  if (!request.body) return true
+  if (!request.body) return 0
   const reader = request.clone().body!.getReader()
   let bytes = 0
   try {
     for (;;) {
       const part = await reader.read()
-      if (part.done) return true
+      if (part.done) return bytes
       bytes += part.value.byteLength
       if (bytes > limit) {
         void reader.cancel()
         void request.body.cancel()
-        return false
+        return bytes
       }
     }
   } finally {
@@ -41,10 +41,28 @@ async function fits(request: Request, limit: number): Promise<boolean> {
   }
 }
 
+// A create can also carry browser uploads. Count only those fields against
+// the upload allowance so a create without attachments is ordinary JSON.
+async function draftBytes(request: Request): Promise<number> {
+  const json = await request.clone().json().catch(() => undefined)
+  const input = new URL(request.url).searchParams.get('batch') === '1' ? json?.[0] : json
+  if (!Array.isArray(input?.draftArtifacts)) return 0
+  let bytes = 0
+  for (const draft of input.draftArtifacts) {
+    if (typeof draft?.dataBase64 === 'string') bytes += draft.dataBase64.length
+  }
+  return Math.min(bytes, MAX_REQUEST_BODY_BYTES - MIB)
+}
+
 export const limitRequestBody: MiddlewareHandler = async (c, next) => {
   const limit = bodyLimit(c.req.path)
-  if (!(await fits(c.req.raw, limit))) {
+  const bytes = await bodyBytes(c.req.raw, limit)
+  if (bytes > limit) {
     return c.json({ error: 'request_too_large', maxBytes: limit }, 413)
+  }
+  if (c.req.path === '/trpc/sessions.create' && bytes > MIB &&
+      bytes - await draftBytes(c.req.raw) > MIB) {
+    return c.json({ error: 'request_too_large', maxBytes: MIB }, 413)
   }
   await next()
 }

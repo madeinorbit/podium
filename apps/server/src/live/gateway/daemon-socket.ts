@@ -50,7 +50,6 @@ import {
   encodeDaemonMessage,
   parseDaemonMessage,
 } from '@podium/protocol/daemon'
-import { REPORT_MESSAGE_BYTES } from '../../gateway/socket-limits'
 import type { DaemonLink } from '../../gateway/daemon-link-kind'
 import type { DaemonControlTransport } from '../../gateway/daemon-ports'
 import {
@@ -432,12 +431,6 @@ export function wireDaemonSocket(
       // is no such field today, and an injected one is inert) can never become
       // the routing identity.
       const message = parseDaemonMessage(raw)
-      if (message.type !== 'machineQueryAnswer' && message.type !== 'machineCommandFileWrite' &&
-        Buffer.byteLength(raw) > REPORT_MESSAGE_BYTES) {
-        if (ws.end) ws.end(1009, 'message too large')
-        else ws.terminate()
-        return
-      }
       if (
         recoveryTransportOnly(registry) &&
         message.type !== 'serverTransferResult' &&
