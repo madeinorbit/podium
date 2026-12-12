@@ -551,12 +551,6 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the file job wiring of a database; holds services, no rows',
   ),
   nothing(
-    `${S}modules/housekeeping/machine-work.ts`,
-    'adapters',
-    WEAK_STORE,
-    "a store's machine housekeeping, reached only with that store",
-  ),
-  nothing(
     `${S}modules/local-refresh/index.ts`,
     'feeds',
     'a local refresh store, weakly',

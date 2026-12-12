@@ -402,16 +402,9 @@ export interface StewardDeps {
     readonly commentsMail: Pick<IssueService['commentsMail'], 'addComment'>
     readonly hierarchy: Pick<IssueService['hierarchy'], 'ancestorIds'>
   }
-  /**
-   * THE CHEAP FLEET READ [POD-3857]. The steward decides who to nudge from
-   * `issueId`, `cwd`, `status`, `agentKind`, `spawnedBy` and a label — none of
-   * which the reader-scoped projection adds anything to. It used to take the
-   * projection, four times per tick. Every nudge target is a RUNNING session,
-   * so membership reads only the resident running ones (POD-6160).
-   */
-  residentRunningFacts: () => SessionFacts[]
-  /** These sessions' facts, running or parked, from the database where they
-   *  are not resident (POD-6160). Unknown and deleted ids are absent. */
+  /** Running sessions only, from rows without a reader-scoped projection. */
+  readRunningFacts: () => Promise<SessionFacts[]>
+  /** Running or parked sessions by id. Unknown and deleted ids are absent. */
   readSessionFactsByIds: (sessionIds: readonly SessionId[]) => Promise<SessionFacts[]>
   /** ONE session by id, without the full reader-scoped pass [POD-1646]. */
   sessionById: (sessionId: SessionId) => Promise<SessionMeta | undefined>
@@ -441,10 +434,10 @@ export interface StewardDeps {
       sessionId: SessionId,
       outcome: 'finished' | 'errored',
       notificationFact: { factKey: string; target: string },
-    ): void
+    ): Promise<void>
   }
   /** External notification seam (#470): the delivery behind a
-   *  subscription's `notify` switch, wired to NotifyService.notifyExternal in the
+   *  subscription's `notify` switch, wired to NotificationDelivery.notifyExternal in the
    *  composition root. Structurally typed (not the NotifyService type) so the
    *  steward's unit tests stay hermetic. Absent = notify is breadcrumb-only. */
   notify?: (ownerUserId: UserId, notice: { title: string; body: string }) => void | Promise<void>
@@ -902,9 +895,9 @@ export class StewardService {
 
   /** The running sessions plus these sessions by id, running or parked. */
   private async factsFor(sessionIds: readonly SessionId[]): Promise<SessionFacts[]> {
-    const running = this.deps.residentRunningFacts()
-    const resident = new Set(running.map((s) => s.sessionId))
-    const wanted = [...new Set(sessionIds)].filter((id) => !resident.has(id))
+    const running = await this.deps.readRunningFacts()
+    const known = new Set(running.map((s) => s.sessionId))
+    const wanted = [...new Set(sessionIds)].filter((id) => !known.has(id))
     return [...running, ...(wanted.length ? await this.deps.readSessionFactsByIds(wanted) : [])]
   }
 
@@ -1127,7 +1120,7 @@ export class StewardService {
       // the note lives in the issue comment only.
       const candidates = sessionsForIssue(
         dependent.worktreePath,
-        this.deps.residentRunningFacts(),
+        await this.deps.readRunningFacts(),
         dependent.id,
       ).filter(
         (s) =>
@@ -1336,7 +1329,7 @@ export class StewardService {
     // transition drove this coalesced nudge.
     const candidates = sessionsForIssue(
       parent.worktreePath,
-      this.deps.residentRunningFacts(),
+      await this.deps.readRunningFacts(),
       parent.id,
     ).filter(
       (s) =>
@@ -1398,10 +1391,14 @@ export class StewardService {
     ) {
       return
     }
-    this.deps.messaging.ackFallback(sessionId, p?.phase === 'errored' ? 'errored' : 'finished', {
-      factKey,
-      target: sessionId,
-    })
+    await this.deps.messaging.ackFallback(
+      sessionId,
+      p?.phase === 'errored' ? 'errored' : 'finished',
+      {
+        factKey,
+        target: sessionId,
+      },
+    )
   }
 
   /** P1: needs-human only leaves a breadcrumb in the log (briefs are P3). */

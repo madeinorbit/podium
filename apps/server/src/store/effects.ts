@@ -1021,10 +1021,20 @@ export class EffectsRepository {
     return await this.insertRow(effect, now, end)
   }
 
+  /** A background worker's result, saved with the job's receipt. No live
+   * executor may take this record from a pending or running sweep. */
+  async insertSucceeded(
+    _scope: WriteScope,
+    effect: NewEffect & { readonly createdBy: null; readonly result: unknown },
+    now: number,
+  ): Promise<EffectRow> {
+    return await this.insertRow(effect, now, { status: 'succeeded', settlement: {} })
+  }
+
   private async insertRow(
     effect: NewEffect,
     now: number,
-    end?: EndedCommandEffect,
+    end?: EndedCommandEffect | { status: 'succeeded'; settlement: EffectSettlement },
   ): Promise<EffectRow> {
     const result = end?.settlement.result ?? effect.result
     const row = await this.one(

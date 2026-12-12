@@ -104,6 +104,7 @@ import {
   seedHousekeepingAutomation,
   seedHousekeepingBacklog,
   seedHousekeepingMessage,
+  seedStewardEvent,
 } from './housekeeping'
 import {
   defineTestSettings,
@@ -1131,6 +1132,8 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.action === 'seed-message')
         return await seedHousekeepingMessage(store, command.key ?? 'expiry', command.sessionId)
       if (command.action === 'seed-automation-machine') return await seedAutomationMachine(store)
+      if (command.action === 'steward-event')
+        return await seedStewardEvent(store, command.sessionId!)
       if (command.action === 'hold-automation-finish') {
         // Leave this process sitting at the finish until the test kills it. Its occurrence
         // must already be visible to the other process, while the job is still held.

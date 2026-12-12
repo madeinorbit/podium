@@ -170,3 +170,34 @@ export async function seedHousekeepingAutomation(
     await scheduleHousekeeping(store.database, store.workspaceId, 'automation-fires', id, due)
   })
 }
+
+/** An issue subscriber must find its running sessions from rows, without a session id on the event. */
+export async function seedStewardEvent(store: SessionStore, sessionId: string) {
+  const session = await store.sessions.getSession(asSessionId(sessionId))
+  if (!session?.issueId) throw new Error('need an issue with a running session')
+  const subscriberId = session.issueId
+  return await seedRows(store, async () => {
+    await store.events.activateBackgroundSteward()
+    const ts = new Date().toISOString()
+    await store.events.addSubscription({
+      id: 'watch-closed',
+      subscriberKind: 'issue',
+      subscriberId,
+      event: 'issue.closed',
+      sourceKind: 'issue',
+      sourceRef: 'watched',
+      deliverNudge: true,
+      deliverNotify: false,
+      origin: 'custom',
+      enabled: true,
+      createdAt: ts,
+    })
+    await store.events.appendEvent({
+      ts,
+      kind: 'issue.closed',
+      subject: 'watched',
+      payload: { seq: 42 },
+    })
+    return await store.events.maxEventId()
+  })
+}

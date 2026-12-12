@@ -45,8 +45,6 @@ import { prepareLedgerBoot } from '@podium/sync'
 import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
 import type { IdentityListening } from '../identity/identity-changes'
-import { connectScanThroughEffect } from '../modules/fleet/discovery-effects'
-import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
 import { serverMoveCommitEvidenceHook } from '../modules/server-transfer/operation'
 import { openPluginHooks } from '../plugin-workspace-hooks'
@@ -71,7 +69,7 @@ export interface LiveComposition {
    * composition. The request services are `data.services`.
    */
   readonly live: LiveServices
-  /** Their builder: its recovery, its steward tick and its dispose (the close below). */
+  /** Their builder: its recovery and its dispose (the close below). */
   readonly registry: SessionRegistry
   /**
    * THE WORKSPACE'S SOCKETS IN THIS PROCESS (POD-8102): its client and daemon sockets, their
@@ -266,14 +264,6 @@ async function composeOnRegistry(
     })
     if (identityListening) started.add('machine.identityNotices')
   }
-  // The housekeeping jobs' adapters onto this workspace's machine links (not a route).
-  registerMachineHousekeeping(store, {
-    machine: { workspaceId: api.id, services: api.services, live: registry.live },
-    ...(process.hostMachine ? { localMachineId: process.hostMachine.id } : {}),
-    stewardTick: async () => await registry.runStewardTick(),
-    connectScan: async (machineId, signal) =>
-      await connectScanThroughEffect(api.services.effects, machineId, signal),
-  })
   // A share of the process's queued client bytes; the self-hosted workspace keeps the whole.
   const sockets = new WorkspaceSockets(
     Date.now,

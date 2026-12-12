@@ -133,8 +133,7 @@ const runsOf = async (c: Cluster, key: string) =>
 
 /**
  * The test's daemon on a socket: it echoes `test.echo` as `<workspace>:<text>`, and finds no
- * repository when the server scans it (each link starts a connect scan, a machine-link job of
- * its own: unanswered, it would hold its workspace's lane until the scan's wait ran out).
+ * repository when the server scans it (the background worker's connect scan).
  */
 function daemonOn(socket: WebSocket, workspaceId: string) {
   const frames: ControlMessage[] = []
@@ -412,29 +411,24 @@ test('pg: a workspace drained while its job runs: the drain waits for the run; a
   }
 }, 180_000)
 
-test('sqlite: a permanently held workspace runs an auto-archive job and the steward poll with no daemon connected (acceptance 9)', async () => {
+test('sqlite: a permanently held workspace runs an auto-archive job with no daemon connected (acceptance 9)', async () => {
   const c = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 2,
     roles: { [P]: 'api', [M]: 'machine' },
     jobPollMs: 200,
   })
   try {
-    const kinds = [
-      housekeepingJob('session-auto-archive').kind,
-      housekeepingJob('steward-poll').kind,
-    ]
+    const kind = housekeepingJob('session-auto-archive').kind
     const before = await until('the machine-link job runner is ready', () =>
       machineLinkRunner(c, M),
     )
-    for (const kind of kinds) await c.scheduleTestJob(M, { kind, key: 'no-daemon' })
-    await until('both ran', async () => {
+    await c.scheduleTestJob(M, { kind, key: 'no-daemon' })
+    await until('auto-archive ran', async () => {
       const runner = await machineLinkRunner(c, M)
-      return kinds.every(
-        (kind) => (runner?.kinds[kind]?.runs ?? 0) > (before?.kinds[kind]?.runs ?? 0),
-      )
+      return (runner?.kinds[kind]?.runs ?? 0) > (before?.kinds[kind]?.runs ?? 0)
     })
     const runner = await machineLinkRunner(c, M)
-    for (const kind of kinds) expect(runner?.kinds[kind]?.failed ?? 0, kind).toBe(0)
+    expect(runner?.kinds[kind]?.failed ?? 0, kind).toBe(0)
   } finally {
     await c.close()
   }

@@ -48,7 +48,6 @@ import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator
 import { capabilityPrincipalResolver } from './capability-principal'
 import { codexAuthorizerFor } from './codex-machine'
 import {
-  attributionOf,
   type CommandPrincipal,
   onBehalfOfUser,
   systemPrincipal,
@@ -73,6 +72,7 @@ import { ApprovalService } from './modules/approvals/service'
 import { placeAutomation } from './modules/automations/placement'
 import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
+import { scanCheckouts } from './modules/checkouts/query'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import {
@@ -172,6 +172,8 @@ import { makeSpawnOnWake } from './modules/messages/spawn'
 import type { MessageWriter } from './modules/messages/writer'
 import { NoticeService } from './modules/notices/emit'
 import { CommentMentions } from './modules/notices/mentions'
+import { NotificationDelivery, type NotificationPushers } from './modules/notify/delivery'
+import { DEFAULT_NOTIFICATION_PUSHERS } from './modules/notify/service'
 import { MemoryPrompt } from './modules/person-memory/prompt'
 import { PersonMemoryService } from './modules/person-memory/service'
 import { memorySettingsOf } from './modules/person-memory/settings'
@@ -240,9 +242,11 @@ import type { ChannelTargets } from './modules/updates/channel-targets'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
 import type { WorkspaceLimitsOf } from './plan-limits'
+import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import type { ServerCapabilities } from './server-mode'
 import { soleMemberFor } from './sole-member'
+import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import type { SessionStore } from './store'
 import type { EffectRow } from './store/effects'
 import { spanOpen } from './store/executor/executor'
@@ -251,6 +255,7 @@ import { systemIssueNoticeInTransaction } from './system-notices'
 import { workspaceFetch } from './workspace-fetch'
 
 const log = createLogger('server:api-services')
+const repoDiscoveryLog = createLogger('server:repo-discovery')
 
 /** One-shot effect records, as a request creates and reads them; the runner is the machine's. */
 /** The machine writes a request makes, from rows (POD-8188; `modules/machines/writes.ts`). */
@@ -288,14 +293,6 @@ export interface ApiEffects {
   ): ReturnType<typeof awaitEffectSettled>
   /** One kind's newest record on a target that is still running, or that succeeded. */
   newestOnTarget: SessionStore['effects']['newestOnTarget']
-  /** A record the server itself asks for: no caller, so no `sync.submit`. */
-  createAsSystem(effect: {
-    readonly id: string
-    readonly kind: string
-    readonly target: EffectTarget
-    readonly input: unknown
-    readonly job: string
-  }): Promise<EffectRow>
   /** A record a write creates in its OWN unit of work, attributed to whoever it names. */
   createInUnit(writer: Pick<LedgerWriter, 'commit'>, effect: NewEffectInUnit): Promise<EffectRow>
   /** A machine command's record, as the command line app reads it (POD-8015), from rows. */
@@ -454,6 +451,10 @@ export interface ApiServiceMembers {
    * queries, and the machines' ports for a request that names no machine.
    */
   readonly repos: RepoRegistry
+  /** Shared by a person's scan and the background worker's connect scan. */
+  readonly repoDiscovery: MachineRepoDiscovery
+  /** Process one event window under the workspace's steward job hold. */
+  runStewardTick(): Promise<void>
   /** The write funnel the issue and message writes run through. */
   readonly funnel: WriteFunnel
   readonly issueArbitration: IssueAuthorityArbitration
@@ -530,6 +531,7 @@ export interface ApiServiceParts {
   readonly capabilities: ServerCapabilities
   /** The process's client log ingestion: one per process, whatever number of workspaces. */
   readonly logIngest: LogIngestService
+  readonly notificationPushers?: NotificationPushers
   /** This process's pipe to the link holders (POD-8030), for a query without a link here. */
   readonly machineQueryPipe?: {
     readonly holder: string
@@ -977,12 +979,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       ),
     newestOnTarget: async (kind, target, phase) =>
       await store.effects.newestOnTarget(kind, target, phase),
-    createAsSystem: async (effect) =>
-      await createEffectInUnit(writes.system('effects.system'), {
-        ...effect,
-        createdBy: null,
-        actor: attributionOf(systemPrincipal(store.workspaceId, effect.job)).actor,
-      }),
     createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
     // A record's target is resolved from rows: the kind's request half reads the api services.
     commandRecords: {
@@ -1178,6 +1174,40 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     machineQueries,
     readRepo,
     machines,
+  })
+
+  // A discovered or healed repo and its record commit together (POD-6769).
+  const commitRepo = async <T>(write: () => Promise<T>) =>
+    await asSystemWrite(
+      async () =>
+        await issues.reports.store.commitRepoWrite(writes.system('repos.registry'), write),
+    )
+  const repoDiscovery = new MachineRepoDiscovery({
+    listRepos: async () => await store.repos.listRepos(),
+    addRepo: async (path, machineId, originUrl) => {
+      await commitRepo(async () => await store.repos.addRepo(path, machineId, originUrl))
+    },
+    removeRepo: async (path, machineId) =>
+      await commitRepo(async () => await store.repos.removeRepo(path, machineId)),
+    // A missing directory can heal a move (POD-1498). A lost link cannot.
+    pathExists: async (path, machineId) => {
+      try {
+        await machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, { path })
+        return true
+      } catch (error) {
+        if (isMachineQueryRefused(error) && error.reason === 'failed') return false
+        throw error
+      }
+    },
+    scanRepos: async (roots, opts, machineId, signal) =>
+      await scanCheckouts(
+        machineQueries,
+        machineId,
+        { roots, ...opts },
+        signal ? { signal } : undefined,
+      ),
+    machineNames: async (ids) => await machines.machineNames(ids),
+    log: (message) => repoDiscoveryLog.info(message),
   })
 
   // ---- the mail policy, one object for the delivery and the gate ----
@@ -2157,6 +2187,60 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     }),
     issues,
     repos,
+    repoDiscovery,
+    runStewardTick: async () => {
+      // Read the running fleet at most once in this event window. The next
+      // window takes a fresh snapshot, even in a long-lived data composition.
+      let running: ReturnType<typeof sessionRecords.factsOfRunning> | undefined
+      const writer = writes.system('steward')
+      const steward = new StewardService({
+        writer,
+        principal: systemPrincipal(store.workspaceId, 'steward'),
+        store: store.events,
+        facts: store.notificationFacts,
+        messages: store.messages,
+        issues,
+        readRunningFacts: () => (running ??= sessionRecords.factsOfRunning()),
+        readSessionFactsByIds: async (ids) => await sessionRecords.factsByIds(ids),
+        sessionById: async (id) => await sessionRecords.byId(id),
+        sessionOwner: liveSessionOwner,
+        sendNotice: stewardNoticeSender(messages, writer),
+        notify: async (ownerUserId, notice) => {
+          const delivery = new NotificationDelivery(
+            { getSettings: () => store.settings.getSettingsFor(ownerUserId) },
+            parts.notificationPushers ?? DEFAULT_NOTIFICATION_PUSHERS,
+          )
+          await delivery.notifyExternal(notice, ownerUserId)
+        },
+        getSettings: async () => await store.settings.getSettings(),
+        messaging: {
+          // Finish the fallback before advancing the cursor and releasing the store.
+          ackFallback: async (sessionId, outcome, notificationFact) => {
+            if ((await messages.settleNotifiable(sessionId)).length === 0) return
+            const meta = await sessionRecords.byId(sessionId)
+            const issueId = meta
+              ? (meta.issueId ?? (await issues.reports.issueForCwd(meta.cwd)))
+              : null
+            const issue = issueId ? await issues.reports.getMeta(issueId) : null
+            let lastCommit: string | undefined
+            if (meta) {
+              try {
+                const r = await readRepo('log', meta.cwd, undefined, meta.machineId)
+                if (r.ok) lastCommit = r.output.split('\n')[0]
+              } catch {}
+            }
+            await messages.systemAckFallback(writer, sessionId, {
+              outcome,
+              notificationFact,
+              ...(issue ? { issueSeq: issue.seq, issueStage: issue.stage } : {}),
+              ...(lastCommit ? { lastCommit } : {}),
+              ...(meta?.workflowStepId ? { workflowStepId: meta.workflowStepId } : {}),
+            })
+          },
+        },
+      })
+      await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
+    },
     funnel,
     issueArbitration,
     issueCommands,

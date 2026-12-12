@@ -11,8 +11,8 @@
  *    succeeded record IS the machine's last scan (`discovery.lastMachineScan`);
  *    the in-memory `running` / `lastResults` maps are gone. A scan asked for
  *    while the same scan already runs there joins that record. The server's
- *    own connect scans (no creator) stay off the feed: no device receives
- *    them (`effectOnFeed`, POD-6941).
+ *    own connect scans are saved already finished by the background worker
+ *    and stay off the feed (`effectOnFeed`, POD-6941).
  *
  * A clone was the third (`repo.clone`); it is the machine command of that name
  * since POD-8082 (`../repos/clone-command.ts`).
@@ -44,7 +44,6 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
-import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { MachineDiscoveryResult, MachineRepoDiscovery } from '../../repo-discovery'
 import type { EffectRow } from '../../store/effects'
@@ -240,38 +239,6 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
 
 /** A fresh effect id for one scan or a picker write. */
 export const newMachineEffectId = (): string => mintDeviceId('eff_')
-
-/**
- * The server's own machine scan (the connect-scan job), as an effect
- * record with no caller behind it. Joins the same scan when one already runs
- * there. Answers once the record has settled. Aborting leaves the effect for a later waiter.
- */
-export async function connectScanThroughEffect(
-  effects: Pick<ApiServices['effects'], 'newestOnTarget' | 'createAsSystem' | 'awaitSettled'>,
-  machineId: MachineId,
-  signal?: AbortSignal,
-): Promise<void> {
-  signal?.throwIfAborted()
-  const target = { kind: 'machine', id: machineId } as const
-  const input: MachineScanInput = { deep: false }
-  const running = await effects.newestOnTarget(MACHINE_SCAN_KIND, target, 'active')
-  const id =
-    running !== undefined && sameScan(running, input)
-      ? running.id
-      : (
-          await effects.createAsSystem({
-            id: newMachineEffectId(),
-            kind: MACHINE_SCAN_KIND,
-            target,
-            input,
-            job: 'repo-discovery.connect-scan',
-          })
-        ).id
-  const settled = await effects.awaitSettled(id, MACHINE_SCAN_WAIT_MS, signal)
-  if (settled?.status === 'failed' || settled?.status === 'unknown') {
-    throw new Error(`connect scan of ${machineId}: ${settled.error?.message ?? settled.status}`)
-  }
-}
 
 /** Whether a running record is the same scan as this input (so a new one joins it). */
 export function sameScan(row: EffectRow, input: MachineScanInput): boolean {

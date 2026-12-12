@@ -4,23 +4,18 @@ import { join } from 'node:path'
 import { asSessionId, type SessionMeta } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ApiServices } from './api-services'
 import { systemPrincipal } from './command-principal'
 import { defineHousekeepingJobs } from './modules/housekeeping/jobs'
-import { registerMachineHousekeeping } from './modules/housekeeping/machine-work'
 import { housekeepingJob, scheduleHousekeeping } from './modules/housekeeping/schedule'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
-import {
-  createJobKinds,
-  type JobKindDefinition,
-  type JobKinds,
-  type JobMachineParts,
-} from './modules/jobs/kinds'
+import { createJobKinds, type JobKindDefinition, type JobKinds } from './modules/jobs/kinds'
 import { JobRunner } from './modules/jobs/runner'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { type StewardDeps, StewardService } from './steward'
 import type { SessionStore } from './store'
-import { crashBetweenEffectAndFinish, linkedTo } from './test-support/jobs'
+import { crashBetweenEffectAndFinish } from './test-support/jobs'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
@@ -104,7 +99,7 @@ describe('the steward poll job hold', () => {
       facts: store.notificationFacts,
       messages: store.messages,
       issues,
-      residentRunningFacts: () => sessionReadPorts(() => sessions).residentRunningFacts(),
+      readRunningFacts: async () => sessionReadPorts(() => sessions).residentRunningFacts(),
       readSessionFactsByIds: async (ids) =>
         await sessionReadPorts(() => sessions).readSessionFactsByIds(ids),
       sessionById: async (sessionId) => sessions.find((x) => x.sessionId === sessionId),
@@ -120,21 +115,20 @@ describe('the steward poll job hold', () => {
         kinds.define({ ...definition, holdMs: 1_000 }),
     }
     defineHousekeepingJobs(fast)
-    registerMachineHousekeeping(store, {
-      machine: {} as JobMachineParts,
-      // Each invocation has a fresh service, as after a process restart.
-      stewardTick: async () => await new StewardService(deps).tick({ owner: 'job' }),
-      connectScan: async () => {},
-    })
+    const services = async () =>
+      ({
+        runStewardTick: async () => await new StewardService(deps).tick({ owner: 'job' }),
+      }) as ApiServices
     return {
       store,
       kinds,
+      services,
       runner: (holder: string) =>
         new JobRunner({
           database: store.database,
           kinds,
-          lane: 'machine-link',
-          ...linkedTo(store.workspaceId),
+          lane: 'worker',
+          workspaceStore: async () => ({ store, services, release: () => undefined }),
           holder,
         }),
       calls: () => listEventsSinceCalls,
@@ -190,6 +184,7 @@ describe('the steward poll job hold', () => {
     const result = await crashBetweenEffectAndFinish(store.database, kinds, {
       kind: housekeepingJob('steward-poll').kind,
       workspace: store.workspaceId,
+      services: service.services,
     })
     expect(result).toMatchObject({ attempt: 2, outcome: 'done' })
     expect(service.calls()).toBe(2)

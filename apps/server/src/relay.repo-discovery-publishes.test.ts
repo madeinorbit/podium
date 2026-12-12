@@ -20,7 +20,7 @@ interface DiscoveryWrites {
   removeRepo(path: string, machineId: MachineId): Promise<void>
 }
 const discoveryWrites = (reg: SessionRegistry): DiscoveryWrites =>
-  (reg.repoDiscovery as unknown as { deps: DiscoveryWrites }).deps
+  (reg.services.repoDiscovery as unknown as { deps: DiscoveryWrites }).deps
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {

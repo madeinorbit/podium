@@ -39,7 +39,7 @@ export interface ReactionDefinition {
     | 'startup'
     | 'housekeeping.job'
     | 'store.messages.insert'
-    | 'store.machines.connect'
+    | 'store.machineLinks.hold'
     | 'daemon.discovery'
     | 'mirror.bytes'
     /** The workspace wake-up (`store/workspace-wake-up.ts`): the log tail follows it. */
@@ -337,13 +337,12 @@ export const REACTIONS = [
   },
   {
     id: 'housekeeping.connect-producer',
-    description:
-      'Enrollment and reconnect save a shallow-scan job with the durable machine last-seen write.',
-    trigger: 'store.machines.connect',
+    description: 'A daemon attachment saves a shallow scan with the machine link.',
+    trigger: 'store.machineLinks.hold',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
-      sourceOfTruth: 'the job row committed with machine enrollment or lastSeenAt',
+      sourceOfTruth: 'the job row committed with the machine link',
       reauthorizeAtApply: true,
     },
     idempotency: {
@@ -351,12 +350,13 @@ export const REACTIONS = [
       duplicatePolicy: 'coalesce',
     },
     ordering:
-      'The machine write and its scan job commit together; the job rechecks connectivity and lastSeenAt.',
-    retry: 'An offline machine keeps its job due later; a reconnect advances its due time.',
-    failureOwner: 'housekeeping connect-scans (POD-7303)',
+      'The link and scan job commit together. The worker rechecks connectivity and lastSeenAt.',
+    retry:
+      'The worker finishes offline scans without a receipt. A new connection schedules a fresh run.',
+    failureOwner: 'housekeeping connect-scans (POD-8477)',
     observability: {
       registry: true,
-      events: ['machine enrollment and last-seen writes'],
+      events: ['machine link writes'],
       metrics: ['housekeeping.connect-scans job runs'],
     },
     principal: system(),

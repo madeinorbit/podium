@@ -14,12 +14,13 @@ import { type AddressInfo, createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { askMachine, MachineQueryError } from '@podium/client-core/machine-queries'
 import type { GitRepositoryWire, MachineId } from '@podium/model'
-import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, connectScanRunKey, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   type DaemonMessage,
 } from '@podium/protocol/daemon'
+import postgres from 'postgres'
 import type WebSocket from 'ws'
 import { RelayResult } from './modules/machine-queries/pipe'
 import { deriveRepoId } from './repo-id'
@@ -217,6 +218,84 @@ const serverAsk = async (
     request: op.request,
     ...(op.count ? { countStatements: true } : {}),
   })) as Asked
+
+test('pg: an offline connect scan ends until attachment, then only the worker scans through the holder', async () => {
+  const roles = { 0: 'machine', 1: 'worker' }
+  const cluster = await startCoreTestCluster('pg', {
+    roles,
+    env: await pipeEnv('pg', roles),
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  let socket: WebSocket | undefined
+  try {
+    const daemon = await pairedThrough(cluster, 0)
+    const { machineId } = daemon
+    const kind = 'housekeeping.connect-scans'
+    const job = () => cluster.jobRow(0, kind, machineId)
+    const runs = async (index: number) =>
+      (await cluster.jobDiagnostics(index)).runners.reduce(
+        (n, r) => n + (r.kinds[kind]?.runs ?? 0),
+        0,
+      )
+    const receipts = () =>
+      sql`SELECT run_key FROM maintenance_commands WHERE job_kind = 'connect-scan'`
+    const results = () =>
+      sql`SELECT status, actor, result_json FROM effects WHERE kind = 'machine.scan'`
+    await until(async () => {
+      const settled = (await cluster.machineQueries(0, { op: 'linkSettled', machineId })) as {
+        linked: boolean
+        pending: number
+      }
+      return !settled.linked && !settled.pending && (await job()) === null
+    }, 'the pairing link and its job are gone')
+    // A migrated row or a link lost before claim must leave no retry behind.
+    const before = await runs(1)
+    await cluster.scheduleTestJob(0, { kind, key: machineId })
+    await until(
+      async () => (await runs(1)) > before && (await job()) === null,
+      'offline scan finished',
+    )
+    expect(await results()).toHaveLength(0)
+    expect(await receipts()).toHaveLength(0)
+
+    socket = await cluster.connectDaemon(0, daemon, [CAP_MACHINE_QUERIES_V1])
+    const { asked } = answering(socket)
+    await until(
+      async () => (await receipts()).length === 1 && (await job()) === null,
+      'worker saved the scan',
+    )
+    const [machine] = await sql`SELECT last_seen_at FROM machines WHERE id = ${machineId}`
+    const runKey = connectScanRunKey({
+      machineId,
+      lastSeenAt: new Date(machine!.last_seen_at).toISOString(),
+      deep: false,
+    })
+    expect(await receipts()).toEqual([{ run_key: runKey }])
+    const scans = await results()
+    expect(scans).toHaveLength(1)
+    expect(scans[0]).toMatchObject({
+      status: 'succeeded',
+      actor: 'system:repo-discovery.connect-scan',
+      result_json: { machineId, deep: false },
+    })
+    expect(await runs(1)).toBe(before + 2)
+    expect(await runs(0)).toBe(0)
+    // Replaying the same reason cannot send another query or save a second result.
+    await cluster.scheduleTestJob(0, { kind, key: machineId })
+    await until(
+      async () => (await runs(1)) > before + 2 && (await job()) === null,
+      'scan replay finished',
+    )
+    expect(asked.filter((q) => q.kind === 'checkout.scan')).toHaveLength(1)
+    expect(await receipts()).toHaveLength(1)
+    expect(await results()).toHaveLength(1)
+  } finally {
+    socket?.terminate()
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
 
 const linkRow = async (cluster: Cluster, index: number, machineId: string) =>
   (await cluster.machineQueries(index, { op: 'link', machineId })) as LinkRow

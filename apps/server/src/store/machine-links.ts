@@ -10,7 +10,12 @@
 
 import type { MachineId } from '@podium/model'
 import { and, eq, ne, sql } from 'drizzle-orm'
-import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
+import type {
+  StoreTables,
+  TransactionRunner,
+  WorkspaceDb,
+  WorkspaceQueries,
+} from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
 
 /** One machine's link holder. */
@@ -92,8 +97,14 @@ const releaseAll = prepared((db, t) =>
 export class MachineLinksRepository {
   private readonly scope: WorkspaceDb
 
-  constructor(queries: WorkspaceQueries) {
+  private readonly transact: TransactionRunner
+
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly scheduleScan: (machineId: MachineId) => Promise<void>,
+  ) {
     this.scope = queries.db
+    this.transact = queries.createOrJoinTransaction
   }
 
   private get db(): WorkspaceDb {
@@ -124,7 +135,12 @@ export class MachineLinksRepository {
 
   /** `holder` holds the machine's link now: insert, or replace whoever held it. */
   async hold(machineId: MachineId, holder: string, address: string, now: number): Promise<void> {
-    await hold(this.db).run({ machineId, holder, address, now })
+    // The accepting process commits the job and its route together. A worker
+    // can finish an offline scan immediately, even when a reconnect races it.
+    await this.transact(async () => {
+      await hold(this.db).run({ machineId, holder, address, now })
+      await this.scheduleScan(machineId)
+    })
   }
 
   /** Delete the machine's row only where `holder` still holds it. */

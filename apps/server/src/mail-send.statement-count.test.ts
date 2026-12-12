@@ -246,7 +246,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
             workspace: f.store.workspaceId,
             kind: 'housekeeping.steward-poll',
             key: '',
-            lane: 'machine-link',
+            lane: 'worker',
             holder: 'benchmark-worker',
             holdMs: 60_000,
           })

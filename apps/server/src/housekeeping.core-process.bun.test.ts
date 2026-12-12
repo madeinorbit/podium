@@ -111,11 +111,6 @@ test('hosted worker expires a message with no worker call to the serving process
   })
   try {
     const daemon = await enrollCoreTestMachine(cluster, 3)
-    await until(async () =>
-      (await cluster.jobDiagnostics(3)).runners.some(
-        (r) => (r.kinds['housekeeping.connect-scans']?.runs ?? 0) > 0,
-      ),
-    )
     await cluster.scheduleTestJob(0, {
       key: 'chat-session',
       payload: { session: { sessionId: 'expiry-session', machineId: daemon.machineId } },
@@ -209,6 +204,49 @@ async function savedStart(sql: postgres.Sql, key: string, sessionId: string) {
   expect(Date.parse(schedule!.next_run_at)).toBeGreaterThan(Date.parse(schedule!.last_run_at))
   return { session: sessions[0]!, command: runs[0]!, next: Date.parse(schedule!.next_run_at) }
 }
+
+test('the worker sends one system:steward message to a running session without a machine process', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    roles: { 0: 'api', 1: 'worker' },
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  try {
+    // A fresh start saves a real issue and starting session, with no resident session.
+    await cluster.housekeeping(0, { action: 'seed-automation-machine' })
+    const sessionId = await fire(cluster, 'watcher')
+    const kind = housekeepingJob('steward-poll').kind
+    const idle = async () => (await cluster.jobRow(0, kind, '')) === null
+    await until(idle)
+    const eventId = Number(await cluster.housekeeping(0, { action: 'steward-event', sessionId }))
+    const caughtUp = async () => {
+      const [row] = await sql`SELECT value FROM steward_state WHERE key = 'cursor'`
+      return Number(row?.value) >= eventId && (await idle())
+    }
+    const notices = () => sql`SELECT id, to_kind, to_id, kind FROM messages
+      WHERE from_kind = 'system' AND from_name = 'steward'`
+    await until(caughtUp)
+    const messages = await notices()
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      to_kind: 'session',
+      to_id: sessionId,
+      kind: 'notification',
+    })
+    // Replay the same event window as after a crash before the cursor write.
+    await sql`UPDATE steward_state SET value = ${String(eventId - 1)} WHERE key = 'cursor'`
+    await cluster.scheduleTestJob(0, { kind, key: '' })
+    await until(caughtUp)
+    expect(await notices()).toEqual(messages)
+    const worker = await cluster.jobDiagnostics(1)
+    expect(worker.runners.some((r) => r.lane === 'worker' && (r.kinds[kind]?.runs ?? 0) >= 2)).toBe(
+      true,
+    )
+  } finally {
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
 
 test('fires with no machine process', async () => {
   const cluster = await startCoreTestCluster('pg', {

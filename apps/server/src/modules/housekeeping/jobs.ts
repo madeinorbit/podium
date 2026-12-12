@@ -19,13 +19,14 @@ import {
 } from '@podium/protocol'
 import { attributionOf, systemPrincipal } from '../../command-principal'
 import { composedLedgerOf } from '../../ledger-composition'
+import { STEWARD_EVENT_LIMIT } from '../../steward'
 import type { SessionStore } from '../../store'
 import { moved } from '../../store/messages'
 import { SETTINGS_AUDIT_MAX_AGE_MS } from '../../store/settings-audit'
+import { boundMachineScan, MACHINE_SCAN_KIND, newMachineEffectId } from '../fleet/discovery-effects'
 import { tryObservedWorktreeGc } from '../issues/service/worktree-gc'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
-import { machineHousekeeping } from './machine-work'
 import { runProjectorLag } from './projector-lag-job'
 import {
   HOUSEKEEPING_INTERVAL_MS,
@@ -49,17 +50,17 @@ export const HOUSEKEEPING_BATCHES: Readonly<Record<HousekeepingName, number>> = 
   'session-auto-archive': 1,
   'worktree-gc': 1,
   'automation-fires': 1,
-  'steward-poll': 10,
+  'steward-poll': STEWARD_EVENT_LIMIT,
   'connect-scans': 1,
   'projector-lag': PROJECTOR_LAG_MAX_ROWS + 1,
 }
 const full = (n: number, max: number): JobOutcome => (n >= max ? 'more' : 'done')
 const at = (deadline: number | undefined): JobOutcome =>
   deadline === undefined ? 'done' : { again: { at: deadline } }
-function writer(store: SessionStore) {
+function writer(store: SessionStore, origin: 'effects.system' | 'housekeeping' = 'housekeeping') {
   const composition = composedLedgerOf(store)
   if (!composition) throw new Error('housekeeping needs its workspace ledger composition')
-  return composition.writes.system('housekeeping')
+  return composition.writes.system(origin)
 }
 
 export async function runHousekeeping(
@@ -280,10 +281,87 @@ export async function runHousekeeping(
     )
   }
 
-  // Temporary machine-link kinds: slow calls happen outside a transaction. Their last
-  // transaction finishes the job; repeat safety belongs to the underlying durable operation.
-  const work = machineHousekeeping(store)
-  const { services, live } = work.machine
+  if (name === 'connect-scans') {
+    const machine = await store.machines.getMachine(asMachineId(ctx.key))
+    if (!machine || machine.revokedAt || machine.supersededBy) return 'done'
+    // The link holder schedules the next run when the machine connects. A
+    // reconnect during this hold already has its own pending deadline.
+    if (!(await store.machineLinks.of(machine.id))) return 'done'
+    const runKey = connectScanRunKey({
+      machineId: machine.id,
+      lastSeenAt: machine.lastSeenAt,
+      deep: false,
+    })
+    if (await store.maintenance.getCommand('connect-scan', runKey)) return 'done'
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    ctx.signal.throwIfAborted()
+    const result = await services.repoDiscovery.scan(machine.id, {
+      deep: false,
+      signal: ctx.signal,
+    })
+    if (result.unavailable) {
+      // A stale link row or a disconnect between tiers is also an offline
+      // machine. No receipt, no timer. A transient query failure can retry.
+      const { reason, message } = result.unavailable
+      if (
+        reason === 'machine-offline' ||
+        reason === 'link-lost' ||
+        reason === 'machine-too-old' ||
+        reason === 'forbidden'
+      )
+        return 'done'
+      throw new Error(`connect scan of ${machine.id}: ${message}`)
+    }
+    const scan = boundMachineScan(result)
+    // Keep discovery.lastMachineScan and the run key in the same commit.
+    // A repeat after a crash can re-read the machine, but cannot save twice.
+    return await ctx.commit(async () => {
+      await writer(store, 'effects.system').commit({
+        write: async (scope) => {
+          await store.effects.insertSucceeded(
+            scope,
+            {
+              id: newMachineEffectId(),
+              kind: MACHINE_SCAN_KIND,
+              target: { kind: 'machine', id: machine.id },
+              input: { deep: false },
+              deadlineAt: undefined,
+              result: scan,
+              createdBy: null,
+              actor: attributionOf(
+                systemPrincipal(store.workspaceId, 'repo-discovery.connect-scan'),
+              ).actor,
+            },
+            Date.now(),
+          )
+        },
+      })
+      await store.maintenance.recordCommand(
+        { status: 'applied', jobKind: 'connect-scan', runKey },
+        now,
+      )
+    }, 'done')
+  }
+  if (name === 'steward-poll') {
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    await services.runStewardTick()
+    return await ctx.commit(
+      async () => {
+        const cursor = Number((await store.events.getStewardState('cursor')) ?? 0)
+        return cursor < (await store.events.maxEventId()) &&
+          (await store.settings.getSettings()).steward.enabled
+          ? 'more'
+          : 'done'
+      },
+      (outcome) => outcome as JobOutcome,
+    )
+  }
+
+  // The two auto-archive kinds still require this workspace's live services.
+  if (!ctx.machine) throw new Error(`${ctx.kind} requires this workspace's machine links`)
+  const { services, live } = ctx.machine
   if (name === 'issue-auto-archive') {
     const row = await store.issues.getIssueLive(ctx.key)
     if (
@@ -332,39 +410,6 @@ export async function runHousekeeping(
     )
     return await ctx.commit(async () => undefined, 'done')
   }
-  if (name === 'connect-scans') {
-    const machine = await store.machines.getMachine(asMachineId(ctx.key))
-    if (!machine || machine.revokedAt || machine.id === work.localMachineId) return 'done'
-    if (!live.machines.linkedHereIds().includes(machine.id)) return { again: { delayMs: 60_000 } }
-    const runKey = connectScanRunKey({
-      machineId: machine.id,
-      lastSeenAt: machine.lastSeenAt,
-      deep: false,
-    })
-    if (await store.maintenance.getCommand('connect-scan', runKey)) return 'done'
-    await work.connectScan(machine.id, ctx.signal)
-    return await ctx.commit(
-      async () =>
-        await store.maintenance.recordCommand(
-          { status: 'applied', jobKind: 'connect-scan', runKey },
-          now,
-        ),
-      'done',
-    )
-  }
-  if (name === 'steward-poll') {
-    await work.stewardTick()
-    return await ctx.commit(
-      async () => {
-        const cursor = Number((await store.events.getStewardState('cursor')) ?? 0)
-        return cursor < (await store.events.maxEventId()) &&
-          (await store.settings.getSettings()).steward.enabled
-          ? 'more'
-          : 'done'
-      },
-      (outcome) => outcome as JobOutcome,
-    )
-  }
   throw new Error(`unknown housekeeping kind ${name}`)
 }
 
@@ -380,6 +425,9 @@ export function defineHousekeepingJobs(registry: JobKinds, now: () => number = D
     return registry.define({
       ...housekeepingJob(name),
       maxItems: HOUSEKEEPING_BATCHES[name],
+      // A scan can ask several tiers. A steward window can send notices and
+      // ask for Git context. Renew their holds while those calls are in flight.
+      ...(name === 'connect-scans' || name === 'steward-poll' ? { held: true } : {}),
       ...(MACHINE_HOUSEKEEPING.has(name)
         ? { needsMachineLink: { removedBy: MACHINE_HOUSEKEEPING.get(name)! } }
         : {}),

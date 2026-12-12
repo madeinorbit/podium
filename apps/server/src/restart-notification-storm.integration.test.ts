@@ -378,7 +378,7 @@ describe('isolated restart notification-storm acceptance', () => {
       // state commit (POD-6233); settle it so the steward and the empty-log
       // assertions below see every row the restarts could have produced.
       await store.events.settleGroupedAppends()
-      await registry.runStewardTick()
+      await registry.services.runStewardTick()
       await runScheduledPushes()
 
       expect(bootstrapSnapshots).toHaveLength(6)
@@ -438,8 +438,8 @@ describe('isolated restart notification-storm acceptance', () => {
       await deliver(terminal)
       await deliver(terminal)
       await store.events.settleGroupedAppends()
-      await registry.runStewardTick()
-      await registry.runStewardTick()
+      await registry.services.runStewardTick()
+      await registry.services.runStewardTick()
       await runScheduledPushes()
 
       const phaseEvents = await store.events.listEventsSince(0, { kinds: ['session.phase'] })
@@ -478,7 +478,7 @@ describe('isolated restart notification-storm acceptance', () => {
       expect(new Set(bootstrapAcks.map((ack) => ack.generation)).size).toBe(8)
       expect(bootstrapAcks.at(-1)?.result).toBe('rejected')
       await store.events.settleGroupedAppends()
-      await registry.runStewardTick()
+      await registry.services.runStewardTick()
       await runScheduledPushes()
       expect(ntfy).toHaveBeenCalledTimes(effectsBeforeFinalRestart.ntfy)
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(

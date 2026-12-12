@@ -40,8 +40,6 @@ const scheduled = new WeakMap<TransactionUnit, Map<string, ScheduledReason>>()
 export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new Map([
   ['issue-auto-archive', 'POD-7301/POD-7303'],
   ['session-auto-archive', 'POD-7301'],
-  ['connect-scans', 'POD-7303'],
-  ['steward-poll', 'POD-7301'],
 ])
 
 export function housekeepingJob(name: 'projector-lag'): typeof PROJECTOR_LAG_JOB

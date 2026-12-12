@@ -205,7 +205,7 @@ export async function crashBetweenEffectAndFinish(
       store,
       database,
       machine: undefined,
-      services: undefined,
+      services: target.services,
       machineQueries: undefined,
       identity: kind.lane === 'identity' ? target.identity : undefined,
       payload: parsed.data,
@@ -235,6 +235,15 @@ export async function crashBetweenEffectAndFinish(
       kinds,
       lane: kind.lane,
       ...bound(kind.lane, workspace, target),
+      ...(target.services && store
+        ? {
+            workspaceStore: async () => ({
+              store,
+              services: target.services,
+              release: () => undefined,
+            }),
+          }
+        : {}),
       holder: 'takeover-runner',
     })
     const result = await takeover

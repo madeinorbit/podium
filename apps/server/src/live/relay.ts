@@ -93,7 +93,6 @@ import type { AgentProfileService } from '../modules/agent-profiles/service'
 import type { ApprovalService } from '../modules/approvals/service'
 import type { AutomationsService } from '../modules/automations/service'
 import { EventBus, type EventMap } from '../modules/bus'
-import { scanCheckouts } from '../modules/checkouts/query'
 import { CheckoutsService } from '../modules/checkouts/service'
 import { ConcertmasterAttention } from '../modules/concertmaster/attention'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
@@ -197,7 +196,7 @@ import {
   MachineCommandService,
 } from '../modules/machine-commands'
 import { MachineNudges, nudgeMachine } from '../modules/machine-nudges'
-import { MachineQueryRefused, MachineQueryService } from '../modules/machine-queries'
+import { MachineQueryService } from '../modules/machine-queries'
 import { LinkRows } from '../modules/machine-queries/link-rows'
 import type { LinkHolderPipe } from '../modules/machine-queries/pipe'
 import {
@@ -282,9 +281,7 @@ import { asSystemWrite } from '../plain-command-scope'
 import type { WorkspaceLimitsOf } from '../plan-limits'
 import { privateResourceAccess } from '../private-resources'
 import { openProcessLogWriters, type ProcessLogWriters } from '../process-log-writers'
-import { MachineRepoDiscovery } from '../repo-discovery'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from '../server-mode'
-import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from '../steward'
 import { SessionStore } from '../store'
 import type { EffectRow, EffectsRepository } from '../store/effects'
 import { afterCommit, followUpAfterCommit } from '../store/executor/executor'
@@ -306,7 +303,6 @@ export type { ScanReposResult } from '../modules/checkouts/query'
 import { createLogger, describeError } from '@podium/logger'
 
 const log = createLogger('server:relay')
-const repoDiscoveryLog = createLogger('server:repo-discovery')
 
 export type { MemoryBreakdown }
 
@@ -624,12 +620,6 @@ export class SessionRegistry {
    */
   readonly live: LiveServices
   /**
-   * Tiered per-machine repo discovery (POD-787). Built here, not
-   * at the server's composition, because the `machine.scan` effect runs it and
-   * the effect kinds must be registered before the boot sweep (POD-6396).
-   */
-  readonly repoDiscovery: MachineRepoDiscovery
-  /**
    * THE GATEWAY's daemon socket mux (POD-389). `attachDaemon`, `detachDaemon` and
    * `routeDaemonFrame` live here, not on the sessions service: a daemon
    * connection is a MACHINE principal whose frames belong to many features, and
@@ -652,8 +642,6 @@ export class SessionRegistry {
    *  dispatcher serving the daemon relay + MCP with router-equal authz. */
   readonly issueCommands: IssueCommandDispatcher
 
-  /** Steward trigger queue over the event log; polls only while settings-enabled. */
-  private readonly steward: StewardService
   /** The `account.quota` and `account.usage` producers (POD-5798). */
   private readonly accountQuota: AccountQuotaTopic
   private readonly accountUsage: AccountUsageTopic
@@ -915,6 +903,7 @@ export class SessionRegistry {
       options.data?.services ??
       (await composeApiServices({
         store: resolvedStore,
+        ...(notificationPushers ? { notificationPushers } : {}),
         ledger: ledgerPart.ledger,
         serving,
         now,
@@ -3463,39 +3452,6 @@ export class SessionRegistry {
     this.uninstallSessionRecordLive = data.services.sessionRecordLive.install({
       linkedHere: (machineId) => this.live.machines.linkedHere(machineId),
     })
-    // Scans and clones on a machine (POD-6396).
-    this.repoDiscovery = new MachineRepoDiscovery({
-      listRepos: async () => await this.store.repos.listRepos(),
-      // Through the registry's write funnel: a discovered or healed repo's
-      // record commits with its row. Bare writes left it off the feed until
-      // the next boot reconcile (POD-6769's finding).
-      addRepo: async (path, machineId, originUrl) => {
-        await this.commitServerRepoWrite(
-          async () => await this.store.repos.addRepo(path, machineId, originUrl),
-        )
-      },
-      removeRepo: async (path, machineId) =>
-        await this.commitServerRepoWrite(
-          async () => await this.store.repos.removeRepo(path, machineId),
-        ),
-      // Liveness probed on the MACHINE (POD-1498), never inferred from scan coverage:
-      // the `dir.browse` query answers from that daemon's own filesystem, and a
-      // directory that is gone is a `failed` answer. Any other refusal is a failure to
-      // answer, thrown, which the caller treats as "cannot tell" and declines to heal.
-      pathExists: async (path, machineId) => {
-        try {
-          await this.live.machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, { path })
-          return true
-        } catch (error) {
-          if (error instanceof MachineQueryRefused && error.reason === 'failed') return false
-          throw error
-        }
-      },
-      scanRepos: async (roots, opts, machineId) =>
-        await scanCheckouts(this.live.machineQueries, machineId, { roots, ...opts }),
-      machineNames: async (ids) => await this.live.machines.machineNames(ids),
-      log: (message) => repoDiscoveryLog.info(message),
-    })
     // The executors: only this live part registers them (POD-8161, `live/effect-executors.ts`).
     updateEffects = registerEffectExecutors({
       services: data.services,
@@ -3529,7 +3485,7 @@ export class SessionRegistry {
       },
       operations: operationsModule.engine,
       installed: installation !== undefined,
-      discovery: this.repoDiscovery,
+      discovery: data.services.repoDiscovery,
     }).updateEffects
     const agentRelayGate = new AgentRelayGate({
       // issues/repos ops run through the registry dispatcher (guard + schema +
@@ -3583,64 +3539,6 @@ export class SessionRegistry {
           .catch((err: unknown) => log.warn('a self-stop could not be finished', { err }))
       },
     })
-    // The durable queued-row pass runs in `hydrate`. Called here it
-    // was never awaited, so it raced the rest of boot AND the catch below it was
-    // dead -- an unawaited rejection cannot be caught by the try that started it.
-    this.steward = new StewardService({
-      writer: this.writes.system('steward'),
-      principal: systemPrincipal(this.store.workspaceId, 'steward'),
-      store: this.store.events,
-      facts: this.store.notificationFacts,
-      messages: this.store.messages,
-      issues,
-      // The cheap fleet read [POD-3857]: the steward nudges running sessions
-      // from facts and looks parked ones up by id (POD-6160).
-      residentRunningFacts: () => sessionsSvc.residentRunningFacts(),
-      readSessionFactsByIds: async (sessionIds) =>
-        await sessionsSvc.readSessionFactsByIds(sessionIds),
-      // The by-id read [POD-1646]: one session, not the full pass.
-      sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
-      sessionOwner: async (sessionId) => (await sessionsSvc.sessionOwner(sessionId))?.owner,
-      // The steward's notices are messages from `system:steward` (POD-4846):
-      // stored under their derived id, enveloped, delivered and followed like
-      // mail. Wake notices resurrect a parked session through the mail wake path.
-      sendNotice: stewardNoticeSender(messagesSvc, this.writes.system('steward')),
-      // The `notify` switch's external push (#470) — injected, not
-      // imported, so the steward's unit tests never touch ntfy.
-      notify: (ownerUserId, notice) => notify.notifyExternal(notice, ownerUserId),
-      getSettings: async () => await this.store.settings.getSettings(),
-      // Deterministic ack fallback (#237): stitch issue
-      // stage + last commit (best-effort daemon git) into the system notice.
-      messaging: {
-        ackFallback: (sessionId, outcome, notificationFact) =>
-          void (async () => {
-            if ((await messagesSvc.settleNotifiable(sessionId)).length === 0) return
-            const meta = await sessionsSvc.sessionById(sessionId)
-            const issueId = meta
-              ? (meta.issueId ?? (await issues.reports.issueForCwd(meta.cwd)))
-              : null
-            const issue = issueId ? await issues.reports.getMeta(issueId) : null
-            let lastCommit: string | undefined
-            if (meta) {
-              try {
-                const r = await readRepo('log', meta.cwd, undefined, meta.machineId)
-                if (r.ok) lastCommit = r.output.split('\n')[0]
-              } catch {}
-            }
-            await messagesSvc.systemAckFallback(this.writes.system('steward'), sessionId, {
-              outcome,
-              notificationFact,
-              ...(issue ? { issueSeq: issue.seq, issueStage: issue.stage } : {}),
-              ...(lastCommit ? { lastCommit } : {}),
-              // #285 pass-through: a worker that settles without reporting its
-              // assigned workflow step gets that flagged in the settle notice.
-              ...(meta?.workflowStepId ? { workflowStepId: meta.workflowStepId } : {}),
-            })
-          })().catch(() => {}),
-      },
-    })
-    // Steward deadlines are saved jobs; no registry timer polls them.
-    // this.steward.start()
     // Transcript-echo confirmation (#834) [POD-834 §04d]: a message the substrate
     // typed into a PTY reappears as a user turn carrying its `[podium message
     // <id>]` frame — seeing that echo is what flips the ledger queued → delivered
@@ -4042,20 +3940,6 @@ export class SessionRegistry {
     this.localDaemonPortableState = control
   }
 
-  /**
-   * A repo registry write the server makes by itself (a scan's discovery, a
-   * handoff's clone), in one commit with the logical repos' records (POD-6770).
-   */
-  private async commitServerRepoWrite<T>(write: () => Promise<T>): Promise<T> {
-    return await asSystemWrite(
-      async () =>
-        await this.services.issues.reports.store.commitRepoWrite(
-          this.writes.system('repos.registry'),
-          write,
-        ),
-    )
-  }
-
   /** All callers await one shutdown, even after its live ports have been released. */
   dispose(): Promise<void> {
     this.disposal ??= this.disposeOnce()
@@ -4108,12 +3992,5 @@ export class SessionRegistry {
     await this.ledger.authority.flushAccessMoves()
     // The log writers of a registry built alone; a process closes its own (POD-8148).
     await this.ownLogWriters?.close()
-  }
-
-  /** One bounded steward job with
-   * deliveries-before-cursor-advance. First ownership seeds past the source
-   * topology's intentionally dark history. */
-  async runStewardTick(): Promise<void> {
-    return await this.steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
   }
 }

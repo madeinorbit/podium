@@ -111,7 +111,7 @@ async function setup(size: number): Promise<Fixture> {
     facts: store.notificationFacts,
     messages: store.messages,
     issues,
-    residentRunningFacts: () => sessionReadPorts(() => sessions).residentRunningFacts(),
+    readRunningFacts: async () => sessionReadPorts(() => sessions).residentRunningFacts(),
     readSessionFactsByIds: async (ids) =>
       await sessionReadPorts(() => sessions).readSessionFactsByIds(ids),
     sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),

@@ -146,6 +146,7 @@ export interface RepoDiscoveryDeps {
     roots: string[],
     opts: { includeHome?: boolean; maxDepth?: number },
     machineId: MachineId,
+    signal?: AbortSignal,
   ): Promise<CheckoutScanResult>
   /** Display names for many machines in one read; every asked id gets an entry. */
   machineNames(machineIds: readonly MachineId[]): Promise<ReadonlyMap<string, string>>
@@ -239,9 +240,10 @@ export class MachineRepoDiscovery {
    *  which is the "known repo locations" the user asked to always include). */
   async scan(
     machineId: MachineId,
-    opts: { deep: boolean; atPath?: string },
+    opts: { deep: boolean; atPath?: string; signal?: AbortSignal },
   ): Promise<MachineDiscoveryScan> {
-    const { scanRepos } = this.deps
+    const scanRepos: RepoDiscoveryDeps['scanRepos'] = (roots, options, id) =>
+      this.deps.scanRepos(roots, options, id, opts.signal)
     const startedAt = this.deps.now?.() ?? Date.now()
     let rows = await this.deps.listRepos()
     const diagnostics: GitDiscoveryDiagnosticWire[] = []
@@ -303,6 +305,7 @@ export class MachineRepoDiscovery {
       collect(result)
     }
 
+    opts.signal?.throwIfAborted()
     // Heal a moved repo BEFORE classifying (POD-1498): the stale row would otherwise
     // make originAlreadyRegisteredHere true and demote its own replacement to a candidate.
     if (await this.healMovedRepos(machineId, rows, found)) {

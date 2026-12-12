@@ -1641,9 +1641,6 @@ export class SessionStore {
       this.grants,
       this.grants.machineRecordWrites,
     )
-    this.machines.setConnectionScheduled(async (machineId) => {
-      await scheduleHousekeeping(this.database, this.workspaceId, 'connect-scans', machineId)
-    })
     this.signInCarryOver = new SignInCarryOverRepository(this.queries)
     this.users = new UsersRepository(
       this.queries,
@@ -1709,7 +1706,12 @@ export class SessionStore {
     this.parkingFacts = new ParkingFactsRepository(this.queries)
     this.sessionToolTokens = new SessionToolTokensRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
-    this.machineLinks = new MachineLinksRepository(this.queries)
+    this.machineLinks = new MachineLinksRepository(this.queries, async (machineId) => {
+      // Only a daemon link can answer a scan. Enrollment and supervisor hellos can
+      // write lastSeenAt before (or without) a link. The local install is exempt.
+      if (machineId !== this.hostMachine?.id)
+        await scheduleHousekeeping(this.database, this.workspaceId, 'connect-scans', machineId)
+    })
     this.liveHolder = new LiveHolderRepository(this.queries)
     this.queuedInput = new QueuedInputRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)

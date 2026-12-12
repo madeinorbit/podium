@@ -210,7 +210,7 @@ it('appends covered events without policy reads or housekeeping statements, incl
       workspace: s.workspaceId,
       kind,
       key: '',
-      lane: 'machine-link',
+      lane: 'worker',
       holder: 'other-worker',
       holdMs: 60_000,
     })
@@ -249,7 +249,7 @@ it('keeps already-due steward deadlines, including a pending run saved by anothe
     workspace: s.workspaceId,
     kind,
     key: '',
-    lane: 'machine-link',
+    lane: 'worker',
     holder: 'other-worker',
     holdMs: 60_000,
   })
@@ -293,7 +293,7 @@ it.runIf(testStoreEngine() === 'pg')(
           workspace: s.workspaceId,
           kind,
           key: '',
-          lane: 'machine-link',
+          lane: 'worker',
           holder: 'other-worker',
           holdMs: 60_000,
         })
@@ -339,7 +339,7 @@ it.each([
     workspace: s.workspaceId,
     kind,
     key: '',
-    lane: 'machine-link',
+    lane: 'worker',
     holder: 'other-worker',
     holdMs: 60_000,
   })
@@ -450,7 +450,7 @@ it.each([
   }
 })
 
-it('commits connect scans with enrollment and reconnect, including when no device record changed', async () => {
+it('schedules a scan only with a committed daemon link and re-arms it on reconnect', async () => {
   store = await openTestStore(':memory:')
   const s = store
   const machine = {
@@ -465,33 +465,33 @@ it('commits connect scans with enrollment and reconnect, including when no devic
   }
   const kind = housekeepingJob('connect-scans').kind
   const job = () => s.database.jobs.get(s.workspaceId, kind, machine.id)
+  const attach = () => s.machineLinks.hold(machine.id, 'holder', 'unix:/run/holder.sock', 1)
+  expect(await s.machines.enrollMachine(machine)).toBe(true)
+  expect(await job()).toBeUndefined()
   await expect(
     s.transact(async () => {
-      await s.machines.enrollMachine(machine)
+      await attach()
       throw new Error('rollback connect')
     }),
   ).rejects.toThrow('rollback connect')
   expect(await job()).toBeUndefined()
-  expect(await s.machines.enrollMachine(machine)).toBe(true)
-  expect((await job())?.dueAt).toBe(0)
+  expect(await s.machineLinks.of(machine.id)).toBeUndefined()
+  await attach()
+  expect(await job()).toMatchObject({ dueAt: 0, lane: 'worker' })
   const held = await s.database.jobs.claim({
     workspace: s.workspaceId,
     kind,
     key: machine.id,
-    lane: 'machine-link',
+    lane: 'worker',
     holder: 'connect-test',
     holdMs: 60_000,
   })
   expect(held).toBeDefined()
   await s.database.jobs.finish({ ...held!, holder: 'connect-test' }, { kind: 'done' })
-  await expect(
-    s.transact(async () => {
-      await s.machines.touchMachine(machine.id, machine.hostname)
-      throw new Error('rollback reconnect')
-    }),
-  ).rejects.toThrow('rollback reconnect')
-  expect(await job()).toBeUndefined()
+  await s.machineLinks.release(machine.id, 'holder')
   await s.machines.touchMachine(machine.id, machine.hostname)
+  expect(await job()).toBeUndefined()
+  await attach()
   const first = await job()
   expect(first?.dueAt).toBe(0)
   await scheduleHousekeeping(s.database, s.workspaceId, 'connect-scans', machine.id, 60_000)
