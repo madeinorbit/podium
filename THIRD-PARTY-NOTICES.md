@@ -13,7 +13,7 @@ package and are omitted.
 
 | License | Packages |
 | --- | --- |
-| MIT | 465 |
+| MIT | 464 |
 | Apache-2.0 | 32 |
 | ISC | 26 |
 | BSD-3-Clause | 7 |
@@ -874,85 +874,85 @@ package and are omitted.
 
 - License: MIT OR Apache-2.0
 
-### @tiptap/core@3.30.5
+### @tiptap/core@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-bold@3.30.5
+### @tiptap/extension-bold@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-bubble-menu@3.30.5
+### @tiptap/extension-bubble-menu@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-code@3.30.5
+### @tiptap/extension-code@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-floating-menu@3.30.5
+### @tiptap/extension-floating-menu@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-horizontal-rule@3.30.5
+### @tiptap/extension-horizontal-rule@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-italic@3.30.5
+### @tiptap/extension-italic@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-paragraph@3.30.5
+### @tiptap/extension-paragraph@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-strike@3.30.5
+### @tiptap/extension-strike@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-text@3.30.5
+### @tiptap/extension-text@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-underline@3.30.5
+### @tiptap/extension-underline@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extensions@3.30.5
+### @tiptap/extensions@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/pm@3.30.5
+### @tiptap/pm@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/react@3.30.5
+### @tiptap/react@3.27.3
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
@@ -2565,11 +2565,6 @@ package and are omitted.
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
-### prosemirror-model@1.25.13
-
-- License: MIT
-- Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-
 ### prosemirror-schema-list@1.5.1
 
 - License: MIT
@@ -2590,7 +2585,7 @@ package and are omitted.
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
-### prosemirror-view@1.42.3
+### prosemirror-view@1.42.0
 
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
