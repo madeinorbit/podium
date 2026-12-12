@@ -497,16 +497,37 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
     const { sessionId } = b.workspace
     const fromB = b.daemon.received().length
     const fromA = a.daemon.received().length
-    b.client.send({ type: 'input', sessionId, data: `${b.workspace.marker}typed\r` })
-    await until(
-      () => inputsOf(b.daemon, sessionId, fromB).includes(`${b.workspace.marker}typed`),
-      "B's daemon receives B's input",
-    )
-    a.client.send({ type: 'input', sessionId, data: `${a.workspace.marker}typed\r` })
-    await until(
-      () => inputsOf(a.daemon, sessionId, fromA).includes(`${a.workspace.marker}typed`),
-      "A's daemon receives A's input",
-    )
+    // Only the session's controller types (client-control.ts). B takes control of the shared
+    // session id first, then A of its own: B must keep control of B's session.
+    const geometry = { cols: 80, rows: 24 }
+    for (const driver of [b, a]) {
+      const from = driver.client.clientFrames.length
+      driver.client.send({ type: 'requestControl', sessionId, geometry })
+      await driver.client.clientFrame(
+        (frame) =>
+          frame.type === 'controllerChanged' &&
+          frame.sessionId === sessionId &&
+          frame.controllerId !== null,
+        10_000,
+        from,
+      )
+    }
+    /** Type `text` as `driver`'s client (input data is base64), until its daemon has it. */
+    const type = async (driver: WorkspaceDriver, from: number) => {
+      const text = `${driver.workspace.marker}typed`
+      const data = Buffer.from(`${text}\r`, 'latin1').toString('base64')
+      let sentAt = 0
+      await until(() => {
+        if (inputsOf(driver.daemon, sessionId, from).includes(text)) return true
+        if (Date.now() - sentAt > 1_000) {
+          sentAt = Date.now()
+          driver.client.send({ type: 'input', sessionId, data })
+        }
+        return false
+      }, `${driver.workspace.id}'s daemon receives its client's input`)
+    }
+    await type(b, fromB)
+    await type(a, fromA)
     await delay(500)
     expectNoCanary('terminal input to B daemon', inputsOf(b.daemon, sessionId, fromB))
     expect(inputsOf(a.daemon, sessionId, fromA)).not.toContain(b.workspace.marker)
@@ -577,7 +598,7 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
       selector: a.workspace.id,
     })
     console.log(
-      `[POD-8447] file.search with A's id and B's cookie: ${crossed.status} ${crossed.code}`,
+      `[POD-8447] file.search with A's id and B's cookie: ${crossed.status} ${crossed.code} ${crossed.text}`,
     )
     expectNoCanary('machine query refusal', crossed.full)
     expect(crossed.ok).toBe(false)
@@ -671,7 +692,7 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
     nextRequestId(b, true)
     const crossed = await b.client.call('sessions.list', {}, 'query', { selector: a.workspace.id })
     console.log(
-      `[POD-8447] sessions.list with A's id and B's cookie: ${crossed.status} ${crossed.code}`,
+      `[POD-8447] sessions.list with A's id and B's cookie: ${crossed.status} ${crossed.code} ${crossed.text}`,
     )
     expectNoCanary('api request refusal', crossed.full)
     expect(crossed.ok).toBe(false)
