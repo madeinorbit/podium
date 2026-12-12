@@ -564,6 +564,48 @@ The scenarios:
 Jobs are counted by a run ledger in the database: a `harness.job_events` trigger and one mark row
 per finished run (`ledger-jobs.ts`). Each run takes one to five minutes on an agent VM.
 
+### The api process proof
+
+The proof that an `api` process holds no session, terminal or machine connection (POD-8169).
+**Run it for release validation and for any change to what `apps/server/src/live/` may be
+reached from** (the boundary in `scripts/api-boundary.ts`, the roots it walks, a request
+handler that starts to need a live object). Run it only on an agent VM, one part at a time.
+
+1. **The surface run**, `apps/server/src/api-process-proof.core-process.bun.test.ts`. It skips
+   unless `API_PROCESS_PROOF=1`. On each engine it starts the api-alone processes (two api
+   processes A and B, a machine process M, the reference C) with the test router in front, and
+   sends at least one real request to **every** row of `API_SURFACE`: the driven rows with their
+   api-alone cases, the other tRPC and `sync.submit` rows with an input sampled from their
+   schema, each HTTP row with a request of its own, each socket by dialling it. Each answer is
+   compared with C's. A verdict-d row is sent again with M stopped and must answer its refusal.
+   A verdict-e path must be served through the router and refused by A and B themselves. After
+   the run, A's and B's live census must show nothing built and their heaps no `Session`,
+   `SessionRegistry`, `DaemonMux` or `ClientMux`. A row it cannot drive is listed, with its
+   reason, in `SURFACE_EXCEPTIONS` (`test-support/api-process-proof/surface-rows.ts`). A row with
+   neither a request nor an exception fails the run.
+
+   ```bash
+   API_PROCESS_PROOF=1 API_PROCESS_PROOF_OUT=/tmp/api-proof \
+     bun run test:file -- apps/server/src/api-process-proof.core-process.bun.test.ts
+   ```
+
+   `API_PROCESS_PROOF_ROWS=<entry>,<entry>` drives only those rows, to repeat a family after
+   its fix. The run prints a `ROW` line per row and writes `surface-<engine>.json`.
+
+2. **The scenarios**, `apps/server/src/test-support/api-process-proof/scenarios.ts`, a script
+   on the many-workspace deployment. It runs scenarios 1 to 7: lost updates, mixed load against
+   a serial replay, killing an api process, killing a machine process, restarting every
+   process, a stop's time to the daemon, and the session list for 222 sessions. Scenarios 1, 2
+   and 5 run on the self-hosted shape on SQLite too. After each scenario every api process is
+   checked as in step 1.
+
+   ```bash
+   PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+     apps/server/src/test-support/api-process-proof/scenarios.ts all --out=/tmp/api-proof
+   ```
+
+   A single scenario is `scenarios.ts 4` (Postgres) or `scenarios.ts 1 --engine=sqlite`.
+
 
 ## The `@podium/server` lane is generated — regenerate it when you add a test
 
