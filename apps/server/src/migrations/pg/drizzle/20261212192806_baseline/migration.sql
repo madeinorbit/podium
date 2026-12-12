@@ -1437,6 +1437,13 @@ CREATE TABLE "runtime_event_projection_cursors" (
 	CONSTRAINT "runtime_event_projection_cursors_pk" PRIMARY KEY("workspace_id","projector")
 );
 --> statement-breakpoint
+CREATE TABLE "schema_floor" (
+	"id" bigint,
+	"floor" bigint NOT NULL,
+	CONSTRAINT "schema_floor_pk" PRIMARY KEY("id"),
+	CONSTRAINT "schema_floor_one_row" CHECK (id = 1)
+);
+--> statement-breakpoint
 CREATE TABLE "server_secrets" (
 	"key" text COLLATE "C" PRIMARY KEY,
 	"value" text COLLATE "C" NOT NULL,

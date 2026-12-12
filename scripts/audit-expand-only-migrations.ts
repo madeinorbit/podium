@@ -1007,7 +1007,7 @@ export function findDestructiveDdl(sql: string): DestructiveDdlFinding[] {
  * The first migration the schema window's rules hold (POD-8484): the one that made the floor.
  * Older migrations predate the rule and are not read for it.
  */
-export const WINDOW_RULES_FROM = '20261212185147'
+export const WINDOW_RULES_FROM = '20261212192806'
 
 /** The tables a data migration may write without a mark (see the header). */
 const DML_FREE_TABLES: ReadonlySet<string> = new Set(['jobs'])

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "09f57d16-35a7-4d82-85f7-53a6052d7ad8",
+  "id": "b5263e2d-3162-469c-8ce9-224f7428e1af",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -603,6 +603,12 @@
     {
       "isRlsEnabled": false,
       "name": "runtime_event_projection_cursors",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "schema_floor",
       "entityType": "tables",
       "schema": "public"
     },
@@ -14025,6 +14031,32 @@
       "table": "runtime_event_projection_cursors"
     },
     {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "schema_floor"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "floor",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "schema_floor"
+    },
+    {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
       "notNull": true,
@@ -27430,6 +27462,16 @@
     },
     {
       "columns": [
+        "id"
+      ],
+      "nameExplicit": true,
+      "name": "schema_floor_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "schema_floor"
+    },
+    {
+      "columns": [
         "workspace_id",
         "session_id"
       ],
@@ -28439,6 +28481,13 @@
       "entityType": "checks",
       "schema": "public",
       "table": "queued_messages"
+    },
+    {
+      "value": "id = 1",
+      "name": "schema_floor_one_row",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "schema_floor"
     },
     {
       "value": "stop_reason IS NULL OR stop_reason IN ('self', 'parent', 'forced', 'exited')",

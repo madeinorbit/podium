@@ -311,10 +311,10 @@ describe('the schema window rules (POD-8484)', () => {
   })
 
   it('reads only the migrations from the floor migration on', () => {
-    expect(WINDOW_RULES_FROM).toBe('20261212185147')
+    expect(WINDOW_RULES_FROM).toBe('20261212192806')
     expect(
       underWindowRules(
-        'apps/server/src/migrations/drizzle/20261212185147_schema-floor/migration.sql',
+        'apps/server/src/migrations/drizzle/20261212192806_schema-floor/migration.sql',
       ),
     ).toBe(true)
     expect(
