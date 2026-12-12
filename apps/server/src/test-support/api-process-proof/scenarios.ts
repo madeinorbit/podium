@@ -179,7 +179,7 @@ async function seedFleet(
         id,
         ownerUserId: asUserId(owner.id),
         agentKind: 'shell',
-        cwd: `${workspace.cwd}-${index}`,
+        cwd: `${workspace.cwd}-${String(index).padStart(3, '0')}`,
         title: `${workspace.marker}title-${index}`,
         name: null,
         originKind: 'spawn',
@@ -575,7 +575,8 @@ async function scenario1(rig: Rig): Promise<void> {
     const state = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
       workingMsTotal?: number
     } | null
-    return state?.workingMsTotal !== (lastState.get(id) ?? 0) * 50
+    const total = rows.get(id)?.working_ms_total ?? state?.workingMsTotal
+    return Number(total) !== (lastState.get(id) ?? 0) * 50
   })
   number('1_figures', {
     engine: rig.engine,
@@ -669,7 +670,7 @@ function mixedRequests(sessions: readonly string[], marker: string, count: numbe
   return requests
 }
 
-/** The rows a request of scenario 2 writes, normalized (times, sequence numbers). */
+/** The rows the requests of scenario 2 write; a time reads `<time>` (set or not), counters are left out. */
 async function mixedRows(rig: Rig, workspaceId: string, sessions: readonly string[]) {
   const tables = ['sessions', 'session_user_state', 'snoozes']
   const wanted = new Set(sessions)
@@ -685,7 +686,7 @@ async function mixedRows(rig: Rig, workspaceId: string, sessions: readonly strin
       .map((row) => {
         const kept = Object.fromEntries(
           Object.entries(row).filter(
-            ([key]) => !/(revision|_seq|epoch|lease|updated|_at|_ms|last_|agent_state)/.test(key),
+            ([key]) => !/(revision|_seq|epoch|lease|_ms|agent_state)/.test(key),
           ),
         )
         return JSON.stringify(normalize(kept, () => undefined))
@@ -695,24 +696,64 @@ async function mixedRows(rig: Rig, workspaceId: string, sessions: readonly strin
   return out
 }
 
+/**
+ * A stop or resume finishes on the daemon after its answer: the session's next request waits
+ * until its wish is done (`desired` cleared), so both arms send it to the same state. Answers
+ * whether it settled within 3 s.
+ */
+async function settleWish(rig: Rig, request: MixedRequest): Promise<boolean> {
+  if (request.name !== 'sessions.stop' && request.name !== 'sessions.resume') return true
+  return await waitUntil(
+    async () => {
+      const [row] = await rig.query<{ desired: string | null }>(
+        'SELECT desired FROM sessions WHERE id = $1',
+        [request.sessionId],
+      )
+      return row?.desired === null || row?.desired === undefined
+    },
+    'the wish is done',
+    3_000,
+    50,
+  ).then(
+    () => true,
+    () => false,
+  )
+}
+
+/** Send a session's requests in order, each after the last one's wish settled. */
+async function sendChain(
+  rig: Rig,
+  driver: WorkspaceDriver,
+  chain: readonly MixedRequest[],
+  answers: Map<MixedRequest, CallOutcome>,
+): Promise<number> {
+  let unsettled = 0
+  for (const request of chain) {
+    answers.set(request, await call(driver, request.name, request.input))
+    if (!(await settleWish(rig, request))) unsettled += 1
+  }
+  return unsettled
+}
+
 async function scenario2(rig: Rig, root: string): Promise<void> {
   const driver = rig.drivers[0] as WorkspaceDriver
   const fleet = rig.fleet as Fleet
-  const requests = mixedRequests(fleet.sessions, driver.workspace.marker, 1000)
+  // The first session is left out: the first visit renamed it after the copy was taken.
+  const sessions = fleet.sessions.slice(1)
+  const requests = mixedRequests(sessions, driver.workspace.marker, 1000)
   const bySession = new Map<string, MixedRequest[]>()
   for (const request of requests)
     bySession.set(request.sessionId, [...(bySession.get(request.sessionId) ?? []), request])
   const answers = new Map<MixedRequest, CallOutcome>()
   const started = performance.now()
-  await Promise.all(
-    [...bySession.values()].map(async (chain) => {
-      for (const request of chain)
-        answers.set(request, await call(driver, request.name, request.input))
-    }),
-  )
+  const unsettled = (
+    await Promise.all(
+      [...bySession.values()].map((chain) => sendChain(rig, driver, chain, answers)),
+    )
+  ).reduce((a, b) => a + b, 0)
   const concurrentMs = performance.now() - started
   await delay(3_000)
-  const after = await mixedRows(rig, driver.workspace.id, fleet.sessions)
+  const after = await mixedRows(rig, driver.workspace.id, sessions)
   const statuses = (outcomes: Iterable<CallOutcome>) => {
     const counts: Record<string, number> = {}
     for (const outcome of outcomes)
@@ -724,6 +765,7 @@ async function scenario2(rig: Rig, root: string): Promise<void> {
     engine: rig.engine,
     requests: requests.length,
     ms: round(concurrentMs),
+    unsettledWishes: unsettled,
     answers: statuses(answers.values()),
     apiRequests: rig.router.stats().apiRequests,
   })
@@ -732,11 +774,13 @@ async function scenario2(rig: Rig, root: string): Promise<void> {
   const replayed = new Map<MixedRequest, CallOutcome>()
   try {
     const replayDriver = replay.drivers[0] as WorkspaceDriver
+    // One at a time, in the order they were made.
+    let replayUnsettled = 0
     for (const request of requests)
-      replayed.set(request, await call(replayDriver, request.name, request.input))
+      replayUnsettled += await sendChain(replay, replayDriver, [request], replayed)
     await delay(3_000)
-    const serial = await mixedRows(replay, driver.workspace.id, fleet.sessions)
-    number('2_serial', { answers: statuses(replayed.values()) })
+    const serial = await mixedRows(replay, driver.workspace.id, sessions)
+    number('2_serial', { answers: statuses(replayed.values()), unsettledWishes: replayUnsettled })
     const errors = requests.filter(
       (request) => (answers.get(request)?.status ?? 0) >= 500 || answers.get(request)?.status === 0,
     )
@@ -1003,6 +1047,25 @@ async function scenario4(rig: Rig): Promise<void> {
     ...driver.daemon.commands.keys(),
     ...(rig.secondDaemon as FakeDaemon).commands.keys(),
   ])
+  // The load: renames of ten other sessions through the api pool, from before the kill until the
+  // workspace is held again.
+  let loading = true
+  const loadAnswers: CallOutcome[] = []
+  const load = Promise.all(
+    fleet.sessions.slice(20, 30).map(async (sessionId, lane) => {
+      let n = 0
+      while (loading) {
+        loadAnswers.push(
+          await call(driver, 'sessions.rename', {
+            sessionId,
+            name: `${driver.workspace.marker}machine-kill-${lane}-${++n}`,
+          }),
+        )
+        await delay(50)
+      }
+    }),
+  )
+  await delay(1_000)
   victim.signal('SIGKILL')
   await victim.exited
   await rig.refreshPools()
@@ -1058,6 +1121,14 @@ async function scenario4(rig: Rig): Promise<void> {
     60_000,
   ).catch(() => -1)
   const holder = await holderOf(rig, driver.workspace.id)
+  loading = false
+  await load
+  const loadFailed = loadAnswers.filter((answer) => !answer.ok)
+  check(
+    '4',
+    loadFailed.length === 0,
+    `renames under load through the kill: ${loadAnswers.length - loadFailed.length}/${loadAnswers.length} answered${loadFailed[0] ? `; ${loadFailed[0].status} ${loadFailed[0].text.slice(0, 200)}` : ''}`,
+  )
   check(
     '4',
     reloadMs >= 0 && holder !== undefined && holder !== victim,
@@ -1076,12 +1147,19 @@ async function scenario4(rig: Rig): Promise<void> {
     30_000,
   ).catch(() => undefined)
   const reached = parks()
-  const twice = reached.filter((command) => command.count > 1)
+  // A command delivered again under its id is the link's at-least-once delivery, which the
+  // daemon ignores; a second command for the same stop would run twice.
+  const commandsPerSession = new Map<string, number>()
+  for (const command of reached) {
+    const key = command.sessionId ?? '?'
+    commandsPerSession.set(key, (commandsPerSession.get(key) ?? 0) + 1)
+  }
+  const doubled = [...commandsPerSession].filter(([, count]) => count > 1)
+  number('4_redelivered', reached.filter((command) => command.count > 1).length)
   check(
     '4',
-    new Set(reached.map((command) => command.sessionId)).size === stopped.length &&
-      twice.length === 0,
-    `stops created while no machine process held the workspace reached the daemons: ${new Set(reached.map((command) => command.sessionId)).size}/${stopped.length}; received twice: ${twice.length}`,
+    commandsPerSession.size === stopped.length && doubled.length === 0,
+    `stops created while no machine process held the workspace reached the daemons after it: ${commandsPerSession.size}/${stopped.length}; sessions with a second park command: ${doubled.length}`,
   )
   await rig.cluster.start('machine', { env: heapEnv })
   await rig.refreshPools()

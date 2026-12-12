@@ -188,7 +188,8 @@ export class FakeDaemon {
   private commandEpoch = 0
   private commandMark = 0
   private printed = 0
-  private parked = false
+  /** The sessions a `session.park` stopped: it no longer says it holds them. */
+  private readonly parkedSessions = new Set<string>()
   private redial: Promise<void> | undefined
   /** Redial after a close this daemon did not ask for. */
   keepLinked = false
@@ -408,19 +409,20 @@ export class FakeDaemon {
       this.send({
         type: 'machineSessionsHeld',
         requestId: frame.requestId,
-        sessions: this.parked
-          ? []
-          : held.map((id, index) => ({
-              sessionId: id,
-              durableLabel: `podium-${id}`,
-              state: 'running' as const,
-              bind: {
-                cmd: 'shell',
-                cwd: id === sessionId ? cwd : `${cwd}-${index}`,
-                agentKind: 'shell',
-                geometry: { cols: 80, rows: 24 },
-              },
-            })),
+        sessions: held
+          .filter((id) => !this.parkedSessions.has(id))
+          .map((id) => ({
+            sessionId: id,
+            durableLabel: `podium-${id}`,
+            state: 'running' as const,
+            bind: {
+              cmd: 'shell',
+              // A session of the many (`heldSessions`) works in a folder named by its id's end.
+              cwd: id === sessionId ? cwd : `${cwd}-${id.slice(-3)}`,
+              agentKind: 'shell',
+              geometry: { cols: 80, rows: 24 },
+            },
+          })),
         otherDurableLabels: [],
       })
       return
@@ -475,7 +477,11 @@ export class FakeDaemon {
       mark: this.commandMark,
     })
     if (seen) return
-    if (command.kind === 'session.park') this.parked = true
+    if (command.kind === 'session.park') {
+      this.parkedSessions.add(
+        (command.body as { sessionId?: string } | undefined)?.sessionId ?? this.workspace.sessionId,
+      )
+    }
     void this.reports
       .send([
         {
