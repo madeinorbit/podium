@@ -1699,6 +1699,7 @@ CREATE TABLE "sync_feed" (
 	"minted_at" bigint NOT NULL,
 	"head_seq" bigint NOT NULL,
 	"floor_seq" bigint NOT NULL,
+	"suspended_level" text COLLATE "C",
 	CONSTRAINT "sync_feed_pk" PRIMARY KEY("workspace_id")
 );
 --> statement-breakpoint
@@ -1921,6 +1922,18 @@ CREATE TABLE "workflows" (
 	CONSTRAINT "workflows_check_22" CHECK (created_by_kind IN ('operator', 'session'))
 );
 --> statement-breakpoint
+CREATE TABLE "workspace_lifecycle_events" (
+	"workspace_id" text COLLATE "C",
+	"id" text COLLATE "C",
+	"at" bigint NOT NULL,
+	"event" text COLLATE "C" NOT NULL,
+	"kind" text COLLATE "C",
+	"level" text COLLATE "C",
+	"by" text COLLATE "C" NOT NULL,
+	"detail" text COLLATE "C",
+	CONSTRAINT "workspace_lifecycle_events_pk" PRIMARY KEY("workspace_id","id")
+);
+--> statement-breakpoint
 CREATE TABLE "workspace_meta" (
 	"workspace_id" text COLLATE "C",
 	"key" text COLLATE "C",
@@ -1934,6 +1947,26 @@ CREATE TABLE "workspace_secrets" (
 	"value" text COLLATE "C" NOT NULL,
 	"updated_at" timestamp(3) with time zone NOT NULL,
 	CONSTRAINT "workspace_secrets_pk" PRIMARY KEY("workspace_id","key")
+);
+--> statement-breakpoint
+CREATE TABLE "workspace_state" (
+	"workspace_id" text COLLATE "C",
+	"created_at" bigint NOT NULL,
+	"deleted_at" bigint,
+	"purge_started_at" bigint,
+	CONSTRAINT "workspace_state_pk" PRIMARY KEY("workspace_id")
+);
+--> statement-breakpoint
+CREATE TABLE "workspace_suspensions" (
+	"workspace_id" text COLLATE "C",
+	"kind" text COLLATE "C",
+	"level" text COLLATE "C" NOT NULL,
+	"reason" text COLLATE "C" NOT NULL,
+	"set_by" text COLLATE "C" NOT NULL,
+	"set_at" bigint NOT NULL,
+	CONSTRAINT "workspace_suspensions_pk" PRIMARY KEY("workspace_id","kind"),
+	CONSTRAINT "workspace_suspensions_kind" CHECK (kind IN ('billing', 'abuse', 'deletion')),
+	CONSTRAINT "workspace_suspensions_level" CHECK (level IN ('read_only', 'suspended', 'deleting'))
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX "accounts_owner_account_key" ON "accounts" ("workspace_id","owner_user_id","account_key");--> statement-breakpoint

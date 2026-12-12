@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "74f981eb-538d-476c-8db1-ec833362ed97",
+  "id": "4223dae0-80a7-4266-8550-69874c55a63c",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -812,6 +812,12 @@
     },
     {
       "isRlsEnabled": false,
+      "name": "workspace_lifecycle_events",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
       "name": "workspace_meta",
       "entityType": "tables",
       "schema": "public"
@@ -819,6 +825,18 @@
     {
       "isRlsEnabled": false,
       "name": "workspace_secrets",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "workspace_state",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "workspace_suspensions",
       "entityType": "tables",
       "schema": "public"
     },
@@ -16488,6 +16506,19 @@
     {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "suspended_level",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sync_feed"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
@@ -18350,6 +18381,110 @@
       "name": "workspace_id",
       "entityType": "columns",
       "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "event",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "kind",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "level",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "by",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "detail",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
       "table": "workspace_meta"
     },
     {
@@ -18429,6 +18564,136 @@
       "entityType": "columns",
       "schema": "public",
       "table": "workspace_secrets"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_state"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_state"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "deleted_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_state"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "purge_started_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_state"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_suspensions"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "kind",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_suspensions"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "level",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_suspensions"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "reason",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_suspensions"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "set_by",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_suspensions"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "set_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_suspensions"
     },
     {
       "nameExplicit": true,
@@ -27091,6 +27356,17 @@
     {
       "columns": [
         "workspace_id",
+        "id"
+      ],
+      "nameExplicit": true,
+      "name": "workspace_lifecycle_events_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "workspace_lifecycle_events"
+    },
+    {
+      "columns": [
+        "workspace_id",
         "key"
       ],
       "nameExplicit": true,
@@ -27109,6 +27385,27 @@
       "entityType": "pks",
       "schema": "public",
       "table": "workspace_secrets"
+    },
+    {
+      "columns": [
+        "workspace_id"
+      ],
+      "nameExplicit": true,
+      "name": "workspace_state_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "workspace_state"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "kind"
+      ],
+      "nameExplicit": true,
+      "name": "workspace_suspensions_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "workspace_suspensions"
     },
     {
       "columns": [
@@ -27851,6 +28148,20 @@
       "entityType": "checks",
       "schema": "public",
       "table": "workflows"
+    },
+    {
+      "value": "kind IN ('billing', 'abuse', 'deletion')",
+      "name": "workspace_suspensions_kind",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "workspace_suspensions"
+    },
+    {
+      "value": "level IN ('read_only', 'suspended', 'deleting')",
+      "name": "workspace_suspensions_level",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "workspace_suspensions"
     }
   ],
   "renames": []
