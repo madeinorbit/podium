@@ -425,7 +425,7 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     file: 'apps/server/src/live/lifecycle-controller.ts',
     name: 'SessionLifecycleController.chains',
     reason: 'coalescing',
-    why: "Runs a session's pass once more after the running one; a second pass, also in the next machine process during a hand-over, reads the row again, a run request joins the open run in one transaction (modules/sessions/run-request.ts), and the acknowledgement writes only at the revision acted on.",
+    why: "Runs a session's pass once more after the running one; a second pass, also in the old machine process during a hand-over, acts only while its revision is still the row's pending wish, decided in the action's write transaction (wishStillPending in modules/sessions/lifecycle-wish.ts: stop-rows.ts, session-teardown.ts, run-request.ts), and the acknowledgement writes only at the revision acted on.",
   },
   {
     file: 'apps/server/src/live/session-follower.ts',

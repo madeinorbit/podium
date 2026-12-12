@@ -2852,13 +2852,15 @@ export class SessionRegistry {
       pending: async (machineId) => await this.store.sessions.lifecyclePending(machineId),
       connected: (machineId) => machines.linkedHere(machineId),
       // The wish's author names the stop in the freed worktree's audit trail (POD-1344).
-      stop: async (sessionId, force, author) =>
+      stop: async (sessionId, revision, force, author) =>
         await issueSessionLifecycle.stopSession({
           sessionId,
+          atRevision: revision,
           ...(force ? { force: true } : {}),
           ...(author ? { askedBy: author } : {}),
         }),
-      hibernate: async (sessionId) => await sessionsSvc.hibernateSession({ sessionId }),
+      hibernate: async (sessionId, revision) =>
+        await sessionsSvc.hibernateSession({ sessionId, atRevision: revision }),
       // RUNNING IS ONE `session.run` COMMAND (POD-7680): created whether the machine is online
       // or not; the writer's `use` is checked when it is handed over (the kind's `recheck`,
       // and the agent's delegation in `prepare`).

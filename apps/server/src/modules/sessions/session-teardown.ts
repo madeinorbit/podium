@@ -52,6 +52,7 @@ import type { DurableIssueAccessIndex } from '../issues/access-index'
 import type { MachinesService } from '../machines/service'
 import type { SessionFacts } from './facts'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
+import { WISH_MOVED, WishMovedError, wishStillPending } from './lifecycle-wish'
 import type { SessionObserverIdentity } from './observer-identity'
 import { orderPark, type ParkTarget } from './park-command'
 import type { SessionRepository } from './repository'
@@ -332,9 +333,12 @@ export class SessionTeardown {
    */
   async hibernateSession({
     sessionId,
+    atRevision,
   }: {
     sessionId: SessionId
-  }): Promise<{ ok: boolean; reason?: string }> {
+    /** The lifecycle revision the controller acts on (POD-7832; `stopSessionRows`). */
+    atRevision?: number
+  }): Promise<{ ok: boolean; reason?: string; moved?: true }> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return { ok: false, reason: 'unknown session' }
     if (session.status !== 'live') return { ok: false, reason: 'not running' }
@@ -352,16 +356,27 @@ export class SessionTeardown {
     // THE PARK IS THE DRAFT'S [POD-3330]: a failed commit leaves a session that
     // was never parked, with nothing to put back. The park command is stored with
     // the row (POD-7756).
-    await this.ports.repository.write(
-      this.ports.writer,
-      session,
-      (draft) => {
-        draft.status = 'hibernated'
-      },
-      async () => {
-        await orderPark(this.ports.store, parkTarget(session))
-      },
-    )
+    // A pass that read an older row writes nothing (POD-7832): checked in the park's own write
+    // transaction, under the workspace write lock, so it rolls the status back with it.
+    try {
+      await this.ports.repository.write(
+        this.ports.writer,
+        session,
+        (draft) => {
+          draft.status = 'hibernated'
+        },
+        async () => {
+          if (atRevision !== undefined) {
+            const row = await this.ports.store.sessions.getSession(sessionId)
+            if (!row || !wishStillPending(row, atRevision)) throw new WishMovedError()
+          }
+          await orderPark(this.ports.store, parkTarget(session))
+        },
+      )
+    } catch (error) {
+      if (error instanceof WishMovedError) return { ok: false, reason: WISH_MOVED, moved: true }
+      throw error
+    }
     this.ports.autoContinue.onSessionGone(sessionId)
     this.ports.broadcastSessions()
     return { ok: true }

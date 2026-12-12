@@ -54,6 +54,32 @@ export interface LifecycleOutcome {
   readonly [extra: string]: unknown
 }
 
+/**
+ * WHAT A STALE PASS GETS (POD-7832): the controller acted on a revision that is no longer the
+ * row's pending one. Its stop or hibernate wrote nothing; the newer revision is acted on by its
+ * own pass, or was already.
+ */
+export const WISH_MOVED = 'a newer wish replaced the one acted on'
+
+/**
+ * Whether `revision` is still the wish to act on: the row's current revision, not yet
+ * acknowledged. Read INSIDE the write transaction of the action (POD-7832), so a pass that read
+ * an older row, in this or another machine process (a link hand-over), changes nothing: two
+ * passes of one revision cannot both act, and a pass never undoes a newer wish that was already
+ * met.
+ */
+export function wishStillPending(row: SessionRow, revision: number): boolean {
+  const lifecycle = row.lifecycle ?? NO_LIFECYCLE
+  return lifecycle.revision === revision && lifecycle.observedRevision < revision
+}
+
+/** Thrown inside an action's write transaction when {@link wishStillPending} fails: it rolls back. */
+export class WishMovedError extends Error {
+  constructor() {
+    super(WISH_MOVED)
+  }
+}
+
 /** The refusal a start gets when its writer's `use` is gone (a run ended `access-ended`). */
 export const NO_LONGER_ALLOWED = 'no longer allowed to use this machine'
 

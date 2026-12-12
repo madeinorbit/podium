@@ -9,6 +9,7 @@ import { deepestOwner } from '../issues/folder-owner'
 import { shellHeldFromRows } from '../issues/worktree-command-end'
 import { freeOptionsOf, freeWorktreeIfUnused } from '../issues/worktree-free-command'
 import { cancelMachineCommand } from '../machine-commands'
+import { WISH_MOVED, wishStillPending } from './lifecycle-wish'
 import { orderPark } from './park-command'
 import { lastActiveAtStop, type SessionActivity } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
@@ -25,6 +26,11 @@ export interface StopRowsInput {
   keepWorktree?: boolean
   notifyOwner?: boolean
   processEnded?: boolean
+  /**
+   * The lifecycle revision the controller acts on (POD-7832): the stop writes nothing, and
+   * answers `moved`, when the row's pending wish is no longer this one.
+   */
+  atRevision?: number
 }
 export interface StopRowsPorts {
   store: SessionStore
@@ -43,6 +49,8 @@ export interface StopRowsResult {
   reason?: string
   worktreeFreed?: boolean | 'asked'
   deferredKill?: boolean
+  /** The revision asked for is no longer pending ({@link StopRowsInput.atRevision}). */
+  moved?: true
 }
 
 async function ownerOf(
@@ -85,6 +93,10 @@ export async function stopSessionRows(
       write: async (scope) => {
         let row = await store.sessions.getSession(input.sessionId)
         if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
+        // Decided here, under the workspace write lock: a pass that read an older row acts on
+        // nothing (POD-7832).
+        if (input.atRevision !== undefined && !wishStillPending(row, input.atRevision))
+          return { ok: false, reason: WISH_MOVED, moved: true }
         if (row.handoffTargetMachineId)
           return {
             ok: false,

@@ -76,6 +76,7 @@ import { parseConversationMove } from './conversation-move'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
+import { WishMovedError } from './lifecycle-wish'
 import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
@@ -105,6 +106,8 @@ export type RunAnswer = {
   readonly offline?: true
   /** The pair applied to this wake, echoed so an older server cannot ignore flags silently. */
   readonly wakeSelection?: { model: string; effort: string }
+  /** The controller's revision is no longer pending (POD-7832): nothing was created. */
+  readonly moved?: true
 }
 
 export interface RunRequest {
@@ -350,14 +353,20 @@ export class SessionRun {
         : input.adoptedBinding
           ? runCommandId.forTransition(session.sessionId, input.adoptedBinding.transitionId)
           : runCommandId.fresh(session.sessionId, randomUUID())
-    const outcome = await createRunCommand(this.ports.store, {
-      id,
-      sessionId: session.sessionId,
-      machineId: row.machineId,
-      cwd: row.cwd,
-      wish,
-      ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
-    })
+    let outcome: Awaited<ReturnType<typeof createRunCommand>>
+    try {
+      outcome = await createRunCommand(this.ports.store, {
+        id,
+        sessionId: session.sessionId,
+        machineId: row.machineId,
+        cwd: row.cwd,
+        wish,
+        ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
+      })
+    } catch (error) {
+      if (error instanceof WishMovedError) return { ok: false, reason: error.message, moved: true }
+      throw error
+    }
     if (!outcome.created && explicitWake) return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
     afterCommit(() => this.ports.broadcastSessions(), 'session-run.requested')
     return {

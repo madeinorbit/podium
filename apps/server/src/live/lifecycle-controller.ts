@@ -55,6 +55,14 @@
  *
  * MEMORY. The in-flight chain per session and the marks are live runtime state (server-data:
  * grows with activity, not history); every fact the controller decides on is read from the row.
+ *
+ * ONE ACTION PER REVISION, ACROSS PROCESSES (POD-7832). The chain orders passes in this process
+ * only. During a link hand-over the old machine process may still run a pass that read the row
+ * before the new process acted. So every action is fenced in its own write transaction: a stop,
+ * a hibernate and a run request act only while the revision they serve is still the row's
+ * pending wish (`wishStillPending`), and otherwise write nothing and answer `moved`, which the
+ * pass leaves unacknowledged. A pass can thus neither act twice on one revision nor undo a newer
+ * wish that was already met.
  */
 
 import { createLogger } from '@podium/logger'
@@ -82,9 +90,18 @@ export interface LifecycleControllerPorts {
   pending(machineId: MachineId): Promise<readonly SessionId[]>
   /** Whether the machine's daemon is attached right now. */
   connected(machineId: MachineId): boolean
-  /** Stop the session: park it, free its worktree. `author` is who wrote the wish, if anyone. */
-  stop(sessionId: SessionId, force: boolean, author?: WishAuthor): Promise<LifecycleOutcome>
-  hibernate(sessionId: SessionId): Promise<LifecycleOutcome>
+  /**
+   * Stop the session: park it, free its worktree. `author` is who wrote the wish, if anyone.
+   * Like `hibernate`, it acts only while `revision` is the row's pending wish, decided in its
+   * write transaction; otherwise it writes nothing and answers `moved` (POD-7832).
+   */
+  stop(
+    sessionId: SessionId,
+    revision: number,
+    force: boolean,
+    author?: WishAuthor,
+  ): Promise<LifecycleOutcome>
+  hibernate(sessionId: SessionId, revision: number): Promise<LifecycleOutcome>
   /**
    * Ask for a `session.run` command for `revision` (POD-7680). Answers when the command exists;
    * `requested` when it does, a refusal otherwise.
@@ -261,6 +278,9 @@ export class SessionLifecycleController implements SelfStopMarks {
       log.warn('session lifecycle action failed', { sessionId, desired, revision, error })
       return { kind: 'waiting', revision, why: 'transient' }
     }
+    // The row moved on after this pass read it: nothing was written, and the newer revision is
+    // acted on by its own pass, or was already (POD-7832).
+    if (outcome.moved === true) return { kind: 'idle' }
     await this.ports.acknowledge(sessionId, {
       revision,
       machineId,
@@ -298,6 +318,8 @@ export class SessionLifecycleController implements SelfStopMarks {
           error instanceof Error && error.message ? error.message : 'resume failed unexpectedly',
       }
     }
+    // A pass that read an older row asked for nothing (POD-7832).
+    if (outcome.moved === true) return { kind: 'idle' }
     if (outcome.ok && outcome.requested === true) {
       // Asked for: its `session.run` command waits for the machine, or runs there now.
       return { kind: 'waiting', revision, why: outcome.offline === true ? 'offline' : 'running' }
@@ -316,9 +338,9 @@ export class SessionLifecycleController implements SelfStopMarks {
       case 'running':
         return await this.ports.run(row)
       case 'hibernated':
-        return await this.ports.hibernate(sessionId)
+        return await this.ports.hibernate(sessionId, lifecycle.revision)
       case 'stopped':
-        return await this.ports.stop(sessionId, lifecycle.force, authorOf(row))
+        return await this.ports.stop(sessionId, lifecycle.revision, lifecycle.force, authorOf(row))
     }
   }
 }

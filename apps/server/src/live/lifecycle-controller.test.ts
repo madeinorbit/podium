@@ -52,7 +52,7 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
         .filter(([, r]) => r.lifecycle.revision > r.lifecycle.observedRevision)
         .map(([id]) => id as SessionId),
     connected: () => opts.connected ?? true,
-    stop: async (id, _force, author) => {
+    stop: async (id, _revision, _force, author) => {
       authors.push(author)
       return await act('stop', id)
     },
@@ -168,6 +168,15 @@ describe('SessionLifecycleController', () => {
       why: 'transient',
     })
     expect(g.acks).toEqual([])
+  })
+
+  it('acknowledges nothing when its action found the revision no longer pending (POD-7832)', async () => {
+    for (const desired of ['hibernated', 'stopped', 'running'] as const) {
+      const f = fixture({ [S]: row(desired === 'running' ? 'hibernated' : 'live', desired, 2, 1) })
+      f.answerWith(async () => ({ ok: false, reason: 'a newer wish', moved: true }))
+      expect(await f.controller.reconcile(S)).toEqual({ kind: 'idle' })
+      expect(f.acks).toEqual([])
+    }
   })
 
   it('reports a thrown resume error on its revision so the user can retry', async () => {

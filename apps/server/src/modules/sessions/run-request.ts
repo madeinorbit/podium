@@ -17,6 +17,7 @@ import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
 import { cancelIssueWorktreeFrees, cancelWorktreeFrees } from '../issues/worktree-free-command'
 import { createMachineCommand, type MachineCommandView, viewOfRow } from '../machine-commands'
+import { WishMovedError, wishStillPending } from './lifecycle-wish'
 import { cancelOpenParks } from './park-command'
 import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 
@@ -52,6 +53,12 @@ export async function createRunCommand(
 ): Promise<{ command: MachineCommandView; created: boolean }> {
   const restart = input.wish.replace === true
   return await store.transact(async () => {
+    // THE CONTROLLER'S RUN SERVES ONE REVISION (POD-7832): asked for by a pass that read an older
+    // row (in this or another machine process), it creates nothing and cancels nothing.
+    if (input.wish.revision !== undefined) {
+      const current = await store.sessions.getSession(input.sessionId)
+      if (!current || !wishStillPending(current, input.wish.revision)) throw new WishMovedError()
+    }
     const open = await store.machineCommands.openOfKindInPartition(
       sessionPartition(input.sessionId),
       SESSION_RUN_KIND,

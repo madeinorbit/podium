@@ -843,6 +843,8 @@ export class SessionLifecycle {
       keepWorktree?: boolean
       notifyOwner?: boolean
       processEnded?: boolean
+      /** The lifecycle revision the controller acts on (POD-7832; `stopSessionRows`). */
+      atRevision?: number
     },
     issues: SessionIssueWorkflowPort,
   ): Promise<{
@@ -850,6 +852,7 @@ export class SessionLifecycle {
     reason?: string
     worktreeFreed?: boolean | 'asked'
     deferredKill?: boolean
+    moved?: true
   }> {
     return await this.sessionTeardown.stopSession(input, issues)
   }
@@ -877,9 +880,10 @@ export class SessionLifecycle {
     return await this.sessionTeardown.stopIssue(input, issues)
   }
   /** Park a live session: kill process, keep row/transcript/resume ref. */
-  async hibernateSession(input: { sessionId: SessionId }): Promise<{
+  async hibernateSession(input: { sessionId: SessionId; atRevision?: number }): Promise<{
     ok: boolean
     reason?: string
+    moved?: true
   }> {
     return await this.leased(input.sessionId, 'hibernate', () =>
       this.sessionTeardown.hibernateSession(input),
