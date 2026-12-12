@@ -96,6 +96,8 @@ export const LAYOUT_EXACT_KEYS = [
   'onboarding.vps',
   /** The mobile-handoff promo card, dismissed for good (POD-1320). */
   'mobile.promoDismissed',
+  /** The empty workspace's getting-started checklist, dismissed by this person. */
+  'onboarding.checklistDismissed',
   /** Last launched model/effort per machine and harness. */
   'launch.lastPick',
 ] as const
@@ -161,6 +163,7 @@ export const LAYOUT_KEY_FROM_LEGACY: Readonly<Record<string, LayoutExactKey>> = 
   'podium.jsonmode': 'jsonmode',
   'podium.onboarding.vps': 'onboarding.vps',
   'podium.mobile.promoDismissed': 'mobile.promoDismissed',
+  'podium.onboarding.checklistDismissed': 'onboarding.checklistDismissed',
   'podium.launch.lastPick': 'launch.lastPick',
 }
 

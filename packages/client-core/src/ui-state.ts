@@ -72,6 +72,8 @@ export const UI_STATE_KEYS = {
   onboardingVps: 'podium.onboarding.vps',
   /** The mobile-handoff promo card, dismissed for good (POD-1320). */
   mobilePromoDismissed: 'podium.mobile.promoDismissed',
+  /** The empty workspace's getting-started checklist, dismissed by this person. */
+  onboardingChecklistDismissed: 'podium.onboarding.checklistDismissed',
   /** Last launched model/effort per machine and harness, across this user's devices. */
   launchLastPick: 'podium.launch.lastPick',
 } as const
@@ -98,6 +100,7 @@ export const ISSUES_DISPLAY_KEY = UI_STATE_KEYS.issuesDisplay
 export const ISSUES_FILTERS_KEY = UI_STATE_KEYS.issuesFilters
 export const ONBOARDING_VPS_KEY = UI_STATE_KEYS.onboardingVps
 export const MOBILE_PROMO_DISMISSED_KEY = UI_STATE_KEYS.mobilePromoDismissed
+export const ONBOARDING_CHECKLIST_DISMISSED_KEY = UI_STATE_KEYS.onboardingChecklistDismissed
 export const LAST_LAUNCH_PICK_KEY = UI_STATE_KEYS.launchLastPick
 export const ONBOARDING_VPS_SERVER_DRAFT_KEY = 'podium.onboarding.vpsServerDraft'
 

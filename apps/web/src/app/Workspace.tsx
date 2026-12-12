@@ -94,6 +94,12 @@ const ColdStartComposer = lazyScreen(
   () => import('@/features/setup/ColdStartComposer'),
   (module) => module.ColdStartComposer,
 )
+// The empty deck's getting-started checklist (POD-8556): it decides between
+// itself and the composer, so it loads with the composer, on demand.
+const FirstRunChecklistGate = lazyScreen(
+  () => import('@/features/setup/FirstRunChecklist'),
+  (module) => module.FirstRunChecklistGate,
+)
 // Loads only when a pane is empty: the mission view model and proposal rows it
 // reads stay out of the eager bundle.
 const MovedConversationPane = lazyScreen(
@@ -955,7 +961,7 @@ export function Workspace({
             <MemberMachineStep />
           ) : (
             <Suspense fallback={null}>
-              <ColdStartComposer first={!hasAnyTask} />
+              <FirstRunChecklistGate composer={<ColdStartComposer first={!hasAnyTask} />} />
             </Suspense>
           )}
         </div>
