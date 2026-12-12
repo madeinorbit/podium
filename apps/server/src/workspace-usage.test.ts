@@ -1,0 +1,234 @@
+/** Usage accounting, through real jobs and both store engines. */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { blobKey, type BlobStore } from '@podium/blob-store'
+import { LocalBlobStorage } from '@podium/blob-store/local'
+import { asWorkspaceId } from '@podium/model'
+import { sql } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { bindFileJobStorage } from './modules/files/job-storage'
+import { createJobKinds } from './modules/jobs/kinds'
+import { defineUsageMeasureJob } from './modules/usage/measure-job'
+import { registerOperatorRoutes } from './operator-routes'
+import type { SessionStore } from './store'
+import { spanOpen } from './store/executor/executor'
+import { WorkspaceUsageStatements } from './store/workspace-usage'
+import { runJobNow } from './test-support/jobs'
+import { openTestStore } from './test-support/open-test-store'
+import { testStoreEngine } from './test-support/pg-test-database'
+import { countStatements } from './test-support/statement-count'
+import { openWorkspaceStores } from './test-support/workspace-stores'
+
+const opened: SessionStore[] = []
+const directories: string[] = []
+const WS = asWorkspaceId('ws_usage_test')
+const AT = '2026-12-01T00:00:00.000Z'
+afterEach(async () => {
+  for (const store of opened.splice(0).reverse()) await store.close()
+  for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true })
+})
+
+const directory = () => {
+  const path = mkdtempSync(join(tmpdir(), 'workspace-usage-'))
+  directories.push(path)
+  return path
+}
+
+async function fixture(maxItems = 1000, measureEveryHours = 6) {
+  const store = await openTestStore(':memory:', undefined, undefined, { workspace: WS })
+  opened.push(store)
+  const raw = new LocalBlobStorage({ stateDir: directory() }).forWorkspace(WS)
+  let onList: (() => Promise<void>) | undefined
+  const list = vi.fn(async function* (...args: Parameters<BlobStore['list']>) {
+    expect(spanOpen()).toBe(false)
+    await onList?.()
+    for await (const entry of raw.list(...args)) {
+      expect(spanOpen()).toBe(false)
+      yield entry
+    }
+  })
+  const files: BlobStore = {
+    conditionalWrites: raw.conditionalWrites,
+    put: raw.put.bind(raw), get: raw.get.bind(raw), head: raw.head.bind(raw),
+    delete: raw.delete.bind(raw), copy: raw.copy.bind(raw), list,
+  }
+  bindFileJobStorage(store.database, { forWorkspace: () => files }, { runWriter: (fn) => fn() })
+  const kinds = createJobKinds()
+  const kind = defineUsageMeasureJob(kinds, { maxItems, measureEveryHours, now: () => Date.parse(AT) })
+  const statements = new WorkspaceUsageStatements(store.database.queries.db)
+  return {
+    store, files, kind, statements, list,
+    lifecycle: store.database.workspaceLifecycle,
+    duringList(fn: () => Promise<void>) { onList = fn },
+    put: async (key: string, bytes: number) => await raw.put(blobKey(key), new Uint8Array(bytes), { durable: false }),
+    run: async () => {
+      const result = await runJobNow(store.database, kinds, { kind: kind.kind, workspace: WS, key: WS })
+      expect(result?.error).toBeUndefined()
+      expect(result?.outcome).toBe('again')
+      return result
+    },
+    reading: async (bytes: number) => await store.database.queries.createOrJoinTransaction(
+      () => statements.measured(WS, bytes, 0, 0, AT),
+    ),
+    saved: async () => await statements.read(WS),
+    job: async () => await store.database.jobs.get(WS, kind.kind, WS),
+  }
+}
+
+describe(`workspace usage (${testStoreEngine()})`, () => {
+  it('reads zero before measurement and seeds one keyed recurring job idempotently', async () => {
+    const f = await fixture()
+    expect(await f.lifecycle.usageOf(WS)).toEqual({ machines: 0, storedBytes: 0, measuredAt: null })
+    const original = await f.job()
+    expect(original?.kind).toBe('usage.measure')
+    expect(original?.key).toBe(WS)
+    await f.lifecycle.provision(WS)
+    expect(await f.job()).toEqual(original)
+    expect(f.kind.recurring?.everyMs).toBe(6 * 60 * 60_000)
+  })
+
+  it('measures three local blobs outside transactions and includes a fourth next time', async () => {
+    const f = await fixture()
+    await f.put('artifacts/a', 11)
+    await f.put('pending-uploads/b', 23)
+    await f.put('transcripts/c', 37)
+    await f.run()
+    let saved = await f.saved()
+    expect(saved?.storedBlobBytes).toBe(71)
+    expect(saved?.storedRowBytes).toBeGreaterThanOrEqual(0)
+    expect(await f.lifecycle.usageOf(WS)).toEqual({ machines: 0, storedBytes: 71 + saved!.storedRowBytes, measuredAt: AT })
+    await f.put('artifacts/d', 41)
+    await f.run()
+    saved = await f.saved()
+    expect(saved?.storedBlobBytes).toBe(112)
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(112 + saved!.storedRowBytes)
+    expect(f.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes a large prefix across runs without publishing a partial reading', async () => {
+    const f = await fixture(2)
+    for (let n = 0; n < 5; n++) await f.put(`artifacts/${n}`, n + 1)
+    await f.run()
+    expect(await f.saved()).toBeUndefined()
+    expect(JSON.parse((await f.job())!.payloadJson!)).toEqual({ after: 'artifacts/1', blobBytes: 3, acceptedAtStart: 0 })
+    await f.run()
+    expect(await f.saved()).toBeUndefined()
+    expect(JSON.parse((await f.job())!.payloadJson!).after).toBe('artifacts/3')
+    await f.run()
+    expect((await f.saved())?.storedBlobBytes).toBe(15)
+    expect((await f.job())?.payloadJson).toBeNull()
+    expect(f.list.mock.calls.every(([, options]) => options?.limit === 2)).toBe(true)
+  })
+
+  it('reserves within the limit and releases room after a failed write', async () => {
+    const f = await fixture()
+    await f.reading(900)
+    expect(await f.lifecycle.reserveUploadBytes(WS, 50, 1000)).toEqual({ ok: true })
+    expect(await f.lifecycle.reserveUploadBytes(WS, 60, 1000)).toEqual({ ok: false, current: 950 })
+    await f.lifecycle.releaseUploadBytes(WS, 50)
+    expect(await f.lifecycle.reserveUploadBytes(WS, 60, 1000)).toEqual({ ok: true })
+    await f.lifecycle.releaseUploadBytes(WS, 5000)
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(900)
+  })
+
+  it('initializes absent usage, accepts an unlimited reservation and rejects invalid byte counts', async () => {
+    const f = await fixture()
+    expect(await f.lifecycle.reserveUploadBytes(WS, 123, null)).toEqual({ ok: true })
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(123)
+    for (const bytes of [-1, 0.1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(f.lifecycle.reserveUploadBytes(WS, bytes, 1000)).rejects.toThrow(RangeError)
+      await expect(f.lifecycle.releaseUploadBytes(WS, bytes)).rejects.toThrow(RangeError)
+    }
+  })
+
+  it('subtracts exactly the starting reservation and retains bytes reserved during all pages', async () => {
+    const f = await fixture(1)
+    await f.lifecycle.reserveUploadBytes(WS, 70, null)
+    await f.put('artifacts/a', 70)
+    let started = false
+    f.duringList(async () => {
+      if (started) return
+      started = true
+      await f.lifecycle.reserveUploadBytes(WS, 30, null)
+      await f.put('transcripts/new', 30)
+    })
+    await f.run()
+    expect(JSON.parse((await f.job())!.payloadJson!).acceptedAtStart).toBe(70)
+    await f.run()
+    await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 100, acceptedUploadBytes: 30 })
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(130 + (await f.saved())!.storedRowBytes)
+    await f.run()
+    await f.run()
+    await f.run()
+    expect((await f.saved())?.acceptedUploadBytes).toBe(0)
+  })
+
+  it('honors the configured recurring cadence', async () => {
+    const f = await fixture(1000, 2)
+    const before = Date.now()
+    await f.run()
+    expect(f.kind.recurring?.everyMs).toBe(2 * 60 * 60_000)
+    expect((await f.job())!.dueAt).toBeGreaterThanOrEqual(before + 2 * 60 * 60_000)
+  })
+
+  it('serializes competing reserves on separate Postgres connections', async () => {
+    const path = join(directory(), 'shared.db')
+    const first = await openTestStore(path, undefined, undefined, { workspace: WS })
+    opened.push(first)
+    const second = testStoreEngine() === 'pg'
+      ? await openTestStore(path, undefined, undefined, { workspace: WS }) : first
+    if (second !== first) opened.push(second)
+    const a = first.database.workspaceLifecycle
+    const b = second.database.workspaceLifecycle
+    await a.reserveUploadBytes(WS, 900, null)
+    const results = await Promise.all([a.reserveUploadBytes(WS, 60, 1000), b.reserveUploadBytes(WS, 60, 1000)])
+    expect(results.filter((result) => result.ok)).toHaveLength(1)
+    expect(results.filter((result) => !result.ok)).toEqual([{ ok: false, current: 960 }])
+  })
+
+  it('keeps usage and reservations in their own workspace with constant read cost', async () => {
+    const [a, b] = await openWorkspaceStores(['ws_usage_a', 'ws_usage_b'])
+    opened.push(a)
+    const lifecycle = a.database.workspaceLifecycle
+    await lifecycle.reserveUploadBytes(a.workspaceId, 20, null)
+    await lifecycle.reserveUploadBytes(b.workspaceId, 50, null)
+    const small = await countStatements(a, () => lifecycle.usageOf(a.workspaceId))
+    expect(small.result.storedBytes).toBe(20)
+    expect(small.statements).toBe(2)
+    await lifecycle.releaseUploadBytes(a.workspaceId, 100)
+    const large = await countStatements(a, () => lifecycle.usageOf(b.workspaceId))
+    expect(large.result.storedBytes).toBe(50)
+    expect(large.statements).toBe(2)
+  })
+
+  it('counts live machines in both pairing modes, excluding revoked and superseded rows', async () => {
+    const f = await fixture()
+    for (const [id, podiumManaged] of [['usage-managed', true], ['usage-manual', false], ['usage-revoked', false], ['usage-superseded', true]] as const) {
+      await f.store.machines.upsertMachine({ id, name: id, hostname: 'machine.example', tokenHash: 'test-hash', ownerUserId: null, podiumManaged })
+    }
+    await f.store.database.queries.rootDb.run(sql`
+      UPDATE machines SET revoked_at = ${AT} WHERE workspace_id = ${WS} AND id = 'usage-revoked'`)
+    await f.store.database.queries.rootDb.run(sql`
+      UPDATE machines SET superseded_by = 'usage-managed' WHERE workspace_id = ${WS} AND id = 'usage-superseded'`)
+    expect((await f.lifecycle.usageOf(WS)).machines).toBe(2)
+  })
+
+  it('answers operator usage with the operator token and refuses an unauthenticated read', async () => {
+    const f = await fixture()
+    await f.reading(900)
+    const app = new Hono()
+    registerOperatorRoutes(app, {
+      token: 'usage-operator-test', holderId: 'usage-test',
+      hosts: { data: { figures: () => [], drain: async () => {} } },
+      lifecycle: f.lifecycle,
+    })
+    const path = `/operator/workspaces/${WS}/usage`
+    expect((await app.request(path)).status).toBe(401)
+    const response = await app.request(path, { headers: { authorization: 'Bearer usage-operator-test' } })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ machines: 0, storedBytes: 900, measuredAt: AT })
+  })
+})

@@ -33,7 +33,8 @@ import { scheduleJob } from './modules/jobs/schedule'
 import type { StoreDatabase } from './store'
 import { provisionWorkspaceFeed } from './store/database'
 import { afterCommit } from './store/executor/executor'
-import { systemWriteQueries, type WorkspaceQueries } from './store/executor/sync-drizzle'
+import { systemWriteQueries, workspaceQueries, type WorkspaceQueries } from './store/executor/sync-drizzle'
+import { MachinesRepository } from './store/machines'
 import { mintSystemWrite, type SystemWrite } from './store/executor/transaction-context'
 import {
   type LifecycleEvent,
@@ -44,6 +45,7 @@ import {
   WorkspaceLifecycleStatements,
   writeRefusingLevel,
 } from './store/workspace-lifecycle'
+import { storedBytesOf, WorkspaceUsageStatements } from './store/workspace-usage'
 
 export {
   SUSPENSION_KINDS,
@@ -80,6 +82,20 @@ export interface WorkspaceState {
   readonly suspensions: readonly WorkspaceSuspension[]
   /** The strongest suspension's level, `none` without one. */
   readonly level: WorkspaceLevel
+}
+
+/** Latest storage reading plus bytes accepted since it began; no reading has a null time. */
+export interface WorkspaceUsage {
+  readonly machines: number
+  readonly storedBytes: number
+  readonly measuredAt: string | null
+}
+
+export type UploadReservation = { readonly ok: true } | { readonly ok: false; readonly current: number }
+
+function byteCount(value: number): void {
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw new RangeError('upload bytes and limits must be non-negative safe integers')
 }
 
 /** The levels {@link WorkspaceLifecycle.suspend} sets: `deleting` is the purge's own. */
@@ -142,12 +158,14 @@ const notProvisioned = (id: WorkspaceId) =>
 export class WorkspaceLifecycle {
   private readonly statements: WorkspaceLifecycleStatements
   private readonly suspensionJobs = new Map<SuspensionKind, JobKindRef<SuspensionChange>>()
+  private readonly usage: WorkspaceUsageStatements
 
   constructor(
     private readonly database: StoreDatabase,
     private readonly clock: () => number = Date.now,
   ) {
     this.statements = new WorkspaceLifecycleStatements(database.queries.db)
+    this.usage = new WorkspaceUsageStatements(database.queries.db)
   }
 
   /**
@@ -265,6 +283,32 @@ export class WorkspaceLifecycle {
   /** What the service knows of `id`, in one read. */
   async stateOf(id: WorkspaceId): Promise<WorkspaceState> {
     return (await this.statesOf([id])).get(id) as WorkspaceState
+  }
+
+  /** Cheap reads only: machine count (POD-8439) and the latest saved usage row. */
+  async usageOf(id: WorkspaceId): Promise<WorkspaceUsage> {
+    const machines = await new MachinesRepository(workspaceQueries(this.database.queries, id)).liveCount()
+    const row = await this.usage.read(id)
+    return { machines, storedBytes: storedBytesOf(row), measuredAt: row?.measuredAt ?? null }
+  }
+
+  /** Reserve before accepting an upload. The check and increment share the row lock. */
+  async reserveUploadBytes(id: WorkspaceId, bytes: number, limit: number | null): Promise<UploadReservation> {
+    byteCount(bytes)
+    if (limit !== null) byteCount(limit)
+    return await this.database.queries.createOrJoinTransaction(async () => {
+      await this.usage.ensure(id, new Date(this.clock()).toISOString())
+      const current = storedBytesOf(await this.usage.lock(id))
+      if (limit !== null && bytes > limit - current) return { ok: false, current }
+      await this.usage.reserve(id, bytes)
+      return { ok: true }
+    })
+  }
+
+  /** A failed write gives its reservation back; concurrent releases never go below zero. */
+  async releaseUploadBytes(id: WorkspaceId, bytes: number): Promise<void> {
+    byteCount(bytes)
+    await this.database.queries.createOrJoinTransaction(async () => await this.usage.release(id, bytes))
   }
 
   /** {@link stateOf} for each of `ids`, in one statement; every id has an entry. */

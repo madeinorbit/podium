@@ -3,7 +3,12 @@
  * `jobKinds`. A process that runs jobs loads this first, so its runner knows every kind its
  * build knows. A new kind's module goes here.
  */
-export async function loadServerJobKinds(): Promise<void> {
+import type { PodiumConfig } from '@podium/runtime/config'
+import { jobKinds } from './kinds'
+
+export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): Promise<void> {
+  const { defineUsageMeasureJob } = await import('../usage/measure-job')
+  if (!jobKinds.get('usage.measure')) defineUsageMeasureJob(jobKinds, config?.usage)
   await import('../housekeeping/jobs')
   await import('../machine-commands/sweep-job-kinds')
   await import('../members/access-follow-up-job')

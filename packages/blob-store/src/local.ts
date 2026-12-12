@@ -348,12 +348,13 @@ class LocalBlobStore implements BlobStore {
    * Directory membership is a snapshot until the next fresh pass, just as it
    * is while consuming one unpaged walk. Missing files are skipped on stat.
    */
-  private readonly pausedLists = new Map<BlobKey, PausedList>()
+  private readonly pausedLists = new Map<string, PausedList>()
 
   constructor(
     private readonly stateDir: string,
     private readonly fence: PortableStateWriteFence | undefined,
     private readonly tuning: LockTuning,
+    private readonly roots: readonly string[],
   ) {
     if (tuning.hardLinks !== undefined) this.hardLinkSupport = Promise.resolve(tuning.hardLinks)
   }
@@ -427,17 +428,19 @@ class LocalBlobStore implements BlobStore {
     )
   }
 
-  async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
+  async *list(prefix?: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
     let remaining = options.limit ?? Number.POSITIVE_INFINITY
     if (remaining <= 0) return
-    const valid = blobKey(prefix)
+    const valid = prefix === undefined ? '' : blobKey(prefix)
     // Take the walk out while it is in use: concurrent readers never advance
     // the same generator, even if they request the same prefix and cursor.
     const paused = this.takeList(valid)
     const walk =
       paused !== undefined && paused.after === options.after
         ? paused.walk
-        : this.walk(valid, this.path(valid), options.after)
+        : prefix === undefined
+          ? this.walkWorkspace(options.after)
+          : this.walk(valid, this.path(blobKey(valid)), options.after)
     if (paused !== undefined && walk !== paused.walk) await paused.walk.return(undefined)
     let after: BlobKey | undefined
     try {
@@ -463,7 +466,7 @@ class LocalBlobStore implements BlobStore {
   }
 
   private async pauseList(
-    prefix: BlobKey,
+    prefix: string,
     after: BlobKey,
     walk: AsyncGenerator<BlobListEntry, void>,
   ): Promise<void> {
@@ -484,7 +487,7 @@ class LocalBlobStore implements BlobStore {
     if (evicted !== undefined) await evicted.walk.return(undefined)
   }
 
-  private takeList(prefix: BlobKey): PausedList | undefined {
+  private takeList(prefix: string): PausedList | undefined {
     const paused = this.pausedLists.get(prefix)
     if (paused === undefined) return undefined
     this.pausedLists.delete(prefix)
@@ -492,7 +495,7 @@ class LocalBlobStore implements BlobStore {
     return paused
   }
 
-  private async discardList(prefix: BlobKey): Promise<void> {
+  private async discardList(prefix: string): Promise<void> {
     await this.takeList(prefix)?.walk.return(undefined)
   }
 
@@ -897,6 +900,14 @@ class LocalBlobStore implements BlobStore {
     }
   }
 
+  private async *walkWorkspace(after?: BlobKey): AsyncGenerator<BlobListEntry, void> {
+    for (const root of [...this.roots].sort()) {
+      const key = blobKey(root)
+      if (after !== undefined && `${key}/` <= after && !after.startsWith(`${key}/`)) continue
+      yield* this.walk(key, this.path(key), after)
+    }
+  }
+
   private async *walk(
     key: string,
     dir: string,
@@ -977,14 +988,14 @@ export class LocalBlobStorage implements BlobStorage {
   private workspaceId: WorkspaceId | undefined
 
   constructor(options: LocalBlobStorageOptions) {
+    this.roots = options.roots ?? DEFAULT_LOCAL_BLOB_ROOTS
     this.store = new LocalBlobStore(options.stateDir, options.fence, {
       staleMs: options.lockStaleMs ?? LOCAL_LOCK_STALE_MS,
       waitMs: options.lockWaitMs ?? LOCAL_LOCK_WAIT_MS,
       tempMaxAgeMs: options.tempMaxAgeMs ?? LOCAL_TEMP_MAX_AGE_MS,
       hardLinks: options.hardLinks,
       onStep: options.onStep,
-    })
-    this.roots = options.roots ?? DEFAULT_LOCAL_BLOB_ROOTS
+    }, this.roots)
   }
 
   /**

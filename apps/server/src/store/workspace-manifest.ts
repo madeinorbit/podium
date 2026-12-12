@@ -244,6 +244,13 @@ export const TABLE_MANIFEST = {
     reason:
       "one row per workspace ever provisioned (POD-8490), keyed by its id and written in the global context by the lifecycle; install class because it must outlive the workspace's purge as its tombstone, and no row is synced to a client app",
   },
+  workspace_usage: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      'storage readings and accepted upload reservations per workspace (POD-8505), written by the lifecycle in the global context; never captured or synced, and removed by workspace purge',
+  },
   workspace_suspensions: {
     class: 'install',
     origin: 'schema',
@@ -569,6 +576,7 @@ export const INSTALL_TABLES: ReadonlySet<InstallTableName> = namesOf('install')
  * map to the schemas in both directions.
  */
 export const INSTALL_TABLE_EXPORTS = {
+  workspace_usage: 'workspaceUsage',
   meta: 'meta',
   server_secrets: 'serverSecrets',
   jobs: 'jobs',
@@ -662,6 +670,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         "the workspace lifecycle's statements (POD-8490): workspace_state, workspace_suspensions and workspace_lifecycle_events are install tables written in the global context; the derived sync_feed.suspended_level is a workspace definition run inside the workspace's system write",
+    },
+  ],
+  [
+    'apps/server/src/store/workspace-usage.ts',
+    {
+      reason:
+        'workspace usage readings and upload reservations (POD-8505): workspace_usage is install data written in the global context, with every statement binding the workspace id',
     },
   ],
   [

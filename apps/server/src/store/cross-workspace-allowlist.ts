@@ -33,7 +33,7 @@ export interface CrossWorkspaceAllowlistEntry extends CrossWorkspaceEntry {
    * registry, named by its {@link sql}. `job-queue`: a global read of the install table `jobs`,
    * whose rows name many workspaces (POD-7291).
    */
-  readonly use: 'read' | 'provisioning' | 'raw-read' | 'job-queue'
+  readonly use: 'read' | 'provisioning' | 'raw-read' | 'job-queue' | 'workspace-usage'
   /** A `raw-read`'s statement, exactly as its file spells it. */
   readonly sql?: string
   /**
@@ -173,6 +173,25 @@ export const WORKSPACE_MEMBER_EXISTS: CrossWorkspaceAllowlistEntry = Object.free
   issue: 'POD-8418',
 })
 
+/** Global upload accounting statements; both bind the workspace_usage primary key. */
+export const RESERVE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'workspace-usage',
+  file: 'apps/server/src/store/workspace-usage.ts',
+  name: 'reserveUploadBytes',
+  reason: 'Adds an accepted upload reservation under the usage row lock in one short global transaction; no workspace write lock or file storage is needed.',
+  index: 'workspace_usage primary key (workspace_id)',
+  issue: 'POD-8505',
+})
+
+export const RELEASE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'workspace-usage',
+  file: 'apps/server/src/store/workspace-usage.ts',
+  name: 'releaseUploadBytes',
+  reason: 'Releases bytes from a failed upload atomically, clamped at zero, using the explicitly bound workspace id in the global context.',
+  index: 'workspace_usage primary key (workspace_id)',
+  issue: 'POD-8505',
+})
+
 /** Every entry, in the order they were added. */
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
@@ -183,6 +202,8 @@ export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] 
   JOB_NEXT_DUE,
   JOB_NEXT_DUE_OF_SET,
   WORKSPACE_MEMBER_EXISTS,
+  RESERVE_UPLOAD_BYTES,
+  RELEASE_UPLOAD_BYTES,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */

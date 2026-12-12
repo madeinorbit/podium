@@ -78,7 +78,7 @@ export interface OperatorRouteDeps {
   /** The process's holder id, as `/version` reports it. */
   readonly holderId: string
   /** The workspace lifecycle over this process's database (POD-8490). */
-  readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift'> &
+  readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift' | 'usageOf'> &
     Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob'>>
 }
 
@@ -203,6 +203,9 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
   app.get('/operator/workspaces/:id/state', async (c) => {
     const id = asWorkspaceId(c.req.param('id'))
     return c.json({ workspaceId: id, ...(await deps.lifecycle.stateOf(id)) })
+  })
+  app.get('/operator/workspaces/:id/usage', async (c) => {
+    return c.json(await deps.lifecycle.usageOf(asWorkspaceId(c.req.param('id'))))
   })
   app.put('/operator/workspaces/:id/suspensions/:kind', async (c) => {
     const id = asWorkspaceId(c.req.param('id'))

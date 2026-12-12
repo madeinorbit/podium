@@ -116,8 +116,8 @@ class MemoryBlobStore implements BlobStore {
     this.bucket.objects.delete(this.name(key))
   }
 
-  async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
-    const under = `${this.name(prefix)}/`
+  async *list(prefix?: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
+    const under = prefix === undefined ? this.prefix : `${this.name(prefix)}/`
     let remaining = options.limit ?? Number.POSITIVE_INFINITY
     for (const name of this.bucket.names()) {
       if (remaining <= 0) return

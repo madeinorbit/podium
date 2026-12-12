@@ -4862,6 +4862,22 @@ export const memoryFactEvidence = sqliteTable(
  * (`store/workspace-manifest.ts`): it outlives the workspace's purge as its tombstone
  * (`deleted_at`), and nothing of it is synced to a client app. Times are epoch milliseconds.
  */
+/** Storage readings and upload reservations (POD-8505): install data, never synced. */
+export const workspaceUsage = sqliteTable(
+  'workspace_usage',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    storedBlobBytes: integer('stored_blob_bytes').notNull(),
+    storedRowBytes: integer('stored_row_bytes').notNull(),
+    acceptedUploadBytes: integer('accepted_upload_bytes').notNull().default(0),
+    measuredAt: text('measured_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId], name: 'workspace_usage_pk' }),
+    check('workspace_usage_nonnegative', sql`stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0`),
+  ],
+)
+
 export const workspaceState = sqliteTable(
   'workspace_state',
   {

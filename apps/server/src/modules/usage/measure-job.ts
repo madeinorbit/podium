@@ -1,0 +1,66 @@
+/** Bounded storage measurement: every blob operation is outside the final transaction. */
+import { blobKey, type BlobKey } from '@podium/blob-store'
+import { WorkspaceUsageStatements } from '../../store/workspace-usage'
+import { workspaceQueries } from '../../store/executor/sync-drizzle'
+import { fileJobStorage } from '../files/job-storage'
+import { type JobKinds, type JobRunContext } from '../jobs/kinds'
+import { scheduleJob } from '../jobs/schedule'
+import { USAGE_MEASURE_JOB, type UsageMeasureState } from './measure-ref'
+
+export const DEFAULT_USAGE_MEASURE_HOURS = 6
+const HOUR_MS = 60 * 60_000
+
+export async function runUsageMeasure(
+  ctx: JobRunContext<UsageMeasureState>,
+  everyMs: number,
+  now: () => number = Date.now,
+): Promise<undefined> {
+  const workspace = ctx.workspaceId
+  if (!workspace || !ctx.store || ctx.key !== workspace)
+    throw new Error('usage.measure requires its workspace id as the job key')
+  const statements = new WorkspaceUsageStatements(ctx.database.queries.db)
+  const acceptedAtStart = ctx.payload?.acceptedAtStart ??
+    (await statements.read(workspace))?.acceptedUploadBytes ?? 0
+  let blobBytes = ctx.payload?.blobBytes ?? 0
+  let after: BlobKey | undefined = ctx.payload === undefined ? undefined : blobKey(ctx.payload.after)
+  let listed = 0
+  ctx.signal.throwIfAborted()
+  const files = fileJobStorage(ctx.database).files.forWorkspace(workspace)
+  for await (const entry of files.list(undefined, { after, limit: ctx.maxItems })) {
+    ctx.signal.throwIfAborted()
+    blobBytes += entry.size
+    after = entry.key
+    listed++
+    if (listed === ctx.maxItems) break
+  }
+  if (listed === ctx.maxItems && after !== undefined) {
+    const payload = { after, blobBytes, acceptedAtStart }
+    return await ctx.commit(async () => {
+      await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
+        workspaceId: workspace, key: workspace, payload, due: { at: 0 },
+      })
+    }, 'more')
+  }
+  // Counts may scan a large workspace: keep them outside the short write transaction too.
+  const rowBytes = await statements.measureRows(workspaceQueries(ctx.database.queries, workspace).db)
+  ctx.signal.throwIfAborted()
+  return await ctx.commit(async () => {
+    await statements.measured(workspace, blobBytes, rowBytes, acceptedAtStart, new Date(now()).toISOString())
+    await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
+      workspaceId: workspace, key: workspace, payload: undefined, due: { delayMs: everyMs },
+    })
+  }, 'done')
+}
+
+export function defineUsageMeasureJob(
+  registry: JobKinds,
+  { measureEveryHours = DEFAULT_USAGE_MEASURE_HOURS, maxItems = 1000, now = Date.now } = {},
+) {
+  const everyMs = measureEveryHours * HOUR_MS
+  return registry.define({
+    ...USAGE_MEASURE_JOB,
+    maxItems,
+    recurring: { everyMs },
+    run: (ctx) => runUsageMeasure(ctx, everyMs, now),
+  })
+}

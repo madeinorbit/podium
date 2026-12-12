@@ -520,6 +520,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   workspace_state: {
     text: 'workspace_id',
   },
+  workspace_usage: {
+    text: 'workspace_id',
+    timestamp: 'measured_at',
+  },
   workspace_suspensions: {
     text: 'workspace_id kind level reason set_by',
   },

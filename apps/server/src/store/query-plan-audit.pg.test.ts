@@ -160,6 +160,7 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['sync_kind', 'One generation row per record kind per workspace: a few dozen.'],
   ['sync_feed', 'One row per workspace.'],
   ['workspace_state', 'One row per workspace, like sync_feed (POD-8490).'],
+  ['workspace_usage', 'One reading and upload accounting row per workspace (POD-8505).'],
   [
     'workspace_suspensions',
     'At most one row per suspension kind of a workspace, three kinds; most workspaces have none (POD-8490).',

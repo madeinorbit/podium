@@ -91,9 +91,10 @@ export interface BlobStore {
   /**
    * Every key strictly under `prefix/`, in ascending order of key bytes (what
    * S3's ListObjectsV2 returns). For sweeps, audits and conversion checks only;
-   * no request path lists.
+   * no request path lists. Omit the prefix to list the entire workspace (local disk: its
+   * configured blob roots, excluding the installation's other files).
    */
-  list(prefix: BlobKey, options?: BlobListOptions): AsyncIterable<BlobListEntry>
+  list(prefix?: BlobKey, options?: BlobListOptions): AsyncIterable<BlobListEntry>
   /**
    * Replace `to` with the bytes of `from` (server-side on S3, a file copy on
    * disk). A missing `from` throws {@link BlobNotFound}.

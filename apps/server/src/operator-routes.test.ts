@@ -63,6 +63,7 @@ function hosts(events: string[]): OperatorHosts {
 
 /** The lifecycle of a test that does not reach the state routes. */
 const NO_LIFECYCLE: OperatorRouteDeps['lifecycle'] = {
+  usageOf: () => Promise.reject(new Error('no lifecycle in this test')),
   stateOf: () => Promise.reject(new Error('no lifecycle in this test')),
   suspend: () => Promise.reject(new Error('no lifecycle in this test')),
   lift: () => Promise.reject(new Error('no lifecycle in this test')),

@@ -27,7 +27,8 @@ import type { WorkspaceLifecycle } from './workspace-lifecycle'
  *    composition the edge bound the request to, for that request only.
  *  - `config` / `role` — the deployment identity the process booted with.
  *  - `lifecycle` — HOSTED ONLY (POD-8490): the workspace lifecycle over the pools' database
- *    (`workspace-lifecycle.ts`): provision a workspace, suspend and lift, read its state. The
+ *    (`workspace-lifecycle.ts`): provision, suspend and lift, read state and usage, and reserve
+ *    or release accepted upload bytes. Membership counts stay behind the identity seam. The
  *    platform's own database is a separate one, so the authority over whether a workspace may
  *    be used is here. Absent on a self-hosted process, which never suspends its workspace.
  *  - `jobs` — schedule a declared background job on lane `worker`.

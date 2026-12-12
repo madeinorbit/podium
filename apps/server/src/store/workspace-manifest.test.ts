@@ -279,6 +279,7 @@ describe('workspace table manifest', () => {
       'workspace_lifecycle_events',
       'workspace_state',
       'workspace_suspensions',
+      'workspace_usage',
     ])
   })
 

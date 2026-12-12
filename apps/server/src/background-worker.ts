@@ -133,7 +133,9 @@ export interface BackgroundWorker {
 export async function startBackgroundWorker(
   options: BackgroundWorkerOptions,
 ): Promise<BackgroundWorker> {
-  await loadServerJobKinds()
+  const { loadConfig } = await import('@podium/runtime/config')
+  const config = loadConfig()
+  await loadServerJobKinds(config)
   const kinds = loadPluginJobKinds(options.plugins, options.runner?.kinds)
   // AS ITS PARENT OPENS IT (POD-8092): a SQLite file holds the self-hosted workspace, whose
   // settings decide the search index; a Postgres database boots none.
@@ -156,11 +158,10 @@ export async function startBackgroundWorker(
     )
   } else {
     // Same inherited configuration and state root as the serving process, for disk AND S3.
-    const { loadConfig, resolveFileStorage, resolveTranscriptLake } = await import(
+    const { resolveFileStorage, resolveTranscriptLake } = await import(
       '@podium/runtime/config'
     )
     const { stateDir } = await import('@podium/runtime/local-machine')
-    const config = loadConfig()
     const fence = new PortableStateFence()
     const files = createServerFileStorage(resolveFileStorage(config, process.env), {
       stateDir: stateDir(),

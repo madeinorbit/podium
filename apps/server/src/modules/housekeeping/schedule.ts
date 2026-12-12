@@ -6,6 +6,7 @@ import { afterCommit, openSpanFrame, postCommit } from '../../store/executor/exe
 import type { CommitRegistration } from '../../store/executor/post-commit'
 import { type JobKindRef, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
+import { USAGE_MEASURE_JOB } from '../usage/measure-ref'
 import { PROJECTOR_LAG_JOB } from './projector-lag'
 
 export const HOUSEKEEPING_INTERVAL_MS = 60 * 60_000
@@ -113,6 +114,9 @@ export async function seedHousekeepingJobs(
   database: StoreDatabase,
   workspaceId: WorkspaceId,
 ): Promise<void> {
+  // usage.measure has exactly one durable row per workspace, keyed by that workspace id.
+  if (await database.jobs.get(workspaceId, USAGE_MEASURE_JOB.kind, workspaceId) === undefined)
+    await scheduleJob(database, USAGE_MEASURE_JOB, { workspaceId, key: workspaceId, payload: undefined })
   for (const name of [
     'event-log-prune',
     'change-log-prune',

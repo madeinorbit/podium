@@ -2303,7 +2303,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         ...(pollMs === undefined ? {} : { pollMs }),
         ...(heldConcurrency === undefined ? {} : { heldConcurrency }),
       }
-      await loadServerJobKinds()
+      await loadServerJobKinds(config)
       if (jobsClosing) return
       // A job's store writes records through its workspace's ledger composition (POD-7755),
       // resolved per job from the job's workspace (POD-8092): the data composition's, held for

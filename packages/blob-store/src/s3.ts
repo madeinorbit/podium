@@ -281,8 +281,8 @@ class S3BlobStore implements BlobStore {
     )
   }
 
-  async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
-    const under = `${this.name(prefix)}/`
+  async *list(prefix?: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
+    const under = prefix === undefined ? this.prefix : `${this.name(prefix)}/`
     const sdk = await this.storage.sdk()
     let continuationToken: string | undefined
     let previous = options.after === undefined ? undefined : this.name(options.after)
