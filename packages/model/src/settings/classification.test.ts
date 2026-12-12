@@ -109,11 +109,12 @@ describe('the classification is TOTAL over the split shapes', () => {
     // keys now belong to managed credentials. Concertmaster activity labels
     // (POD-7528) added one personal leaf, the person's time zone (POD-7719)
     // another, the person's memory switch and budget (POD-7746) two more, and the
-    // server-health push switch (POD-7765) one more. Removing the retired
+    // server-health push switch (POD-7765) one more, and the Concertmaster ask
+    // push switch (POD-8422) one more. Removing the retired
     // notification route and token drops one personal leaf and one secret;
     // removing the repair role drops five personal leaves.
-    expect(SETTINGS_CLASSIFICATION.length).toBe(53)
-    expect(settingsPathsInTier('personal-preference').length).toBe(29)
+    expect(SETTINGS_CLASSIFICATION.length).toBe(54)
+    expect(settingsPathsInTier('personal-preference').length).toBe(30)
     expect(settingsPathsInTier('instance-preference').length).toBe(23)
     expect(settingsPathsInTier('server-secret').length).toBe(1)
     expect(classifySettingsPath('sidebar.groupByRepo')).toBeUndefined()
