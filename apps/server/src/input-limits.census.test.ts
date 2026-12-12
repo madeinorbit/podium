@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { MACHINE_QUERY_KINDS_BY_NAME } from '@podium/protocol'
+import {
+  ClientMessage,
+  ClientPtyInputMetadata,
+  MACHINE_QUERY_KINDS_BY_NAME,
+} from '@podium/protocol'
 import { MACHINE_COMMAND_KINDS } from '@podium/protocol/daemon'
 import { afterEach, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -27,11 +31,14 @@ function missingBounds(roots: Map<string, unknown>): string[] {
       for (const [field, child] of Object.entries(schema.shape)) visit(child, `${path}.${field}`)
     }
     if (schema instanceof z.ZodLazy) visit(schema.schema, path)
-    if (schema instanceof z.ZodPipeline) return visit(schema._def.in, path)
+    if (schema instanceof z.ZodPipeline) {
+      visit(schema._def.in, path)
+      return
+    }
     // Wrappers, arrays, record keys and values, tuples, unions and intersections.
     for (const [key, child] of Object.entries(schema._def)) {
       if (Array.isArray(child)) {
-        child.forEach((value, i) => visit(value, `${path}.${key}[${i}]`))
+        for (const [i, value] of child.entries()) visit(value, `${path}.${key}[${i}]`)
       } else visit(child, `${path}.${key}`)
     }
   }
@@ -46,12 +53,14 @@ it('finds an unbounded nested input through a wrapper, an array and a union', ()
 
 it('bounds all strings and arrays in API inputs, including pass-through commands', async () => {
   const roots = new Map<string, unknown>()
+  roots.set('socket.client', ClientMessage)
+  roots.set('socket.pty', ClientPtyInputMetadata)
   const procedures = appRouter._def.procedures as unknown as Record<
     string,
     { _def: { inputs: unknown[] } }
   >
   for (const [name, procedure] of Object.entries(procedures)) {
-    procedure._def.inputs.forEach((input, i) => roots.set(`trpc.${name}[${i}]`, input))
+    for (const [i, input] of procedure._def.inputs.entries()) roots.set(`trpc.${name}[${i}]`, input)
   }
   const plain = plainCommands()
   for (const name of plain.names()) {

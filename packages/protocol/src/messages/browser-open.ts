@@ -33,7 +33,7 @@ export type SessionOpenUrlMessage = z.infer<typeof SessionOpenUrlMessage>
 export const SessionOpenUrlCallbackMessage = z.object({
   type: z.literal('sessionOpenUrlCallback'),
   sessionId: SessionIdField,
-  requestId: z.string(),
+  requestId: z.string().max(4096),
   url: z.string().min(1).max(16_384),
   /** Server-stamped from the authenticated browser transport before this frame
    *  is forwarded to the owning daemon. An inbound value is never trusted. */
@@ -45,7 +45,7 @@ export type SessionOpenUrlCallbackMessage = z.infer<typeof SessionOpenUrlCallbac
 export const SessionOpenUrlDismissMessage = z.object({
   type: z.literal('sessionOpenUrlDismiss'),
   sessionId: SessionIdField,
-  requestId: z.string(),
+  requestId: z.string().max(4096),
   /** Server-stamped from the authenticated browser transport before this frame
    *  is forwarded to the owning daemon. An inbound value is never trusted. */
   resolvedBy: Attribution.optional(),

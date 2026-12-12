@@ -25,7 +25,7 @@ export type TranscriptDeltaMessage = z.infer<typeof TranscriptDeltaMessage>
 export const TranscriptSubscribeMessage = z.object({
   type: z.literal('transcriptSubscribe'),
   sessionId: SessionIdField,
-  since: z.string().optional(),
+  since: z.string().max(4096).optional(),
 })
 export type TranscriptSubscribeMessage = z.infer<typeof TranscriptSubscribeMessage>
 

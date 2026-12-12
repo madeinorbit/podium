@@ -85,11 +85,11 @@ export const CAP_TERMINAL_INPUT_BINARY_V1 = 'terminal.input.binary.v1'
 
 export const HelloMessage = z.object({
   type: z.literal('hello'),
-  clientId: z.string(),
+  clientId: z.string().max(4096),
   viewport: Viewport,
   // Optional feature negotiation. Absent (older clients) = no capabilities: the
   // server keeps its legacy behavior for this client, so this field is additive.
-  caps: z.array(z.string()).optional(),
+  caps: z.array(z.string().max(4096)).max(4096).optional(),
   /**
    * The wire version this build speaks (POD-308). ABSENT MEANS 1, and that is
    * the only reading available: a pre-cutover client cannot be made to send a
@@ -150,7 +150,7 @@ export const TabReleaseMessage = z.object({
 export const InputMessage = z.object({
   type: z.literal('input'),
   sessionId: SessionIdField,
-  data: z.string(),
+  data: z.string().max(1024 * 1024),
   /** Intended causal source of a provider-confirmed prompt. Optional for mixed
    * deployments; the daemon never treats intent alone as a turn edge. */
   inputOrigin: z
@@ -242,14 +242,14 @@ export const PresenceMessage = z.object({ type: z.literal('presence'), visible: 
 // prioritize PTY output relay (focused/visible relayed live; the rest coalesced).
 export const ViewStateMessage = z.object({
   type: z.literal('viewState'),
-  visible: z.array(SessionIdField),
+  visible: z.array(SessionIdField).max(4096),
   focused: SessionIdField.nullable(),
   // Optional sessionId→rendered-mode map for the visible sessions (native terminal
   // vs chat). Wired through so the rendered mode is AVAILABLE server-side; it is NOT
   // (yet) used to schedule/coalesce output — users bounce back to native, so the
   // terminal stays warm regardless. Optional ⇒ backward compatible (old clients omit
   // it and the server reads `{}`).
-  modes: z.record(z.string(), z.enum(['native', 'chat'])).optional(),
+  modes: z.record(z.string().max(4096), z.enum(['native', 'chat'])).optional(),
 })
 
 // The in-progress chat composer text for a session. A chat composer edit
@@ -259,7 +259,7 @@ export const ViewStateMessage = z.object({
 export const SetSessionDraftMessage = z.object({
   type: z.literal('setSessionDraft'),
   sessionId: SessionIdField,
-  text: z.string(),
+  text: z.string().max(256 * 1024),
 })
 export type SetSessionDraftMessage = z.infer<typeof SetSessionDraftMessage>
 
@@ -273,7 +273,7 @@ export const DraftEditMessage = z.object({
   sessionId: SessionIdField,
   /** The rev the sender believed it was editing from (0 = from-empty). */
   baseRev: z.number().int().nonnegative(),
-  text: z.string(),
+  text: z.string().max(256 * 1024),
 })
 export type DraftEditMessage = z.infer<typeof DraftEditMessage>
 

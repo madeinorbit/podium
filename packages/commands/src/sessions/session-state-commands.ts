@@ -327,7 +327,9 @@ const sessionDraftInput = z.object({
    *  unconditional (today's behaviour); present ⇒ the Authority may reject. */
   baseRevision: z.number().int().nonnegative().optional(),
   /** ADDITIVE union — `splice` joins it when op-stream is built. */
-  edit: z.discriminatedUnion('kind', [z.object({ kind: z.literal('replace'), text: z.string() })]),
+  edit: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('replace'), text: z.string().max(256 * 1024) }),
+  ]),
   mutationId,
 })
 

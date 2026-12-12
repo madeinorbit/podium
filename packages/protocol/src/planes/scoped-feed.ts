@@ -30,7 +30,7 @@ import { z } from 'zod'
  *
  * Compared by EQUALITY ONLY. There is no ordering on an epoch anywhere.
  */
-export const FeedEpochField = z.string().min(1)
+export const FeedEpochField = z.string().min(1).max(4096)
 
 /**
  * ADR 2 D1's cursor triple, unchanged by scoping: global `seq` stays GLOBAL and

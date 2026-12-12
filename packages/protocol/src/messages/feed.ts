@@ -276,7 +276,7 @@ export type FeedResyncRequiredMessage = z.infer<typeof FeedResyncRequiredMessage
  *  a bare seq from a foreign feed or a rolled epoch is unresumable, and saying
  *  so needs all three fields. */
 export const FeedCursorField = z.object({
-  feedId: z.string().min(1),
+  feedId: z.string().min(1).max(4096),
   epoch: FeedEpochField,
   seq: ChangeCursorSeqField,
 })

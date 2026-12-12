@@ -42,12 +42,12 @@ export type MachineId = z.infer<typeof MachineId>
 export const MachineIdField = idField<'MachineId'>()
 export const asMachineId = (s: string): MachineId => s as MachineId
 
-export const SessionId = z.string().min(1).brand<'SessionId'>()
+export const SessionId = z.string().min(1).max(4096).brand<'SessionId'>()
 export type SessionId = z.infer<typeof SessionId>
 export const SessionIdField = idField<'SessionId'>()
 export const asSessionId = (s: string): SessionId => s as SessionId
 
-export const IssueId = z.string().min(1).brand<'IssueId'>()
+export const IssueId = z.string().min(1).max(4096).brand<'IssueId'>()
 export type IssueId = z.infer<typeof IssueId>
 export const IssueIdField = idField<'IssueId'>()
 export const asIssueId = (s: string): IssueId => s as IssueId
