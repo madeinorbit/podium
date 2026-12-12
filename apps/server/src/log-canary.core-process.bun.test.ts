@@ -176,14 +176,21 @@ test('pg: no credential or transcript canary reaches any hosted process log', as
       })
       link.send({ type: 'daemonLogBatch', records: [upload('daemon:test')] })
 
-      await until(() => machineLog().includes(REFUSAL), 'the provider refusal to be logged')
+      await until(
+        () => machineLog().includes(REFUSAL) && machineLog().includes('length probe'),
+        'the provider refusal and content probe to be logged',
+      )
       expect(echoed).toBe(true)
       expect(
         machineLog()
           .split('\n')
           .find((entry) => entry.includes(REFUSAL)),
       ).toContain('[redacted]')
-      expect(machineLog()).toContain(`[${TRANSCRIPT.length} chars]`)
+      expect(
+        machineLog()
+          .split('\n')
+          .find((entry) => entry.includes('length probe')),
+      ).toContain(`[${TRANSCRIPT.length} chars]`)
 
       // stop drains the file queues and waits for both output pipes to close.
       // close removes the state folders, so inspect them in between.

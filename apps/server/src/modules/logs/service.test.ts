@@ -376,6 +376,21 @@ describe('crash events', () => {
     expect(stored?.origin).toEqual({ role: 'web', v: '0.1.3', machineId: 'm1' })
   })
 
+  it('scrubs self-hosted crash files while keeping transcript text', () => {
+    const ingest = service()
+    ingest.crash(
+      crashInput({
+        err: { name: 'TypeError', message: 'sk-crash' },
+        context: { headers: { Cookie: 'sid=sk-cookie' } },
+        snapshot: [{ ...record('Bearer sk-token'), transcript: 'keep this line' }],
+      }),
+    )
+    const [stored] = createCrashStore({ dir: join(dir, 'crashes') }).list()
+    expect(stored?.err.message).toBe('[redacted]')
+    expect(stored?.context).toEqual({ headers: { Cookie: '[redacted]' } })
+    expect(stored?.snapshot).toEqual([{ ...record('[redacted]'), transcript: 'keep this line' }])
+  })
+
   it('keeps the durable event when the telemetry hop throws', () => {
     const ingest = service()
     const telemetry = {

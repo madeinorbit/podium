@@ -65,6 +65,10 @@ describe('secret shapes on every edition', () => {
     expect(scrubLogRecord(record({ [key]: value }))[key]).toBe('[redacted]')
   })
 
+  it('masks private keys even if the message ends mid-block', () => {
+    expect(scrubLogText('failed -----BEGIN EC PRIVATE KEY-----\nsecret')).toBe('failed [redacted]')
+  })
+
   it('keeps digests and ordinary words without a credential marker', () => {
     const safe = `task-start disk-space key=${'a'.repeat(40)} digest=${'b'.repeat(64)}`
     expect(scrubLogText(safe)).toBe(safe)
@@ -119,6 +123,21 @@ describe('secret shapes on every edition', () => {
       expect(line).toContain('[redacted]')
       expect(line).not.toContain('sk-')
     }
+  })
+
+  it('snapshots an accessor even if the original record is frozen', () => {
+    let value = 'safe'
+    const ring = createRingBufferSink()
+    ring.write(
+      Object.freeze({
+        ...record(),
+        get detail() {
+          return value
+        },
+      }),
+    )
+    value = 'sk-later'
+    expect(ring.snapshot()[0]?.detail).toBe('safe')
   })
 
   it('does not reintroduce secrets through a getter, cycle, mutable object or custom serializer', () => {

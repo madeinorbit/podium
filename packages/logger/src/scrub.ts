@@ -64,10 +64,10 @@ function scrubValue(key: string, value: unknown, depth: number, parents: Set<obj
     const clean = scrubLogText(value)
     return SECRET_FIELD.test(key) ? clean.replace(LONG_VALUE, REDACTED) : clean
   }
-  if (typeof value === 'function') return REDACTED
+  if (typeof value === 'function' || typeof value === 'symbol') return REDACTED
   if (value === null || typeof value !== 'object') return value
   if (depth >= 32 || parents.has(value)) return REDACTED
-  if (value instanceof Date) return value.toISOString()
+  if (value instanceof Date) return Date.prototype.toISOString.call(value)
   parents.add(value)
   try {
     if (Array.isArray(value)) {
@@ -99,8 +99,16 @@ export function scrubLogFields(fields: Fields): Fields {
     }
     if (name !== field || clean[name] !== value) changed = true
   }
-  if (!changed && Object.isFrozen(fields) && !('toJSON' in fields)) return fields
-  return Object.isFrozen(fields) ? Object.freeze(clean) : clean
+  if (!Object.isFrozen(fields)) return clean
+  // Keep the logger's shared object for unchanged frozen data records. Even a
+  // frozen accessor can return different text when the sink reads it again.
+  if (
+    !changed &&
+    !('toJSON' in fields) &&
+    Object.keys(fields).every((key) => !Object.getOwnPropertyDescriptor(fields, key)?.get)
+  )
+    return fields
+  return Object.freeze(clean)
 }
 
 export function scrubLogRecord(record: LogRecord): LogRecord {

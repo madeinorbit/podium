@@ -283,25 +283,28 @@ export class LogIngestService {
     // Crash snapshots write JSON outside the file sink. Apply the same rules
     // here, and keep client-supplied crash details off hosted disks and logs.
     const hosted = hostedLogging()
-    const err = hosted ? { name: 'ClientError', message: '[redacted]' } : input.err
+    const origin: LogOrigin = hosted
+      ? { role: 'client' }
+      : (scrubLogFields(input.origin) as LogsCrashInput['origin'])
+    const err = hosted
+      ? { name: 'ClientError', message: '[redacted]' }
+      : (scrubLogFields(input.err) as LogsCrashInput['err'])
     const stored = this.crashStore.record({
-      origin: hosted
-        ? { role: 'client' }
-        : (scrubLogFields(input.origin) as LogsCrashInput['origin']),
-      err: scrubLogFields(err) as LogsCrashInput['err'],
+      origin,
+      err,
       snapshot: input.snapshot.map((record) => scrubLogRecord(forwardedLogFields(record))),
       ...(!hosted && input.context ? { context: scrubLogFields(input.context) } : {}),
     })
     if (!stored) {
       log.error('crash event could not be stored', {
-        origin: hosted ? 'client' : input.origin.role,
+        origin: origin.role,
         err,
       })
     } else {
       log.warn('client crash reported', {
         crashId: stored.id,
-        origin: hosted ? 'client' : input.origin.role,
-        ...(!hosted ? { clientVersion: input.origin.v } : {}),
+        origin: origin.role,
+        ...(origin.v !== undefined ? { clientVersion: origin.v } : {}),
         records: input.snapshot.length,
         err,
       })
