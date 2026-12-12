@@ -12272,11 +12272,12 @@
         "credentialAttention": true,
         "credentialShared": false,
         "harnessInstalls": true,
-        "serverHealth": true
+        "serverHealth": true,
+        "concertmasterAsk": true
       },
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true}"
+      "encoded": "{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true,\"concertmasterAsk\":true}"
     },
     {
       "schema": "NoticePushPreferences",
@@ -12286,12 +12287,13 @@
         "credentialAttention": true,
         "credentialShared": true,
         "harnessInstalls": true,
-        "serverHealth": true
+        "serverHealth": true,
+        "concertmasterAsk": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true}"
+      "encoded": "{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true,\"concertmasterAsk\":true}"
     },
     {
       "schema": "NoticeWire",
@@ -12342,12 +12344,13 @@
           "credentialAttention": true,
           "credentialShared": false,
           "harnessInstalls": true,
-          "serverHealth": true
+          "serverHealth": true,
+          "concertmasterAsk": true
         }
       },
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"web\":true,\"ntfyTopic\":\"\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true}}"
+      "encoded": "{\"web\":true,\"ntfyTopic\":\"\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true,\"concertmasterAsk\":true}}"
     },
     {
       "schema": "NotificationRouting",
@@ -12360,13 +12363,14 @@
           "credentialAttention": true,
           "credentialShared": true,
           "harnessInstalls": true,
-          "serverHealth": true
+          "serverHealth": true,
+          "concertmasterAsk": true
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"web\":true,\"ntfyTopic\":\"ntfyTopic\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true}}"
+      "encoded": "{\"web\":true,\"ntfyTopic\":\"ntfyTopic\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true,\"concertmasterAsk\":true}}"
     },
     {
       "schema": "OpStreamDocument",
@@ -12486,7 +12490,8 @@
             "credentialAttention": true,
             "credentialShared": false,
             "harnessInstalls": true,
-            "serverHealth": true
+            "serverHealth": true,
+            "concertmasterAsk": true
           }
         },
         "credentialDefaults": {},
@@ -12501,7 +12506,7 @@
       },
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\",\"subagentModel\":\"auto\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"\",\"model\":\"google/gemini-2.5-flash\",\"effort\":\"auto\"}},\"sidebar\":{\"repoSort\":\"lastUsed\",\"repoOrder\":[]},\"autoContinue\":{\"enabled\":false,\"promptDismissed\":false},\"notifications\":{\"web\":true,\"ntfyTopic\":\"\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true}},\"credentialDefaults\":{},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"\",\"memory\":{\"enabled\":true,\"budgetTokens\":800}}"
+      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\",\"subagentModel\":\"auto\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"\",\"model\":\"google/gemini-2.5-flash\",\"effort\":\"auto\"}},\"sidebar\":{\"repoSort\":\"lastUsed\",\"repoOrder\":[]},\"autoContinue\":{\"enabled\":false,\"promptDismissed\":false},\"notifications\":{\"web\":true,\"ntfyTopic\":\"\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true,\"concertmasterAsk\":true}},\"credentialDefaults\":{},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"\",\"memory\":{\"enabled\":true,\"budgetTokens\":800}}"
     },
     {
       "schema": "PersonalPreferences",
@@ -12543,7 +12548,8 @@
             "credentialAttention": true,
             "credentialShared": true,
             "harnessInstalls": true,
-            "serverHealth": true
+            "serverHealth": true,
+            "concertmasterAsk": true
           }
         },
         "credentialDefaults": {
@@ -12561,7 +12567,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"roles.coding.accountId\",\"credentialId\":\"roles.coding.credentialId\",\"model\":\"roles.coding.model\",\"effort\":\"roles.coding.effort\",\"harness\":\"claude-code\",\"subagentModel\":\"roles.coding.subagentModel\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"roles.background.accountId\",\"credentialId\":\"roles.background.credentialId\",\"model\":\"roles.background.model\",\"effort\":\"roles.background.effort\",\"harness\":\"claude-code\"}},\"sidebar\":{\"repoSort\":\"alphabetical\",\"repoOrder\":[\"sidebar.repoOrder[0]\"]},\"autoContinue\":{\"enabled\":true,\"promptDismissed\":true},\"notifications\":{\"web\":true,\"ntfyTopic\":\"notifications.ntfyTopic\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true}},\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"timeZone\",\"memory\":{\"enabled\":true,\"budgetTokens\":300}}"
+      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"roles.coding.accountId\",\"credentialId\":\"roles.coding.credentialId\",\"model\":\"roles.coding.model\",\"effort\":\"roles.coding.effort\",\"harness\":\"claude-code\",\"subagentModel\":\"roles.coding.subagentModel\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"roles.background.accountId\",\"credentialId\":\"roles.background.credentialId\",\"model\":\"roles.background.model\",\"effort\":\"roles.background.effort\",\"harness\":\"claude-code\"}},\"sidebar\":{\"repoSort\":\"alphabetical\",\"repoOrder\":[\"sidebar.repoOrder[0]\"]},\"autoContinue\":{\"enabled\":true,\"promptDismissed\":true},\"notifications\":{\"web\":true,\"ntfyTopic\":\"notifications.ntfyTopic\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true,\"concertmasterAsk\":true}},\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"timeZone\",\"memory\":{\"enabled\":true,\"budgetTokens\":300}}"
     },
     {
       "schema": "PersonalPreferenceState",
@@ -20855,6 +20861,7 @@
         "notifications.notices.credentialShared": true,
         "notifications.notices.harnessInstalls": true,
         "notifications.notices.serverHealth": true,
+        "notifications.notices.concertmasterAsk": true,
         "credentialDefaults": {
           "claude-code": "credentialDefaults.claude-code"
         },
@@ -20866,7 +20873,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"roles.coding.accountId\":\"roles.coding.accountId\",\"roles.coding.credentialId\":\"roles.coding.credentialId\",\"roles.coding.model\":\"roles.coding.model\",\"roles.coding.effort\":\"roles.coding.effort\",\"roles.coding.harness\":\"claude-code\",\"roles.coding.subagentModel\":\"roles.coding.subagentModel\",\"roles.coding.startScreen\":\"native\",\"roles.coding.seedCliTheme\":true,\"roles.background.accountId\":\"roles.background.accountId\",\"roles.background.credentialId\":\"roles.background.credentialId\",\"roles.background.model\":\"roles.background.model\",\"roles.background.effort\":\"roles.background.effort\",\"roles.background.harness\":\"claude-code\",\"sidebar.repoSort\":\"alphabetical\",\"sidebar.repoOrder\":[\"sidebar.repoOrder[0]\"],\"autoContinue.enabled\":true,\"autoContinue.promptDismissed\":true,\"notifications.web\":true,\"notifications.ntfyTopic\":\"notifications.ntfyTopic\",\"notifications.notices.mention\":true,\"notifications.notices.credentialAttention\":true,\"notifications.notices.credentialShared\":true,\"notifications.notices.harnessInstalls\":true,\"notifications.notices.serverHealth\":true,\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster.activityLabels\":true,\"timeZone\":\"timeZone\",\"memory.enabled\":true,\"memory.budgetTokens\":300}"
+      "encoded": "{\"userId\":\"userId\",\"roles.coding.accountId\":\"roles.coding.accountId\",\"roles.coding.credentialId\":\"roles.coding.credentialId\",\"roles.coding.model\":\"roles.coding.model\",\"roles.coding.effort\":\"roles.coding.effort\",\"roles.coding.harness\":\"claude-code\",\"roles.coding.subagentModel\":\"roles.coding.subagentModel\",\"roles.coding.startScreen\":\"native\",\"roles.coding.seedCliTheme\":true,\"roles.background.accountId\":\"roles.background.accountId\",\"roles.background.credentialId\":\"roles.background.credentialId\",\"roles.background.model\":\"roles.background.model\",\"roles.background.effort\":\"roles.background.effort\",\"roles.background.harness\":\"claude-code\",\"sidebar.repoSort\":\"alphabetical\",\"sidebar.repoOrder\":[\"sidebar.repoOrder[0]\"],\"autoContinue.enabled\":true,\"autoContinue.promptDismissed\":true,\"notifications.web\":true,\"notifications.ntfyTopic\":\"notifications.ntfyTopic\",\"notifications.notices.mention\":true,\"notifications.notices.credentialAttention\":true,\"notifications.notices.credentialShared\":true,\"notifications.notices.harnessInstalls\":true,\"notifications.notices.serverHealth\":true,\"notifications.notices.concertmasterAsk\":true,\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster.activityLabels\":true,\"timeZone\":\"timeZone\",\"memory.enabled\":true,\"memory.budgetTokens\":300}"
     },
     {
       "schema": "UserRole",
