@@ -566,8 +566,7 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // (a machine's re-delivery included) run on the single-process self-hosted server. A process
     // without the machine role is hosted, and refuses with `SELF_HOSTED_ONLY_MESSAGE` before any
     // machine process is asked.
-    [['fleet', 'checkNow', 'repairPayload'], A],
-    [['checkSpace'], spec('d', 'POD-8026')],
+    [['fleet', 'checkNow', 'repairPayload', 'checkSpace'], A],
     // The development publisher is the self-hosted process's own (POD-8130): an api-only process
     // has none, answers no proposal and refuses an approval in its words.
     [['proposal', 'approveProposal'], A],

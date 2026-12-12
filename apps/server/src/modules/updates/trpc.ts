@@ -79,6 +79,9 @@ export function updateProcedures() {
           .optional(),
       )
       .query(async ({ ctx, input }) => {
+        // The space check asks each machine's supervisor, a link only the self-hosted server's
+        // own process holds: a hosted one refuses, as the rollout does (POD-8408).
+        assertServerUpdatesHere(ctx)
         const state = familyState(ctx)
         const rows = await state.store.machines.listMachines()
         // Reuse the directory read: one grouped grant read supplies this call's

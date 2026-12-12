@@ -363,7 +363,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(f.server.hosts.data.counts().loads).toBe(loadsBefore)
     })
 
-    it('runs no server update or rollout: the fleet and a check refuse, a channel refreshes nothing (POD-8408)', async () => {
+    it('runs no server update or rollout: the fleet and the checks refuse, a channel refreshes nothing (POD-8408)', async () => {
       const refusal = {
         code: 'PRECONDITION_FAILED',
         message:
@@ -371,6 +371,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       }
       await expect(f.caller.updates.fleet()).rejects.toMatchObject(refusal)
       await expect(f.caller.updates.checkNow()).rejects.toMatchObject(refusal)
+      await expect(f.caller.updates.checkSpace()).rejects.toMatchObject(refusal)
       await expect(f.caller.updates.repairPayload({ id: 'machine-a' })).rejects.toMatchObject(
         refusal,
       )
