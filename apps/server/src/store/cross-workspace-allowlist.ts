@@ -31,7 +31,8 @@ export interface CrossWorkspaceAllowlistEntry extends CrossWorkspaceEntry {
    * `read`: a `preparedAcross` fleet read (a SELECT). `provisioning`: the global write that
    * creates a workspace's `sync_feed` row. `raw-read`: a raw SELECT outside the definition
    * registry, named by its {@link sql}. `job-queue`: a global read of the install table `jobs`,
-   * whose rows name many workspaces (POD-7291).
+   * whose rows name many workspaces (POD-7291). `workspace-usage`: install-owned upload
+   * reservations and releases, each binding the named workspace's primary key (POD-8505).
    */
   readonly use: 'read' | 'provisioning' | 'raw-read' | 'job-queue' | 'workspace-usage'
   /** A `raw-read`'s statement, exactly as its file spells it. */

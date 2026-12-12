@@ -88,7 +88,7 @@ export interface WorkspaceState {
   readonly level: WorkspaceLevel
 }
 
-/** Latest storage reading plus bytes accepted since it began; no reading has a null time. */
+/** Latest storage reading plus accepted bytes; measuredAt is null until a usage row exists. */
 export interface WorkspaceUsage {
   readonly machines: number
   readonly storedBytes: number
