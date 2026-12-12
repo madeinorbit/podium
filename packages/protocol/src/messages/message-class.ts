@@ -66,6 +66,8 @@ export const SERVER_PLANE_CLASS = {
   // and connection-scoped — not durable, not fan-out.
   terminalOutcome: 'stream.live',
   pong: 'stream.live',
+  // POD-8459: the socket's frames were over its rate. Advisory and connection-scoped.
+  rateLimited: 'stream.live',
 
   // Ephemeral per-session streams: the durable truth lands in the next
   // sync feed / transcript lake read; these only keep open views hot.

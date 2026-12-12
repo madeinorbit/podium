@@ -23,3 +23,13 @@ it('a workspace move has the normal connecting state and no failure copy', () =>
   expect(connectionSeverity(health)).toBe('ok')
   expect(describeHealth(health, 0).headline).toBe('Connecting')
 })
+
+it('a rate-limit close (4431) reads as connecting, with no failure copy (POD-8459)', () => {
+  const health = { state: 'connecting' as const, since: 0, reason: 'rate-limited' as const }
+  expect(connectionSeverity(health)).toBe('ok')
+  expect(describeHealth(health, 0).headline).toBe('Connecting')
+  render(<SyncConnectionSection health={health} />)
+  expect(screen.getByTestId('sync-connection-line').textContent).not.toContain(
+    WORKSPACE_CONNECTION_LIMIT_COPY,
+  )
+})

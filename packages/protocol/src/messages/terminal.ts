@@ -234,6 +234,19 @@ export const PongMessage = z.object({
    */
   serverTime: z.number().optional(),
 })
+/**
+ * THE SOCKET IS OVER ITS RATE (POD-8459): frames past its limit were dropped. At most one a
+ * second per socket. `limit` names which: the socket's frames, or its workspace's terminal input
+ * bytes. A socket over its frame limit for 30 seconds on end is then closed with 4431
+ * (`WORKSPACE_RATE_LIMITED_CLOSE`). Advisory: a client app may log it and need not act on it.
+ */
+export const RateLimitedMessage = z.object({
+  type: z.literal('rateLimited'),
+  limit: z.enum(['clientFrames', 'terminalInput']),
+  /** About how long until the next frame of that kind would pass. */
+  retryAfterMs: z.number().int().nonnegative(),
+})
+export type RateLimitedMessage = z.infer<typeof RateLimitedMessage>
 // User presence (page visibility) — the smart-notification router skips mobile
 // push while some Podium window is visibly open.
 export const PresenceMessage = z.object({ type: z.literal('presence'), visible: z.boolean() })

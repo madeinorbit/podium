@@ -6,6 +6,7 @@ import type { PodiumPlugin, ServerErrorReport } from './plugins'
 import type { ServerRoleConfig } from './roles'
 import type { ServerMode } from './server-mode'
 import type { WorkspaceLimits } from './workspace-limits'
+import type { WorkspaceRates } from './workspace-rates'
 
 /** What a composition root passes to `startServer` (server.ts). */
 export interface StartServerOptions {
@@ -92,6 +93,11 @@ export interface StartServerOptions {
    * overrides its `PODIUM_WORKSPACE_*` setting.
    */
   workspaceLimits?: Partial<WorkspaceLimits>
+  /**
+   * The traffic rates per workspace and per socket (POD-8459, workspace-rates.ts); each one given
+   * here overrides its `PODIUM_WORKSPACE_*_PER_SECOND` setting.
+   */
+  workspaceRates?: Partial<WorkspaceRates>
   /**
    * The front router's IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`.
    * A hosted process reads `x-forwarded-for` only when the socket peer matches an entry.

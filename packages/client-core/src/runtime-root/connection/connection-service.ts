@@ -99,12 +99,13 @@ export function connectionStateOf(
   now: number = Date.now(),
 ): ConnectionState {
   if (health.reason === 'connection-limit' || feed?.reason === 'connection-limit') return 'offline'
-  if (health.reason === 'redial-now') return 'connecting'
+  // A move, or a socket closed for its rate (POD-8459): reconnecting, never an error.
+  if (health.reason === 'redial-now' || health.reason === 'rate-limited') return 'connecting'
   if (health.status === 'down') return 'offline'
   // Before the first connection the hub reports `ok` with no socket: the
   // first dial, not a loss (the fatal-error page owns that messaging).
   if (!connected) return 'connecting'
-  if (feed?.reason === 'redial-now') return 'connecting'
+  if (feed?.reason === 'redial-now' || feed?.reason === 'rate-limited') return 'connecting'
   if (feed !== undefined && feed.status === 'down') {
     if (!feed.everUp || now - feed.since >= FEED_DOWN_NOTICE_MS) return 'connecting'
   }

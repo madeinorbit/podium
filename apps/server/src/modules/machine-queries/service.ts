@@ -77,6 +77,7 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { clientRefusalCode } from '../../client-refusal'
 import type { MachineLinksRepository } from '../../store/machine-links'
+import { workspaceRates } from '../../workspace-rates'
 import { type MachineQueryKinds, type MayAskInput, machineQueryKinds } from './kinds'
 import {
   type LinkHolderPipe,
@@ -171,6 +172,11 @@ async function passToHolder(
 
 export interface MachineQueryServiceDeps {
   readonly kinds?: MachineQueryKinds
+  /**
+   * The workspace whose machines this process's links reach (POD-8459): a query sent on one counts
+   * toward the workspace's query rate (workspace-rates.ts). Absent: no rate (no link here).
+   */
+  readonly workspaceId?: string
   /** This process's live link to the machine, or `undefined`. Compared by identity. */
   readonly link: (machineId: MachineId) => MachineLink | undefined
   /** The machine's link in this process accepted machine.queries.v1. */
@@ -664,6 +670,11 @@ export class MachineQueryService {
       throw new MachineQueryRefused('busy')
     }
     if (signal?.aborted) throw new MachineQueryRefused('cancelled')
+    // THE WORKSPACE'S QUERY RATE IN THIS PROCESS (POD-8459): checked last, so only a query that
+    // would go out now counts.
+    const workspaceId = this.deps.workspaceId
+    if (workspaceId !== undefined && !workspaceRates().admit(workspaceId, 'machineQueries'))
+      throw new MachineQueryRefused('workspace-rate-limited')
   }
 
   /**

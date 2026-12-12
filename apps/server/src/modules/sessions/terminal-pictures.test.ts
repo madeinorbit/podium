@@ -25,6 +25,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
 import { type SendSequenceSource, SequenceBinary } from '../../gateway/ordered-client-send'
+import {
+  configureWorkspaceRates,
+  DEFAULT_WORKSPACE_RATES,
+  resetWorkspaceRates,
+  WorkspaceRateLimiter,
+} from '../../workspace-rates'
 import { SessionTerminal } from './terminal'
 
 const SESSION = asSessionId('s-pictures')
@@ -677,5 +683,30 @@ describe('only watchers: one ask, no timer, the cache only while watched (POD-77
     expect(v.text()).toBe('')
     expect(v.sent.filter((m) => m.type === 'outputFrame')).toEqual([])
     expect(redraws(toDaemon)).toEqual([])
+  })
+})
+
+describe("over the workspace's terminal output rate (POD-8459)", () => {
+  afterEach(() => resetWorkspaceRates())
+
+  it('a frame past the rate is not sent live; the viewer is owed the latest screen instead', () => {
+    let now = 0
+    // 4 bytes a second: a burst of 16.
+    const limiter = new WorkspaceRateLimiter({
+      rates: { ...DEFAULT_WORKSPACE_RATES, terminalOutputBytes: 4 },
+      now: () => now,
+    })
+    configureWorkspaceRates(limiter)
+    const { t, watcher } = watchedTerminal()
+    t.acceptOutput(bytes('0123456789'), 1)
+    expect(watcher.text()).toBe('<W>0123456789')
+    // Over: not sent live. Owed, it is served the picture and the tail at once: latest wins.
+    t.acceptOutput(bytes('ABCDEFGHIJ'), 1)
+    expect(watcher.text()).toBe('<W>0123456789<W>0123456789ABCDEFGHIJ')
+    expect(limiter.refused.terminalOutputBytes).toBe(1)
+    // Once the bucket refilled, live bytes flow again.
+    now = 10_000
+    t.acceptOutput(bytes('+'), 1)
+    expect(watcher.text()).toBe('<W>0123456789<W>0123456789ABCDEFGHIJ+')
   })
 })

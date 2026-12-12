@@ -16,6 +16,7 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_RATE_LIMITED_CLOSE,
 } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
 import {
@@ -35,6 +36,7 @@ export {
   serveNative,
 } from '../../gateway/native-socket'
 
+import { ClientRateGuard } from '../../gateway/client-rate-guard'
 import {
   admitClientUpgrade,
   bindingOf,
@@ -50,6 +52,7 @@ import {
   wireVersionRefusal,
 } from '../../gateway/client-upgrade'
 import { admitDaemonFrame } from '../../gateway/daemon-admission'
+import { DaemonFrameMeter } from '../../gateway/daemon-frame-meter'
 import {
   ACCEPT_PLAIN_DAEMON_LINKS,
   type DaemonLinkFacts,
@@ -69,9 +72,10 @@ import {
   type HeartbeatSocket,
   type SweepTimers,
 } from '../../gateway/plane-liveness'
+import { realTimers } from '../../gateway/rate-gate'
 import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
-import { recordWorkspaceEntry } from '../../workspace-activity'
+import { measureWorkspaceLoop, recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
 import { routedPath } from '../../workspace-edge'
 import {
@@ -82,6 +86,7 @@ import {
   type WorkspaceHost,
 } from '../../workspace-host'
 import { runInWorkspaceLog } from '../../workspace-log-context'
+import { workspaceRates } from '../../workspace-rates'
 import type { LiveComposition } from '../live-composition'
 import { wireClientSocket } from './client-socket'
 import { MAX_QUEUED_PREAUTH_FRAMES, wireDaemonSocket, wireMachineSocket } from './daemon-socket'
@@ -102,7 +107,12 @@ export interface WsHandle {
    */
   recheckMember(workspaceId: WorkspaceId, userId: UserId): void
   /** Sockets closed since start for a limit of their workspace (POD-8093), by close reason. */
-  limitCloses(): Readonly<Record<'workspace_connection_limit' | 'workspace_machine_limit', number>>
+  limitCloses(): Readonly<
+    Record<
+      'workspace_connection_limit' | 'workspace_machine_limit' | 'workspace_rate_limited',
+      number
+    >
+  >
   close(): Promise<void>
 }
 
@@ -241,6 +251,11 @@ interface SocketData {
   liveHold?: WorkspaceHold<LiveComposition>
   /** A daemon socket's frames while its first one is checked; undefined once wired. */
   admission?: { queued: (string | Buffer)[] }
+  /**
+   * An admitted daemon link's frame rate (POD-8459): frames past it wait here, in order. Absent
+   * for a workspace held permanently.
+   */
+  meter?: DaemonFrameMeter
   closed?: boolean
 }
 
@@ -366,7 +381,11 @@ export function attachWebSockets(
   const allDaemons = socketsOfAll(hosts.live, (sockets) => sockets.daemons, admitting)
   const liveCompositions = (): LiveComposition[] =>
     hosts.live.loadedIds().flatMap((id) => hosts.live.loaded(id) ?? [])
-  const limitCloses = { workspace_connection_limit: 0, workspace_machine_limit: 0 }
+  const limitCloses = {
+    workspace_connection_limit: 0,
+    workspace_machine_limit: 0,
+    workspace_rate_limited: 0,
+  }
   /**
    * Whether the workspace has its limit of client sockets (or daemon links) open in this process
    * now (POD-8093). A workspace held permanently has no limit.
@@ -391,17 +410,40 @@ export function attachWebSockets(
   }
 
   /** Wire an admitted daemon or machine socket to its live composition. */
-  const wireDaemon = (data: SocketData, socket: NativeGatewaySocket): void => {
+  const wireDaemon = (
+    native: NativeServerWebSocket<SocketData>,
+    socket: NativeGatewaySocket,
+  ): void => {
+    const data = native.data
     const live = data.liveHold?.workspace
     if (!live) return
     live.sockets.daemons.add(socket)
+    // THE LINK'S FRAME RATE (POD-8459): frames past it are held in order, never dropped.
+    const limiter = workspaceRates()
+    if (!limiter.exempt(data.workspaceId) && !hosts.live.permanent(data.workspaceId)) {
+      data.meter = new DaemonFrameMeter({
+        limiter,
+        timers: {
+          setTimeout: (fn, ms) => realTimers.setTimeout(() => socketWork(data, fn), ms),
+          clearTimeout: realTimers.clearTimeout,
+        },
+        handle: (frame) => routeFrame(native, frame),
+        overflow: () => {
+          limitCloses.workspace_rate_limited += 1
+          log.warn('closed a daemon link holding too many frames over its rate', {
+            kind: data.kind,
+          })
+          socket.end(WORKSPACE_RATE_LIMITED_CLOSE.code, WORKSPACE_RATE_LIMITED_CLOSE.reason)
+        },
+      })
+    }
     if (data.kind === 'machine') wireMachineSocket(socket, live.registry)
     else wireDaemonSocket(socket, live.registry, data.workspaceId, data.link)
   }
 
   /** The read-only check of a daemon socket's first frame, then the live hold and the wiring. */
   const admitDaemon = async (
-    native: { data: SocketData },
+    native: NativeServerWebSocket<SocketData>,
     socket: NativeGatewaySocket,
     first: string | Buffer,
   ): Promise<void> => {
@@ -453,7 +495,7 @@ export function attachWebSockets(
     const queued = data.admission?.queued ?? []
     data.admission = undefined
     admitting.delete(socket)
-    wireDaemon(data, socket)
+    wireDaemon(native, socket)
     // THE SAME FRAMES AGAIN: the full handshake runs on the registry (it redeems the code).
     for (const frame of queued) socket.emit('message', frame)
   }
@@ -504,10 +546,13 @@ export function attachWebSockets(
    */
   function socketWork(data: SocketData, fn: () => void): void {
     const principal = data.kind === 'daemon' || data.kind === 'machine' ? 'daemon' : 'member'
-    runInWorkspaceLog(
-      data.workspaceId,
-      () => runWithQueryRoute('machine', `socket ${data.kind}`, fn),
-      { principal },
+    // ITS LOOP TIME IS ITS WORKSPACE'S (POD-8459, workspace-activity.ts).
+    measureWorkspaceLoop(data.workspaceId, () =>
+      runInWorkspaceLog(
+        data.workspaceId,
+        () => runWithQueryRoute('machine', `socket ${data.kind}`, fn),
+        { principal },
+      ),
     )
   }
 
@@ -591,10 +636,26 @@ export function attachWebSockets(
       native.data.stream.open(socket)
       return
     }
+    // THE SOCKET'S RATES (POD-8459): its frames, and its workspace's terminal input.
+    const limiter = workspaceRates()
+    const workspaceId = native.data.workspaceId
+    const rates =
+      limiter.exempt(workspaceId) || hosts.live.permanent(workspaceId)
+        ? undefined
+        : new ClientRateGuard({
+            workspaceId,
+            limiter,
+            notify: (notice) => socket.send(JSON.stringify(notice)),
+            close: () => {
+              limitCloses.workspace_rate_limited += 1
+              socket.end(WORKSPACE_RATE_LIMITED_CLOSE.code, WORKSPACE_RATE_LIMITED_CLOSE.reason)
+            },
+          })
     const id = wireClientSocket(socket, native.data.url, live.registry, {
       userId: native.data.userId,
       userRole: native.data.userRole,
       sendBudget: sockets.sendBudget,
+      ...(rates ? { rates } : {}),
     })
     connId = id
     if (id === undefined) sockets.forget(socket, native.data.credentialId)
@@ -615,6 +676,18 @@ export function attachWebSockets(
       if (admission.queued.length === 1) void admitDaemon(native, socket, message)
       return
     }
+    // OVER THE LINK'S FRAME RATE (POD-8459): held in order, and routed below when released.
+    const meter = native.data.meter
+    if (meter) {
+      meter.offer(message)
+      return
+    }
+    routeFrame(native, message)
+  }
+
+  /** A frame past admission and its link's rate: the ownership re-check, then its handler. */
+  function routeFrame(native: NativeServerWebSocket<SocketData>, message: string | Buffer): void {
+    if (native.data.closed) return
     // AFTER A STALL (POD-8469): the frames behind it wait, in order, for the re-read of the
     // live holders, and a frame of a workspace found lost is dropped below.
     if (deferredFrames.length > 0) {
@@ -686,6 +759,7 @@ export function attachWebSockets(
   function closeSocket(native: NativeServerWebSocket<SocketData>): void {
     if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
     native.data.closed = true
+    native.data.meter?.dispose()
     const socket = native.data.socket
     if (!socket) {
       releaseHolds(native.data, false)

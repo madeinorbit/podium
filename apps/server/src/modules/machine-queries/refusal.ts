@@ -13,6 +13,8 @@ const REFUSAL_CODES: Record<MachineQueryReason, RefusalCode> = {
   'unsafe-link': 'PRECONDITION_FAILED',
   forbidden: 'FORBIDDEN',
   busy: 'TOO_MANY_REQUESTS',
+  // POD-8459: answered 429, like `busy`; the reason names it.
+  'workspace-rate-limited': 'TOO_MANY_REQUESTS',
   timeout: 'TIMEOUT',
   'link-lost': 'SERVICE_UNAVAILABLE',
   cancelled: 'CLIENT_CLOSED_REQUEST',
@@ -33,6 +35,7 @@ const REFUSAL_SENTENCES: Record<MachineQueryReason, string> = {
   'unsafe-link': 'The connection to the machine may not carry a secret.',
   forbidden: 'You may not do this on that machine.',
   busy: 'Too many requests to the machine. Try again.',
+  'workspace-rate-limited': 'This workspace is asking its machines too often. Try again shortly.',
   timeout: 'The machine did not answer in time.',
   'link-lost': 'The connection to the machine dropped. Try again.',
   cancelled: 'The request was cancelled.',

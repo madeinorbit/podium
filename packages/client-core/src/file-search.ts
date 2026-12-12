@@ -30,6 +30,7 @@ export async function searchMachineFiles(
         'machine-too-old',
         'unknown-kind',
         'busy',
+        'workspace-rate-limited',
         'timeout',
         'link-lost',
         'cancelled',

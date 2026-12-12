@@ -122,6 +122,8 @@ export function machineQueryReasonText(
       return error.message.length > 0 ? error.message : `You may not do this on ${name}.`
     case 'busy':
       return `Too many requests to ${name}. Try again.`
+    case 'workspace-rate-limited':
+      return 'This workspace is asking its machines too often. Try again shortly.'
     case 'timeout':
       return `${name} did not answer in time.`
     case 'link-lost':

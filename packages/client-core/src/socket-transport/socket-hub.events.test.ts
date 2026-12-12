@@ -90,6 +90,7 @@ describe('SocketHub dispatch exhaustiveness (type-level)', () => {
     activityFeedSnapshot: noop,
     activityFeedUpdate: noop,
     activityFeedClosed: noop,
+    rateLimited: noop,
   }
 
   it('a mock future ServerMessage member without a handler fails compilation', () => {

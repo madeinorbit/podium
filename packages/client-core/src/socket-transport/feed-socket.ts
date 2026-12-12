@@ -26,6 +26,7 @@ import {
 } from '@podium/protocol'
 import {
   WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
   type WorkspaceClose,
   workspaceCloseOf,
 } from '../live-connection/workspace-close'
@@ -458,6 +459,8 @@ export class FeedSocket {
       this.workspaceClose = workspaceCloseOf(cause)
       if (this.workspaceClose === 'connection-limit')
         this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
+      if (this.workspaceClose === 'rate-limited')
+        this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
       if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
     }
     this.setWelcomed(false)

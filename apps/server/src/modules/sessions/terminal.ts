@@ -19,6 +19,7 @@ import {
   type SendSequenceSource,
   SequenceBinary,
 } from '../../gateway/ordered-client-send'
+import { workspaceRates } from '../../workspace-rates'
 import { perfPrincipal } from '../perf/principal'
 import { perf } from '../perf/registry'
 import { type CachedPicture, PictureCache } from './picture-cache'
@@ -711,9 +712,16 @@ export class SessionTerminal {
     this.forwardedOutput = true
     this.pictureCache.appendData(seq, normalized)
     const fanout: OutputFanout = {}
+    const rates = workspaceRates()
     for (const client of this.clients.values()) {
       // An owed viewer gets these bytes in its tail, not live.
       if (this.owed.has(client.id)) continue
+      // OVER THE WORKSPACE'S OUTPUT RATE (POD-8459): not sent, as if the viewer's lossy sink
+      // dropped it, so a pictures session owes the viewer its latest screen (latest wins).
+      if (!rates.admit(client.workspaceId, 'terminalOutputBytes', normalized.byteLength)) {
+        this.dropHandler(client)?.()
+        continue
+      }
       this.sendOutput(client, seq, normalized, true, fanout, this.dropHandler(client))
     }
     // No count and no shell timer here (POD-7679): the daemon keeps the session's activity and

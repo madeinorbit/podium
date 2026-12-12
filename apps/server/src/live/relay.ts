@@ -1688,6 +1688,7 @@ export class SessionRegistry {
     const desktopFrame = desktopFrameRead(desktopTopic)
     const machineQueries = new MachineQueryService({
       store: this.store,
+      workspaceId: this.store.workspaceId,
       link: (machineId) => machines.daemonLink(machineId),
       linkSupports: machineQueryLink,
       linkOffers: (machineId, capability) =>

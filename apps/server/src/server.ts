@@ -255,6 +255,12 @@ import {
 } from './workspace-host'
 import { resolveWorkspaceLimits, type WorkspaceLimits } from './workspace-limits'
 import { loggedWorkspace } from './workspace-log-context'
+import {
+  configureWorkspaceRates,
+  resolveWorkspaceRates,
+  WorkspaceRateLimiter,
+  type WorkspaceRates,
+} from './workspace-rates'
 import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
@@ -429,6 +435,10 @@ export function registerVersionRoute(
       readonly registriesConstructed: number
       /** The process's limits (POD-8093). */
       readonly limits?: WorkspaceLimits
+      /** The process's traffic rates (POD-8459). */
+      readonly rates?: WorkspaceRates
+      /** What each rate refused since start (POD-8459): dropped, held, or answered 429. */
+      readonly rateRefusals?: Readonly<Record<string, number>>
       /**
        * Refusals since start that no host counts (POD-8093): dials refused
        * `admission_refused`, sockets closed for their workspace's limit. A host's own are in
@@ -1026,6 +1036,13 @@ async function bootServer(
   // THE LIMITS (POD-8093, workspace-limits.ts): read once; a malformed setting fails the start.
   const workspaceLimits = resolveWorkspaceLimits(process.env, opts.workspaceLimits)
   workspaceWriteMetrics.resize(workspaceLimits.maxLoaded)
+  // THE TRAFFIC RATES (POD-8459, workspace-rates.ts): read once, like the limits; none applies
+  // to a workspace held permanently. One limiter per process, read by every site it guards.
+  const workspaceRateLimiter = new WorkspaceRateLimiter({
+    rates: resolveWorkspaceRates(process.env, opts.workspaceRates),
+    exempt: (id) => permanentIds.some((held) => held === id),
+  })
+  configureWorkspaceRates(workspaceRateLimiter)
   // THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts): hosted only. The caller's
   // address is the router's `x-forwarded-for` entry, else the socket peer.
   const admissionRefusals = hosted ? new AdmissionRefusals() : undefined
@@ -1583,6 +1600,9 @@ async function bootServer(
       registriesConstructed: SessionRegistry.constructed,
       // POD-8093: the limits and the refusals by code since start; process totals only.
       limits: workspaceLimits,
+      // POD-8459: the rates, and what each refused since start (process totals, no ids).
+      rates: workspaceRateLimiter.rates,
+      rateRefusals: { ...workspaceRateLimiter.refused },
       refusals: {
         ...(admissionRefusals
           ? { admission_refused: admissionRefusals.totals().blocked }
@@ -1590,6 +1610,7 @@ async function bootServer(
         ...(socketLimitCloses?.() ?? {
           workspace_connection_limit: 0,
           workspace_machine_limit: 0,
+          workspace_rate_limited: 0,
         }),
       },
       admissionRefusalsRecorded: admissionRefusals?.totals().recorded ?? 0,

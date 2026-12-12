@@ -20,8 +20,10 @@ import {
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import {
+  configureWorkspaceActivity,
   countWorkspaceStatement,
   recordWorkspaceEntry,
+  recordWorkspaceLoopTime,
   resetWorkspaceActivity,
 } from './workspace-activity'
 import type { HostedWorkspaceFigures } from './workspace-host'
@@ -117,7 +119,7 @@ describe('the operator routes', () => {
       process: { holderId: string; loopDelayMs: unknown }
       workspaces: Record<string, unknown>[]
     }
-    expect(body.process).toEqual({ holderId: 'holder-1', loopDelayMs: null })
+    expect(body.process).toEqual({ holderId: 'holder-1', loopDelayMs: null, topLoopTime: [] })
     expect(body.workspaces).toEqual([
       {
         workspaceId: A,
@@ -137,6 +139,7 @@ describe('the operator routes', () => {
           job: { count: 1, wallMs: 100 },
         },
         statementsLastMinute: 2,
+        loopMsLastMinute: 0,
       },
       {
         workspaceId: B,
@@ -149,8 +152,41 @@ describe('the operator routes', () => {
           job: { count: 0, wallMs: 0 },
         },
         statementsLastMinute: 0,
+        loopMsLastMinute: 0,
       },
     ])
+  })
+
+  it('name the workspaces that took the most loop time in the last minute, most first (POD-8459)', async () => {
+    let now = 1_000_000
+    configureWorkspaceActivity({ now: () => now })
+    // Twelve workspaces; A takes the most, B next, and the eleventh and twelfth the least.
+    recordWorkspaceLoopTime(A, 900)
+    recordWorkspaceLoopTime(B, 400)
+    const others = Array.from({ length: 10 }, (_, i) => asWorkspaceId(`ws_other_${i}`))
+    for (const [i, id] of others.entries()) recordWorkspaceLoopTime(id, 100 - i)
+    const read = async () => {
+      const response = await app().request('/operator/workspaces', {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      return (await response.json()) as {
+        process: { topLoopTime: { workspaceId: string; loopMs: number }[] }
+        workspaces: { workspaceId: string; loopMsLastMinute: number }[]
+      }
+    }
+    const first = await read()
+    expect(first.process.topLoopTime).toHaveLength(10)
+    expect(first.process.topLoopTime.slice(0, 3)).toEqual([
+      { workspaceId: A, loopMs: 900 },
+      { workspaceId: B, loopMs: 400 },
+      { workspaceId: others[0], loopMs: 100 },
+    ])
+    expect(first.process.topLoopTime.map((entry) => entry.workspaceId)).not.toContain(others[9])
+    expect(first.workspaces.find((entry) => entry.workspaceId === A)?.loopMsLastMinute).toBe(900)
+    // A minute later the loop time has aged out.
+    now += 61_000
+    recordWorkspaceLoopTime(B, 5)
+    expect((await read()).process.topLoopTime).toEqual([{ workspaceId: B, loopMs: 5 }])
   })
 
   it('lists live control in flight and a busy query even with no other workspace activity', async () => {
@@ -253,6 +289,7 @@ describe("a member's perf snapshot", () => {
     recordWorkspaceEntry(A, 'request', 30)
     recordWorkspaceEntry(B, 'job', 30)
     countWorkspaceStatement(B)
+    recordWorkspaceLoopTime(B, 50)
     const snapshot: PerfSnapshot = PERF_QUERIES.snapshot.run(
       {
         perf: new PerfRegistry(),
@@ -264,7 +301,14 @@ describe("a member's perf snapshot", () => {
     )
     const text = JSON.stringify(snapshot)
     expect(text).not.toContain(B)
-    for (const key of ['statementsLastMinute', 'wallMs', 'requestWallMs', 'sessionsInMemory'])
+    for (const key of [
+      'statementsLastMinute',
+      'wallMs',
+      'requestWallMs',
+      'sessionsInMemory',
+      'loopMsLastMinute',
+      'topLoopTime',
+    ])
       expect(text).not.toContain(key)
   })
 })

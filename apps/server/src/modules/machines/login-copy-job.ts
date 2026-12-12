@@ -76,6 +76,7 @@ const AGAIN_LATER: ReadonlySet<MachineQueryReason> = new Set<MachineQueryReason>
   'timeout',
   'link-lost',
   'busy',
+  'workspace-rate-limited',
   'cancelled',
   'failed',
 ])

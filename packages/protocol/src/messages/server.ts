@@ -33,6 +33,7 @@ import {
   GeometryMessage,
   OutputFrameMessage,
   PongMessage,
+  RateLimitedMessage,
   TerminalOutcomeMessage,
   WelcomeMessage,
 } from './terminal'
@@ -64,6 +65,7 @@ export const ServerMessage = z.discriminatedUnion('type', [
   SessionDraftChangedMessage,
   HostMetricsChangedMessage,
   PongMessage,
+  RateLimitedMessage,
   AttentionEventMessage,
   TranscriptDeltaMessage,
   TurnPreviewMessage,

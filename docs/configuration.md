@@ -491,6 +491,26 @@ naming it. None applies to a workspace held permanently (a self-hosted server's 
 | `PODIUM_WORKSPACE_CLIENT_SOCKETS` | 200 | Open `/client` sockets of one workspace in one process. One more is accepted and closed at once with 4429 `workspace_connection_limit`. |
 | `PODIUM_WORKSPACE_DAEMON_LINKS` | 100 | Open daemon links (`/daemon`, `/machine`) of one workspace in one process. One more is closed after its first frame with 4430 `workspace_machine_limit`. |
 
+**Traffic rates per workspace and per socket** (POD-8459), so that one workspace's traffic cannot
+take a shared process's event loop from the others. Each is a token bucket in the process's memory
+that holds 4 seconds of its rate (the burst), refilled as it is read; no statement is run for it.
+Counting is per process: they protect that process's own loop. Each is a process setting read once
+at start; a malformed value fails the start, naming it. None applies to a workspace held
+permanently (a self-hosted server's one workspace).
+
+| Setting | Default | Per | Over the rate |
+|---|---|---|---|
+| `PODIUM_WORKSPACE_CLIENT_FRAMES_PER_SECOND` | 50 | `/client` socket | The frame is dropped unread, and the socket gets one `rateLimited` notice a second at most. A socket whose drops go on, with no second free of them, for 30 seconds is closed with 4431 `workspace_rate_limited`; a client app redials it after 5 seconds and shows it as reconnecting. Its liveness `ping` is not counted. |
+| `PODIUM_WORKSPACE_DAEMON_FRAMES_PER_SECOND` | 500 | daemon link | The frame is held, in order, and handled as the bucket refills: never dropped. A link holding more than 32 MiB of frames is closed with 4431; its machine redials and sends the reports the server has not confirmed again. |
+| `PODIUM_WORKSPACE_TERMINAL_INPUT_BYTES_PER_SECOND` | 65536 | workspace | The input is dropped, with the same notice. |
+| `PODIUM_WORKSPACE_TERMINAL_OUTPUT_BYTES_PER_SECOND` | 4194304 | workspace, all viewers summed | The frame is not sent to that viewer, as if its socket were slow: on a session with pictures the viewer is sent the latest screen instead. |
+| `PODIUM_WORKSPACE_MACHINE_QUERIES_PER_SECOND` | 20 | workspace | The query is refused `workspace-rate-limited` (429), before it reaches the machine. |
+| `PODIUM_WORKSPACE_MACHINE_COMMANDS_PER_SECOND` | 10 | workspace | The creation is refused `workspace-rate-limited` (429 where it answers a request). A command that exists already does not count, and a command that stops work is never refused. |
+
+`/version` reports the rates and what each refused since start, as process totals. The operator
+route `GET /operator/workspaces` reports each workspace's event-loop time in the last minute and
+the ten workspaces that took the most (`process.topLoopTime`).
+
 An `api` process has no load gate, no capacity and no socket limit: a workspace's data loads on the
 first request that names it, and a request that admitted nobody (answered 401, or refused by the
 workspace's member check) drops it at once. Three more limits have no setting:

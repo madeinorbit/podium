@@ -48,6 +48,7 @@ import {
 } from '@podium/protocol'
 import {
   WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
   type WorkspaceClose,
   workspaceCloseOf,
 } from '../live-connection/workspace-close'
@@ -810,6 +811,8 @@ export class SocketHub {
       this.workspaceClose = workspaceCloseOf(cause)
       if (this.workspaceClose === 'connection-limit')
         this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
+      if (this.workspaceClose === 'rate-limited')
+        this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
       if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
     }
     this.notifyConnections()
@@ -830,6 +833,8 @@ export class SocketHub {
       // the server or the path between.
       if (this.workspaceClose === 'redial-now')
         log.info('workspace moved — reconnecting', { retryInMs, ...cause })
+      else if (this.workspaceClose === 'rate-limited')
+        log.info('socket over its rate limit — reconnecting', { retryInMs, ...cause })
       else log.warn('socket closed — reconnecting', { retryInMs, code: null, ...cause })
     }
   }
@@ -1721,6 +1726,14 @@ export class SocketHub {
         this.armStaleTimer()
         this.evaluateHealth()
       }
+    },
+    // POD-8459: the server dropped frames past this socket's rate (at most one notice a second).
+    // Advisory: a socket that stays over is closed with 4431 and redials after a pause.
+    rateLimited: (msg) => {
+      log.info('the server dropped frames over this socket’s rate limit', {
+        limit: msg.limit,
+        retryAfterMs: msg.retryAfterMs,
+      })
     },
     welcome: (msg) => {
       this.workspaceClose = undefined

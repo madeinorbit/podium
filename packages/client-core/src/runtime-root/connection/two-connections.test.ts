@@ -15,6 +15,8 @@ import {
   WORKSPACE_CONNECTION_LIMIT_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_RATE_LIMITED_CLOSE,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PodiumClientApi } from '../../api'
@@ -268,6 +270,47 @@ describe('workspace close decisions on both live sockets', () => {
         expect(h.live.connection.reason).toBeUndefined()
         stopAuth()
         stopObserve()
+      })
+
+      it(`${path} redials 5 s after a rate-limit close 4431, as reconnecting, with no sign-in check or error (cold=${cold})`, () => {
+        vi.useFakeTimers()
+        const h = setup()
+        if (cold) {
+          h.connection.start()
+          vi.advanceTimersByTime(0)
+        } else h.up()
+        const before = h.count(path)
+        const check = vi.fn(),
+          signedOut = vi.fn(),
+          refused = vi.fn(),
+          disconnected = vi.fn()
+        const stopAuth = watchSignIn(h.connection.hub, { check, onSignedOut: signedOut })
+        const stopObserve = observeLiveConnection(h.connection.hub, {
+          onReconnectRefused: refused,
+          onDisconnected: disconnected,
+        })
+        h.newest(path).closedBy(
+          WORKSPACE_RATE_LIMITED_CLOSE.code,
+          WORKSPACE_RATE_LIMITED_CLOSE.reason,
+        )
+        expect(h.state()).toBe('connecting')
+        expect(h.live.connection.reason).toBe('rate-limited')
+        expect(check).not.toHaveBeenCalled()
+        expect(signedOut).not.toHaveBeenCalled()
+        expect(refused).not.toHaveBeenCalled()
+        expect(disconnected).not.toHaveBeenCalled()
+        stopAuth()
+        stopObserve()
+        // A wake does not overtake the wait the close asked for.
+        h.connection.hub.wake()
+        vi.advanceTimersByTime(WORKSPACE_RATE_LIMITED_RETRY_MS - 1)
+        expect(h.count(path)).toBe(before)
+        vi.advanceTimersByTime(1)
+        expect(h.count(path)).toBe(before + 1)
+        h.newest(path).open()
+        h.newest(path).welcome()
+        h.state()
+        expect(h.live.connection.reason).toBeUndefined()
       })
 
       it(`${path} reports 4429 and holds all wake retries for 30 seconds (cold=${cold})`, () => {

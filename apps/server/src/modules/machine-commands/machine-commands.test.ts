@@ -14,10 +14,17 @@ import type {
 } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { clientRefusalCode } from '../../client-refusal'
 import type { SessionStore } from '../../store'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
+import {
+  configureWorkspaceRates,
+  DEFAULT_WORKSPACE_RATES,
+  resetWorkspaceRates,
+  WorkspaceRateLimiter,
+} from '../../workspace-rates'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MachineNudges } from '../machine-nudges'
 import {
@@ -395,6 +402,50 @@ describe('the backlog (POD-7907)', () => {
     await mark(M1, 0)
     expect(commandsSent(M1)).toHaveLength(64)
     expect(commandsSent(M1).map((c) => c.seq)).toEqual(Array.from({ length: 64 }, (_, i) => i + 1))
+  })
+})
+
+describe("the workspace's creation rate (POD-8459)", () => {
+  afterEach(() => resetWorkspaceRates())
+  const createIn = (id: string, kind: MachineCommandKind = 'test.probe') =>
+    createMachineCommand(
+      h.store,
+      { id, machineId: M1, kind, partition: `session:${id}`, body: { n: 1 } },
+      { kinds: h.kinds, now: h.clock },
+    )
+
+  it('refuses workspace-rate-limited (429) past the rate; an existing id and a stop kind pass', async () => {
+    let now = 0
+    // 1 a second: a burst of 4.
+    const limiter = new WorkspaceRateLimiter({
+      rates: { ...DEFAULT_WORKSPACE_RATES, machineCommands: 1 },
+      now: () => now,
+    })
+    configureWorkspaceRates(limiter)
+    for (let i = 0; i < 4; i++) expect((await createIn(`r${i}`)).created).toBe(true)
+    const refused = await createIn('r4').catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(MachineCommandRefusedError)
+    expect(refused).toMatchObject({ refusal: 'workspace-rate-limited' })
+    expect(clientRefusalCode(refused)).toBe('TOO_MANY_REQUESTS')
+    expect(await h.store.machineCommands.get('r4')).toBeFalsy()
+    // The same id again is no creation: it is returned, not refused.
+    expect((await createIn('r0')).created).toBe(false)
+    // A kind that stops work is never refused for the rate.
+    h.kinds.define({
+      kind: 'session.park',
+      schema: z.object({ n: z.number() }),
+      neverRefusedForBacklog: true,
+    })
+    expect((await createIn('stop', 'session.park')).created).toBe(true)
+    expect(limiter.refused.machineCommands).toBe(1)
+    now = 1_000
+    expect((await createIn('r5')).created).toBe(true)
+  })
+
+  it('other refusals keep their own code', () => {
+    expect(
+      clientRefusalCode(new MachineCommandRefusedError('machine-backlog-full', 'full')),
+    ).toBeUndefined()
   })
 })
 

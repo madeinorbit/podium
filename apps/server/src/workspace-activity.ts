@@ -3,9 +3,17 @@
  *
  * Per workspace and per entry point (a bound HTTP request, a socket frame, a job run): how many
  * settled and their summed wall time from start to settle; and how many statements the process
- * ran in the workspace's log context (`workspace-log-context.ts`) in the last minute. No CPU
- * figure: the synchronous slice before a handler's first `await` would be a misleading lower
- * bound. No memory figure (operator decision 4).
+ * ran in the workspace's log context (`workspace-log-context.ts`) in the last minute. No memory
+ * figure (operator decision 4).
+ *
+ * LOOP TIME (POD-8459): the event-loop time the process spent on the workspace in the last
+ * minute, so the operator can name the workspace that holds a shared loop. It is the synchronous
+ * time of the work entered in the workspace's log context: a socket's `open`, `message` and
+ * `close` (with the frame's dispatch and the terminal output it fans out), the release of a
+ * daemon link's held frames, a bound HTTP request up to its first `await`, and a machine query's
+ * dispatch on the internal pipe. Work that resumes after an `await` is not attributed (Bun has no
+ * hook for it), so the figure is a lower bound; for a flood of frames it is most of the cost.
+ * {@link topWorkspacesByLoopTime} lists the ten that used the most.
  *
  * Two readers, and only these: the operator route (`GET /operator/workspaces`, operator-routes.ts)
  * and one log line per workspace per interval. They are not in the perf feed, not on `/version`,
@@ -50,7 +58,18 @@ export interface WorkspaceActivityFigures {
   readonly statementsLastMinute: number
   /** Calls refused at this process's machine query listener since tracking began. */
   readonly pipeBusy: number
+  /** Event-loop time spent on the workspace in the last 60 seconds, ms (a lower bound). */
+  readonly loopMsLastMinute: number
 }
+
+/** One workspace's loop time in the last minute. */
+export interface WorkspaceLoopTime {
+  readonly workspaceId: WorkspaceId
+  readonly loopMs: number
+}
+
+/** How many workspaces {@link topWorkspacesByLoopTime} lists. */
+export const TOP_LOOP_WORKSPACES = 10
 
 /** The process's event-loop delay, ms, when this process measures it. */
 export interface LoopDelay {
@@ -73,6 +92,10 @@ interface Tracked {
   /** Statements per second over the last minute: `seconds[i]` is the second `counts[i]` counts. */
   readonly seconds: Float64Array
   readonly counts: Float64Array
+  /** Loop time over the last minute, ms, by second the same way. */
+  readonly loopSeconds: Float64Array
+  readonly loopMs: Float64Array
+  windowLoopMs: number
 }
 
 const counters = (): Record<WorkspaceEntryPoint, Counter> => ({
@@ -128,6 +151,9 @@ function touch(workspaceId: WorkspaceId, now: number, recent: boolean): Tracked 
       pipeBusy: 0,
       seconds: new Float64Array(STATEMENT_SECONDS).fill(-1),
       counts: new Float64Array(STATEMENT_SECONDS),
+      loopSeconds: new Float64Array(STATEMENT_SECONDS).fill(-1),
+      loopMs: new Float64Array(STATEMENT_SECONDS),
+      windowLoopMs: 0,
     }
   } else tracked.delete(workspaceId)
   tracked.set(workspaceId, entry)
@@ -171,14 +197,68 @@ export function countWorkspaceStatement(workspaceId: WorkspaceId): void {
   record.counts[slot] = (record.counts[slot] ?? 0) + 1
 }
 
-function statementsLastMinute(record: Tracked, now: number): number {
+/** `ms` of event-loop time went to `workspaceId` (POD-8459). Not moved to most recent. */
+export function recordWorkspaceLoopTime(workspaceId: WorkspaceId | string, ms: number): void {
+  if (!(ms > 0)) return
+  const now = settings.now()
+  const record = touch(workspaceId as WorkspaceId, now, false)
+  record.windowLoopMs += ms
+  const second = Math.floor(now / 1000)
+  const slot = second % STATEMENT_SECONDS
+  if (record.loopSeconds[slot] !== second) {
+    record.loopSeconds[slot] = second
+    record.loopMs[slot] = 0
+  }
+  record.loopMs[slot] = (record.loopMs[slot] ?? 0) + ms
+}
+
+/**
+ * Run `fn` and count its synchronous time as `workspaceId`'s loop time. Returns what `fn`
+ * returned; a promise is not waited for (its continuations are not attributed).
+ */
+export function measureWorkspaceLoop<T>(workspaceId: WorkspaceId | string, fn: () => T): T {
+  const startedAt = performance.now()
+  try {
+    return fn()
+  } finally {
+    recordWorkspaceLoopTime(workspaceId, performance.now() - startedAt)
+  }
+}
+
+/** The sum over the last 60 seconds of a per-second ring. */
+function lastMinute(seconds: Float64Array, values: Float64Array, now: number): number {
   const second = Math.floor(now / 1000)
   let sum = 0
   for (let slot = 0; slot < STATEMENT_SECONDS; slot++) {
-    const at = record.seconds[slot] ?? -1
-    if (at > second - STATEMENT_SECONDS && at <= second) sum += record.counts[slot] ?? 0
+    const at = seconds[slot] ?? -1
+    if (at > second - STATEMENT_SECONDS && at <= second) sum += values[slot] ?? 0
   }
   return sum
+}
+
+function statementsLastMinute(record: Tracked, now: number): number {
+  return lastMinute(record.seconds, record.counts, now)
+}
+
+function loopMsLastMinute(record: Tracked, now: number): number {
+  return Math.round(lastMinute(record.loopSeconds, record.loopMs, now) * 10) / 10
+}
+
+/**
+ * The workspaces that took the most event-loop time in the last minute, most first, at most
+ * {@link TOP_LOOP_WORKSPACES}. For the operator only (operator-routes.ts): never in a member's
+ * perf snapshot, never on `/version`.
+ */
+export function topWorkspacesByLoopTime(limit = TOP_LOOP_WORKSPACES): WorkspaceLoopTime[] {
+  const now = settings.now()
+  const all: WorkspaceLoopTime[] = []
+  for (const [workspaceId, record] of tracked) {
+    const loopMs = loopMsLastMinute(record, now)
+    if (loopMs > 0) all.push({ workspaceId, loopMs })
+  }
+  return all
+    .sort((a, b) => b.loopMs - a.loopMs || a.workspaceId.localeCompare(b.workspaceId))
+    .slice(0, limit)
 }
 
 /** The figures of one workspace, or undefined when it did nothing here since it was loaded. */
@@ -193,6 +273,7 @@ export function workspaceActivityFigures(
     entries,
     statementsLastMinute: statementsLastMinute(record, settings.now()),
     pipeBusy: record.pipeBusy,
+    loopMsLastMinute: loopMsLastMinute(record, settings.now()),
   }
 }
 
@@ -235,10 +316,12 @@ function report(workspaceId: WorkspaceId, record: Tracked, now: number): void {
       jobs: window.job.count,
       jobWallMs: Math.round(window.job.wallMs),
       statements: record.windowStatements,
+      loopMs: Math.round(record.windowLoopMs),
       ...(delay === undefined ? {} : { loopDelayMs: delay }),
     })
   }
   record.window = counters()
   record.windowStart = now
   record.windowStatements = 0
+  record.windowLoopMs = 0
 }

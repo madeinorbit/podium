@@ -6,7 +6,9 @@
  *   held in memory, load duration, calls in flight and busy answers on the internal pipe,
  *   statements in the last minute, and per entry point (requests,
  *   socket frames, job runs) the count and the summed wall time from start to settle; the
- *   process's event-loop delay beside them (when the process measures it).
+ *   process's event-loop delay beside them (when the process measures it). Per workspace its
+ *   loop time in the last minute, and beside the process the ten workspaces that took the most
+ *   loop time in the last minute (`topLoopTime`, POD-8459): the noisy neighbour, by name.
  * - `POST /operator/workspaces/<id>/drain`: drain the workspace from this process, reason
  *   `moved`, in the order of POD-8102 (the live host first, whose close releases its hold on the
  *   data composition, then the data host). Its next connection loads it again, here or elsewhere.
@@ -36,6 +38,7 @@ import type { Hono } from 'hono'
 import {
   type EntryFigures,
   processLoopDelay,
+  topWorkspacesByLoopTime,
   type WorkspaceEntryPoint,
   workspaceActivityFigures,
   workspacesWithActivity,
@@ -118,6 +121,8 @@ export interface OperatorWorkspaceFigures {
   readonly live: (HostFigures & Partial<LiveWorkspaceFigures>) | null
   readonly entries: Readonly<Record<WorkspaceEntryPoint, EntryFigures>>
   readonly statementsLastMinute: number
+  /** Event-loop time spent on it in the last minute, ms (POD-8459; a lower bound). */
+  readonly loopMsLastMinute: number
 }
 
 const NO_ENTRIES: Readonly<Record<WorkspaceEntryPoint, EntryFigures>> = {
@@ -172,6 +177,7 @@ export function operatorWorkspaceFigures(hosts: OperatorHosts): OperatorWorkspac
           : { ...(hostFigures(liveEntry) as HostFigures), ...hosts.live?.liveFigures(id) },
       entries: activity?.entries ?? NO_ENTRIES,
       statementsLastMinute: activity?.statementsLastMinute ?? 0,
+      loopMsLastMinute: activity?.loopMsLastMinute ?? 0,
     }
   })
 }
@@ -188,6 +194,7 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
       process: {
         holderId: deps.holderId,
         loopDelayMs: processLoopDelay() ?? null,
+        topLoopTime: topWorkspacesByLoopTime(),
       },
       workspaces: operatorWorkspaceFigures(deps.hosts),
     }),

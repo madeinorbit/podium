@@ -17,6 +17,8 @@ export const COMMAND_REASONS = {
     '{machine} has 5000 commands waiting. Bring it online or cancel some, then try again.',
   'partition-backlog-full':
     'Too many commands wait for the same thing on {machine}. Let them finish or cancel some, then try again.',
+  'workspace-rate-limited':
+    'This workspace is creating commands too fast. Nothing was sent to {machine}. Try again shortly.',
   'invalid-body': 'The server built a command {machine} cannot take. Report this as a bug.',
   'body-too-large': 'The command was too large to send to {machine}. Report this as a bug.',
   'unknown-kind':

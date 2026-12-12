@@ -14,13 +14,19 @@ import {
   TEST_ECHO_QUERY,
 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import '../fleet/dir-browse'
 import '../checkouts/query'
 import '../desktop/live-control'
 import '../desktop/sign-ins'
 import type { MachineLinkRow } from '../../store/machine-links'
+import {
+  configureWorkspaceRates,
+  DEFAULT_WORKSPACE_RATES,
+  resetWorkspaceRates,
+  WorkspaceRateLimiter,
+} from '../../workspace-rates'
 import '../files/asset-query'
 import '../files/machine-queries'
 import '../git/queries'
@@ -114,6 +120,7 @@ function harness(
     pipe?: ReturnType<typeof fakePipe>
     prepare?: Partial<ServerQueryKind<typeof TEST_ECHO_QUERY>>
     holderReads?: MachineQueryServiceDeps['holderReads']
+    workspaceId?: string
   } = {},
 ) {
   const kinds = createMachineQueryKinds()
@@ -131,6 +138,7 @@ function harness(
   const service = new MachineQueryService({
     store: {} as never,
     kinds,
+    ...(options.workspaceId === undefined ? {} : { workspaceId: options.workspaceId }),
     link: (machineId) => links.get(machineId),
     linkSupports: (machineId) => supports.has(machineId),
     linkOffers: (machineId, capability) => supports.has(machineId) && offers.has(capability),
@@ -295,6 +303,33 @@ describe('asking a machine', () => {
     service.close()
     await Promise.all(waiting)
     expect(service.inFlight).toBe(0)
+  })
+
+  it("refuses workspace-rate-limited over the workspace's query rate, sending nothing (POD-8459)", async () => {
+    let now = 0
+    // 1 a second: a burst of 4.
+    const limiter = new WorkspaceRateLimiter({
+      rates: { ...DEFAULT_WORKSPACE_RATES, machineQueries: 1 },
+      now: () => now,
+    })
+    configureWorkspaceRates(limiter)
+    const { service, queries, refusal } = harness({ workspaceId: WORKSPACE })
+    const waiting = Array.from({ length: 4 }, () =>
+      service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }).catch(() => undefined),
+    )
+    await vi.waitFor(() => expect(queries()).toHaveLength(4))
+    const refused = await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))
+    expect(refused.reason).toBe('workspace-rate-limited')
+    expect(queries()).toHaveLength(4)
+    expect(limiter.refused.machineQueries).toBe(1)
+    // Another workspace's queries are its own.
+    expect(limiter.admit('ws-2', 'machineQueries')).toBe(true)
+    // A second later one more goes out.
+    now = 1_000
+    void service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }).catch(() => undefined)
+    await vi.waitFor(() => expect(queries()).toHaveLength(5))
+    service.close()
+    await Promise.all(waiting)
   })
 
   it('a secret kind never crosses a link judged unsafe', async () => {
@@ -1341,3 +1376,5 @@ describe('a holder read (POD-8123)', () => {
     })
   })
 })
+
+afterEach(() => resetWorkspaceRates())

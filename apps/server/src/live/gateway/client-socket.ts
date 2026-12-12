@@ -26,6 +26,7 @@ import type { UserId, UserRole } from '@podium/model'
 import { ClientPtyInputMetadata, decodeBinaryEnvelope, parseClientMessage } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
 import { feedPrincipalOf } from '../../gateway/client-principal'
+import type { ClientRateGuard } from '../../gateway/client-rate-guard'
 import { OrderedClientSend, type OrderedSendBudget } from '../../gateway/ordered-client-send'
 import { CLIENT_PLANE_LIVENESS } from '../../gateway/plane-liveness'
 import { type GatewaySocket, warnDroppedFrame } from '../../gateway/ws-send'
@@ -35,6 +36,16 @@ import type { SessionRegistry } from '../relay'
 
 const log = createLogger('server:gateway')
 
+/** How a client's liveness ping begins on the wire (`JSON.stringify({ type: 'ping' })`). */
+const PING_PREFIX = '{"type":"ping"'
+
+/** The bytes a base64 text decodes to, without decoding it. */
+const base64ByteLength = (text: string): number =>
+  Math.max(
+    0,
+    Math.floor((text.length * 3) / 4) - (text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0),
+  )
+
 /** How the main authority is resolved for one upgrade, plus its fallbacks. */
 export interface ClientAuthorityOptions {
   /** Account resolved from the authenticated upgrade cookie. */
@@ -42,6 +53,11 @@ export interface ClientAuthorityOptions {
   userRole?: UserRole
   /** The queued bytes this socket reserves from: its workspace's share (POD-8093). */
   sendBudget?: OrderedSendBudget
+  /**
+   * The socket's rate limits (POD-8459, `gateway/client-rate-guard.ts`): its frames and its
+   * workspace's terminal input. Absent for a workspace held permanently: no limit.
+   */
+  rates?: ClientRateGuard
 }
 
 /**
@@ -87,8 +103,12 @@ export function wireClientSocket(
   })
   sink.describe(id)
   let failed = false
+  const rates = auth.rates
   ws.on('message', (raw) => {
     if (failed) return
+    // OVER THE SOCKET'S FRAME RATE (POD-8459): dropped before it is read. The liveness ping is
+    // not counted: dropping it would make a client that is merely busy drop its own socket.
+    if (rates && !(typeof raw === 'string' && raw.startsWith(PING_PREFIX)) && !rates.frame()) return
     try {
       if (typeof raw !== 'string') {
         const client = registry.clientGateway.registry.get(id)
@@ -112,6 +132,7 @@ export function wireClientSocket(
         try {
           const decoded = decodeBinaryEnvelope(raw, ClientPtyInputMetadata)
           if (decoded.payload.byteLength === 0) return
+          if (rates && !rates.input(decoded.payload.byteLength)) return
           if (perfKey) {
             perf.record(
               'phase',
@@ -152,6 +173,8 @@ export function wireClientSocket(
       // costs it. Parse is timed apart from routing because the two fail
       // differently: a slow parse is frame SIZE, a slow route is the handler.
       const parsed = measureTask('ws.client.parse', () => parseClientMessage(raw))
+      // Terminal input as text: its bytes count toward the workspace's input rate (POD-8459).
+      if (rates && parsed.type === 'input' && !rates.input(base64ByteLength(parsed.data))) return
       // Returned, so the socket plane counts the frame's wall time to its settle (POD-8104).
       const completion = measureTask(`ws.client.${parsed.type}`, () =>
         registry.clientGateway.routeClientFrame(id, parsed),

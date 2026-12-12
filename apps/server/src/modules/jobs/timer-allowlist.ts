@@ -69,6 +69,12 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: the one way a file under live/ arms an interval, so the live census counts it.',
   },
   {
+    file: 'gateway/daemon-frame-meter.ts',
+    name: 'DaemonFrameMeter.arm:this.timer',
+    reason:
+      'stays: armed only while one daemon link holds frames over its rate (POD-8459); it ends when the held frames are handled or the link closes.',
+  },
+  {
     file: 'gateway/rate-gate.ts',
     name: 'setTimeout:handle',
     reason:

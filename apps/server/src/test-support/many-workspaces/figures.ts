@@ -117,6 +117,9 @@ export interface VersionTotals {
     registriesConstructed: number
     limits?: { loadConcurrency: number; maxLoaded: number; clientSockets: number }
     refusals?: Record<string, number>
+    /** The traffic rates and what each refused since start (POD-8459). */
+    rates?: Record<string, number>
+    rateRefusals?: Record<string, number>
   }
 }
 
@@ -126,7 +129,12 @@ export async function versionOf(process: HarnessProcess): Promise<VersionTotals>
 }
 
 export interface OperatorView {
-  process: { holderId: string; loopDelayMs: LoopDelay | null }
+  process: {
+    holderId: string
+    loopDelayMs: LoopDelay | null
+    /** The ten workspaces with the most loop time in the last minute (POD-8459). */
+    topLoopTime?: { workspaceId: string; loopMs: number }[]
+  }
   workspaces: OperatorWorkspaceFigures[]
 }
 

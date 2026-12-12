@@ -226,6 +226,8 @@ function refusalText(error: MachineCommandRefusedError, name: string): string {
     case 'machine-backlog-full':
     case 'partition-backlog-full':
       return `machine '${name}' has too many operations waiting: this one was not sent and did not run. Ask again later.`
+    case 'workspace-rate-limited':
+      return `this workspace is creating operations too fast: this one was not sent to machine '${name}' and did not run. Ask again shortly.`
     default:
       return `the operation could not be stored for machine '${name}' (${error.refusal}): it did not run.`
   }

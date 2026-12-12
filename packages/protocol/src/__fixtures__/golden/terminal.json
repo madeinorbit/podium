@@ -771,6 +771,32 @@
       "encoded": "{\"type\":\"presence\",\"visible\":true}"
     },
     {
+      "schema": "RateLimitedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "rateLimited",
+        "limit": "clientFrames",
+        "retryAfterMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"rateLimited\",\"limit\":\"clientFrames\",\"retryAfterMs\":1}"
+    },
+    {
+      "schema": "RateLimitedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "rateLimited",
+        "limit": "clientFrames",
+        "retryAfterMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"rateLimited\",\"limit\":\"clientFrames\",\"retryAfterMs\":1}"
+    },
+    {
       "schema": "ReattachFailedMessage",
       "variant": "minimal",
       "wire": {

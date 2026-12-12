@@ -34,7 +34,10 @@ function ContinuityNoticeBody({
   const phase = useWorkspaceSyncPhase()
   const { profile } = useServerProfile()
   const offline =
-    !connected && reason !== 'redial-now' && (phase === 'offline' || phase === 'error')
+    !connected &&
+    reason !== 'redial-now' &&
+    reason !== 'rate-limited' &&
+    (phase === 'offline' || phase === 'error')
 
   const lines = [
     reason === 'connection-limit'

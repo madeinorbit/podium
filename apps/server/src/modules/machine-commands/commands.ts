@@ -13,10 +13,12 @@ import {
   type MachineCommandState,
 } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
+import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import { composedLedgerOf } from '../../composed-ledger'
 import type { LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
+import { workspaceRates } from '../../workspace-rates'
 import { nudgeMachine } from '../machine-nudges'
 import {
   commandFilesEnded,
@@ -70,8 +72,15 @@ export type MachineCommandRefusal =
   | 'unknown-kind'
   | 'invalid-body'
   | 'body-too-large'
+  /** The workspace created more commands a second in this process than it may (POD-8459). */
+  | 'workspace-rate-limited'
 
 export class MachineCommandRefusedError extends Error {
+  /** A rate refusal answers 429 where it travels through a procedure; the others keep theirs. */
+  get [CLIENT_REFUSAL](): RefusalCode | undefined {
+    return this.refusal === 'workspace-rate-limited' ? 'TOO_MANY_REQUESTS' : undefined
+  }
+
   constructor(
     readonly refusal: MachineCommandRefusal,
     message: string,
@@ -303,6 +312,17 @@ export async function createMachineCommand(
       throw new MachineCommandRefusedError(
         'unknown-kind',
         `no machine command kind '${input.kind}'`,
+      )
+    }
+    // THE WORKSPACE'S CREATION RATE IN THIS PROCESS (POD-8459, workspace-rates.ts). A command that
+    // exists already does not count; a kind that stops work is never refused, as for the backlog.
+    if (
+      !kind.neverRefusedForBacklog &&
+      !workspaceRates().admit(store.workspaceId, 'machineCommands')
+    ) {
+      throw new MachineCommandRefusedError(
+        'workspace-rate-limited',
+        'This workspace is creating machine commands too fast. Try again shortly.',
       )
     }
     if (!kind.schema.safeParse(input.body).success) {

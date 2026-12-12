@@ -42,7 +42,7 @@ import {
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
 import { runWithQueryRoute } from './store/executor/query-tags'
-import { recordWorkspaceEntry } from './workspace-activity'
+import { measureWorkspaceLoop, recordWorkspaceEntry } from './workspace-activity'
 import type { WorkspaceHold } from './workspace-host'
 import {
   type LogPrincipal,
@@ -892,14 +892,17 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     }
     const held = requestHolds.has(request)
     const entry = answer.entry
-    await runInWorkspaceLog(
-      workspaceId,
-      () =>
-        serveAsApi(
-          entry,
-          async () => await serveBound(c, next, { workspaceId, settle, held, fields, entry }),
-        ),
-      fields,
+    // Its loop time up to its first `await` is its workspace's (POD-8459).
+    await measureWorkspaceLoop(workspaceId, () =>
+      runInWorkspaceLog(
+        workspaceId,
+        () =>
+          serveAsApi(
+            entry,
+            async () => await serveBound(c, next, { workspaceId, settle, held, fields, entry }),
+          ),
+        fields,
+      ),
     )
   }
 

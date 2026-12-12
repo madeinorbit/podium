@@ -67,7 +67,7 @@ import {
 } from '@podium/protocol'
 import { z } from 'zod'
 import { runtimeCounters } from '../../runtime-health'
-import { recordPipeCall } from '../../workspace-activity'
+import { measureWorkspaceLoop, recordPipeCall } from '../../workspace-activity'
 
 const log = createLogger('server:machine-query-pipe')
 
@@ -306,7 +306,10 @@ async function answer(
   try {
     const parsed = RelayCall.safeParse(await request.json().catch(() => undefined))
     if (!parsed.success || parsed.data.workspaceId !== id) return badRequest()
-    return Response.json(await handlers.query(parsed.data, request.signal))
+    // Its dispatch is its workspace's loop time (POD-8459, workspace-activity.ts).
+    return Response.json(
+      await measureWorkspaceLoop(id, () => handlers.query(parsed.data, request.signal)),
+    )
   } finally {
     handlers.load.release(id)
   }

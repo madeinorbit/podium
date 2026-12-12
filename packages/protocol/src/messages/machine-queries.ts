@@ -96,6 +96,8 @@ export const MACHINE_QUERY_KIND_MAX = 128
  * - `unsafe-link`: a secret kind, and the link may not carry secrets.
  * - `forbidden`: the asker may not ask this of this machine.
  * - `busy`: too many queries in flight.
+ * - `workspace-rate-limited`: the workspace asked more queries a second than the server process
+ *   allows (POD-8459); try again shortly. An asker that does not know it reads it as `failed`.
  * - `timeout`: no answer within the time limit.
  * - `link-lost`: the link closed while the query waited.
  * - `cancelled`: the caller went away.
@@ -110,6 +112,7 @@ export const MACHINE_QUERY_REASONS = [
   'unsafe-link',
   'forbidden',
   'busy',
+  'workspace-rate-limited',
   'timeout',
   'link-lost',
   'cancelled',
