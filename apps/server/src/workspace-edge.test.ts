@@ -55,6 +55,7 @@ import {
   type WorkspaceEdge,
 } from './workspace-edge'
 import { HostRefusal } from './workspace-host'
+import { accountMemberTest } from './workspace-suspension'
 
 const ORIGIN = 'https://podium.test'
 
@@ -391,6 +392,138 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(await own.json()).toMatchObject({ error: code })
       expect(loads.splice(0)).toEqual(['ws_a'])
     }
+  })
+
+  describe('a suspended or deleted workspace (POD-8491)', () => {
+    /** The host's refusal per workspace; any other id is unknown. Every acquire is counted. */
+    let refused: Map<string, HostRefusal>
+    let acquires: string[]
+    let memberReads: string[]
+
+    beforeEach(() => {
+      refused = new Map()
+      acquires = []
+      memberReads = []
+      edge = createWorkspaceEdge({
+        mode: 'hosted',
+        sharedIdentity: { core: identityA.core, factsOf: memberOfRequest.factsOf },
+        accountMember: accountMemberTest({
+          credentials: identityA.core.credentials,
+          factsOf: memberOfRequest.factsOf,
+          activeMemberOfAccount: async (id, accountId) => {
+            memberReads.push(id)
+            return await A.database.activeMemberOfAccount(id, accountId)
+          },
+        }),
+        host: {
+          async acquire(id) {
+            acquires.push(id)
+            throw refused.get(id) ?? new HostRefusal('workspace_not_served', id)
+          },
+        },
+      })
+    })
+
+    const suspend = (kind: string, message = `${kind}: settle the invoice`) =>
+      refused.set(
+        'ws_a',
+        new HostRefusal('workspace_suspended', testWorkspaceId('ws_a'), {
+          suspension: { kind, message },
+        }),
+      )
+
+    /** Every bound HTTP route's and socket upgrade's answer for `id`, as text. */
+    async function answersFor(id: string, headers: Record<string, string>) {
+      const answers: Record<string, { status: number; body: string }> = {}
+      for (const entry of [...HTTP_BOUND, fallbackEntry('POST')]) {
+        const path = entry.path === '*' ? '/some/route' : samplePath(entry)
+        const response = await call(path, { ...headers, 'Podium-Workspace-Id': id })
+        answers[`http ${entry.path}`] = { status: response.status, body: await response.text() }
+      }
+      for (const entry of SOCKETS) {
+        const answer = await upgrade(`${samplePath(entry)}?workspace=${id}`, headers)
+        answers[`socket ${entry.path}`] =
+          answer.kind === 'refused' && 'refusal' in answer
+            ? { status: answer.refusal.status, body: JSON.stringify(answer.refusal.body) }
+            : { status: 0, body: answer.kind }
+      }
+      return answers
+    }
+
+    it('tells a member why, with the kind of the suspension as its reason', async () => {
+      for (const kind of ['billing', 'abuse', 'deletion']) {
+        suspend(kind)
+        const response = await call('/trpc/x', {
+          cookie: aliceCookie,
+          'Podium-Workspace-Id': 'ws_a',
+        })
+        expect(response.status, kind).toBe(403)
+        expect(await response.json(), kind).toEqual({
+          error: 'workspace_suspended',
+          reason: kind,
+          message: `${kind}: settle the invoice`,
+        })
+        expect(
+          await upgrade('/client', { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' }),
+        ).toMatchObject({
+          kind: 'refused',
+          refusal: { status: 403, body: { error: 'workspace_suspended', reason: kind } },
+        })
+      }
+      refused.set('ws_a', new HostRefusal('workspace_deleted', testWorkspaceId('ws_a')))
+      const deleted = await call('/sync/bootstrap', {
+        cookie: aliceCookie,
+        'Podium-Workspace-Id': 'ws_a',
+      })
+      expect(deleted.status).toBe(410)
+      expect(await deleted.json()).toMatchObject({ error: 'workspace_deleted' })
+    })
+
+    it('answers a non-member and a signed-out caller byte for byte as for an unknown id', async () => {
+      for (const state of ['suspended', 'deleted'] as const) {
+        if (state === 'suspended') suspend('abuse')
+        else refused.set('ws_a', new HostRefusal('workspace_deleted', testWorkspaceId('ws_a')))
+        for (const [caller, headers] of [
+          ['a non-member (Bea)', { cookie: beaCookie }],
+          ['a signed-out caller', {}],
+        ] as const) {
+          const named = await answersFor('ws_a', headers)
+          const unknown = await answersFor('ws_unknown', headers)
+          for (const key of Object.keys(unknown)) {
+            const nameless = (answer: { status: number; body: string } | undefined) => ({
+              status: answer?.status,
+              body: answer?.body.split('ws_a').join('<id>').split('ws_unknown').join('<id>'),
+            })
+            expect(nameless(named[key]), `${state}, ${caller}, ${key}`).toEqual(
+              nameless(unknown[key]),
+            )
+          }
+          // Nothing leaks a suspension or a deletion to them, on any entry point.
+          expect(JSON.stringify(named)).not.toMatch(/suspended|deleted|abuse/)
+        }
+      }
+    })
+
+    it('reads one member row and loads nothing to answer (the membership test)', async () => {
+      suspend('billing')
+      const answer = await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' })
+      expect(answer.status).toBe(403)
+      // The host was asked once and refused: no composition. One member row read.
+      expect(acquires).toEqual(['ws_a'])
+      expect(memberReads).toEqual(['ws_a'])
+      const alice = await A.users.byEmail('alice@example.test')
+      if (!alice?.accountId) throw new Error('alice has no account')
+      expect(await A.database.activeMemberOfAccount(testWorkspaceId('ws_a'), alice.accountId)).toBe(
+        true,
+      )
+      // Alice is no member of B, and an account nobody has is nobody's.
+      expect(await A.database.activeMemberOfAccount(testWorkspaceId('ws_b'), alice.accountId)).toBe(
+        false,
+      )
+      expect(await A.database.activeMemberOfAccount(testWorkspaceId('ws_a'), 'acct_nobody')).toBe(
+        false,
+      )
+    })
   })
 
   it('enforces a hosted plugin’s declared rows without help from the plugin', async () => {
