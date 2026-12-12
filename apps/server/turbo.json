@@ -3506,6 +3506,7 @@
         "src/machine-access.ts",
         "src/machine-capability-guard.test.ts",
         "src/machine-child-procedures.ts",
+        "src/machine-child.test.ts",
         "src/machine-child.ts",
         "src/machine-command-roles.test.ts",
         "src/machine-components.test.ts",
