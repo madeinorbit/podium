@@ -11,7 +11,7 @@ import { MachineRecordWrites } from './machine-record-writes'
 
 import type { GrantVerb } from '@podium/model'
 import { ALL_MEMBERS_GRANTEE, GRANT_VERBS } from '@podium/model'
-import { asc, eq, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, notExists, or, type SQL, sql } from 'drizzle-orm'
 import type { grants } from '../migrations/schema'
 import { operationLoader } from './executor/operation-loader'
 import type {
@@ -145,6 +145,43 @@ const grantsOfResources = preparedFamily((db, t, size: number) =>
         t.grants,
         eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
         inListOf(t.grants.resourceId, size),
+      ),
+    )
+    .orderBy(asc(t.grants.createdAt), asc(t.grants.grantee), asc(t.grants.verb))
+    .prepare(),
+)
+
+// THE GRANTS OF RESOURCES, LESS THE EDGES OF MEMBERS WHO MAY NOT ACT (POD-8449): what a live
+// drive check reads with each terminal frame. A disable keeps a member's edges (an enable gives
+// them back), so the gate drops them here, in the same statement: an anti-join on the member's
+// row by its key. A custody edge stays, so the shares of a disabled custodian's machine keep
+// their meaning for everyone else; a grantee with no member row (a group) is kept.
+const actingGrantsOfResources = preparedFamily((db, t, size: number) =>
+  db
+    .select()
+    .from(t.grants)
+    .where(
+      and(
+        inWorkspace(
+          t.grants,
+          eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
+          inListOf(t.grants.resourceId, size),
+        ),
+        or(
+          eq(t.grants.custody, true),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(t.users)
+              .where(
+                inWorkspace(
+                  t.users,
+                  eq(t.users.id, t.grants.grantee),
+                  or(isNotNull(t.users.disabledAt), isNotNull(t.users.removedAt)),
+                ),
+              ),
+          ),
+        ),
       ),
     )
     .orderBy(asc(t.grants.createdAt), asc(t.grants.grantee), asc(t.grants.verb))
@@ -521,6 +558,25 @@ export class GrantsRepository {
     resourceKind: string,
     resourceIds: readonly string[],
   ): Promise<Map<string, GrantRow[]>> {
+    return await this.listResourcesWith(grantsOfResources, resourceKind, resourceIds)
+  }
+
+  /**
+   * {@link listForResources} without the edges of a member who is disabled or removed, custody
+   * edges kept (POD-8449): the live drive check's read. The same one statement, live.
+   */
+  async listForResourcesOfActingGrantees(
+    resourceKind: string,
+    resourceIds: readonly string[],
+  ): Promise<Map<string, GrantRow[]>> {
+    return await this.listResourcesWith(actingGrantsOfResources, resourceKind, resourceIds)
+  }
+
+  private async listResourcesWith(
+    family: typeof grantsOfResources,
+    resourceKind: string,
+    resourceIds: readonly string[],
+  ): Promise<Map<string, GrantRow[]>> {
     const out = new Map<string, GrantRow[]>()
     const unique = [...new Set(resourceIds)]
     if (unique.length === 0) return out
@@ -531,7 +587,7 @@ export class GrantsRepository {
     for (let i = 0; i < unique.length; i += CHUNK) {
       const chunk = unique.slice(i, i + CHUNK)
       const size = inListSize(chunk.length)
-      const rows = await grantsOfResources(this.db, size).all(
+      const rows = await family(this.db, size).all(
         inListValues(chunk, size, 'in', { resourceKind }),
       )
       for (const r of rows) {

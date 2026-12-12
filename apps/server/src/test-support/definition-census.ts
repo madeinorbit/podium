@@ -178,6 +178,8 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/conversations/mirror.ts:lakeConversionArchived', ['start', 'after']],
   ['apps/server/src/store/transcript-costs.ts:costsOfIssues', SIZES],
   ['apps/server/src/store/grants.ts:grantsOfResources', SIZES],
+  // The live drive check's read (POD-8449): the same list, less disabled members' edges.
+  ['apps/server/src/store/grants.ts:actingGrantsOfResources', SIZES],
   // Credential management Task 4: the credentials a person was given, their
   // allowed machines, and the grants to a person or to all members.
   ['apps/server/src/store/credentials.ts:credentialsByIds', SIZES],

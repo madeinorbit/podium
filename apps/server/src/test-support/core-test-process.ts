@@ -5,6 +5,7 @@ import './core-test-openai-api'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { applyMembership } from '@podium/identity'
 import { addSink, createConsoleSink } from '@podium/logger'
 import {
   asAutomationId,
@@ -917,6 +918,20 @@ process.on('message', (command: CoreTestCommand) => {
           latest !== null &&
           (await withSecret(store, id, async (value) => value === 'FAKE-core-test-credential')),
       }
+    }
+    if (command.op === 'catchUpRemoved') {
+      // POD-8449: the version is above any the fixture's identity has written, below the column's
+      // integer bound, so the write applies once and a replay changes nothing.
+      await applyMembership(store.users.memberRows, {
+        memberId: command.memberId,
+        version: 2_000_000_000,
+        status: 'removed',
+        role: 'member',
+        accountId: null,
+        profile: null,
+        actor: { system: 'organisation' },
+      })
+      return null
     }
     if (command.op === 'connections') {
       return [...server.registry.clientGateway.registry.values()]

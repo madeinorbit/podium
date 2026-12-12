@@ -14,7 +14,7 @@
  * with the session row.
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import type { SessionId } from '@podium/model'
+import type { SessionId, UserId } from '@podium/model'
 
 const DOMAIN = 'podium.session-tool-token.v1'
 
@@ -81,4 +81,31 @@ export class SessionToolTokens {
     }
     return token
   }
+}
+
+/** What {@link sessionOfActingOwner} reads besides the token row. */
+export interface SessionToolCallerPorts extends SessionToolTokenPorts {
+  readonly sessions: {
+    loadSession(sessionId: SessionId): Promise<{ ownerUserId?: UserId } | undefined>
+  }
+  /** The owner's account, or `undefined` when they may not act (disabled, removed, no row). */
+  readonly users: { get(userId: UserId): Promise<object | undefined> }
+}
+
+/**
+ * THE SESSION A TOKEN NAMES, WHILE ITS OWNER MAY ACT (POD-8449). A token is its session's, and
+ * a session acts for its owner: once the owner is disabled or removed, every call their agents
+ * make answers like an unknown session's (`SessionPrincipals.capabilityForSession`), so the
+ * token is refused from the first request after that commit. Three reads by primary key: the
+ * token's row, the session's row and the owner's row; nothing is cached.
+ */
+export async function sessionOfActingOwner(
+  store: SessionToolCallerPorts,
+  token: string,
+): Promise<SessionId | undefined> {
+  const sessionId = await new SessionToolTokens(store).sessionOf(token)
+  if (sessionId === undefined) return undefined
+  const owner = (await store.sessions.loadSession(sessionId))?.ownerUserId
+  if (owner === undefined || (await store.users.get(owner)) === undefined) return undefined
+  return sessionId
 }

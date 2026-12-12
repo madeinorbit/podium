@@ -362,6 +362,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the grants on the resources of the IN list: a few each.',
   ],
   [
+    'apps/server/src/store/grants.ts:actingGrantsOfResources',
+    "Sorts the grants on the resources of the IN list, less disabled members' edges (POD-8449): a few each.",
+  ],
+  [
     'apps/server/src/store/grants.ts:grantsOfResourceKeys',
     'Sorts the grants on the resources of the two IN lists: a few each.',
   ],

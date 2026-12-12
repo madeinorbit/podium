@@ -1718,6 +1718,17 @@ export class MachinesService extends MachineReads {
   }
 
   /**
+   * {@link grantsForMachines} less the edges of members who are disabled or removed, custody
+   * edges kept, in the same one query (POD-8449): what the live drive check reads with each
+   * terminal frame, so a disable is refused from the first frame after its commit.
+   */
+  async actingGrantsForMachines(
+    machineIds: readonly MachineId[],
+  ): Promise<Map<string, { grantee: string; verb: string; custody?: boolean }[]>> {
+    return await this.deps.store.grants.listForResourcesOfActingGrantees('machine', machineIds)
+  }
+
+  /**
    * APPLY A `machineInventory` REPORT (POD-8005), in the report batch's transaction: save the
    * machine's inventory, and when it differs from the saved one, raise the install notices the
    * difference calls for in the same transaction, so each is raised exactly once and a crash

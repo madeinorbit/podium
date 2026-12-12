@@ -98,6 +98,7 @@ import type { HostMachine } from './host-machine'
 import { podiumCors } from './http-cors'
 import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
 import { PairingManager } from './hub/pairing'
+import { IDENTITY_MEMBERSHIP_CATCH_UP } from './identity/change-notice-refs'
 import {
   connectionFactsOf,
   type MemberOfRequest,
@@ -137,6 +138,7 @@ import { blobDeletionsFor } from './modules/files/delete-blobs-later'
 import { bindFileJobStorage } from './modules/files/job-storage'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
 import type { JobRunner } from './modules/jobs/runner'
+import { scheduleJob } from './modules/jobs/schedule'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import {
   LOCAL_PIPE_SECRET_ENV,
@@ -156,7 +158,7 @@ import {
   PortableStateFence,
   UNFENCED_PORTABLE_STATE,
 } from './modules/server-transfer/portable-fence'
-import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
+import { sessionOfActingOwner } from './modules/sessions/session-tool-tokens'
 import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
@@ -2016,7 +2018,7 @@ async function bootServer(
     },
     {
       resolveSession: async (token, request) =>
-        await new SessionToolTokens(workspaceOf<DataComposition>(request).store).sessionOf(token),
+        await sessionOfActingOwner(workspaceOf<DataComposition>(request).store, token),
     },
   )
   /**
@@ -2170,6 +2172,15 @@ async function bootServer(
     mode: capabilities.mode,
     lifecycle: () => database.workspaceLifecycle,
     jobs,
+    // POD-8449: a platform membership change schedules the workspace's catch-up due now.
+    memberships: {
+      changed: async (workspaceId) => {
+        await scheduleJob(database, IDENTITY_MEMBERSHIP_CATCH_UP, {
+          workspaceId,
+          payload: undefined,
+        })
+      },
+    },
   })
   for (const plugin of opts.plugins ?? []) await plugin.register(pluginHooks)
 

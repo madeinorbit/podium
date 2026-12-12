@@ -161,6 +161,12 @@ export type CoreMemberOp =
   /** Give a member a verb on a credential, as its owner (POD-8188). */
   | { op: 'shareCredential'; credentialId: string; memberId: string; verb: 'use' | 'manage' }
   | { op: 'connections'; memberId: string }
+  /**
+   * The identity catch-up's write of a membership the platform ended (POD-8449): what lane
+   * `identity` applies in the background worker, through `applyMembership`, at a version above
+   * every one the workspace has applied. Run in any process; the membership itself is not changed.
+   */
+  | { op: 'catchUpRemoved'; memberId: string }
   | { op: 'rechecks' }
   /** POD-7766: how many visibility re-checks the member follower ran (signal or poll heal). */
   | { op: 'visibilityRechecks' }
@@ -1505,6 +1511,10 @@ export async function startCoreTestCluster(
         keyId?: string
         opens: boolean
       }
+    },
+    /** The identity catch-up's removal of a member, applied inside process `index` (POD-8449). */
+    async catchUpRemoved(index: number, memberId: string): Promise<void> {
+      await coreAt(index).member({ op: 'catchUpRemoved', memberId })
     },
     /** Process `index`'s sockets of a member (POD-7288). */
     async memberConnections(index: number, memberId: string): Promise<CoreMemberConnection[]> {

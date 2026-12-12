@@ -12,7 +12,7 @@
  * reaches that workspace's sockets only.
  */
 import type { UserId, UserRole } from '@podium/model'
-import { WORKSPACE_MOVED_CLOSE } from '@podium/protocol'
+import { SIGN_IN_ENDED_CLOSE, WORKSPACE_MOVED_CLOSE } from '@podium/protocol'
 import type { DrainReason } from '../workspace-host'
 import type { NativeGatewaySocket } from './native-socket'
 import { type OrderedSendBudget, workspaceSendBudget } from './ordered-client-send'
@@ -111,7 +111,12 @@ export class WorkspaceSockets {
           if (this.principalValidity.get(socket) !== state || !state.valid) return
           state.valid = valid === true
           state.refreshedAt = this.now()
-          if (!state.valid) socket.terminate()
+          // POD-8449: an answered no ends the sign-in, in words the client apps show (as the
+          // Sync process's `/feed`); a dropped socket would only be redialled.
+          if (!state.valid) {
+            const { code, reason } = SIGN_IN_ENDED_CLOSE.signedOut
+            socket.end(code, reason)
+          }
         },
         () => {
           if (this.principalValidity.get(socket) !== state) return

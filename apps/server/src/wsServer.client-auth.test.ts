@@ -299,6 +299,9 @@ describe('/client WS auth gate', () => {
       }),
     )
     const socket = new WebSocket(url)
+    const closed = new Promise<{ code: number; reason: string }>((resolve) =>
+      socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() })),
+    )
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve)
       socket.once('error', reject)
@@ -311,6 +314,10 @@ describe('/client WS auth gate', () => {
     ticks[0]?.()
     await until(() => socket.readyState === WebSocket.CLOSED, 1_000)
     expect(checks).toBe(2)
+    // POD-8449: an ended sign-in closes in words the app shows; a failed check only drops it.
+    expect(await closed).toEqual(
+      failure === 'revoked' ? SIGN_IN_ENDED_CLOSE.signedOut : { code: 1006, reason: '' },
+    )
   })
 
   test('a stalled provider expires without blocking another socket maintenance pass', async () => {

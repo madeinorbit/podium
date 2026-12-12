@@ -35,7 +35,12 @@ export interface SessionAuthzPorts {
   clientControl: import('./client-control').SessionClientControl
   deps: Pick<SessionLifecycleDeps, 'issueAccess' | 'authorizeQueuedMessage'>
   sessionById: SessionAccessDeps['sessionById']
-  machines: import('../../machine-access').AsyncMachineRowSource
+  machines: import('../../machine-access').AsyncMachineRowSource & {
+    /** The machines' edges less those of members who may not act (POD-8449), in one read. */
+    actingGrantsForMachines(
+      machineIds: readonly MachineId[],
+    ): Promise<ReadonlyMap<string, readonly { grantee: string; verb: string; custody?: boolean }[]>>
+  }
   /** Complete session registry, including parked sessions; the same map the
    * view projects. A missing id may still be resolved from durable storage. */
   sessions: { get(sessionId: SessionId): Session | undefined }
@@ -77,6 +82,11 @@ export class SessionAuthz {
   /**
    * Machine `use` for a browser principal against the session's host
    * (POD-1081 §4). Independent of session grants — share is not a back door.
+   *
+   * Judged on the edges of members who may act (POD-8449): a removal deletes the member's edges
+   * and a disable leaves them in place, and both commit before this process's member-access
+   * follower ends the member's sockets. A terminal frame that races that close is refused from
+   * the first frame after either commit, with no read beyond the one grants read.
    */
   async machineUseForClient(
     principal: ClientPrincipal,
@@ -90,7 +100,11 @@ export class SessionAuthz {
       asUserId(principal.user),
       principal.role,
     )
-    const ownership = await ownershipSnapshotFromMachines(this.ports.machines)
+    const machines = this.ports.machines
+    const ownership = await ownershipSnapshotFromMachines({
+      ownershipRows: () => machines.ownershipRows(),
+      grantsForMachines: (machineIds) => machines.actingGrantsForMachines(machineIds),
+    })
     // machineUseDecision collapses absent+denied to 'denied' when the principal
     // cannot see the machine; attach maps both to terminalOutcome unauthorized.
     return machineUseDecision(command, session.machineId, ownership) === 'granted'

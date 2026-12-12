@@ -32,6 +32,8 @@ import type { WorkspaceLifecycle } from './workspace-lifecycle'
  *    platform's own database is a separate one, so the authority over whether a workspace may
  *    be used is here. Absent on a self-hosted process, which never suspends its workspace.
  *  - `jobs` — schedule a declared background job on lane `worker`.
+ *  - `memberships` — HOSTED ONLY (POD-8449): the platform says a workspace's memberships
+ *    changed, after its own commit, and the workspace's identity catch-up comes due now.
  *
  * A process serves many workspaces and has no one registry: a plugin acts per workspace through
  * `onWorkspace` and `onMachineWorkspace` (POD-8184), and per request through `workspaceOf`.
@@ -54,11 +56,27 @@ export interface PodiumPluginHooks {
   /** Hosted only: the workspace lifecycle (see above). Absent when self-hosted. */
   lifecycle?: WorkspaceLifecycle
   readonly jobs: PluginJobs
+  /** Hosted only: membership changes the platform made (see above). Absent when self-hosted. */
+  memberships?: PluginMemberships
 }
 
 /**
- * The hooks a plugin's `register` gets: the lifecycle only on a hosted process. `lifecycle` is
- * asked for only there.
+ * A MEMBERSHIP CHANGE THE PLATFORM COMMITTED, TOLD TO THE WORKSPACE (POD-8449). A hosted
+ * workspace's memberships live in the platform's identity database; its member rows, which every
+ * gate reads, follow them through the identity catch-up job (`identity/identity-changes.ts`). The
+ * identity notice reaches that job only through a process that holds the workspace live, so a
+ * workspace served only by api and Sync processes would wait for its next live load. The platform
+ * calls this after the commit instead: one job row, due now, through the jobs table; the
+ * background worker's lane `identity` runs it and the member-access signal of its write closes the
+ * member's sockets everywhere. Idempotent, and a burst coalesces into the one row.
+ */
+export interface PluginMemberships {
+  changed(workspaceId: WorkspaceId): Promise<void>
+}
+
+/**
+ * The hooks a plugin's `register` gets: the lifecycle and the membership hook only on a hosted
+ * process. `lifecycle` is asked for only there.
  */
 export function pluginHooksFor(input: {
   readonly hono: Hono
@@ -67,10 +85,11 @@ export function pluginHooksFor(input: {
   readonly mode: 'hosted' | 'self-hosted'
   readonly lifecycle: () => WorkspaceLifecycle
   readonly jobs: PluginJobs
+  readonly memberships: PluginMemberships
 }): PodiumPluginHooks {
-  const { hono, config, role, jobs } = input
+  const { hono, config, role, jobs, memberships } = input
   return input.mode === 'hosted'
-    ? { hono, config, role, jobs, lifecycle: input.lifecycle() }
+    ? { hono, config, role, jobs, lifecycle: input.lifecycle(), memberships }
     : { hono, config, role, jobs }
 }
 

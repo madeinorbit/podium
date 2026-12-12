@@ -115,10 +115,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
     const sockets: WebSocket[] = []
     try {
       // `register` gets no registry in hosted mode, in either process; it gets the workspace
-      // lifecycle (POD-8490), which only a hosted process hands out.
+      // lifecycle (POD-8490) and the membership notice (POD-8449), which only a hosted process
+      // hands out.
       for (const index of [P, M]) {
         expect(kinds(await traceOf(cluster, index), 'register')).toEqual([
-          { kind: 'register', keys: ['config', 'hono', 'jobs', 'lifecycle', 'role'] },
+          {
+            kind: 'register',
+            keys: ['config', 'hono', 'jobs', 'lifecycle', 'memberships', 'role'],
+          },
         ])
       }
       const alice = await member(cluster, A, 'alice')
