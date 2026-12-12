@@ -10,6 +10,7 @@
  */
 import { asMachineId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import {
+  CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   MACHINE_REPORT_KINDS,
   type MachineReportKindSpec,
@@ -22,6 +23,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
+import { attachHostDaemon } from '../../test-support/host-daemon'
 import {
   seedTestItem,
   TEST_ITEM,
@@ -30,6 +32,11 @@ import {
   testItemDefinition,
   testItems,
 } from '../../test-support/machine-report-items'
+import {
+  reportBatchToServer,
+  reportHandshake,
+  reportToServer,
+} from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { countRoundTrips } from '../../test-support/round-trip-count'
 import { seedRows } from '../../test-support/seed-rows'
@@ -43,6 +50,78 @@ const closers: Array<() => Promise<void>> = []
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const close of closers.splice(0).reverse()) await close()
+})
+
+describe('the test daemon report sender', () => {
+  it('shares one history between concurrent first reports and a handshake', async () => {
+    const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    closers.push(() => registry.dispose())
+    await attachHostDaemon(registry, () => {}, { caps: [CAP_MACHINE_REPORTS_V1] })
+    const machineId = store.hostMachine?.id
+    if (!machineId) throw new Error('the test store has no host machine')
+    const frames = vi.spyOn(registry.gateway, 'routeDaemonFrame')
+
+    await Promise.all([
+      reportHandshake(registry, machineId),
+      reportToServer(registry, machineId, 'machineHarnessDescriptors', { descriptors: [] }),
+      reportBatchToServer(registry, machineId, [
+        { kind: 'machineHarnessDescriptors', body: { descriptors: [] } },
+      ]),
+    ])
+
+    const sent = frames.mock.calls.map(([, frame]) => frame)
+    expect(sent.filter((frame) => frame.type === 'machineReportsState')).toHaveLength(1)
+    expect(
+      sent.flatMap((frame) =>
+        frame.type === 'machineReports' ? frame.items.map((item) => item.seq) : [],
+      ),
+    ).toEqual([1, 2])
+    expect(registry.machineReports.counters().kinds.machineHarnessDescriptors).toMatchObject({
+      received: 2,
+      applied: 2,
+      repeated: 0,
+      parked: 0,
+      refused: {},
+    })
+    expect(await store.machineReports.heads(machineId, Date.now())).toMatchObject({
+      epoch: 1,
+      savedThrough: 2,
+    })
+  })
+
+  it('lets concurrent callers retry after their shared handshake fails', async () => {
+    const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    closers.push(() => registry.dispose())
+    await attachHostDaemon(registry, () => {}, { caps: [CAP_MACHINE_REPORTS_V1] })
+    const machineId = store.hostMachine?.id
+    if (!machineId) throw new Error('the test store has no host machine')
+    const failure = new Error('the report handshake failed')
+    vi.spyOn(registry.gateway, 'routeDaemonFrame').mockRejectedValueOnce(failure)
+
+    expect(
+      await Promise.allSettled([
+        reportHandshake(registry, machineId),
+        reportHandshake(registry, machineId),
+      ]),
+    ).toEqual([
+      { status: 'rejected', reason: failure },
+      { status: 'rejected', reason: failure },
+    ])
+
+    await reportToServer(registry, machineId, 'machineHarnessDescriptors', { descriptors: [] })
+    expect(registry.machineReports.counters().kinds.machineHarnessDescriptors).toMatchObject({
+      applied: 1,
+      repeated: 0,
+    })
+    expect(await store.machineReports.heads(machineId, Date.now())).toMatchObject({
+      epoch: 1,
+      savedThrough: 1,
+    })
+  })
 })
 
 // ---- test kinds -----------------------------------------------------------------------------

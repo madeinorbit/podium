@@ -25,7 +25,7 @@ interface Link {
   seq: number
 }
 
-const links = new WeakMap<object, Map<string, Link>>()
+const links = new WeakMap<object, Map<string, Promise<Link>>>()
 
 /** The database id a test daemon states. */
 export const TEST_DAEMON_DATABASE_ID = 'test-daemon-database'
@@ -36,8 +36,11 @@ async function linkOf(registry: SessionRegistry, machineId: MachineId | string):
     byMachine = new Map()
     links.set(registry, byMachine)
   }
-  let link = byMachine.get(machineId)
-  if (!link) {
+  const held = byMachine.get(machineId)
+  if (held) return await held
+  // The fixture's run-result report can race a test's first value. Publish the pending
+  // handshake before awaiting it, so both allocate from the same report history.
+  const opening = (async (): Promise<Link> => {
     await registry.gateway.routeDaemonFrame(machineId as MachineId, {
       type: 'machineReportsState',
       databaseId: TEST_DAEMON_DATABASE_ID,
@@ -51,10 +54,15 @@ async function linkOf(registry: SessionRegistry, machineId: MachineId | string):
       machineId as MachineId,
       Date.now(),
     )
-    link = { epoch: heads.epoch, seq: heads.savedThrough }
-    byMachine.set(machineId, link)
+    return { epoch: heads.epoch, seq: heads.savedThrough }
+  })()
+  byMachine.set(machineId, opening)
+  try {
+    return await opening
+  } catch (error) {
+    byMachine.delete(machineId)
+    throw error
   }
-  return link
 }
 
 /**
