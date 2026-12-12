@@ -451,13 +451,12 @@ const refusals = core.middleware(async ({ next }) => {
 
 /**
  * A procedure that reached live state in a process without the `machine` role (POD-8102,
- * `MachineRoleRequired`), or a route group not yet converted to loaded workspaces
- * (`RouteNotConvertedError`), answers 503 with its code, not a 500 fault.
+ * `MachineRoleRequired`) answers 503 with its code, not a 500 fault.
  */
 function unservedHereInPlaceOfFault(error: TRPCError): TRPCError | undefined {
   const cause = error.cause as { code?: unknown; message?: unknown } | undefined
   const code = cause?.code
-  if (code !== 'machine_role_required' && code !== 'route_not_converted') return undefined
+  if (code !== 'machine_role_required') return undefined
   return new TRPCError({
     code: 'SERVICE_UNAVAILABLE',
     message: typeof cause?.message === 'string' ? cause.message : String(code),

@@ -154,9 +154,8 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     // goes through it.
     const hosted = process.capabilities.mode === 'hosted'
     const identity = await openServerIdentity(store, {
-      ...(hosted ? { workspaceId: id } : {}),
-      // A hosted workspace's seam is asked per workspace; a server that is not hosted has one.
-      seam: hosted ? process.options.workspaces?.identity(id) : process.options.identity,
+      // A hosted workspace's seam, asked per workspace; a self-hosted server builds its own core.
+      ...(hosted ? { seam: process.options.workspaces?.identity(id) } : {}),
       readOnly: process.recoveryOnly,
       newMemberId: process.options.newMemberIdForTests,
     })

@@ -43,7 +43,6 @@ export async function startServerProcess(
     mode,
     ...(opts.port === undefined ? {} : { port: opts.port }),
     host,
-    ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.workspaces ? { workspaces: opts.workspaces } : {}),
     hostMachine:
       mode === 'hosted' || opts.hostMachine === false

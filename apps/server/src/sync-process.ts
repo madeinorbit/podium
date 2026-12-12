@@ -135,9 +135,7 @@ export interface SyncProcessOptions {
   readonly mode?: ServerMode
   readonly port?: number
   readonly host?: string
-  /** The identity seam of a self-hosted process. Hosted processes use `workspaces`. */
-  readonly identity?: IdentitySeam
-  /** The identity seam of each hosted workspace, asked at every load. */
+  /** The identity seam of each hosted workspace, asked at every load. Self-hosted: none. */
   readonly workspaces?: { identity(workspaceId: WorkspaceId): IdentitySeam }
   /** The effect kinds the server serves, for `kindTokens`. Default {@link SERVED_EFFECT_KINDS}. */
   readonly effectKinds?: readonly string[]
@@ -298,11 +296,6 @@ async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
 
 export async function startSyncProcess(options: SyncProcessOptions): Promise<SyncProcessHandle> {
   const mode = options.mode ?? 'self-hosted'
-  if (mode === 'hosted' && options.identity !== undefined) {
-    throw new Error(
-      'a hosted Sync process takes its identity seams per workspace: workspaces.identity',
-    )
-  }
   const routerAddresses = resolveRouterAddresses(process.env, options.routerAddresses)
   const effectKinds = options.effectKinds ?? SERVED_EFFECT_KINDS
   const hostMachine: HostMachine = mode === 'hosted' ? null : (options.hostMachine ?? null)
@@ -333,8 +326,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     try {
       const identity = await step('opening the identity', () =>
         openServerIdentity(store, {
-          ...(mode === 'hosted' ? { workspaceId: id } : {}),
-          seam: mode === 'hosted' ? options.workspaces?.identity(id) : options.identity,
+          // A hosted workspace's seam, asked per workspace; self-hosted builds its own core.
+          ...(mode === 'hosted' ? { seam: options.workspaces?.identity(id) } : {}),
           // Resolving a sign-in here stamps no last-seen time: this process writes nothing.
           readOnly: true,
         }),

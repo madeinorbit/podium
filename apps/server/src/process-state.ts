@@ -1,57 +1,4 @@
 /**
- * THE ROUTE GROUPS THAT STILL READ THE PERMANENT COMPOSITIONS (POD-8102; design POD-8084,
- * section 2.3).
- *
- * These registrations have not moved onto `workspaceOf(request)` yet: they read the permanent
- * data and live compositions of a self-hosted server (or of a test's held workspace). In a
- * process that has none, or for a request bound to another workspace, they answer
- * `503 route_not_converted`. Each row names the task that converts it (task 2 = POD-8090,
- * task 3 = POD-8091). This is NOT the live bridge's list: those two tasks empty this one, and
- * POD-8095 deletes it.
- */
-export interface RouteNotConverted {
-  /** The route group, as `startServer` registers it. */
-  readonly group: string
-  /** The path prefixes it answers under (`*` ends a prefix). */
-  readonly paths: readonly string[]
-  /** The task that converts it. */
-  readonly task: 'POD-8090' | 'POD-8091'
-}
-
-/**
- * Empty since POD-8090 and POD-8091 converted every group: each route takes its workspace from
- * `workspaceOf(request)`. What still reads the permanent compositions is the plugin hooks'
- * `modules` and `bus` (POD-8184, POD-8095), which are not routes.
- */
-export const ROUTES_NOT_CONVERTED: readonly RouteNotConverted[] = []
-
-/** The row a path belongs to, the longest prefix first; undefined for a converted path. */
-export function routeNotConvertedOf(path: string): RouteNotConverted | undefined {
-  let best: { row: RouteNotConverted; length: number } | undefined
-  for (const row of ROUTES_NOT_CONVERTED) {
-    for (const pattern of row.paths) {
-      const prefix = pattern.endsWith('*') ? pattern.slice(0, -1) : pattern
-      const matches = pattern.endsWith('*') ? path.startsWith(prefix) : path === prefix
-      if (matches && (best === undefined || prefix.length > best.length))
-        best = { row, length: prefix.length }
-    }
-  }
-  return best?.row
-}
-
-/** A route this process cannot answer here yet: no permanent composition serves its workspace. */
-export class RouteNotConvertedError extends Error {
-  override readonly name = 'RouteNotConvertedError'
-  readonly code = 'route_not_converted'
-  readonly status = 503
-  constructor(readonly row: RouteNotConverted | undefined) {
-    super(
-      `route_not_converted: ${row ? `${row.group} (converted by ${row.task})` : 'this route'} ` +
-        'answers only for the permanent workspace of a self-hosted server',
-    )
-  }
-}
-/**
  * PROCESS-LEVEL STATE (POD-8103; design POD-8084, sections 1.3 to 1.5 and 2.5). One entry per
  * binding or field that lives as long as the process and is not inside a composition: where it
  * is, what it is keyed by, and its verdict.
@@ -156,12 +103,6 @@ const WEAK_STORE = 'a SessionStore (one per workspace), weakly'
 /** What the scan finds (rule a of the check script). */
 export const PROCESS_STATE: readonly ProcessStateEntry[] = [
   // --- The server: its own process facts ---
-  nothing(
-    `${S}process-state.ts`,
-    'ROUTES_NOT_CONVERTED',
-    CODE,
-    'empty since POD-8090 and POD-8091 converted every route group; readonly, nothing writes it',
-  ),
   nothing(
     `${S}build-version.ts`,
     'capturedSourceDigest',
@@ -508,12 +449,6 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'test kind definitions declared from code at module load; production uses the static kind table',
   ),
   nothing(`${S}modules/jobs/kinds.ts`, 'jobKinds', 'job kind', 'the job kinds defined in code'),
-  nothing(
-    `${S}modules/jobs/inline-lane-allowlist.ts`,
-    'INLINE_LANE_ALLOWLIST',
-    'job lane',
-    'a constant table',
-  ),
   nothing(
     `${S}modules/machine-commands/kinds.ts`,
     'machineCommandKinds',

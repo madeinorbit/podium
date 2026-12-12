@@ -37,23 +37,10 @@ export interface StartServerOptions {
   /** Build-time extensions (the cloud seam — plugins.ts). OSS ships none. */
   plugins?: PodiumPlugin[]
   /**
-   * NOT THE STORE'S WORKSPACE. Self-hosted: a label a router in front of the server may route
-   * by (pairing commands carry it, the installation boundary and the plugins read it); the
-   * store holds `local`. A hosted server names no workspace: it loads each one on first use
-   * (POD-8102), and refuses this option. Removed with POD-8095.
-   */
-  workspaceId?: string
-  /**
-   * THE IDENTITY SEAM (docs/design/people-and-sign-in.md, section 3) of a server that is not
-   * hosted. Absent, which is every self-hosted server: the server builds the identity core on
-   * its own database. A function, because the member rows port exists only after the server
-   * has opened its store. A hosted server takes {@link workspaces} instead.
-   */
-  identity?: IdentitySeam
-  /**
    * A HOSTED PROCESS'S WORKSPACES (POD-8102): what a workspace loaded on demand takes from the
    * composition root. `identity(id)` is the identity seam of workspace `id`, asked at each
-   * load of its data or Sync composition, and released when that composition closes.
+   * load of its data or Sync composition, and released when that composition closes. A
+   * self-hosted server takes none: it builds its identity core on its own database.
    */
   workspaces?: { identity(workspaceId: WorkspaceId): IdentitySeam }
   /**
@@ -148,12 +135,6 @@ export interface StartServerOptions {
         readonly command?: () => ChildCommand
         /** No heartbeat for this long restarts the child (`ChildSupervisor`'s default). */
         readonly stallMs?: number
-        /**
-         * `in-worker`: the command's worker composes this server's identity seam
-         * (`startBackgroundWorker({ identity })`), so IT follows a separate identity database
-         * and runs lane `identity` (POD-7947); this process starts neither.
-         */
-        readonly identity?: 'in-worker'
       }
   /**
    * The Sync child (POD-7767). A process with no role list starts ONE and relays `/feed` to

@@ -28,30 +28,19 @@
  * that seam's workspace only. Idle, it reads neither database; the listen is one idle connection
  * to the identity database.
  *
- * WHERE. The listen and the lane are two halves (POD-8406). Hosted, the `machine` process that
- * holds a workspace live listens for it ({@link listenForIdentityChanges}): one process per
+ * WHERE. The listen and the lane are two halves (POD-8406). The `machine` process that holds a
+ * hosted workspace live listens for it ({@link listenForIdentityChanges}): one process per
  * workspace, so a notice becomes one schedule; the jobs run on the background worker given the
- * seams of every workspace. Self-hosted, both halves run in the background worker
- * (`startBackgroundWorker({ identity })`, {@link startIdentityFollowing}), never in a serving
- * process: a root that hands a seam announcing changes to its server only, without
- * `backgroundWorker: { command, identity: 'in-worker' }`, fails the server's boot. The inline lane
- * allowlist (`modules/jobs/inline-lane-allowlist.ts`) held that as a temporary exception until
- * POD-7954.
+ * seams of every workspace ({@link identityJobRunner}), never in a serving process. A self-hosted
+ * identity shares the workspace database and announces nothing.
  */
 import type { IdentityChange, WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
-import { INLINE_LANE_ALLOWLIST } from '../modules/jobs/inline-lane-allowlist'
 import { type JobKinds, jobKinds } from '../modules/jobs/kinds'
-import {
-  JobRunner,
-  type JobRunnerDiagnostics,
-  type JobRunnerOptions,
-  type JobRunResult,
-  keptJobStore,
-} from '../modules/jobs/runner'
+import { JobRunner, type JobRunnerOptions } from '../modules/jobs/runner'
 import { type JobDue, scheduleJob } from '../modules/jobs/schedule'
-import type { SessionStore, StoreDatabase } from '../store'
+import type { StoreDatabase } from '../store'
 import {
   IDENTITY_MEMBERSHIP_CATCH_UP,
   IDENTITY_SEPARATE_CODE_EXPIRY,
@@ -78,7 +67,7 @@ export interface MembershipCatchUpStatus {
   maximumDelayMs: number
 }
 
-function statusOf(failures: number, owed = false): MembershipCatchUpStatus {
+export function membershipCatchUpStatusOf(failures: number, owed = false): MembershipCatchUpStatus {
   return {
     state: failures >= 3 ? 'degraded' : failures > 0 || owed ? 'retrying' : 'current',
     consecutiveFailures: failures,
@@ -95,7 +84,7 @@ export async function membershipCatchUpOfJob(
   workspaceId: string,
 ): Promise<MembershipCatchUpStatus> {
   const row = await database.jobs.get(workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, '')
-  return statusOf(row && row.lastError !== null ? row.attempt : 0)
+  return membershipCatchUpStatusOf(row && row.lastError !== null ? row.attempt : 0)
 }
 
 function seamOf(ctx: { kind: string; identity: WorkspaceIdentity | undefined }) {
@@ -142,44 +131,6 @@ export function defineIdentityChangeJobs(registry: JobKinds, now = Date.now) {
 }
 export const IDENTITY_CHANGE_JOBS = defineIdentityChangeJobs(jobKinds)
 
-export interface IdentityFollowing {
-  status(): MembershipCatchUpStatus
-  diagnostics(): JobRunnerDiagnostics
-  /** Schedule every job due now, as a (re)listen does. */
-  recover(): Promise<void>
-  stop(boundMs?: number): Promise<void>
-}
-
-export interface IdentityFollowingOptions {
-  readonly database: StoreDatabase
-  /** This workspace's identity, from the seam. */
-  readonly identity: WorkspaceIdentity
-  /** The store the seam's member rows were bound on: its workspace's job rows are the lane's. */
-  readonly store: SessionStore
-  /**
-   * `worker`: a background worker process. `inline`: the serving process that holds the seam,
-   * refused unless the inline lane allowlist names lane `identity` (it does not, since POD-7954).
-   */
-  readonly placement: 'worker' | 'inline'
-  readonly kinds?: JobKinds
-  readonly sleepCapMs?: number
-  /** Called after every run (tests). */
-  readonly onRun?: (result: JobRunResult) => void
-  /**
-   * The lane `identity` runner that runs this workspace's jobs among every workspace's (the
-   * background worker given every workspace's seams, POD-8092), and how to hear its runs and
-   * scans. Absent: a runner of its own, for this workspace only, on this seam.
-   */
-  readonly lane?: IdentityLane
-}
-
-/** A lane `identity` runner shared by several workspaces, as a following hears it (POD-8092). */
-export interface IdentityLane {
-  readonly runner: JobRunner
-  onRun(listener: (result: JobRunResult) => void): void
-  afterScan(listener: () => void): void
-}
-
 /**
  * A runner on lane `identity` (POD-7947, POD-8092): a run gets the seam of its job's workspace
  * from `identityOf`, and the runner sleeps until its next due row among the workspaces it serves
@@ -217,10 +168,7 @@ export interface IdentityListeningOptions {
   readonly database: StoreDatabase
   /** This workspace's identity, from the seam. */
   readonly identity: WorkspaceIdentity
-  /**
-   * The workspace whose job rows the notices become. The seam's own id is the one its notices
-   * name, which may differ: a per-tenant machine serves `local` with the cloud's workspace id.
-   */
+  /** The workspace whose job rows the notices become: the seam's own. */
   readonly workspaceId: WorkspaceId
 }
 
@@ -233,7 +181,7 @@ export interface IdentityListeningOptions {
  * workspace (sticky routing and the holder check), so no notice is scheduled twice; an `api`
  * process holds no such object. A workspace live nowhere is not followed: its member rows catch
  * up at each data load (`openServerIdentity`), and its next live load schedules every job due
- * now. Self-hosted: {@link startIdentityFollowing}, in the process that runs the lane.
+ * now.
  */
 export async function listenForIdentityChanges(
   options: IdentityListeningOptions,
@@ -306,93 +254,6 @@ export async function listenForIdentityChanges(
       stopping ??= (async () => {
         await following.stop().catch((err) => log.warn('identity unlisten failed', { err }))
         await recovering
-      })()
-      return stopping
-    },
-  }
-}
-
-/**
- * Listen for this workspace's identity changes and run lane `identity`. Undefined when the
- * identity announces none (`followChanges` absent: a shared database, or a core without
- * `changeNotices`).
- */
-export async function startIdentityFollowing(
-  options: IdentityFollowingOptions,
-): Promise<IdentityFollowing | undefined> {
-  const { database, identity, store } = options
-  if (!identity.followChanges) return undefined
-  if (options.placement === 'inline') {
-    const exception = INLINE_LANE_ALLOWLIST.get('identity')
-    if (!exception) {
-      throw new Error(
-        'lane identity runs in a background worker, not in a serving process: start the server ' +
-          "with backgroundWorker: { command, identity: 'in-worker' } and hand the same identity " +
-          "seam to the command's worker (startBackgroundWorker({ identity }))",
-      )
-    }
-    log.info('lane identity runs in this serving process (temporary)', {
-      removedBy: exception.removedBy,
-    })
-  }
-  // The jobs are the store's workspace's (see `IdentityListeningOptions.workspaceId`).
-  const workspaceId = store.workspaceId
-  let failures = 0
-  let listening: IdentityListening | undefined
-  // A scan means the workspace database answers again: what a failed schedule owes is due.
-  const scanned = () => {
-    if (listening?.owed) void listening.recover()
-  }
-  const ran = (result: JobRunResult) => {
-    if (result.workspaceId !== workspaceId) return
-    if (result.kind === IDENTITY_MEMBERSHIP_CATCH_UP.kind) {
-      if (result.outcome === 'done') failures = 0
-      else if (result.outcome === 'failed' || result.outcome === 'parked') {
-        failures = result.attempt
-      }
-    }
-    options.onRun?.(result)
-  }
-  // This seam's workspace only, on this seam; or the runner of every workspace it is given.
-  const ownRunner = options.lane
-    ? undefined
-    : identityJobRunner({
-        database,
-        workspaces: () => [workspaceId],
-        // The following's caller owns this binding until the following stops.
-        identityOf: async () => ({ identity, release: () => undefined }),
-        workspaceStore: keptJobStore(store),
-        ...(options.sleepCapMs === undefined ? {} : { sleepCapMs: options.sleepCapMs }),
-        ...(options.kinds ? { kinds: options.kinds } : {}),
-        onRun: ran,
-        afterScan: scanned,
-      })
-  options.lane?.onRun(ran)
-  options.lane?.afterScan(scanned)
-  const runner = ownRunner ?? (options.lane as NonNullable<typeof options.lane>).runner
-
-  ownRunner?.start()
-  let started: IdentityListening | undefined
-  try {
-    started = await listenForIdentityChanges({ database, identity, workspaceId })
-  } catch (err) {
-    await ownRunner?.close(0)
-    throw err
-  }
-  if (!started) {
-    await ownRunner?.close(0)
-    return undefined
-  }
-  listening = started
-  let stopping: Promise<void> | undefined
-  return {
-    status: () => statusOf(failures, started.owed),
-    diagnostics: () => runner.diagnostics(),
-    recover: () => started.recover(),
-    stop: (boundMs = 5_000) => {
-      stopping ??= (async () => {
-        await started.stop()
-        await ownRunner?.close(boundMs)
       })()
       return stopping
     },

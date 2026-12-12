@@ -1,4 +1,4 @@
-import { asIssueId, asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../test-support/capture-logs'
 import { openTestStore } from '../test-support/open-test-store'
@@ -90,34 +90,6 @@ describe('EventBus', () => {
     bus.removeAll()
     bus.emit('machine.connected', { machineId: asMachineId('m1') })
     expect(fn).not.toHaveBeenCalled()
-  })
-  it('carries the three cloud-analytics signals', () => {
-    const bus = new EventBus()
-    const login = vi.fn()
-    const created = vi.fn()
-    const crashed = vi.fn()
-    bus.on('auth.login', login)
-    bus.on('issue.created', created)
-    bus.on('client.crashed', crashed)
-
-    bus.emit('auth.login', { userId: firstAdminMemberId(), delivery: 'cookie' })
-    bus.emit('issue.created', {
-      issueId: asIssueId('iss_1'),
-      title: 'a title',
-      ownerUserId: firstAdminMemberId(),
-    })
-    bus.emit('client.crashed', {
-      origin: { role: 'web' },
-      err: { name: 'TypeError', message: 'boom' },
-    })
-
-    expect(login).toHaveBeenCalledWith({ userId: firstAdminMemberId(), delivery: 'cookie' })
-    expect(created).toHaveBeenCalledWith({
-      issueId: 'iss_1',
-      title: 'a title',
-      ownerUserId: firstAdminMemberId(),
-    })
-    expect(crashed).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -157,7 +157,6 @@ import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters } from './process-log-writers'
-import { RouteNotConvertedError, routeNotConvertedOf } from './process-state'
 import {
   authReadinessBoundary,
   isHostLocalRequest,
@@ -644,6 +643,13 @@ function tlsFromEnv(
   }
 }
 
+/**
+ * Start a server process: the roles it names (`api`, `machine`, `worker`), for every workspace of
+ * its database. No option names a workspace. A hosted process starts with none loaded: the edge
+ * binds each request and socket to its workspace, whose compositions load on demand and take
+ * their identity seam from `workspaces.identity(id)`. A self-hosted server holds its one
+ * workspace for its whole life through the same hosts, and builds that identity itself.
+ */
 export async function startServer(opts: StartServerOptions = {}): Promise<ServerHandle> {
   // The process age here is what came before the server's own boot: the CLI,
   // the reclaim of a predecessor and the module load (POD-7541).
@@ -721,14 +727,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   const hosted = capabilities.mode === 'hosted'
   // Parse before opening resources: a malformed trust list must fail the start.
   const routerAddresses = resolveRouterAddresses(process.env, opts.routerAddresses)
-  if (hosted && opts.workspaceId !== undefined) {
-    throw new Error(
-      'a hosted server names no workspace at start: its workspaces load on demand (POD-8102)',
-    )
-  }
-  if (hosted && opts.identity !== undefined) {
-    throw new Error('a hosted server takes its identity seams per workspace: workspaces.identity')
-  }
   if (opts.holdForTests !== undefined && process.env.NODE_ENV !== 'test') {
     throw new Error('holdForTests is for tests only: it is refused outside NODE_ENV=test')
   }
@@ -1229,11 +1227,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   const installationPublicKey =
     installation?.publicKey ?? installationPublicKeyWire(installationIdentity)
   const cloud = createCloudRuntimeProviderFromEnv()
-  // A SEPARATE IDENTITY DATABASE'S CHANGES followed by the background worker the root hands the
-  // same seam (POD-7947), or hosted by the worker given every workspace's seams (POD-8406): the
-  // readiness route reads that worker's catch-up.
-  const identityInWorker =
-    typeof opts.backgroundWorker === 'object' && opts.backgroundWorker.identity === 'in-worker'
   // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
   // status route, pairing, the tRPC `auth.*` procedures and the exposure
   // warning. It is not a gate: a request is admitted by `memberOfRequest` alone.
@@ -1311,24 +1304,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // Every route below runs behind the workspace edge (POD-7309); `/health`
   // above is unbound, and so is every route the entry-point table says is.
   app.use('*', async (c, next) => await workspaceEdge.middleware(c, next))
-  // THE ROUTE GROUPS NOT CONVERTED YET (design point 9, process-state.ts): they would serve the
-  // permanent workspace only, any other bound request answered 503 here. The list is empty since
-  // POD-8091; POD-8095 deletes it with this check.
-  app.use('*', async (c, next) => {
-    const row = routeNotConvertedOf(routedPath(c.req.raw))
-    if (!row) return await next()
-    const bound = maybeBoundWorkspaceOf(c.req.raw)
-    if (bound === undefined || bound === permanent?.data.id) return await next()
-    c.header('cache-control', 'no-store')
-    return c.json(
-      { error: 'route_not_converted', message: new RouteNotConvertedError(row).message },
-      503,
-    )
-  })
   // A request that needs what this process cannot have here: a live composition it does not
-  // hold (`machine_role_required`), or a permanent one it has not (`route_not_converted`).
+  // hold (`machine_role_required`).
   app.onError((error, c) => {
-    if (error instanceof MachineRoleRequired || error instanceof RouteNotConvertedError) {
+    if (error instanceof MachineRoleRequired) {
       c.header('cache-control', 'no-store')
       return c.json({ error: error.code, message: error.message }, 503)
     }
@@ -1565,12 +1544,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       // before a workspace is selected, without capturing a permanent data composition.
       const id = maybeBoundWorkspaceOf(request) ?? (!hosted ? installation?.workspaceId : undefined)
       if (!id) return undefined
-      const followed = liveHost?.loaded(id)?.identityFollowing
-      if (followed) return await followed.status()
-      // Lane `identity` runs in a background worker (hosted: always, POD-8406): its job row.
+      // A SEPARATE IDENTITY DATABASE'S CHANGES (hosted only): lane `identity` runs in the
+      // background worker given every workspace's seams (POD-8406), so its job row tells.
       const data = dataHost.loaded(id)
-      if (!data || !(identityInWorker || hosted) || !data.identity.workspace.followChanges)
-        return undefined
+      if (!data || !hosted || !data.identity.workspace.followChanges) return undefined
       const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
       return await membershipCatchUpOfJob(database, id)
     },
@@ -1627,7 +1604,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       publicUrl: claimedPublicUrl,
       syncBoundaryId: replicaBoundaryOf({
         installationNamesWorkspace: capabilities.installationNamesWorkspace,
-        installationBoundary: opts.workspaceId ?? installationIdentity.installationId,
+        installationBoundary: installationIdentity.installationId,
         workspaceOf: maybeBoundWorkspaceOf,
       }),
       identity: data.identity.workspace,
@@ -2009,19 +1986,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // core surface so a plugin can't shadow one, and BEFORE the static SPA
   // catch-alls below so plugin routes are reachable at all. Awaited in order;
   // a failing plugin aborts startup loudly rather than half-composing.
-  // A server of many workspaces gives a plugin each workspace through its compositions
-  // (`onWorkspace`, `onMachineWorkspace`; POD-8184), and `register` no registry.
-  for (const plugin of opts.plugins ?? []) {
-    await plugin.register({
-      hono: app,
-      // LEGACY(remove-after: 2027-03): the one-workspace plugin hook of today's hosted root; POD-8095 removes it
-      ...(permanent?.live
-        ? { modules: permanent.live.registry.modules, bus: permanent.live.registry.bus }
-        : {}),
-      config,
-      role,
-    })
-  }
+  // A plugin reaches a workspace through its compositions (`onWorkspace`, `onMachineWorkspace`;
+  // POD-8184) and a request's through `workspaceOf(request)`; `register` gets no registry.
+  for (const plugin of opts.plugins ?? []) await plugin.register({ hono: app, config, role })
 
   // Serve the built web UIs for external clients (browser/phone/other desktop) —
   // see desktopWebDir/phoneWebDir for where each dist comes from.
@@ -2713,10 +2680,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         ...(loopAccounting ? { loopAccounting } : {}),
         ...(children.syncChildHandle() ? { syncChild: children.syncChildHandle() } : {}),
         jobs: () => ({
-          runners: [
-            ...jobRunners.map((runner) => runner.diagnostics()),
-            ...(machine?.identityFollowing ? [machine.identityFollowing.diagnostics()] : []),
-          ],
+          runners: jobRunners.map((runner) => runner.diagnostics()),
           ...(children.backgroundWorker() ? { backgroundWorker: children.backgroundWorker() } : {}),
         }),
         // Deterministic fast shutdown (POD-611): terminate WS intake, persist

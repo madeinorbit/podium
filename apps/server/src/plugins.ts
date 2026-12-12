@@ -23,13 +23,13 @@ import type { EntryPoint } from './workspace-edge'
  *    but can't shadow core surfaces. A handler reads its request's workspace
  *    with `workspaceOf(request)` (exported by this package, POD-8091): the data
  *    composition the edge bound the request to, for that request only.
- *  - `modules`, `bus` — the one workspace's registry modules and event bus, on a server that
- *    is not in hosted mode only. A server of many workspaces has no one registry: a plugin acts
- *    per workspace through `onWorkspace` and `onMachineWorkspace` (POD-8184).
  *  - `config` / `role` — the deployment identity the process booted with.
  *
+ * A process serves many workspaces and has no one registry: a plugin acts per workspace through
+ * `onWorkspace` and `onMachineWorkspace` (POD-8184), and per request through `workspaceOf`.
+ *
  * Sign-in is NOT part of this surface. A hosted composition root hands the
- * server its identity through `startServer({ identity })`
+ * server each workspace's identity through `startServer({ workspaces: { identity } })`
  * (identity/server-identity.ts); a plugin never decides who a request is.
  *
  * tRPC router extension is intentionally absent: `appRouter` is a static type
@@ -39,11 +39,6 @@ import type { EntryPoint } from './workspace-edge'
 export interface PodiumPluginHooks {
   /** The server's Hono app — register routes/middleware here. */
   hono: Hono
-  // LEGACY(remove-after: 2027-03): the one-workspace plugin hook of today's hosted root; POD-8095 removes it
-  /** The one workspace's registry modules; absent in hosted mode. */
-  modules?: RegistryModules
-  /** The one workspace's event bus, with the data events forwarded to it; absent in hosted mode. */
-  bus?: EventBus
   /** The loaded config.json this process booted with. */
   config: PodiumConfig
   /** The resolved runtime role (roles.ts). */

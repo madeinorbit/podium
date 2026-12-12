@@ -829,9 +829,9 @@ const route = (entry: string, edge: string, verdict: Spec): EdgeSpec => ({ entry
 
 /**
  * The HTTP routes, sockets, the plugin hook and the control socket (design 1.1, "HTTP routes"
- * and "Sockets"; owners of the route groups as `process-state.ts` `ROUTES_NOT_CONVERTED` names
- * them). `edge` is the `WORKSPACE_ENTRY_POINTS` path the edge serves it under (`*`: the
- * fallback, the web shell and static files).
+ * and "Sockets"). `edge` is the `WORKSPACE_ENTRY_POINTS` path the edge serves it under (`*`:
+ * the fallback, the web shell and static files). The api-alone harness drives tRPC and
+ * `sync.submit` rows only, so no row here is in {@link API_DRIVEN}.
  */
 export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:GET /health', '/health', A),
@@ -892,9 +892,11 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
     '/files/',
     spec('b', 'POD-8091'),
   ),
-  route('http:POST /mcp', '/mcp', spec('b', 'POD-8091', 'POD-8095')),
-  route('http:GET /mcp', '/mcp', spec('b', 'POD-8091', 'POD-8095')),
-  route('hook:plugin onRequest', 'plugin onRequest', spec('b', 'POD-8095')),
+  // A session's tool token, a row of the request's workspace (`workspaceOf`); no tool is mounted.
+  route('http:POST /mcp', '/mcp', A),
+  route('http:GET /mcp', '/mcp', A),
+  // Given only the request, before the edge; `register` offers no registry.
+  route('hook:plugin onRequest', 'plugin onRequest', A),
   route('unix:control socket', 'control socket', A),
   // The operator's routes (POD-8104): this process's own accounting and its drain, by an
   // operator token; per process by nature.

@@ -49,16 +49,10 @@ import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtim
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
 import type { HostMachine } from './host-machine'
-import type { IdentityFollowing, IdentityLane } from './identity/identity-changes'
 import type { IdentitySeam } from './identity/server-identity'
 import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
-import {
-  heldJobStores,
-  JobRunner,
-  type JobRunnerOptions,
-  type JobRunResult,
-} from './modules/jobs/runner'
+import { heldJobStores, JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
@@ -114,13 +108,6 @@ export interface BackgroundWorkerOptions {
    * run and not kept.
    */
   readonly workspaces?: BackgroundWorkerWorkspaces
-  /**
-   * A root's identity seam for the self-hosted workspace, the one it hands `startServer`
-   * (POD-7947). With it this worker follows the separate identity database's changes of that
-   * workspace, and runs lane `identity` unless {@link workspaces} is given; start the server with
-   * `backgroundWorker: { command, identity: 'in-worker' }` so it runs neither.
-   */
-  readonly identity?: IdentitySeam
 }
 
 /** What a root hands its background worker of the database's workspaces (POD-8092). */
@@ -134,8 +121,6 @@ export interface BackgroundWorker {
   readonly runner: JobRunner
   /** Lane `identity` over every workspace, when the worker was given `workspaces` (POD-8092). */
   readonly identityRunner?: JobRunner
-  /** The listen (and lane `identity`) of the one seam the worker was given (POD-7947). */
-  readonly identity?: IdentityFollowing
   /** Stop taking jobs, let running ones settle within `boundMs`, close the store. */
   close(boundMs?: number): Promise<void>
 }
@@ -217,10 +202,7 @@ export async function startBackgroundWorker(
     machineQueries: (workspaceId, store) => machineQueries.of(workspaceId, store),
   })
   runner.start()
-  let identity: IdentityFollowing | undefined
   let identityRunner: JobRunner | undefined
-  let identityLane: IdentityLane | undefined
-  let releaseIdentity: () => void = () => undefined
   try {
     if (options.workspaces) {
       // LANE `identity` OVER EVERY WORKSPACE (POD-8092): a run opens the seam of its job's
@@ -228,8 +210,6 @@ export async function startBackgroundWorker(
       const { identityJobRunner } = await import('./identity/identity-changes')
       const { identitySeamDeps } = await import('./identity/server-identity')
       const seams = options.workspaces
-      const ran = new Set<(result: JobRunResult) => void>()
-      const scanned = new Set<() => void>()
       identityRunner = identityJobRunner({
         database,
         workspaceStore,
@@ -237,43 +217,12 @@ export async function startBackgroundWorker(
           const identity = await seams.identity(workspaceId)(identitySeamDeps(store))
           return { identity, release: () => identity.release() }
         },
-        onRun: (result) => {
-          for (const listener of ran) listener(result)
-        },
-        afterScan: () => {
-          for (const listener of scanned) listener()
-        },
       })
-      identityLane = {
-        runner: identityRunner,
-        onRun: (listener) => void ran.add(listener),
-        afterScan: (listener) => void scanned.add(listener),
-      }
       identityRunner.start()
-    }
-    // LEGACY(remove-after: 2027-03): the one-workspace worker root option of today's hosted root; POD-8095 removes it
-    if (options.identity) {
-      const { openServerIdentity } = await import('./identity/server-identity')
-      const { startIdentityFollowing } = await import('./identity/identity-changes')
-      // Held for as long as the following runs: until the worker closes.
-      const store = (await stores.acquire(SELF_HOSTED_WORKSPACE_ID, 'permanent')).workspace.store
-      // Opening catches the member rows up before the lane takes over (section 11). The seam
-      // names its own workspace, as it does for the server it was handed to.
-      const opened = await openServerIdentity(store, { seam: options.identity })
-      releaseIdentity = () => opened.workspace.release()
-      identity = await startIdentityFollowing({
-        database,
-        identity: opened.workspace,
-        store,
-        placement: 'worker',
-        // With the seams of every workspace, their runner runs this workspace's jobs too.
-        ...(identityLane ? { lane: identityLane } : {}),
-      })
     }
   } catch (err) {
     await identityRunner?.close(0)
     await runner.close(0)
-    releaseIdentity()
     await stores.close()
     await database.close()
     throw err
@@ -281,20 +230,16 @@ export async function startBackgroundWorker(
   log.info('background worker running', {
     holder: runner.holder,
     ...(identityRunner ? { identityHolder: identityRunner.holder } : {}),
-    ...(identity && !identityRunner ? { identityHolder: identity.diagnostics().holder } : {}),
   })
   let closing: Promise<void> | undefined
   return {
     database,
     runner,
     ...(identityRunner ? { identityRunner } : {}),
-    ...(identity ? { identity } : {}),
     close: (boundMs = BACKGROUND_WORKER_STOP_BOUND_MS) => {
       closing ??= (async () => {
-        await identity?.stop(boundMs)
         await identityRunner?.close(boundMs)
         await runner.close(boundMs)
-        releaseIdentity()
         await stores.close()
         await database.close()
       })()
@@ -353,17 +298,14 @@ export function withServedEffectKinds(
  * The child's entry. Returns false when {@link BACKGROUND_WORKER_ENV} is not set, so the CLI
  * goes on; otherwise runs the worker until its parent stops it or goes away.
  *
- * A root's entry passes the identity seams of the database's workspaces (`workspaces`), so this
- * worker runs lane `identity` for each (POD-8092); a hosted root of today passes the one seam it
- * hands its server (`identity`, with `startServer({ identity, backgroundWorker: { identity:
- * 'in-worker' } })`), so this worker follows the separate identity database (POD-7954).
+ * A hosted root's entry passes the identity seams of the database's workspaces (`workspaces`),
+ * so this worker runs lane `identity` for each (POD-8092).
  */
 export async function runBackgroundWorkerChildIfRequested(
   env: NodeJS.ProcessEnv = process.env,
   options: {
     readonly mode?: ServerMode
     readonly workspaces?: BackgroundWorkerWorkspaces
-    readonly identity?: IdentitySeam
   } = {},
 ): Promise<boolean> {
   if (env[BACKGROUND_WORKER_ENV] !== '1') return false
@@ -413,8 +355,6 @@ export async function runBackgroundWorkerChildIfRequested(
     secondWriter: storeIsSecondWriter(location, env),
     effectKinds: effectKindsOf(env),
     ...(options.workspaces ? { workspaces: options.workspaces } : {}),
-    // LEGACY(remove-after: 2027-03): the one-workspace worker root option of today's hosted root; POD-8095 removes it
-    ...(options.identity ? { identity: options.identity } : {}),
   })
   if (stopping) {
     await worker.close()

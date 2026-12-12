@@ -39,7 +39,6 @@ import {
   serverRows,
   writeIdentityShape,
 } from '../../../../packages/runtime/src/fixtures/customer-upgrade'
-import type { IdentitySeam } from '../identity/server-identity'
 import { runDrizzleMigrations } from '../migrations'
 import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
 import { startServer } from '../server'
@@ -195,7 +194,6 @@ export async function startUpgradedInstance(
   fixture: UpgradeFixture,
   opts: {
     before?: (db: SqlDatabase) => void
-    identity?: IdentitySeam
     stateDir?: string
   } = {},
 ): Promise<UpgradedInstance> {
@@ -222,11 +220,7 @@ export async function startUpgradedInstance(
   }
   let handle: Awaited<ReturnType<typeof startServer>>
   try {
-    handle = await startServer({
-      port: 0,
-      skipSyncWorkerForTests: true,
-      ...(opts.identity ? { identity: opts.identity } : {}),
-    })
+    handle = await startServer({ port: 0, skipSyncWorkerForTests: true })
   } catch (error) {
     restoreEnv()
     throw error

@@ -24,7 +24,7 @@ import {
   type WorkspaceIdentity,
 } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { newMemberId, type WorkspaceId } from '@podium/model'
+import { newMemberId } from '@podium/model'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import type { SessionStore } from '../store'
 import { ensureLocalIdentity } from './ensure-local-identity'
@@ -67,7 +67,7 @@ export interface IdentitySeamDeps {
   recoveryOnly: boolean
 }
 
-/** What a hosted composition root passes as `startServer({ identity })`. */
+/** What a hosted composition root hands per workspace: `startServer({ workspaces: { identity } })`. */
 export type IdentitySeam = (
   deps: IdentitySeamDeps,
 ) => WorkspaceIdentity | Promise<WorkspaceIdentity>
@@ -110,14 +110,10 @@ export async function openServerIdentity(
   store: SessionStore,
   opts: {
     /**
-     * Hosted: the workspace this process loaded. The identity is bound to it,
-     * and a seam that hands back another workspace's half fails the boot.
-     * Absent (self-hosted): the store's own workspace for an identity built
-     * here; a seam's half is bound to whatever workspace its root names, since
-     * its memberships live in the root's database (today's per-tenant hosted
-     * machines run self-hosted over `local` with the cloud's workspace id).
+     * Hosted: the seam of the store's workspace. Its half must be bound to that workspace: one
+     * that hands back another workspace's half fails the load. Absent (self-hosted): the core is
+     * built here, on the store's own database.
      */
-    workspaceId?: WorkspaceId
     seam?: IdentitySeam | undefined
     /** A store that cannot be written (transfer recovery): nothing is created or applied. */
     readOnly?: boolean
@@ -125,16 +121,11 @@ export async function openServerIdentity(
     newMemberId?: (() => string) | undefined
   } = {},
 ): Promise<ServerIdentity> {
-  const workspaceId = opts.workspaceId ?? store.workspaceId
-  if (workspaceId !== store.workspaceId) {
-    throw new Error(
-      `the identity of ${workspaceId} cannot be opened on the store of ${store.workspaceId}`,
-    )
-  }
+  const workspaceId = store.workspaceId
   if (opts.seam) {
     const workspace = await opts.seam(identitySeamDeps(store, { recoveryOnly: opts.readOnly }))
     try {
-      if (opts.workspaceId !== undefined && workspace.workspaceId !== opts.workspaceId) {
+      if (workspace.workspaceId !== workspaceId) {
         throw new Error(
           `the identity seam bound workspace ${workspace.workspaceId}, but this server loaded ${workspaceId}`,
         )

@@ -23,6 +23,7 @@ import { buildIdentity } from '../../../../packages/identity/src/core'
 import { saveInvitation } from '../../../../packages/identity/src/expiry'
 import { invitationById } from '../../../../packages/identity/src/membership/statements'
 import { createJobKinds, type JobKindDefinition, type JobKinds } from '../modules/jobs/kinds'
+import { type JobRunnerDiagnostics, type JobRunResult, keptJobStore } from '../modules/jobs/runner'
 import type { SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
@@ -34,13 +35,82 @@ import {
 } from './change-notice-refs'
 import {
   defineIdentityChangeJobs,
-  type IdentityFollowing,
+  type IdentityListening,
   identityJobRunner,
   listenForIdentityChanges,
+  type MembershipCatchUpStatus,
   membershipCatchUpOfJob,
-  startIdentityFollowing,
+  membershipCatchUpStatusOf,
 } from './identity-changes'
 import { identitySeamDeps } from './server-identity'
+
+/**
+ * One workspace's notices and its lane `identity`, as a hosted deployment splits them (POD-8406):
+ * the listen of the `machine` process that holds the workspace and the runner of the background
+ * worker, here in one place for this workspace only.
+ */
+interface IdentityFollowing {
+  status(): MembershipCatchUpStatus
+  diagnostics(): JobRunnerDiagnostics
+  recover(): Promise<void>
+  stop(boundMs?: number): Promise<void>
+}
+
+/** Undefined when the identity announces no changes, as the listen is. */
+async function startIdentityFollowing(options: {
+  readonly database: SessionStore['database']
+  readonly identity: WorkspaceIdentity
+  readonly store: SessionStore
+  readonly kinds?: JobKinds
+}): Promise<IdentityFollowing | undefined> {
+  const { database, identity, store } = options
+  if (!identity.followChanges) return undefined
+  const workspaceId = store.workspaceId
+  let failures = 0
+  let listening: IdentityListening | undefined
+  const runner = identityJobRunner({
+    database,
+    workspaces: () => [workspaceId],
+    identityOf: async () => ({ identity, release: () => undefined }),
+    workspaceStore: keptJobStore(store),
+    ...(options.kinds ? { kinds: options.kinds } : {}),
+    onRun: (result: JobRunResult) => {
+      if (result.workspaceId !== workspaceId) return
+      if (result.kind !== IDENTITY_MEMBERSHIP_CATCH_UP.kind) return
+      if (result.outcome === 'done') failures = 0
+      else if (result.outcome === 'failed' || result.outcome === 'parked') failures = result.attempt
+    },
+    // A scan means the workspace database answers again: what a failed schedule owes is due.
+    afterScan: () => {
+      if (listening?.owed) void listening.recover()
+    },
+  })
+  runner.start()
+  try {
+    listening = await listenForIdentityChanges({ database, identity, workspaceId })
+  } catch (err) {
+    await runner.close(0)
+    throw err
+  }
+  const started = listening
+  if (!started) {
+    await runner.close(0)
+    return undefined
+  }
+  let stopping: Promise<void> | undefined
+  return {
+    status: () => membershipCatchUpStatusOf(failures, started.owed),
+    diagnostics: () => runner.diagnostics(),
+    recover: () => started.recover(),
+    stop: (boundMs = 5_000) => {
+      stopping ??= (async () => {
+        await started.stop()
+        await runner.close(boundMs)
+      })()
+      return stopping
+    },
+  }
+}
 
 const stores: SessionStore[] = []
 const following: IdentityFollowing[] = []
@@ -172,7 +242,6 @@ async function follow(
     database: f.app.database,
     identity: overrides.identity ?? f.workspace,
     store: f.app,
-    placement: 'worker',
     ...(overrides.kinds ? { kinds: overrides.kinds } : {}),
   })
   if (!started) throw new Error('the identity announces no changes')
@@ -592,7 +661,6 @@ describe('a separate identity database followed by its notices', () => {
         database: f.app.database,
         identity: plain,
         store: f.app,
-        placement: 'worker',
       }),
     ).toBeUndefined()
   })
@@ -671,7 +739,6 @@ describe.runIf(testStoreEngine() === 'pg')('the notice on Postgres', () => {
       database: app.database,
       identity: workspace,
       store: app,
-      placement: 'worker',
     })
     if (!started) throw new Error('not followed')
     following.push(started)

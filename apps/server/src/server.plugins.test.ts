@@ -4,12 +4,16 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { PluginMachineWorkspace, PluginWorkspace, PodiumPluginHooks } from './plugins'
 import { startServer } from './server'
+import type { DataComposition } from './workspace-composition'
+import { workspaceOf } from './workspace-edge'
 
 // The cloud plugin seam (docs/offline-sync-architecture.md §4 rule 2, issue
 // #157): a private module composes in at build time via startServer plugins —
 // the OSS tree ships none and never references cloud code by path. This test
 // plugin exercises exactly what the seam promises: route registration on the
-// live Hono app, and typed access to the composed modules/bus/config/role.
+// live Hono app with the request's workspace from `workspaceOf`, config and role,
+// and each workspace through `onWorkspace` / `onMachineWorkspace` (POD-8184).
+// `register` offers no registry (POD-8095).
 const priorStateDir = process.env.PODIUM_STATE_DIR!
 
 describe('startServer plugin seam', () => {
@@ -17,7 +21,6 @@ describe('startServer plugin seam', () => {
   let handle: Awaited<ReturnType<typeof startServer>>
   let seen: PodiumPluginHooks | undefined
   const registered: string[] = []
-  const logins: unknown[] = []
   // The per-workspace hooks (POD-8184), on the same path as in a server of many workspaces.
   const workspaces: PluginWorkspace[] = []
   const machineWorkspaces: PluginMachineWorkspace[] = []
@@ -36,20 +39,20 @@ describe('startServer plugin seam', () => {
       plugins: [
         {
           name: 'test-cloud',
+          // Bound like any data route: its handler reads the request's workspace.
+          entryPoints: [
+            { transport: 'http', path: '/cloud/', binding: 'member', why: 'the test plugin route' },
+          ],
           // Async on purpose: startServer must AWAIT registration before it listens.
           register: async (hooks) => {
             seen = hooks
-            const { bus, modules } = hooks
-            if (!bus || !modules) throw new Error('a self-hosted server gives register its bus')
-            bus.on('auth.login', (event) => {
-              logins.push(event)
-            })
+            // @ts-expect-error `register` offers no registry: a plugin acts per workspace.
+            void hooks.bus
+            // @ts-expect-error `register` offers no registry modules either.
+            void hooks.modules
             registered.push('test-cloud')
-            hooks.hono.get('/cloud/ping', async (c) =>
-              c.json({
-                pong: true,
-                sessions: (await modules.sessions.listSessions(undefined, 'rpc')).length,
-              }),
+            hooks.hono.get('/cloud/ping', (c) =>
+              c.json({ pong: true, workspace: workspaceOf<DataComposition>(c.req.raw).id }),
             )
           },
           onWorkspace: (workspace) => {
@@ -77,12 +80,11 @@ describe('startServer plugin seam', () => {
   it('a plugin-registered route is served by the running server', async () => {
     const res = await fetch(`http://127.0.0.1:${handle.port}/cloud/ping`)
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ pong: true, sessions: 0 })
+    expect(await res.json()).toEqual({ pong: true, workspace: handle.permanent?.data.id })
   })
 
-  it('hooks hand the plugin the LIVE composition, not copies', () => {
-    expect(seen?.modules).toBe(handle.registry.modules)
-    expect(seen?.bus).toBe(handle.registry.bus)
+  it('register is offered the app, config and role, and no registry', () => {
+    expect(Object.keys(seen ?? {}).sort()).toEqual(['config', 'hono', 'role'])
     expect(seen?.role).toEqual({ hub: true })
     expect(seen?.config).toBeTypeOf('object')
   })
@@ -107,7 +109,7 @@ describe('startServer plugin seam', () => {
     expect(await health.text()).toBe('ok')
   })
 
-  it('forwards a self-hosted auth.login from the data composition to the plugin bus', async () => {
+  it("a self-hosted auth.login reaches the plugin through its workspace's events", async () => {
     const { invitation } = await handle.identity.memberships.invite({
       actor: { system: 'host' },
       role: 'member',
@@ -129,7 +131,6 @@ describe('startServer plugin seam', () => {
     })
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ ok: true, memberId: joined.memberId })
-    expect(logins).toEqual([{ userId: joined.memberId, delivery: 'cookie' }])
-    expect(workspaceLogins).toEqual(logins)
+    expect(workspaceLogins).toEqual([{ userId: joined.memberId, delivery: 'cookie' }])
   })
 })

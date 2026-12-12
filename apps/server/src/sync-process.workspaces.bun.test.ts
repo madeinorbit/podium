@@ -456,18 +456,6 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     for (const entry of opened) expect(entry.identity.release).toHaveBeenCalledTimes(1)
   })
 
-  test('a hosted Sync process refuses one identity seam for every workspace', async () => {
-    await expect(
-      startSyncProcess({
-        location: database.url,
-        mode: 'hosted',
-        identity: () => {
-          throw new Error('a refused seam must not open')
-        },
-      }),
-    ).rejects.toThrow('workspaces.identity')
-  })
-
   test('self-hosted with no feed identity keeps the activation_pending answer', async () => {
     // Both migration chains provision the default workspace, even in this hosted fixture.
     await writer.queries.rootDb.run(

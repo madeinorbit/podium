@@ -19,7 +19,6 @@ import type {
   TopicPayload,
 } from '@podium/protocol'
 import type { SessionCwdReport } from '@podium/protocol/daemon'
-import type { DataEventMap } from '../data-events'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
@@ -40,12 +39,6 @@ const log = createLogger('server:bus')
  *   down the mutation path that emitted).
  */
 export interface EventMap {
-  /**
-   * A human client authenticated (POST /auth/login, either delivery shape).
-   * Emitted AFTER the session row is written, so a login that failed to persist
-   * is never reported as one.
-   */
-  'auth.login': DataEventMap['auth.login']
   /** A session's agent runtime state changed (daemon agentState message). */
   'session.stateChanged': {
     sessionId: SessionId
@@ -100,8 +93,6 @@ export interface EventMap {
       }
   /** A remote session asked its host to open a browser URL. */
   'session.openUrl': SessionOpenUrlMessage
-  /** An issue was created: the data event's (`data-events.ts`), forwarded for a plugin. */
-  'issue.created': DataEventMap['issue.created']
   /** New transcript items were applied to a session's live delta buffer. */
   'transcript.delta': { sessionId: SessionId; items: TranscriptItem[]; reset?: boolean }
   /** A machine's daemon socket attached. */
@@ -158,8 +149,6 @@ export interface EventMap {
   /** The hub-reachability flag flipped (spec §2.3) — the conversation and issue
    *  mirrors rebroadcast their stale overlays on this. */
   'upstream.staleChanged': { stale: boolean }
-  /** A client crash was stored: the data event's (`data-events.ts`), forwarded for a plugin. */
-  'client.crashed': DataEventMap['client.crashed']
 }
 
 export type EventName = keyof EventMap

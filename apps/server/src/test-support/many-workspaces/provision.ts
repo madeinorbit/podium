@@ -76,7 +76,7 @@ export async function provisionWorkspaces(
       const store = await database.workspace(id)
       await store.attachChangeLog()
       composeWorkspaceLedger(store, { now: Date.now })
-      const identity = (await openServerIdentity(store, { workspaceId: id })).workspace
+      const identity = (await openServerIdentity(store)).workspace
       const email = `${marker}owner@example.com`
       const password = randomBytes(12).toString('hex')
       const { invitation } = await identity.memberships.invite({

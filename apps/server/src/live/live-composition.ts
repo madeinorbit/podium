@@ -44,7 +44,7 @@ import type { WorkspaceId } from '@podium/model'
 import { prepareLedgerBoot } from '@podium/sync'
 import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
-import type { IdentityFollowing, IdentityListening } from '../identity/identity-changes'
+import type { IdentityListening } from '../identity/identity-changes'
 import { connectScanThroughEffect } from '../modules/fleet/discovery-effects'
 import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
@@ -66,8 +66,6 @@ export interface LiveComposition {
   /** The data composition this one is built on. Held (a `'live'` hold), not extended. */
   readonly data: DataComposition
   readonly registry: SessionRegistry
-  /** A separate identity database's changes, followed here (POD-7947), when this process runs them. */
-  readonly identityFollowing: IdentityFollowing | undefined
   /**
    * THE WORKSPACE'S SOCKETS IN THIS PROCESS (POD-8102): its client and daemon sockets, their
    * credentials and entitlements, `recheckMember` and the counts. The process's heartbeats
@@ -228,53 +226,30 @@ async function composeLiveIn(
   }
 }
 
-/** The parts built on the registry: identity following, the housekeeping adapters, the sockets. */
+/** The parts built on the registry: the identity listen, the housekeeping adapters, the sockets. */
 async function composeOnRegistry(
   process: ServerProcess,
   api: DataComposition,
   holds: LiveCompositionHolds,
   registry: SessionRegistry,
 ): Promise<LiveComposition> {
-  const { options, recoveryOnly, rehearsal, runs, started } = process
+  const { options, recoveryOnly, rehearsal, started } = process
   const { store, identity } = api
-  // A SEPARATE IDENTITY DATABASE'S CHANGES (POD-7947, section 11.3): its notices become jobs of
-  // lane `identity`, run in the background worker the hosted root hands the same seam
-  // (`backgroundWorker.identity`). A serving process given a seam that announces changes without
-  // that fails its boot here (POD-7954); a worker-only process runs the lane itself.
-  let identityFollowing: IdentityFollowing | undefined
   // HOSTED (POD-8406): this process holds the workspace live, the one process that does, so it
-  // listens for the workspace's notices and schedules them as jobs; lane `identity` runs on the
-  // background worker given every workspace's seams (`workspaces`). A process without the
-  // `machine` role builds no live composition, so an `api` process listens for nothing.
+  // listens for the workspace's identity notices (a separate identity database, section 11.3)
+  // and schedules them as jobs; lane `identity` runs on the background worker given every
+  // workspace's seams (`workspaces`). A process without the `machine` role builds no live
+  // composition, so an `api` process listens for nothing. A self-hosted identity shares this
+  // database and announces nothing.
   let identityListening: IdentityListening | undefined
-  const identityInWorker =
-    typeof options.backgroundWorker === 'object' &&
-    options.backgroundWorker.identity === 'in-worker'
-  if (process.capabilities.mode === 'hosted') {
-    if (!identity.local && !recoveryOnly && !rehearsal) {
-      const { listenForIdentityChanges } = await import('../identity/identity-changes')
-      identityListening = await listenForIdentityChanges({
-        database: process.database,
-        identity: identity.workspace,
-        workspaceId: store.workspaceId,
-      })
-      if (identityListening) started.add('machine.identityNotices')
-    }
-  } else if (!identity.local && !recoveryOnly && !rehearsal && runs.worker && !identityInWorker) {
-    const { startIdentityFollowing } = await import('../identity/identity-changes')
-    identityFollowing = await startIdentityFollowing({
+  if (process.capabilities.mode === 'hosted' && !identity.local && !recoveryOnly && !rehearsal) {
+    const { listenForIdentityChanges } = await import('../identity/identity-changes')
+    identityListening = await listenForIdentityChanges({
       database: process.database,
       identity: identity.workspace,
-      store,
-      placement: runs.api || runs.machine ? 'inline' : 'worker',
+      workspaceId: store.workspaceId,
     })
-    if (identityFollowing) started.add('worker.identityChanges')
-    else if (identity.workspace.membershipStorage === 'separate') {
-      log.warn(
-        'the identity seam announces no changes: member rows follow only the changes made ' +
-          'through this server and those found at its start (changeNotices, section 11.3)',
-      )
-    }
+    if (identityListening) started.add('machine.identityNotices')
   }
   // The housekeeping jobs' adapters onto this workspace's machine links (not a route).
   registerMachineHousekeeping(store, {
@@ -304,7 +279,6 @@ async function composeOnRegistry(
     // detach below ends. The registry's dispose waits for the runs to settle.
     ['effects.signalStop', () => registry.modules.effects?.runner.signalStop()],
     // A timer pass keeps its original executor context: stop and join it before the store goes.
-    ['identityFollowing.stop', () => identityFollowing?.stop()],
     ['identityListening.stop', () => identityListening?.stop()],
     // An armed operation deadline that outlives the composition would wake into a released
     // store and try to persist a stall against it (POD-2097). Operations are durable: the
@@ -336,7 +310,6 @@ async function composeOnRegistry(
     id: api.id,
     data: api,
     registry,
-    identityFollowing,
     sockets,
     endSockets: (reason) => sockets.endSockets(reason),
     close: () => {

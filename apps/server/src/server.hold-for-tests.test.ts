@@ -1,15 +1,17 @@
 /**
  * `holdForTests` IS FOR TESTS ONLY (POD-8102 acceptance 15). A hosted start that names workspaces
- * to hold for its whole life is refused outside `NODE_ENV=test`, before anything opens; so is a
- * hosted start that names one workspace the old way. And no production code sets it: such a
- * process also skips the check before a live load (POD-8180), so only test fixtures may.
+ * to hold for its whole life is refused outside `NODE_ENV=test`, before anything opens; no option
+ * names one workspace the old way (POD-8095). And no production code sets it: such a process also
+ * skips the check before a live load (POD-8180), so only test fixtures may.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asWorkspaceId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { IdentitySeam } from './identity/server-identity'
 import { startServer } from './server'
+import type { StartServerOptions } from './server-options'
 
 describe('the permanent holds of a hosted test server', () => {
   const prior = process.env.NODE_ENV
@@ -32,10 +34,17 @@ describe('the permanent holds of a hosted test server', () => {
     ).rejects.toThrow('effectsRunnerOffForTests is for tests only')
   })
 
-  it('refuses a hosted start that names a workspace', async () => {
-    await expect(startServer({ port: 0, mode: 'hosted', workspaceId: 'ws_named' })).rejects.toThrow(
-      'a hosted server names no workspace at start',
-    )
+  it('has no start option that names one workspace or one identity (POD-8095)', () => {
+    const named = (): StartServerOptions => ({
+      mode: 'hosted',
+      // @ts-expect-error a process serves many workspaces: no option names one
+      workspaceId: 'ws_named',
+    })
+    const oneIdentity = (seam: IdentitySeam): StartServerOptions => ({
+      // @ts-expect-error each workspace's seam comes from `workspaces.identity(id)`
+      identity: seam,
+    })
+    expect([named, oneIdentity]).toHaveLength(2)
   })
 
   it('is set by no production code: only the server reads it, only tests and their fixtures set it (POD-8180)', () => {
