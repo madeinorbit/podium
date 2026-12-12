@@ -61,7 +61,6 @@ import type { HostMachine } from '../../host-machine'
 import { MODEL_CATALOG_VERSION } from '../../model-catalog'
 import { isPrivateOwner } from '../../private-resources'
 import type { MachineRecord, SessionStore } from '../../store'
-import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { CompareMachineRecords } from '../../store/machine-record-writes'
 import type { RawBindingConfirmations } from '../../store/sessions'
 import type { SettingsAuditRow } from '../../store/settings-audit'
@@ -551,20 +550,6 @@ export class MachinesService extends MachineReads {
       type: 'serviceAssignment',
       assignment: await this.serviceAssignment(machineId),
     })
-  }
-
-  /**
-   * Work outside the database that follows a machine write (a daemon push, the
-   * bus, the clients' `machinesChanged`): after the commit when a unit of work
-   * is open, so a rollback sends nothing (ADR 2 D10, POD-6417); at once, and
-   * awaited, when none is.
-   */
-  private async outsideTheWrite(step: () => Promise<void>, label: string): Promise<void> {
-    if (spanOpen()) {
-      afterCommit(step, label)
-      return
-    }
-    await step()
   }
 
   // machineId -> control-message sender for that daemon. Replaces the single
@@ -1752,7 +1737,7 @@ export class MachinesService extends MachineReads {
   /** After a changed inventory committed: the sign-in flows and the bus hear of it. */
   async inventoryChangeCommitted(machineId: MachineId): Promise<void> {
     await this.deps.onInventoryRecorded?.()
-    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId, inventory: true })
+    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId })
   }
 
   /**
@@ -1850,13 +1835,11 @@ export class MachinesService extends MachineReads {
   /**
    * Rename a machine (`records.machine.edit`, POD-6644). The record commits
    * with the rename on `writer`, the command's own, so its change carries the
-   * command's provenance; the bus hears it once the write has committed.
+   * command's provenance. Rows only: a process that follows machines hears it
+   * through its local refresh (POD-7810).
    */
   async renameMachine(id: MachineId, name: string, writer?: MachineRecordWriter): Promise<void> {
     await this.deps.store.machines.renameMachine(id, name, writer)
-    await this.outsideTheWrite(async () => {
-      if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
-    }, 'machines:rename:push')
   }
 
   /** Persist the selected source independently for every joined machine.
@@ -1893,8 +1876,7 @@ export class MachinesService extends MachineReads {
   /**
    * See {@link writes.revokeMachine}. The local refresh of the machine rows retires the
    * transports after the commit, in every process, the one holding the daemon's link
-   * included. The bus step only tells this process's listeners (the telemetry machine
-   * count); a process that dies before it loses nothing saved.
+   * included, and moves the telemetry machine count (POD-7810).
    *
    * `opts.skipRowDelete` is the crash-injection seam mirroring transfer's
    * `skipRowUpdate`; production callers never pass it.
@@ -1913,9 +1895,6 @@ export class MachinesService extends MachineReads {
       ...(opts.by !== undefined ? { by: opts.by } : {}),
       ...(opts.attribution ? { attribution: opts.attribution } : {}),
       onRevoked: async (machineId) => await this.deps.onMachineRevoked?.(machineId),
-      outside: async () => {
-        if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
-      },
     })
   }
 
@@ -1951,7 +1930,6 @@ export class MachinesService extends MachineReads {
         requestId: id,
       })
     await this.recordAvailability(id)
-    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
     return id
   }
 }

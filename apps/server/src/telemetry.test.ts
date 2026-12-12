@@ -15,6 +15,7 @@ import { saveConfig } from '@podium/runtime/config'
 import { readQueue, readWindow } from '@podium/telemetry'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EventBus } from './modules/bus'
+import type { LocalRefreshListener } from './modules/local-refresh'
 import { wireTelemetry } from './telemetry'
 
 let dir: string
@@ -27,8 +28,30 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+/** The local refresh as a listener sees it: told that records of a type, saved anywhere, changed. */
+function savedRecords() {
+  const listeners = new Set<{ kinds: readonly string[]; listener: LocalRefreshListener }>()
+  return {
+    on(kinds: readonly string[], listener: LocalRefreshListener) {
+      const registration = { kinds, listener }
+      listeners.add(registration)
+      return () => {
+        listeners.delete(registration)
+      }
+    },
+    changed(kind: string, ids: readonly string[]) {
+      for (const { kinds, listener } of listeners) if (kinds.includes(kind)) listener({ kind, ids })
+    },
+  }
+}
+
+let records = savedRecords()
+beforeEach(() => {
+  records = savedRecords()
+})
+
 const wire = (bus: EventBus) =>
-  wireTelemetry({ bus, machineCount: () => 2, stateDir: dir, installRoot: '/opt/podium' })
+  wireTelemetry({ bus, records, machineCount: () => 2, stateDir: dir, installRoot: '/opt/podium' })
 
 const priorStateDir = process.env.PODIUM_STATE_DIR!
 
@@ -45,7 +68,7 @@ describe('off = no collection, however hard the bus is driven', () => {
         sessionId: asSessionId(`s${i}`),
         agentKind: 'claude-code',
       })
-      bus.emit('issue.updated', { issue: { id: `i${i}` } as never })
+      records.changed('issueProjection', [`i${i}`])
     }
     await recorded()
     expect(readWindow(dir)).toMatchObject({ sessions: { 'claude-code': 50 }, features: ['issues'] })
@@ -105,11 +128,13 @@ describe('with consent', () => {
     t.stop()
   })
 
-  it('marks the issues feature from any issue mutation, and only once', async () => {
+  it('marks the issues feature from any saved issue change, and only once', async () => {
     const bus = new EventBus()
     const t = wire(bus)
-    bus.emit('issue.updated', { issue: { id: 'i1' } as never })
-    bus.emit('issue.updated', { issue: { id: 'i2' } as never })
+    records.changed('issueProjection', ['i1'])
+    records.changed('issueProjection', ['i2'])
+    // Another record type is not the tracker.
+    records.changed('session', ['s1'])
     await recorded()
     expect(readWindow(dir)?.features).toEqual(['issues'])
     t.stop()
@@ -120,6 +145,7 @@ describe('with consent', () => {
     const bus = new EventBus()
     const t = wireTelemetry({
       bus,
+      records,
       machineCount: () => machines,
       stateDir: dir,
       installRoot: '/opt/podium',
@@ -135,8 +161,10 @@ describe('with consent', () => {
     const t = wire(bus)
     t.stop()
     bus.emit('session.startHandedOver', { sessionId: asSessionId('s1'), agentKind: 'codex' })
+    records.changed('issueProjection', ['i1'])
     await recorded()
     expect(readWindow(dir)?.sessions ?? {}).toEqual({})
+    expect(readWindow(dir)?.features ?? []).toEqual([])
   })
 })
 

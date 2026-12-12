@@ -2268,8 +2268,7 @@ export class SessionRegistry {
     // saved the exit (the reaction `credentials.terminal-exited`, POD-7810). This process holds
     // the machines' links, so it hears the nudge an exit 0 writes to ask the machine for its
     // inventory (registered with the nudges below).
-    this.bus.on('machine.metadataChanged', async ({ machineId, inventory }) => {
-      if (!inventory) return
+    this.bus.on('machine.metadataChanged', async ({ machineId }) => {
       const machine = await this.store.machines.getMachine(machineId)
       // Logins the person made on the machine become credentials (§6 way 3).
       await recordFoundLogins(

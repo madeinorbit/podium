@@ -181,8 +181,7 @@ export async function unshareMachine(
  * Retain the audit identity, remove the grants and record the revocation, in one transaction:
  * `onRevoked` ends what goes with the machine there (its machine commands, POD-7688). The
  * machine's connections are retired by the local refresh of the machine rows, in the process
- * that holds them; `outside` runs after the commit, in this process only, and never on a
- * rollback.
+ * that holds them.
  */
 export async function revokeMachine(
   host: MachineWriteHost,
@@ -191,7 +190,6 @@ export async function revokeMachine(
     by?: string | null
     attribution?: MachineWriteAttribution
     onRevoked?: (machineId: MachineId) => Promise<void>
-    outside?: () => Promise<void>
   } = {},
 ): Promise<void> {
   await machineTransition(
@@ -206,7 +204,7 @@ export async function revokeMachine(
         ...(opts.onRevoked ? { onRevoked: opts.onRevoked } : {}),
       })
     },
-    opts.outside ?? (async () => {}),
+    async () => {},
     'machines:revoke:announce',
   )
 }

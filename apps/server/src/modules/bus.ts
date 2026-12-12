@@ -6,7 +6,6 @@ import type {
   HarnessAgent,
   HostMetricsWire,
   IssueId,
-  IssueProjection,
   MachineId,
   SessionId,
   ThreadId,
@@ -103,8 +102,6 @@ export interface EventMap {
   'session.openUrl': SessionOpenUrlMessage
   /** An issue was created: the data event's (`data-events.ts`), forwarded for a plugin. */
   'issue.created': DataEventMap['issue.created']
-  /** One issue changed and was published (single-issue fast path, issue #22). */
-  'issue.updated': { issue: IssueProjection }
   /** New transcript items were applied to a session's live delta buffer. */
   'transcript.delta': { sessionId: SessionId; items: TranscriptItem[]; reset?: boolean }
   /** A machine's daemon socket attached. */
@@ -115,9 +112,9 @@ export interface EventMap {
   'machine.processesChanged': { id: string; value: TopicPayload<'machine.processes'> | undefined }
   /** A machine's daemon socket detached. */
   'machine.disconnected': { machineId: MachineId }
-  /** Durable machine metadata changed; session machine-name projections recapture.
-   * `inventory` distinguishes a fresh daemon report from rename/grant changes. */
-  'machine.metadataChanged': { machineId: MachineId; inventory?: true }
+  /** A machine's report saved a changed inventory, in the machine process that holds its link.
+   * A rename or a revoke is rows only: a process that follows machines uses a local refresh. */
+  'machine.metadataChanged': { machineId: MachineId }
   /** A host reported a fresh metrics sample. */
   'host.metrics': { sample: HostMetricsWire }
   /** An agent needs attention (the attention-notice seam notify consumes). */

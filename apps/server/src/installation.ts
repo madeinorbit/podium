@@ -83,6 +83,7 @@ import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { scheduleJob } from './modules/jobs/schedule'
+import { localRefreshOf } from './modules/local-refresh'
 import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
 import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
@@ -687,17 +688,15 @@ async function wireInstallationTelemetry(
   store: LiveComposition['data']['store'],
 ): Promise<ReturnType<typeof wireTelemetry>> {
   let telemetryMachineCount = (await registry.modules.machines.listMachines()).length
-  const refreshTelemetryMachineCount = (): void => {
-    void registry.modules.machines
-      .listMachines()
-      .then((rows) => {
-        telemetryMachineCount = rows.length
-      })
-      .catch(() => {})
-  }
-  registry.modules.bus.on('machine.metadataChanged', refreshTelemetryMachineCount)
-  return wireTelemetry({
+  // A machine joins, is renamed or revoked in whichever process serves the request: the count
+  // follows the saved machine records (POD-7810).
+  const records = localRefreshOf(store)
+  const offMachines = records.on(['machine'], async () => {
+    telemetryMachineCount = (await registry.modules.machines.listMachines()).length
+  })
+  const wiring = wireTelemetry({
     bus: registry.modules.bus,
+    records,
     machineCount: () => telemetryMachineCount,
     // Labs flags let reports from Podium's own development and test installs
     // (Podium development on) be told apart from everyone else's.
@@ -707,6 +706,13 @@ async function wireInstallationTelemetry(
         .map((flag) => flag.id),
     loadConfig: async () => await store.settings.telemetryConfig(),
   })
+  return {
+    ...wiring,
+    stop: () => {
+      offMachines()
+      wiring.stop()
+    },
+  }
 }
 
 /**
