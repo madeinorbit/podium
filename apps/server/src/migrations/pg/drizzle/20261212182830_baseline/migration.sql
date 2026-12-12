@@ -2307,6 +2307,9 @@ FROM podium_events WHERE true ON CONFLICT DO NOTHING;--> statement-breakpoint
 DELETE FROM maintenance_commands WHERE job_kind NOT IN ('worktree-gc', 'connect-scan');--> statement-breakpoint
 -- Preserve the prior steward activation watermark so an upgrade cannot skip pending events.
 UPDATE steward_state SET key = 'background-worker-ownership-v1' WHERE key = 'janitor-ownership-v1';--> statement-breakpoint
+-- Saved schedules keep their due times, holds and retry state.
+-- reactions: none, because only jobs move and no synced record reads jobs
+UPDATE jobs SET lane = 'worker' WHERE kind = 'housekeeping.automation-fires' AND lane = 'machine-link';--> statement-breakpoint
 -- Existing timer reasons. Portable SQL also appended to the unfrozen Postgres baseline.
 INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
 SELECT workspace_id, 'credentials.expiry', id, 'worker', 0, 0, 0 FROM credentials

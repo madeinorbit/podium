@@ -41,7 +41,6 @@ export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new M
   ['issue-auto-archive', 'POD-7301/POD-7303'],
   ['session-auto-archive', 'POD-7301'],
   ['connect-scans', 'POD-7303'],
-  ['automation-fires', 'POD-7301'],
   ['steward-poll', 'POD-7301'],
 ])
 

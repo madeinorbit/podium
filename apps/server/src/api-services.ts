@@ -35,7 +35,6 @@ import {
   type MachineId,
   mintDeviceId,
   type SessionId,
-  terminalRuntimeDriver,
   type UpdateChannel,
   type UserId,
 } from '@podium/model'
@@ -72,6 +71,7 @@ import { MachineRoleRequired } from './machine-role-required'
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
+import { placeAutomation } from './modules/automations/placement'
 import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
@@ -117,6 +117,7 @@ import { issueGitEffectPort } from './modules/issues/git-effects'
 import { readIssues } from './modules/issues/issue-reader'
 import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/reassign-notice'
+import { defaultParentBranch } from './modules/issues/service/creation'
 import { IssueService } from './modules/issues/service/index'
 import { issueWorkEffectPort } from './modules/issues/work-effects'
 import { LayoutService } from './modules/layout/service'
@@ -133,6 +134,7 @@ import { LinkProbe } from './modules/machine-queries/link-probe'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import { isMachineQueryRefused } from './modules/machine-queries/refusal'
 import type { MachineQueryService } from './modules/machine-queries/service'
+import { memberMayUseMachine } from './modules/machine-queries/stored-access'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
 import {
@@ -176,6 +178,7 @@ import {
   readSessionActivityHistory,
   type SessionActivityHistoryResult,
 } from './modules/sessions/activity-history'
+import { createdByForBinding } from './modules/sessions/command-plane'
 import {
   type AgentConcurrencyHistoryResult,
   readAgentConcurrencyHistory,
@@ -190,13 +193,16 @@ import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { SessionRecords } from './modules/sessions/records'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerRename } from './modules/sessions/rename-target-path'
+import { serverSessionSpawn } from './modules/sessions/server-spawn'
 import type { Session } from './modules/sessions/session'
 import { registerSessionColumnCommands } from './modules/sessions/session-column-sync-write'
 import { SessionColumnWrites } from './modules/sessions/session-column-writes'
 import { SESSION_LAUNCH_KIND } from './modules/sessions/session-launch-kind'
 import { SessionPrincipals } from './modules/sessions/session-principals'
+import { isRunningStatus } from './modules/sessions/session-record'
 import { SessionRowReads } from './modules/sessions/session-row-reads'
 import { SessionRows } from './modules/sessions/session-rows'
+import { requestedTerminalDriver } from './modules/sessions/session-start'
 import { sessionStatePrincipalFor } from './modules/sessions/session-state/registry'
 import { SessionUserState } from './modules/sessions/session-user-state'
 import { registerSessionUserStateCommands } from './modules/sessions/session-user-state-sync-write'
@@ -1005,14 +1011,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         throw new Error('an issue session names its machine, model and effort')
       // The start refuses, with the issue untouched, a machine that runs no terminal for the
       // agent: the launch would fail on it (the machine row, as the launch reads it).
-      if (o.agentKind && o.agentKind !== 'shell') {
-        const machine = await store.machines.getMachine(o.machineId)
-        if (!terminalRuntimeDriver(machine, o.agentKind as AgentKind))
-          throw new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: `machine ${o.machineId} has no advertised terminal runtime driver for ${o.agentKind}`,
-          })
-      }
+      if (o.agentKind && o.agentKind !== 'shell')
+        await requestedTerminalDriver(store, o.machineId, o.agentKind as AgentKind)
       const spawned = await spawnThroughLaunchRecord(effects, writes.system('issues.server'), {
         ...(o.sessionId ? { sessionId: o.sessionId } : {}),
         ownerUserId: o.ownerUserId ?? (await soleMemberFor(store.users, 'an issue session')),
@@ -1695,24 +1695,38 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   // ---- automations ----
   const automations = new AutomationsService({
     store: store.automations,
-    machines,
-    // The parking facts follow automation records in the machine process (POD-8187).
+    place: (principal, path, kind) => placeAutomation(store, machines, principal, path, kind),
+    transact: (write) => store.transact(write),
     ledger: writes.system('automations.schedule'),
-    // A FRESH RUN'S SESSION (POD-8400): its launch record and its prompt, handed to the session
-    // the record targets, in one commit. The machine process runs the record.
+    // Save the first run now, even when nobody holds the machine's link. Its first turn
+    // uses the same message hand-on as any other spawn, in the start's commit.
     spawnSession: async ({ prompt, ...o }) => {
-      const writer = writes.system('automations.schedule')
-      const sessionId = randomUUID() as SessionId
-      return await store.transact(async () => {
-        const wakeMessageId = await recordAutomationLaunchPrompt(
-          { messages, writer },
-          { ...prompt, ownerUserId: o.ownerUserId, sessionId },
-        )
-        return await spawnThroughLaunchRecord(effects, writer, {
-          ...o,
-          sessionId,
-          wakeMessageId,
-        })
+      const sessionId = asSessionId(randomUUID())
+      const spawner = serverSessionSpawn(store, ledger, o.machineId, {
+        now,
+        ownerMayUseMachine: (owner, machineId) => memberMayUseMachine(store, owner, machineId),
+        recordIssueParticipation: (writer, issueId, user, via) =>
+          issues.attention.recordParticipation(writer, issueId, user, via),
+      })
+      return await spawner.spawn({
+        ...o,
+        sessionId,
+        origin: { kind: 'spawn' },
+        bindingMachineAccess: 'allowed',
+        createdBy: createdByForBinding({ kind: 'user', userId: o.ownerUserId }, o.ownerUserId),
+        ...(o.agentKind === 'shell'
+          ? {}
+          : {
+              requestedDriverId: await requestedTerminalDriver(store, o.machineId, o.agentKind),
+            }),
+        withStart: async () => {
+          const messageId = await recordAutomationLaunchPrompt(
+            { messages, writer: writes.system('automations.schedule') },
+            { ...prompt, ownerUserId: o.ownerUserId, sessionId },
+          )
+          const refused = await messages.handOnToSpawned(messageId, sessionId)
+          if (refused !== undefined) throw new Error(refused)
+        },
       })
     },
     deliverPrompt: automationPromptSender({
@@ -1721,8 +1735,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
     }),
     createIssue: async (o) => {
+      // The occurrence is one database transaction. Use the saved branch defaults here
+      // so issue creation never probes a repository while holding the workspace write.
+      const repoId = await store.repos.resolveIssueRepoId(o.repoPath, o.machineId)
       const issue = await issues.crud.create(writes.system('automations.schedule'), {
         ...o,
+        parentBranch: await defaultParentBranch({ store }, repoId, o.repoPath, o.machineId),
         startNow: false,
         origin: 'agent',
         audience: 'human',
@@ -1732,15 +1750,22 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       })
       return { id: issue.id }
     },
-    liveSessionIds: async () =>
-      new Set((await sessionRecords.factsOfRunning()).map((s) => s.sessionId)),
+    liveSessionIds: async (previous) => {
+      if (!previous) return new Set((await sessionRecords.factsOfRunning()).map((s) => s.sessionId))
+      const row = await store.sessions.getSession(previous)
+      return new Set(row && !row.deletedAt && isRunningStatus(row.status) ? [previous] : [])
+    },
     principalForOwner: async (ownerUserId) => {
       const role = await store.users.roleOf(ownerUserId)
       return role ? userCommandPrincipal(store.workspaceId, ownerUserId, role) : undefined
     },
-    mayUseDefaultMachine: async (principal) => {
-      const ownership = await machineOwnership()
-      return checkMachineUse(principal, await machines.defaultMachine(), ownership) === undefined
+    mayResume: async (principal, sessionId) => {
+      const session = await store.sessions.getSession(sessionId)
+      return (
+        !!session &&
+        !session.deletedAt &&
+        checkMachineUse(principal, session.machineId, await machineOwnership()) === undefined
+      )
     },
     // An automation runs only into its owner's own sessions (POD-6284).
     sessionOwnerUserId: async (sessionId) =>

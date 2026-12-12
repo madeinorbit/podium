@@ -7,8 +7,15 @@ import {
   type FeedDeltaMessage,
   type ServerMessage,
 } from '@podium/protocol'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
+  type ControlMessage,
+} from '@podium/protocol/daemon'
+import postgres from 'postgres'
 import WebSocket from 'ws'
 import { HOUSEKEEPING_NAMES, housekeepingJob } from './modules/housekeeping/schedule'
+import { apiAloneDaemon } from './test-support/api-alone-daemon'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
@@ -163,6 +170,148 @@ test('hosted worker expires a message with no worker call to the serving process
   }
 }, 180_000)
 
+const FIRE = 'housekeeping.automation-fires'
+type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
+
+async function fire(cluster: Cluster, key: string) {
+  const due = Date.now() - 1000
+  await cluster.housekeeping(0, { action: 'seed-automation', key, due })
+  const runs = async () =>
+    (await cluster.housekeeping(0, { action: 'automation-runs', key })) as {
+      sessionId: string
+      firedAt: string
+      outcome: string
+      detail: string | null
+    }[]
+  await until(async () => (await runs()).length > 0)
+  const saved = await runs()
+  expect(saved).toHaveLength(1)
+  expect(saved[0]).toMatchObject({
+    firedAt: new Date(due).toISOString(),
+    outcome: 'spawned',
+    detail: null,
+  })
+  return saved[0]!.sessionId
+}
+
+async function savedStart(sql: postgres.Sql, key: string, sessionId: string) {
+  const sessions = await sql`SELECT id, machine_id, status, cwd, issue_id FROM sessions
+    WHERE spawned_by = ${'automation:' + key}`
+  expect(sessions).toHaveLength(1)
+  expect(sessions[0]?.id).toBe(sessionId)
+  expect(sessions[0]?.issue_id).toBeTruthy()
+  const runs =
+    await sql`SELECT id, state, machine_id FROM machine_commands WHERE kind = 'session.run'`
+  expect(runs).toHaveLength(1)
+  expect(runs[0]?.id).toBe(`session-run:${sessionId}:first-start`)
+  expect(runs[0]?.machine_id).toBe(sessions[0]?.machine_id)
+  const [schedule] = await sql`SELECT next_run_at, last_run_at FROM automations WHERE id = ${key}`
+  expect(Date.parse(schedule!.next_run_at)).toBeGreaterThan(Date.parse(schedule!.last_run_at))
+  return { session: sessions[0]!, command: runs[0]!, next: Date.parse(schedule!.next_run_at) }
+}
+
+test('fires with no machine process', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    roles: { 0: 'api', 1: 'worker' },
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  try {
+    const machine = await cluster.housekeeping(0, { action: 'seed-automation-machine' })
+    const key = 'offline'
+    const sessionId = await fire(cluster, key)
+    const { session, command, next } = await savedStart(sql, key, sessionId)
+    expect(session).toMatchObject({ machine_id: machine, cwd: '/home/owner', status: 'starting' })
+    expect(command.state).toBe('waiting')
+    expect(await sql`SELECT id FROM queued_messages WHERE session_id = ${sessionId}`).toHaveLength(
+      1,
+    )
+    await until(async () => (await cluster.jobRow(0, FIRE, key))?.dueAt === next)
+    // The previous run is still starting. No resident session exists in either process.
+    await sql`UPDATE automations SET next_run_at = ${new Date().toISOString()} WHERE id = ${key}`
+    await sql`UPDATE jobs SET due_at = 0 WHERE kind = ${FIRE} AND job_key = ${key}`
+    await until(
+      async () =>
+        (await sql`SELECT id FROM automation_runs WHERE outcome = 'skipped_overlap'`).length === 1,
+    )
+    await savedStart(sql, key, sessionId)
+  } finally {
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
+
+test('a connected machine receives one start for the occurrence fired by the worker', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api', 1: 'worker', 2: 'machine' },
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  let socket: WebSocket | undefined
+  try {
+    const daemon = await enrollCoreTestMachine(cluster, 2)
+    socket = await cluster.connectDaemon(2, daemon, [
+      CAP_MACHINE_COMMANDS_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ])
+    const starts: string[] = []
+    socket.on('message', (raw, binary) => {
+      if (binary) return
+      const frame = JSON.parse(raw.toString()) as ControlMessage
+      if (frame.type === 'machineCommand' && frame.kind === 'session.run') starts.push(frame.id)
+    })
+    const runtime = apiAloneDaemon()
+    await runtime.attach(socket)
+    const key = 'connected'
+    const sessionId = await fire(cluster, key)
+    const { command, next } = await savedStart(sql, key, sessionId)
+    await until(async () => starts.length > 0)
+    await runtime.completed([command.id])
+    await until(async () => (await cluster.jobRow(0, FIRE, key))?.dueAt === next)
+    expect(starts).toEqual([command.id])
+    expect(await cluster.housekeeping(0, { action: 'automation-runs', key })).toHaveLength(1)
+    expect((await savedStart(sql, key, sessionId)).session.status).toBe('live')
+  } finally {
+    socket?.terminate()
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
+
+test('no double occurrence after a worker kill', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    roles: { 0: 'api', 1: 'worker' },
+    jobPollMs: 200,
+  })
+  const sql = postgres(cluster.databaseLocation, { max: 1 })
+  try {
+    const key = 'interrupted'
+    await cluster.housekeeping(0, { action: 'seed-automation-machine' })
+    await cluster.housekeeping(1, { action: 'hold-automation-finish', key })
+    const sessionId = await fire(cluster, key)
+    const before = await savedStart(sql, key, sessionId)
+    const held = await cluster.jobRow(0, FIRE, key)
+    expect(held?.holder).toBeTruthy()
+    await cluster.kill(1)
+    // Advance just the dead process's hold instead of waiting out the production minute.
+    await sql`UPDATE jobs SET hold_until = 0, due_at = 0
+      WHERE kind = ${FIRE} AND job_key = ${key} AND holder = ${held!.holder!}`
+    await cluster.start(1)
+    await until(async () => (await cluster.jobRow(0, FIRE, key))?.dueAt === before.next)
+    expect((await cluster.jobRow(0, FIRE, key))?.holder).toBeNull()
+    expect(await cluster.housekeeping(0, { action: 'automation-runs', key })).toHaveLength(1)
+    expect(await savedStart(sql, key, sessionId)).toEqual(before)
+    expect(await sql`SELECT id FROM queued_messages WHERE session_id = ${sessionId}`).toHaveLength(
+      1,
+    )
+    expect(await sql`SELECT id FROM issues WHERE title = 'No-client occurrence'`).toHaveLength(1)
+  } finally {
+    await sql.end()
+    await cluster.close()
+  }
+}, 180_000)
+
 test('a due automation records its occurrence with no client connected to its workspace', async () => {
   const pollMs = 200
   const cluster = await startCoreTestCluster('pg', {
@@ -185,16 +334,14 @@ test('a due automation records its occurrence with no client connected to its wo
       due,
       sessionId: 'automation-target',
     })
-    await until(
-      async () =>
-        (
-          (await cluster.housekeeping(0, {
-            action: 'automation-runs',
-            key: 'no-client',
-          })) as unknown[]
-        ).length > 0,
-    )
-    // Poll jitter is at most 20%; allow one local round trip to read the outcome.
+    // Measure the worker's poll deadline at claim. The reservation, prompt and final
+    // outcome now become visible together, after the workspace's first service load.
+    await until(async () => {
+      if (Date.now() < due) return false
+      const row = await cluster.jobRow(0, FIRE, 'no-client')
+      return row === null || row.holder !== null
+    })
+    // Poll jitter is at most 20%. Allow one local round trip to read the claim.
     expect(Date.now() - due).toBeLessThan(pollMs * 1.2 + 100)
     await until(async () =>
       (

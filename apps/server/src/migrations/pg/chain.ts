@@ -215,6 +215,13 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
       .map((sql) => sql.trim())
       .filter(Boolean),
   )
+  // The original housekeeping backfill put scheduled starts on the machine-link lane.
+  const automationMove = sqliteNames.find((name) => name.endsWith('_automation-fires-on-worker'))
+  if (automationMove) {
+    statements.push(
+      readFileSync(join(SQLITE_DRIZZLE_DIR, automationMove, 'migration.sql'), 'utf8').trim(),
+    )
+  }
   const timerReasonsName = sqliteNames.find((name) => name.endsWith('_recurring-timer-jobs'))
   if (timerReasonsName) {
     const timerReasons = readFileSync(

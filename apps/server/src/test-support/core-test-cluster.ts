@@ -93,6 +93,8 @@ export type CoreJobOp =
         | 'seed-message'
         | 'message'
         | 'seed-automation'
+        | 'seed-automation-machine'
+        | 'hold-automation-finish'
         | 'automation-runs'
       rows?: number
       key?: string

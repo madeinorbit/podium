@@ -1,5 +1,12 @@
 /** Focused fixture for the real housekeeping handlers, over either store engine. */
-import { actorUser, asAutomationId, asSessionId, asThreadId, asUserId } from '@podium/model'
+import {
+  actorUser,
+  asAutomationId,
+  asMachineId,
+  asSessionId,
+  asThreadId,
+  asUserId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { scheduleHousekeeping } from '../modules/housekeeping/schedule'
@@ -11,6 +18,7 @@ import {
   WORKSPACE,
   workspaceQueries,
 } from '../store/executor/sync-drizzle'
+import { fixtureInventory } from './daemon-inventory'
 import { seedMessage } from './seed-message'
 import { seedRows } from './seed-rows'
 
@@ -103,6 +111,31 @@ export async function seedHousekeepingMessage(
   })
 }
 
+/** Saved enrollment and inventory, with no machine process or daemon. */
+export async function seedAutomationMachine(store: SessionStore) {
+  const owner = await store.users.earliestAdmin()
+  if (!owner) throw new Error('test workspace needs an owner')
+  const id = asMachineId('offline-automation-machine')
+  await store.machines.upsertMachine({
+    id,
+    name: 'Offline',
+    hostname: 'offline',
+    tokenHash: 'test',
+    ownerUserId: asUserId(owner.id),
+    assignment: { server: false, agentExecution: true },
+  })
+  await store.machines.setMachineInventory(
+    id,
+    JSON.stringify(
+      fixtureInventory({
+        homePath: '/home/owner',
+        runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
+      }),
+    ),
+  )
+  return id
+}
+
 export async function seedHousekeepingAutomation(
   store: SessionStore,
   id: string,
@@ -118,13 +151,13 @@ export async function seedHousekeepingAutomation(
       name: 'No-client occurrence',
       enabled: true,
       repoPath: null,
-      scheduleKind: 'once',
-      cron: null,
-      runAt: new Date(due).toISOString(),
+      scheduleKind: targetSessionId ? 'once' : 'cron',
+      cron: targetSessionId ? null : '0 0 * * *',
+      runAt: targetSessionId ? new Date(due).toISOString() : null,
       targetSessionId: targetSessionId ? asSessionId(targetSessionId) : null,
       agentKind: 'claude-code',
-      model: '',
-      effort: '',
+      model: 'auto',
+      effort: 'auto',
       prompt: 'Scheduled test',
       sessionMode: 'fresh',
       nextRunAt: new Date(due).toISOString(),

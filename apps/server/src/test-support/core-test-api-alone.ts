@@ -95,8 +95,7 @@ export type CoreApiAloneOp =
   | { op: 'automation'; repoPath: string; runAt: string }
   /**
    * Fire the automation's due occurrence through this process's own api services, as its
-   * housekeeping job does, at a moment just after it is due (POD-8400): the run's session is a
-   * launch record the machine process runs.
+   * housekeeping job does, at a moment just after it is due.
    */
   | { op: 'automationFire'; automationId: string }
   /**
@@ -259,7 +258,6 @@ export function coreTestApiAlone(deps: {
       automationId: asAutomationId(automationId),
       enabled: true,
       nextRunAt: automation.nextRunAt,
-      liveSessionIds: new Set(),
       now: new Date(Date.parse(automation.nextRunAt) + 1_000),
     })
     return { applied, runs: await store.automations.listRuns(asAutomationId(automationId)) }

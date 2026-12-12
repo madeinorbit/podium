@@ -111,8 +111,8 @@ import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
 import { NO_LONGER_ALLOWED } from './lifecycle-wish'
 import { normalizeAgentName } from './naming'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
-import { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
+import { startSessionRow } from './session-record'
 import { type RefBirth, SessionRows } from './session-rows'
 import { DEFAULT_GEOMETRY } from './session-shared'
 
@@ -336,6 +336,22 @@ export interface LoginHome {
   homeId: string
 }
 
+export async function requestedTerminalDriver(
+  store: Pick<SessionStore, 'machines'>,
+  machineId: MachineId,
+  agentKind: AgentKind,
+): Promise<string> {
+  const machine = await store.machines.getMachine(machineId)
+  const driver = terminalRuntimeDriver(machine, agentKind)
+  if (!driver) {
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: `machine ${machineId} has no advertised terminal runtime driver for ${agentKind}`,
+    })
+  }
+  return driver.id
+}
+
 export class SessionStart {
   /** The rows-only half of a start (POD-8117): {@link SessionSpawn}, with these ports. */
   private readonly spawner: SessionSpawn
@@ -499,14 +515,7 @@ export class SessionStart {
     }
     let requestedDriverId = input.requestedDriverId
     if (requestedDriverId === undefined && input.requestTerminalDriver && agentKind !== 'shell') {
-      const machine = await this.ports.store.machines.getMachine(machineId)
-      requestedDriverId = terminalRuntimeDriver(machine, agentKind)?.id
-      if (!requestedDriverId) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `machine ${machineId} has no advertised terminal runtime driver for ${agentKind}`,
-        })
-      }
+      requestedDriverId = await requestedTerminalDriver(this.ports.store, machineId, agentKind)
     }
     // Reject an explicit model/effort the live catalog doesn't list BEFORE any
     // spawn side effect.
@@ -898,7 +907,7 @@ export class SessionSpawn {
       ...(input.bindingMachineAccess ? { machineAccess: input.bindingMachineAccess } : {}),
     })
     const delegation = authored.delegation
-    const row = Session.startRow({
+    const row = startSessionRow({
       delegation,
       sessionId,
       durableLabel: await this.ports.durableLabelFor(sessionId),

@@ -191,7 +191,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
 
   /**
    * A SPAWN THAT DID NOT START (POD-8388, POD-8400). The message handed to this session when the
-   * record was created (a wake's, or an automation run's prompt) fails with the launch's reason;
+   * record was created (a wake's) fails with the launch's reason;
    * a start queues it in its own commit (`spawnAgentNow`). An issue's session puts back what the
    * issue's start wrote, as a start whose work folder was never reached.
    */

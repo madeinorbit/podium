@@ -17,8 +17,9 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { openTestStore } from '../../test-support/open-test-store'
 import { logStoreRecords } from '../../test-support/record-writer'
 import { seedRows } from '../../test-support/seed-rows'
-import { MachineHomeUnavailableError, MachinesService } from '../machines/service'
+import { MachinesService } from '../machines/service'
 import { type AutomationDecision, decideTick, GRACE_MS, type Schedulable } from './decide'
+import { placeAutomation } from './placement'
 import type { AutomationPrompt } from './prompt'
 import { type AutomationCommandWriter, type AutomationInput, AutomationsService } from './service'
 
@@ -241,7 +242,7 @@ async function harness(
     now: () => clock.getTime(),
     transact: async (fn) => await store.transact(fn),
   })
-  // A fresh run's session and its prompt, in one launch (POD-8400).
+  // A fresh run saves its session and prompt together.
   const spawnSession = vi.fn(
     async (_input: {
       cwd: string
@@ -275,14 +276,15 @@ async function harness(
   const service = asOperator(
     new AutomationsService({
       store: store.automations,
-      machines,
+      place: (principal, path, kind) => placeAutomation(store, machines, principal, path, kind),
+      transact: (write) => store.transact(write),
       ledger: writer,
       spawnSession,
       deliverPrompt,
       createIssue,
       liveSessionIds: () => new Set((opts.live ?? []).map(asSessionId)),
       principalForOwner: () => (authorized ? TEST_PRINCIPAL : undefined),
-      mayUseDefaultMachine: () => true,
+      mayResume: async () => true,
       now: () => clock,
     }),
     writer,
@@ -663,7 +665,6 @@ describe('AutomationsService.tick — spawn', () => {
       automationId: a.id,
       nextRunAt: firedAt,
       enabled: true,
-      liveSessionIds: new Set(),
       now: new Date(2026, 6, 15, 9, 0, 10),
     })
     expect(result).toBe('applied')
@@ -717,7 +718,6 @@ describe('AutomationsService.tick — spawn', () => {
       automationId: a.id,
       nextRunAt: firedAt,
       enabled: true,
-      liveSessionIds: new Set(),
       now: new Date(2026, 6, 15, 9, 0, 10),
     })
 
@@ -807,29 +807,47 @@ describe('AutomationsService.tick — spawn', () => {
     ).toBeTruthy()
   })
 
-  it.each([
-    'home-unreported',
-    'offline',
-  ] as const)('refuses a folderless run before creating an issue or spawning: %s', async (reason) => {
-    const h = await harness({ homePath: reason === 'home-unreported' ? null : undefined })
-    const a = await daily(h, { repoPath: null })
-    if (reason === 'offline') {
-      // The selected machine disconnects before the launch can resolve its home.
-      vi.spyOn(h.machines, 'defaultMachine').mockImplementation(async () => {
-        h.machines.detach(h.machineId)
-        return h.machineId
-      })
-    }
-    const home = vi.spyOn(h.machines, 'machineHome')
+  it('uses the saved home for a folderless run when the machine is offline', async () => {
+    const h = await harness({ homePath: '/home/owner' })
+    await daily(h, { repoPath: null })
+    h.machines.detach(h.machineId)
     h.setNow(new Date(2026, 6, 15, 9, 1))
     await h.service.tick()
-    await expect(home.mock.results[0]!.value).rejects.toMatchObject({
-      name: 'MachineHomeUnavailableError',
-      code: 'PRECONDITION_FAILED',
-      reason,
-      machineId: h.machineId,
+    expect(h.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: '/home/owner', machineId: h.machineId }),
+    )
+  })
+
+  it('queues on the saved repository host even with another machine connected', async () => {
+    const h = await harness()
+    const host = asMachineId('sleeping-host')
+    await seedRows(h.store, async () => {
+      await h.store.machines.upsertMachine({
+        id: host,
+        name: 'Repository host',
+        hostname: 'repo',
+        tokenHash: 'repo',
+        ownerUserId: firstAdminMemberId(),
+        assignment: { server: false, agentExecution: true },
+      })
+      const inventory = (await h.store.machines.getMachine(h.machineId))?.inventory
+      if (!inventory) throw new Error('test machine has no saved inventory')
+      await h.store.machines.setMachineInventory(host, JSON.stringify(inventory))
+      await h.store.repos.addRepo('/repos/podium', host)
     })
-    await expect(home.mock.results[0]!.value).rejects.toBeInstanceOf(MachineHomeUnavailableError)
+    await daily(h)
+    h.setNow(new Date(2026, 6, 15, 9, 1))
+    await h.service.tick()
+    expect(h.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: '/repos/podium', machineId: host }),
+    )
+  })
+
+  it('refuses a folderless run before creating an issue when the home is unknown', async () => {
+    const h = await harness({ homePath: null })
+    const a = await daily(h, { repoPath: null })
+    h.setNow(new Date(2026, 6, 15, 9, 1))
+    await h.service.tick()
     expect(h.spawnSession).not.toHaveBeenCalled()
     expect(h.createIssue).not.toHaveBeenCalled()
     expect((await h.service.runs(a.id))[0]).toMatchObject({
@@ -889,14 +907,15 @@ describe('AutomationsService.tick — the missed / overlap / error policy', () =
     const live = await harness({ live: ['sess_1'] })
     const service = new AutomationsService({
       store: h.store.automations,
-      machines: h.machines,
+      place: (principal, path, kind) => placeAutomation(h.store, h.machines, principal, path, kind),
+      transact: (write) => h.store.transact(write),
       ledger: testLedgerWriter(h.ledger),
       spawnSession: live.spawnSession,
       deliverPrompt: live.deliverPrompt,
       createIssue: live.createIssue,
       liveSessionIds: () => new Set([asSessionId('sess_1')]),
       principalForOwner: () => TEST_PRINCIPAL,
-      mayUseDefaultMachine: () => true,
+      mayResume: async () => true,
       now: () => new Date(2026, 6, 16, 9, 0, 10),
     })
     await service.tick()

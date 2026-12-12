@@ -23,9 +23,8 @@ function automationSender(automationId: string, ownerUserId: UserId): MessageSen
 }
 
 /**
- * A FRESH RUN'S PROMPT (POD-8400), stored in its session's launch commit, ALREADY handed to the
- * session the launch targets: the start queues it as the session's first turn. The same row a
- * delivered prompt is (the owner's words, the automation's frame, one id per run and session).
+ * Store the owner's prompt as dispatched to the new session. The start queues the
+ * same message as its first turn before the transaction commits.
  */
 export async function recordAutomationLaunchPrompt(
   deps: { messages: Pick<MessageDeliveryService, 'recordForLaunch'>; writer: MessageWriter },

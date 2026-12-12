@@ -105,8 +105,7 @@ describe('an automation prompt', () => {
     expect(h.pushes).toHaveLength(1)
   })
 
-  // A fresh run's session is a launch record (POD-8400): its prompt is stored in the record's
-  // commit, already handed to the session it targets, and its start hands it on.
+  // A fresh run's prompt is stored and queued for its session in the start's commit.
   it("a fresh run's prompt waits, handed to its launch's session, and is typed when the start hands it on", async () => {
     const h = await mailHarness()
     const id = await recordAutomationLaunchPrompt(

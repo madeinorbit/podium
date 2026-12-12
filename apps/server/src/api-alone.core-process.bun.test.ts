@@ -176,9 +176,8 @@ function agentRows(): DrivenRow[] {
 }
 
 /**
- * POD-8400: an automation's due occurrence fired through each process's own api services, as its
- * job fires it in the machine process: A's run writes the launch record and its prompt, which M
- * runs, as C runs its own.
+ * The background worker fires a due occurrence through these same api services. The
+ * session, queued first turn and machine command must agree in both processes.
  */
 function automationRow(): DrivenRow {
   return {
@@ -643,6 +642,15 @@ for (const engine of ENGINES) {
     }
   }, 180_000)
 
+  test(`${engine}: a fresh automation starts without building a live session in the api process`, async () => {
+    const harness = await startApiAlone(engine)
+    try {
+      expect(await harness.drive([automationRow()])).toEqual([])
+    } finally {
+      await harness.close()
+    }
+  }, 180_000)
+
   test(`${engine}: an api process alone holds nothing live, and the harness catches a planted difference`, async () => {
     const started = performance.now()
     const harness = await startApiAlone(engine)
@@ -680,16 +688,12 @@ for (const engine of ENGINES) {
       // POD-8187: an agent of a running session, through A as through C.
       const agentFailures = await harness.drive(agentRows())
       for (const failure of agentFailures) console.info(JSON.stringify(failure))
-      // POD-8400: an automation run's session, from A as from C.
-      const automationFailures = await harness.drive([automationRow()])
-      for (const failure of automationFailures) console.info(JSON.stringify(failure))
       // POD-8164: a record's wait through A ends when the record ends in M, as C's in C.
       const waitAnsweredMs: number[] = []
       const waitFailures = await harness.drive([effectEndsWhileWaiting(harness, waitAnsweredMs)])
       for (const failure of waitFailures) console.info(JSON.stringify(failure))
       expect(drivenFailures).toEqual([])
       expect(agentFailures).toEqual([])
-      expect(automationFailures).toEqual([])
       expect(waitFailures).toEqual([])
       // Each answer came from the change notice, well inside the wake-up's 5 s heal poll.
       expect(waitAnsweredMs).toHaveLength(2)

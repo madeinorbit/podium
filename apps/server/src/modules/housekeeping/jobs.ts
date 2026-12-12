@@ -249,29 +249,41 @@ export async function runHousekeeping(
     )
   }
 
-  // Temporary machine-link kinds: slow calls happen outside a transaction. Their last
-  // transaction finishes the job; repeat safety belongs to the underlying durable operation.
-  const work = machineHousekeeping(store)
-  const { services, live } = work.machine
   if (name === 'automation-fires') {
     const automation = await store.automations.get(ctx.key)
     if (!automation?.enabled || !automation.nextRunAt) return 'done'
-    if (Date.parse(automation.nextRunAt) > nowMs) return at(Date.parse(automation.nextRunAt))
-    await services.automations.applyObservedOccurrence({
-      automationId: asAutomationId(automation.id),
-      enabled: true,
-      nextRunAt: automation.nextRunAt,
-      now: new Date(nowMs),
-      liveSessionIds: new Set(live.sessions.residentRunningFacts().map((s) => s.sessionId)),
+    const due = Date.parse(automation.nextRunAt)
+    if (due > nowMs) return at(due)
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    // One fenced transaction saves the occurrence, issue, session, prompt, commands and
+    // next deadline. If this process dies before the finish, the next holder sees the
+    // new deadline (or a disabled one-off) and cannot repeat the start.
+    const nextRunAt = automation.nextRunAt
+    await ctx.checkpoint(async () => {
+      await services.automations.applyObservedOccurrence({
+        automationId: asAutomationId(automation.id),
+        enabled: true,
+        nextRunAt,
+        now: new Date(nowMs),
+      })
     })
     return await ctx.commit(
       async () => {
         const current = await store.automations.get(ctx.key)
-        return at(current?.enabled && current.nextRunAt ? Date.parse(current.nextRunAt) : undefined)
+        if (!current?.enabled || !current.nextRunAt) return 'done' as const
+        // An inactive owner leaves the schedule untouched. Avoid a tight loop on it.
+        if (current.nextRunAt === nextRunAt) return { again: { delayMs: HOUSEKEEPING_INTERVAL_MS } }
+        return at(Date.parse(current.nextRunAt))
       },
       (outcome) => outcome,
     )
   }
+
+  // Temporary machine-link kinds: slow calls happen outside a transaction. Their last
+  // transaction finishes the job; repeat safety belongs to the underlying durable operation.
+  const work = machineHousekeeping(store)
+  const { services, live } = work.machine
   if (name === 'issue-auto-archive') {
     const row = await store.issues.getIssueLive(ctx.key)
     if (

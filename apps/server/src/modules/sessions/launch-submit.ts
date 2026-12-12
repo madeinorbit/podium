@@ -219,8 +219,7 @@ export interface DirectSpawn {
   readonly credentialId?: CredentialId | null
   readonly concertmaster?: boolean
   /**
-   * The message handed to it, queued once it starts: a wake's (POD-8388), or an automation run's
-   * prompt (POD-8400).
+   * The message that woke it, queued once it starts (POD-8388).
    */
   readonly wakeMessageId?: string
   /** An issue's session (POD-8400): what the issue's start or add-session placed and vetted. */

@@ -94,6 +94,7 @@ import {
 import { EFFECT_ONCE_SCENARIOS, type EffectOnceDataContext } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
+  seedAutomationMachine,
   seedHousekeepingAutomation,
   seedHousekeepingBacklog,
   seedHousekeepingMessage,
@@ -1111,6 +1112,19 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.action === 'remaining') return await housekeepingRemaining(store)
       if (command.action === 'seed-message')
         return await seedHousekeepingMessage(store, command.key ?? 'expiry', command.sessionId)
+      if (command.action === 'seed-automation-machine') return await seedAutomationMachine(store)
+      if (command.action === 'hold-automation-finish') {
+        // Leave this process sitting at the finish until the test kills it. Its occurrence
+        // must already be visible to the other process, while the job is still held.
+        const jobs = store.database.jobs
+        const finish = jobs.finish.bind(jobs)
+        jobs.finish = async (hold, how) => {
+          if (hold.kind === 'housekeeping.automation-fires' && hold.key === command.key)
+            await new Promise<never>(() => {})
+          return await finish(hold, how)
+        }
+        return
+      }
       if (command.action === 'seed-automation')
         return await seedHousekeepingAutomation(
           store,

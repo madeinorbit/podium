@@ -10,7 +10,6 @@ export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<strin
   ['housekeeping.issue-auto-archive', 'POD-7301/POD-7303'],
   ['housekeeping.session-auto-archive', 'POD-7301'],
   ['housekeeping.connect-scans', 'POD-7303'],
-  ['housekeeping.automation-fires', 'POD-7301'],
   ['housekeeping.steward-poll', 'POD-7301'],
   // A merged issue's close (POD-8067): the close parks sessions through the composed issues.
   ['issues.finish-landing', 'POD-7301'],

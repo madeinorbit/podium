@@ -335,12 +335,13 @@ registry, scheduling and the runner.
   lane `machine-link`, one at a time, against the loop budget; each flag has a line in
   `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
 - **A job that needs a daemon link** runs in the machine process that holds its workspace live
-  (`live/machine-link-jobs.ts`, POD-8092); on hosted it waits while no machine of the workspace is
-  connected and never loads a workspace (a workspace whose machines are all asleep runs no
-  automation and no mail delivery until one wakes); a self-hosted server runs them with or
-  without a machine. Scheduled automations are among them until their flag is removed
-  (POD-8473). Mail delivery (`messages.deliver`) runs on lane `worker` since POD-8471: a machine
-  that is off gets its `session.deliver` and `session.run` commands when it connects.
+  (`live/machine-link-jobs.ts`, POD-8092). On hosted it waits while no machine is connected.
+  A self-hosted server runs it with or without a connected machine.
+- **Mail delivery and scheduled automations** run on lane `worker` even when every machine is
+  asleep (POD-8471, POD-8473). The worker checks for an overlapping run against the previous
+  session's saved status. A fresh start saves the occurrence, issue, session, first turn,
+  `session.run` command and next deadline in one checkpoint. A machine receives its waiting
+  commands when it connects.
 - **Asking a machine.** The worker never hands a job to another process, but may reach a
   machine through the link holder: a run's `ctx.machineQueries.ask` passes the question to the
   process that holds the machine's link (`machine_links`, POD-8030) and only the answer comes back.

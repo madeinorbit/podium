@@ -521,35 +521,34 @@ const rowId = ({ userId, sessionId }: ApiAloneFixtures) =>
 export const API_ALONE_AUTOMATION_RUN_AT = '2031-01-01T09:00:00.000Z'
 
 /**
- * AN AUTOMATION RUN'S SESSION IS A LAUNCH RECORD (POD-8400): the fixture automation's occurrence,
- * fired through each process's own api services as its job does. The run's session is one
- * `session.launch` naming the run's prompt, which the machine process runs; the prompt is the new
- * session's first turn, queued for it at the start.
+ * A fresh occurrence writes its session and first run command in either process.
+ * Its prompt is the session's first queued turn, never part of the command.
  */
 export const AUTOMATION_FRESH_RUN: ApiAloneCase = {
   name: "a due one-off's fresh run",
   starts: 1,
   input: ({ automationId }) => automationId,
   expect: ({ answer, added }) => {
-    const body = answer.body as { applied?: string; runs?: { outcome?: string }[] } | null
-    const launches = (added.effects ?? [])
-      .map((row) => JSON.parse(row) as Record<string, unknown>)
-      .filter((row) => row.kind === 'session.launch')
-    const raw = launches[0]?.input_json
-    const input = (typeof raw === 'string' ? JSON.parse(raw) : raw) as
-      | { spawnAgent?: { wakeMessageId?: string } }
-      | undefined
-    const promptId = input?.spawnAgent?.wakeMessageId
-    const prompts = (added.messages ?? []).filter((row) => promptId && row.includes(promptId))
+    const body = answer.body as {
+      applied?: string
+      runs?: { outcome?: string; sessionId?: string }[]
+    } | null
+    const sessionId = body?.runs?.[0]?.sessionId
+    const starts = (added.machine_commands ?? [])
+      .map((row) => JSON.parse(row) as { kind?: string; id?: string })
+      .filter((row) => row.kind === 'session.run')
+    const prompts = (added.messages ?? []).filter((row) => sessionId && row.includes(sessionId))
     return [
       ...(answer.status === 200 &&
       body?.applied === 'applied' &&
       body.runs?.[0]?.outcome === 'spawned'
         ? []
         : [`the occurrence did not spawn: ${JSON.stringify(answer)}`]),
-      ...(launches.length === 1 && launches[0]?.status === 'succeeded' && promptId !== undefined
+      ...(sessionId &&
+      starts.length === 1 &&
+      starts[0]?.id === `session-run:${sessionId}:first-start`
         ? []
-        : [`expected one launch that ran, naming the prompt: ${JSON.stringify(launches)}`]),
+        : [`expected one first start for the occurrence: ${JSON.stringify(starts)}`]),
       ...(prompts.length === 1
         ? []
         : [`expected the run's prompt stored once: ${JSON.stringify(added.messages ?? [])}`]),

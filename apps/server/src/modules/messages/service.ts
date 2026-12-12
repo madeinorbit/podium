@@ -2124,11 +2124,9 @@ export class MessageDeliveryService {
   }
 
   /**
-   * A MESSAGE FOR A SESSION ITS LAUNCH WILL START (POD-8400): an automation run's prompt, under
-   * its own id, from `from`. Stored ALREADY handed to the session the `session.launch` record
-   * targets, in the record's commit; the start queues it as the session's first turn
-   * ({@link handOnToSpawned}), and a launch that does not start fails it
-   * ({@link onWakeSpawnFailed}). A repeat stores nothing new.
+   * An automation run's prompt, under its own id, already handed to the new session.
+   * The start queues it as the first turn ({@link handOnToSpawned}) in the same commit.
+   * A repeat stores nothing new.
    */
   async recordForLaunch(
     writer: MessageWriter,

@@ -199,6 +199,100 @@ export function recordFromInit(init: StoredSessionInit): SessionRecord {
 /** A session's construction input, without the daemon closures only a resident session has. */
 export type StoredSessionInit = Omit<SessionInit, 'toDaemon' | 'sendInput'>
 
+/** First starts use only values. Constructing even a temporary Session would build a terminal. */
+export function startSessionRow(init: StoredSessionInit): SessionRow {
+  return projectSessionRow(
+    identityFromInit(init),
+    durableStateFromInit(init),
+    init.geometry,
+    init.lastResumedAt ? Date.parse(init.lastResumedAt) : 0,
+  )
+}
+
+/** One mapping for a new session and every later save by its machine process. */
+export function projectSessionRow(
+  s: SessionIdentity,
+  d: SessionDurableFields,
+  geometry: StoredSessionInit['geometry'],
+  lastResumedAtMs: number,
+): SessionRow {
+  return {
+    id: s.sessionId,
+    ownerUserId: s.ownerUserId,
+    agentKind: s.agentKind,
+    model: s.model ?? null,
+    effort: s.effort ?? null,
+    // POD-3081. The launch pair above is immutable; this pair is the last
+    // runtime change this server made and is the ONLY record of it — no
+    // harness stamps a REQUEST anywhere a reattach could re-learn it, which is
+    // what separates this from the observed pair (no column, re-learned from
+    // the transcript tail).
+    requestedModel: d.requestedModel ?? null,
+    requestedEffort: d.requestedEffort ?? null,
+    effectiveAuth: d.effectiveAuth ?? null,
+    credentialMismatch: d.credentialMismatch ?? null,
+    accountId: s.accountId ?? null,
+    credentialId: d.credentialId ?? null,
+    loginHarness: s.loginHarness ?? null,
+    cwd: d.cwd,
+    title: d.title,
+    name: d.name || null,
+    nameSource: d.nameSource ?? null,
+    archived: d.archived,
+    concertmaster: d.concertmaster,
+    titleLocked: d.titleLocked,
+    workState: d.workState ?? null,
+    originKind: s.origin.kind,
+    conversationId: s.origin.kind === 'resume' ? s.origin.conversationId : null,
+    resumeKind: d.resume?.kind ?? null,
+    resumeValue: d.resume?.value ?? null,
+    // The daemon's DECISION survives the process that made it (POD-2290 round
+    // 2). `driverId` deliberately does not appear here and must not: it names
+    // a live handle, and a row that claimed one across a restart would send
+    // W4's migrated callers down the receipt path for a driver that is gone.
+    selectedDriverId: d.selectedDriverId ?? null,
+    requestedDriverId: d.requestedDriverId ?? null,
+    boundDriverId: d.boundDriverId ?? null,
+    boundDriverCapabilities: d.boundDriverCapabilities ?? null,
+    // Stored so the record builds from the row alone (POD-6764): the daemon's
+    // last bind report, what the transcript tail last showed, and a move in
+    // flight. A bind and the tail's seed window restate them after a restart.
+    agentState: d.agentState ?? null,
+    agentStateLive: d.agentStateLive,
+    agentColor: d.agentColor ?? null,
+    observedModel: d.observedModel ?? null,
+    observedEffort: d.observedEffort ?? null,
+    observedMode: d.observedMode ?? null,
+    launchPosture: d.launchPosture ?? null,
+    handoffTargetMachineId: d.handoffTargetMachineId ?? null,
+    conversationBinding: d.conversationBinding ?? null,
+    status: d.status,
+    exitCode: d.exitCode ?? null,
+    spawnFailure: d.spawnFailure ?? null,
+    durableLabel: s.durableLabel,
+    createdAt: s.createdAt,
+    lastActiveAt: d.lastActiveAt,
+    geometry: { ...geometry },
+    ...(d.workingMsTotal !== undefined ? { workingMsTotal: d.workingMsTotal } : {}),
+    lastResumedAt: lastResumedAtMs > 0 ? new Date(lastResumedAtMs).toISOString() : null,
+    spawnedBy: s.spawnedBy ?? null,
+    ...(s.delegation ? { delegation: s.delegation } : {}),
+    ...(s.createdBy ? { createdBy: s.createdBy } : {}),
+    machineId: d.machineId,
+    issueId: d.issueId ?? null,
+    refIssueId: d.refIssueId,
+    refLetter: d.refLetter,
+    refDraft: d.refDraft,
+    stoppedAt: d.stoppedAt ?? null,
+    stopReason: d.stopReason ?? null,
+    oomKilledAt: d.oomKilledAt ?? null,
+    lifecycle: d.lifecycle,
+    workflowRunId: s.workflowRunId ?? null,
+    workflowStepId: s.workflowStepId ?? null,
+    agentProfileId: s.agentProfileId ?? null,
+  }
+}
+
 /** Parse a persisted work_state column; unknown strings read as unsorted. */
 export function parseWorkState(raw: string | null): WorkState | undefined {
   if (raw === null) return undefined

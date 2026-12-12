@@ -41,6 +41,7 @@ import {
   oomExplainsExit,
   parseWorkState,
   projectSessionMeta,
+  projectSessionRow,
 } from './session-record'
 import { SessionTerminal } from './terminal'
 import { turnPreviewEnabled } from './turn-preview-flag'
@@ -1270,101 +1271,8 @@ export class Session {
     this.terminal.setTranscriptAvailable(state.transcriptAvailable)
   }
 
-  /**
-   * THE ROW A START INSERTS (POD-8068), from the same mapping a resident session persists with.
-   * The object is a value here: it is never registered, never resident, and gone when this
-   * returns. Any process may call it; the machine process builds the resident session from the
-   * row when it hands the first run over.
-   */
-  static startRow(init: Omit<SessionInit, 'toDaemon' | 'sendInput'>): SessionRow {
-    return new Session({
-      ...init,
-      toDaemon: () => {
-        throw new Error('a start row has no route to a machine')
-      },
-    }).toRow()
-  }
-
   toRow(d: SessionDurableFields = this): SessionRow {
-    return {
-      id: this.sessionId,
-      ownerUserId: this.ownerUserId,
-      agentKind: this.agentKind,
-      model: this.model ?? null,
-      effort: this.effort ?? null,
-      // POD-3081. The launch pair above is immutable; this pair is the last
-      // runtime change this server made and is the ONLY record of it — no
-      // harness stamps a REQUEST anywhere a reattach could re-learn it, which is
-      // what separates this from the observed pair (no column, re-learned from
-      // the transcript tail).
-      requestedModel: d.requestedModel ?? null,
-      requestedEffort: d.requestedEffort ?? null,
-      effectiveAuth: d.effectiveAuth ?? null,
-      credentialMismatch: d.credentialMismatch ?? null,
-      accountId: this.accountId ?? null,
-      credentialId: d.credentialId ?? null,
-      loginHarness: this.loginHarness ?? null,
-      cwd: d.cwd,
-      title: d.title,
-      name: d.name || null,
-      nameSource: d.nameSource ?? null,
-      archived: d.archived,
-      concertmaster: d.concertmaster,
-      titleLocked: d.titleLocked,
-      workState: d.workState ?? null,
-      originKind: this.origin.kind,
-      conversationId: this.origin.kind === 'resume' ? this.origin.conversationId : null,
-      resumeKind: d.resume?.kind ?? null,
-      resumeValue: d.resume?.value ?? null,
-      // The daemon's DECISION survives the process that made it (POD-2290 round
-      // 2). `driverId` deliberately does not appear here and must not: it names
-      // a live handle, and a row that claimed one across a restart would send
-      // W4's migrated callers down the receipt path for a driver that is gone.
-      selectedDriverId: d.selectedDriverId ?? null,
-      requestedDriverId: d.requestedDriverId ?? null,
-      boundDriverId: d.boundDriverId ?? null,
-      boundDriverCapabilities: d.boundDriverCapabilities ?? null,
-      // Stored so the record builds from the row alone (POD-6764): the daemon's
-      // last bind report, what the transcript tail last showed, and a move in
-      // flight. A bind and the tail's seed window restate them after a restart.
-      agentState: d.agentState ?? null,
-      agentStateLive: d.agentStateLive,
-      agentColor: d.agentColor ?? null,
-      observedModel: d.observedModel ?? null,
-      observedEffort: d.observedEffort ?? null,
-      observedMode: d.observedMode ?? null,
-      launchPosture: d.launchPosture ?? null,
-      handoffTargetMachineId: d.handoffTargetMachineId ?? null,
-      conversationBinding: d.conversationBinding ?? null,
-      status: d.status,
-      exitCode: d.exitCode ?? null,
-      spawnFailure: d.spawnFailure ?? null,
-      durableLabel: this.durableLabel,
-      createdAt: this.createdAt,
-      lastActiveAt: d.lastActiveAt,
-      geometry: { ...this.terminal.geometry },
-      ...(d.workingMsTotal !== undefined ? { workingMsTotal: d.workingMsTotal } : {}),
-      lastResumedAt: Session.msToIso(this.terminal.lastResumedAtMs),
-      spawnedBy: this.spawnedBy ?? null,
-      ...(this.delegation ? { delegation: this.delegation } : {}),
-      ...(this.createdBy ? { createdBy: this.createdBy } : {}),
-      machineId: d.machineId,
-      issueId: d.issueId ?? null,
-      refIssueId: d.refIssueId,
-      refLetter: d.refLetter,
-      refDraft: d.refDraft,
-      stoppedAt: d.stoppedAt ?? null,
-      stopReason: d.stopReason ?? null,
-      oomKilledAt: d.oomKilledAt ?? null,
-      lifecycle: d.lifecycle,
-      workflowRunId: this.workflowRunId ?? null,
-      workflowStepId: this.workflowStepId ?? null,
-      agentProfileId: this.agentProfileId ?? null,
-    }
-  }
-
-  private static msToIso(ms: number): string | null {
-    return ms > 0 ? new Date(ms).toISOString() : null
+    return projectSessionRow(this, d, this.terminal.geometry, this.terminal.lastResumedAtMs)
   }
 
   /** Recover the engine that actually ran. A recorded policy degradation is not

@@ -36,7 +36,6 @@ import type {
   AutomationRunRow,
   AutomationsRepository,
 } from '../../store/automations'
-import type { MachinesService } from '../machines/service'
 import { type AutomationDecision, decideTick, type Schedulable } from './decide'
 import type { DeliverAutomationPrompt } from './prompt'
 
@@ -47,7 +46,17 @@ export type AutomationCommandWriter = Pick<LedgerWriter, 'commit'>
 
 export interface AutomationsDeps {
   store: AutomationsRepository
-  machines: Pick<MachinesService, 'defaultMachine' | 'resolveMachineForAgent' | 'machineHome'>
+  /** Place a fresh start using the owner's grants and the machines' saved inventory. */
+  place(
+    principal: CommandPrincipal,
+    repoPath: string | null,
+    agentKind: AgentKind,
+  ): Promise<{
+    machineId: MachineId
+    cwd: string
+  }>
+  /** A failed start must leave neither a partial issue nor a prompt. */
+  transact<T>(write: () => Promise<T>): Promise<T>
   /**
    * The scheduler's own writer, a `server` origin (`automations.schedule`): the
    * runs it records and the re-arms. Never a command's: the
@@ -55,16 +64,11 @@ export interface AutomationsDeps {
    * (ADR 12 D9, POD-6594), passed per call.
    */
   ledger: Pick<LedgerWriter, 'commit'>
-  /**
-   * A FRESH RUN'S SESSION (POD-8400): a `session.launch` record the machine process runs, with
-   * the run's prompt stored as its owner's message ALREADY handed to the session it targets, in
-   * one commit; the start queues the prompt as the session's first turn. Answers the session id
-   * at once. NOT the `sessions.create` tRPC procedure: that stamps spawnedBy 'user'.
-   */
+  /** Save the session, its first run command and the owner's queued prompt together. */
   spawnSession(input: {
     cwd: string
     machineId: MachineId
-    agentKind?: AgentKind
+    agentKind: AgentKind
     model?: string
     effort?: string
     spawnedBy?: string
@@ -93,13 +97,13 @@ export interface AutomationsDeps {
     createdByOnBehalfOf: UserId
   }): Promise<{ id: IssueId }> | { id: IssueId }
   /** Sessions currently running — the overlap check's input. */
-  liveSessionIds(): Promise<Set<SessionId>> | Set<SessionId>
+  liveSessionIds(previous?: SessionId): Promise<Set<SessionId>> | Set<SessionId>
   /** Re-resolve the creator account on every fire; disabled/removed means no principal. */
   principalForOwner(
     ownerUserId: UserId,
   ): CommandPrincipal | undefined | Promise<CommandPrincipal | undefined>
-  /** Re-check the creator's current use grant on the selected machine. */
-  mayUseDefaultMachine(principal: CommandPrincipal): boolean | Promise<boolean>
+  /** Re-check the creator's use of the target session's own machine. */
+  mayResume(principal: CommandPrincipal, sessionId: SessionId): Promise<boolean>
   /**
    * A session's own owner (POD-6284). An automation runs only into its owner's
    * own sessions: a target that is somebody else's answers like a missing one.
@@ -433,10 +437,9 @@ export class AutomationsService {
   }
 
   /**
-   * One scheduler pass: decide, then apply. Public so the tests (and the scheduler's
-   * timer) drive it directly. Every decision writes an `automation_runs` row — the
-   * fires that deliberately did nothing (missed, skipped_overlap) are part of the
-   * history, so a quiet night is explainable.
+   * Run a full pass for scheduler tests. The background worker applies one observed
+   * occurrence per job with applyObservedOccurrence. Both record missed and overlapping
+   * occurrences in the history.
    */
   async tick(): Promise<void> {
     const decisions = decideTick({
@@ -462,10 +465,9 @@ export class AutomationsService {
   }
 
   /**
-   * Apply one decision. For spawn: reserve the occurrence run id BEFORE side
-   * effects (without re-arming nextRunAt), execute spawn/outbox with that id as
-   * mutationId, then finalize run + re-arm. A crash between reserve and finalize
-   * leaves detail='reserved' so replay resumes rather than losing the occurrence.
+   * Reserve the run id for the prompt, apply the decision, then re-arm. The worker
+   * wraps all three steps in one checkpoint. A start that fails rolls back to its
+   * savepoint so the occurrence can still record the failure and advance.
    */
   private async apply(decision: AutomationDecision): Promise<void> {
     const automation = await this.deps.store.get(decision.automationId)
@@ -537,7 +539,7 @@ export class AutomationsService {
     let sessionId: SessionId | null = null
     let detail: string | null = AUTOMATION_RUN_RESERVED
     try {
-      sessionId = await this.spawn(automation, runId)
+      sessionId = await this.deps.transact(() => this.spawn(automation, runId))
       outcome = 'spawned'
       detail = null
     } catch (err) {
@@ -566,7 +568,6 @@ export class AutomationsService {
     automationId: AutomationId
     nextRunAt: string
     enabled: true
-    liveSessionIds: Set<string>
     now: Date
   }): Promise<'applied' | 'precondition' | 'not-due' | 'already'> {
     const automation = await this.deps.store.get(input.automationId)
@@ -584,6 +585,7 @@ export class AutomationsService {
     }
 
     const nextRunAtForDecide = existing ? input.nextRunAt : automation.nextRunAt
+    const previous = await this.deps.store.lastSpawnedSessionOf(automation.id)
     const decisions = decideTick({
       now: input.now,
       automations: [
@@ -593,10 +595,10 @@ export class AutomationsService {
           scheduleKind: automation.scheduleKind,
           cron: automation.cron,
           nextRunAt: nextRunAtForDecide,
-          lastSessionId: (await this.deps.store.lastSpawnedSessionOf(automation.id)) ?? null,
+          lastSessionId: previous ?? null,
         },
       ],
-      liveSessionIds: input.liveSessionIds,
+      liveSessionIds: previous ? await this.deps.liveSessionIds(previous) : new Set(),
     })
     // For a reserved resume, decideTick may still yield spawn for the same occurrence.
     let decision = decisions[0]
@@ -634,17 +636,13 @@ export class AutomationsService {
    * Both modes deliver the prompt as the owner's message (POD-4846) rather than
    * as an initialPrompt, so every harness gets the turn through the durable
    * queue. Its id derives from the run id and the session, so a replayed run
-   * stores and types it once. A fresh session's prompt is stored with its
-   * launch record (POD-8400) and queued by the start, so nothing waits for the
-   * machine here; a launch that does not start fails the message.
+   * stores and types it once. A fresh session's prompt is queued in the
+   * same transaction as its session row and first run command.
    */
   private async spawn(automation: AutomationRow, runId: string): Promise<SessionId> {
     const principal = await this.deps.principalForOwner(automation.ownerUserId)
     if (!principal) {
       throw new AutomationSpawnError('automation creator account is disabled or missing', null)
-    }
-    if (!(await this.deps.mayUseDefaultMachine(principal))) {
-      throw new AutomationSpawnError('automation creator no longer has machine use access', null)
     }
     if (automation.targetSessionId !== null || automation.sessionMode === 'resume') {
       const previousSessionId =
@@ -658,6 +656,12 @@ export class AutomationsService {
         throw new AutomationSpawnError(`unknown session: ${previousSessionId}`, null)
       }
       if (previousSessionId) {
+        if (!(await this.deps.mayResume(principal, previousSessionId))) {
+          throw new AutomationSpawnError(
+            'automation creator no longer has machine use access',
+            null,
+          )
+        }
         const resumed = await this.deps.deliverPrompt({
           automationId: automation.id,
           ownerUserId: automation.ownerUserId,
@@ -695,10 +699,7 @@ export class AutomationsService {
         null,
       )
     }
-    const machineId = automation.repoPath
-      ? await this.deps.machines.resolveMachineForAgent(undefined, automation.repoPath, agentKind)
-      : await this.deps.machines.defaultMachine()
-    const cwd = automation.repoPath ?? (await this.deps.machines.machineHome(machineId))
+    const { machineId, cwd } = await this.deps.place(principal, automation.repoPath, agentKind)
     const issue = await this.deps.createIssue({
       repoPath: cwd,
       machineId,

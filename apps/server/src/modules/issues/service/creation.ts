@@ -30,7 +30,7 @@ export interface IssueCreationDeps {
   readonly requireIssueHomeMachine?: IssueDeps['requireIssueHomeMachine']
 }
 
-async function defaultParentBranch(
+export async function defaultParentBranch(
   deps: IssueCreationDeps,
   repoId: RepoId,
   repoPath: string,
