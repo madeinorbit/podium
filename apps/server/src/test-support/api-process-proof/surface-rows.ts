@@ -1,0 +1,495 @@
+/**
+ * EVERY ENTRY POINT OF THE SERVER, AS A REQUEST THE SURFACE RUN SENDS (POD-8169; design "API
+ * without session objects", POD-8105, task 18, A).
+ *
+ * The surface run (`api-process-proof.core-process.bun.test.ts`) sends at least one real request
+ * per row of `API_SURFACE` through the test router to the api processes, and the same request
+ * to a combined reference process on a copy of the database (the api-alone harness,
+ * `api-alone.ts`, compares the answers, the rows written and the change-log entries). This file
+ * says, for every row, what it sends:
+ *
+ * - a row of the api-alone harness's driven set: its hand-written cases (`drivenRows`);
+ * - any other tRPC procedure: one request whose input is sampled from the procedure's schema,
+ *   with the harness's fixtures for the keys that name one (a query and a write alike; a write
+ *   that its sampled input does not reach is refused the same way in both worlds, and the
+ *   report says which rows answered 2xx);
+ * - any other `sync.submit` registration: one submit, its input sampled from the tRPC procedure
+ *   of the same name when there is one, else `{}`;
+ * - an HTTP route: the request {@link EDGE_REQUESTS} names;
+ * - a socket (verdict e): a dial through the router, which sends it to the machine process,
+ *   compared with the reference; and the same dial at each api process itself, which must not
+ *   open ({@link LiveDials}).
+ *
+ * A row that cannot be driven on this deployment is in {@link SURFACE_EXCEPTIONS} with its
+ * reason and what covers it instead. {@link surfaceRows} throws for a row with neither a case
+ * nor an exception: no row is skipped silently.
+ *
+ * {@link LAST_ENTRIES} run after every other row, in their order: each ends something a later
+ * request needs (the sign-in, the vault, a member's access).
+ */
+import WebSocket from 'ws'
+import { API_SURFACE, type SurfaceRow } from '../../api-surface'
+import { appRouter } from '../../router'
+import {
+  type ApiAloneAnswer,
+  type DrivenRow,
+  drivenRows,
+  sampleOf,
+  sendProcedure,
+} from '../api-alone'
+import type { ApiAloneCase, ApiAloneFixtures } from '../api-alone-inputs'
+import type { CoreTestRoute } from '../core-test-cluster'
+
+/** Rows the surface run does not send on this deployment, each with why and what covers it. */
+export const SURFACE_EXCEPTIONS: Readonly<Record<string, string>> = {
+  'hook:plugin onRequest':
+    'a plugin hook, not a route: the deployment loads no plugin. It is given only the request, before the edge, and is covered by the plugin tests (plugins.test.ts)',
+  'unix:control socket':
+    "a hosted process opens no control socket (`capabilities.controlSocket` is false in hosted mode); the self-hosted install of D uses it (`podium setup` sets the first admin's password through it)",
+  'socket:/feed':
+    'the Sync process serves it, and this harness runs no Sync process: the many-workspace deployment run (`many-workspaces/run.ts`, step a) opens it through the router on its Sync process for every workspace',
+}
+
+/** Rows sent after every other, in this order: each ends something a later request needs. */
+export const LAST_ENTRIES: readonly string[] = [
+  'http:POST /auth/members/disable',
+  'http:POST /auth/members/enable',
+  'http:POST /auth/members/revoke',
+  'http:POST /auth/members/sign-out-everywhere',
+  'trpc:vault.reset',
+  'trpc:auth.setPassword',
+  'http:POST /auth/logout',
+]
+
+interface ProcedureLike {
+  readonly _def: { readonly type: string; readonly inputs?: readonly unknown[] }
+}
+
+const procedures = appRouter._def.procedures as unknown as Record<string, ProcedureLike>
+
+/** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
+function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
+  const procedure = procedures[name]
+  const inputs = (procedure?._def.inputs ?? []) as readonly Parameters<typeof sampleOf>[0][]
+  if (inputs.length === 0) return undefined
+  const samples = inputs.map((schema) => sampleOf(schema, fixtures))
+  const present = samples.filter((sample) => typeof sample !== 'symbol')
+  if (present.length === 0) return undefined
+  if (present.length === 1) return present[0]
+  return Object.assign({}, ...present)
+}
+
+const fromSchema = (name: string): ApiAloneCase => ({
+  name: 'from the input schema',
+  input: (fixtures) => sampledInput(name, fixtures),
+})
+
+async function answerOf(response: Response): Promise<ApiAloneAnswer> {
+  const text = await response.text()
+  let body: unknown = text
+  try {
+    body = JSON.parse(text)
+  } catch {
+    // Not JSON: compared as text.
+  }
+  return { status: response.status, body }
+}
+
+/** One HTTP request of an edge row. */
+interface EdgeRequest {
+  readonly method: 'GET' | 'POST'
+  /** The path and query; built from the fixtures. */
+  readonly path: (fixtures: ApiAloneFixtures) => string
+  readonly body?: (fixtures: ApiAloneFixtures) => unknown
+  /** Sent without the person's sign-in. */
+  readonly anonymous?: true
+  /**
+   * The answer is the answering process's own (`/version`, the operator's routes): its status
+   * is compared, its body is not, and the reason is printed with the row.
+   */
+  readonly perProcess?: string
+}
+
+const get = (path: string, extra: Partial<EdgeRequest> = {}): EdgeRequest => ({
+  method: 'GET',
+  path: () => path,
+  ...extra,
+})
+const post = (path: string, body: (fixtures: ApiAloneFixtures) => unknown): EdgeRequest => ({
+  method: 'POST',
+  path: () => path,
+  body,
+})
+
+/** The request of each HTTP route (`http:` rows of `API_SURFACE`), by entry. */
+export const EDGE_REQUESTS: Readonly<Record<string, EdgeRequest>> = {
+  'http:GET /health': get('/health'),
+  'http:GET /.well-known/podium': get('/.well-known/podium'),
+  'http:GET /': get('/'),
+  'http:GET /workspace': get('/workspace'),
+  'http:GET /desktop': get('/desktop'),
+  'http:GET /mobile/*': get('/mobile/index.html'),
+  'http:GET /locate-proof': get('/locate-proof?nonce=api-process-proof'),
+  'http:GET /updates/*': get('/updates/latest.json'),
+  'http:ALL /platform/*': get('/platform/api-process-proof'),
+  'http:GET /version': get('/version', {
+    perProcess: 'its process totals (holder id, live census, counts) are the answering process’s',
+  }),
+  'http:GET /readiness': get('/readiness'),
+  'http:GET /setup/config': get('/setup/config'),
+  'http:GET /setup/mobile': get('/setup/mobile'),
+  'http:GET /auth/status': get('/auth/status'),
+  'http:POST /auth/logout': post('/auth/logout', () => ({})),
+  'http:POST /auth/login': {
+    method: 'POST',
+    path: () => '/auth/login',
+    body: () => ({ email: 'nobody@example.com', password: 'not-the-password' }),
+    anonymous: true,
+  },
+  'http:POST /auth/members/inspect': post('/auth/members/inspect', () => ({
+    token: 'api-process-proof-no-such-invitation',
+  })),
+  'http:POST /auth/members/complete': post('/auth/members/complete', () => ({
+    token: 'api-process-proof-no-such-invitation',
+    account: { kind: 'new', name: 'Nobody', email: 'nobody@example.com', password: 'x' },
+  })),
+  'http:GET /auth/members/list': get('/auth/members/list'),
+  'http:GET /auth/members/directory': get('/auth/members/directory'),
+  'http:POST /auth/members/invite': post('/auth/members/invite', () => ({
+    email: 'invitee@example.com',
+    role: 'member',
+  })),
+  'http:POST /auth/members/role': post('/auth/members/role', (fixtures) => ({
+    memberId: fixtures.granteeId,
+    role: 'member',
+  })),
+  'http:POST /auth/members/recovery': post('/auth/members/recovery', (fixtures) => ({
+    memberId: fixtures.granteeId,
+  })),
+  'http:POST /auth/members/revoke': post('/auth/members/revoke', (fixtures) => ({
+    memberId: fixtures.granteeId,
+  })),
+  'http:POST /auth/members/disable': post('/auth/members/disable', (fixtures) => ({
+    memberId: fixtures.granteeId,
+  })),
+  'http:POST /auth/members/enable': post('/auth/members/enable', (fixtures) => ({
+    memberId: fixtures.granteeId,
+  })),
+  'http:POST /auth/members/sign-out-everywhere': post(
+    '/auth/members/sign-out-everywhere',
+    (fixtures) => ({ memberId: fixtures.granteeId }),
+  ),
+  'http:GET /auth/admin/viewer': get('/auth/admin/viewer'),
+  'http:POST /auth/admin/setup/finish': post('/auth/admin/setup/finish', () => ({})),
+  'http:GET /auth/admin/access': get('/auth/admin/access'),
+  'http:GET /auth/admin/audit': get('/auth/admin/audit'),
+  'http:GET /auth/admin/sign-ins': get('/auth/admin/sign-ins'),
+  'http:POST /auth/admin/sign-ins/revoke': post('/auth/admin/sign-ins/revoke', () => ({
+    id: 'api-process-proof-no-such-sign-in',
+  })),
+  'http:GET /auth/client-sessions': get('/auth/client-sessions'),
+  'http:POST /auth/client-sessions/revoke': post('/auth/client-sessions/revoke', () => ({
+    id: 'api-process-proof-no-such-sign-in',
+  })),
+  'http:POST /auth/mobile-pair/start': post('/auth/mobile-pair/start', () => ({})),
+  'http:POST /auth/mobile-pair/approve': post('/auth/mobile-pair/approve', () => ({
+    code: 'api-process-proof-no-such-code',
+  })),
+  'http:POST /auth/mobile-pair/deny': post('/auth/mobile-pair/deny', () => ({
+    code: 'api-process-proof-no-such-code',
+  })),
+  'http:POST /auth/mobile-pair/claim': post('/auth/mobile-pair/claim', () => ({
+    code: 'api-process-proof-no-such-code',
+  })),
+  'http:POST /auth/mobile-pair/status': post('/auth/mobile-pair/status', () => ({
+    code: 'api-process-proof-no-such-code',
+  })),
+  'http:POST /auth/mobile-pair/complete': post('/auth/mobile-pair/complete', () => ({
+    code: 'api-process-proof-no-such-code',
+  })),
+  'http:GET /auth/server-transfer-claim': get('/auth/server-transfer-claim'),
+  'http:POST /auth/server-transfer-claim': post('/auth/server-transfer-claim', () => ({
+    code: 'api-process-proof-no-such-claim',
+  })),
+  'http:GET /sync/bootstrap': get('/sync/bootstrap'),
+  'http:GET /sync/delta': get('/sync/delta?after=0'),
+  'http:POST /sync/collections': post('/sync/collections', () => ({ collections: [] })),
+  // The tRPC mount: every `trpc:` row is sent through it; this is its answer to no procedure.
+  'http:POST /trpc/*': post('/trpc/apiProcessProof.noSuchProcedure', () => null),
+  'http:GET /files/asset': {
+    method: 'GET',
+    path: (fixtures) =>
+      `/files/asset?machineId=${encodeURIComponent(fixtures.machineId)}&path=${encodeURIComponent('/srv/repo/README.md')}`,
+  },
+  'http:GET /files/artifact/:issueId/:artifactId/*': {
+    method: 'GET',
+    path: (fixtures) => `/files/artifact/${encodeURIComponent(fixtures.issueId)}/1/report.md`,
+  },
+  'http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*': {
+    method: 'GET',
+    path: (fixtures) =>
+      `/files/artifact/workspace/${encodeURIComponent(fixtures.workspaceId)}/${encodeURIComponent(fixtures.issueId)}/1/report.md`,
+  },
+  'http:POST /mcp': post('/mcp', () => ({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/list',
+  })),
+  'http:GET /mcp': get('/mcp'),
+  'http:GET /operator/workspaces': get('/operator/workspaces', {
+    perProcess: 'the operator route reports the answering process’s own accounting',
+  }),
+  'http:POST /operator/workspaces/:id/drain': {
+    method: 'POST',
+    path: (fixtures) => `/operator/workspaces/${encodeURIComponent(fixtures.workspaceId)}/drain`,
+    body: () => ({}),
+  },
+  // The machine process's live routes (verdict e): see `LIVE_PATHS`.
+  'http:GET /desktop-stream/*': get('/desktop-stream/api-process-proof'),
+  'http:GET /desktop-stream/view/*': get('/desktop-stream/view/api-process-proof'),
+}
+
+/** The dial of each socket row (verdict e, and `/feed`), by entry: its path and query. */
+const SOCKET_PATHS: Readonly<Record<string, string>> = {
+  'socket:/client': '/client',
+  'socket:/daemon': '/daemon',
+  'socket:/machine': '/machine',
+  'socket:/desktop-stream/': '/desktop-stream/api-process-proof',
+  'socket:/desktop-stream/attach': '/desktop-stream/attach',
+  'socket:/desktop-stream/view/': '/desktop-stream/view/api-process-proof',
+}
+
+/** A socket dial's answer: `101 open`, or the HTTP refusal (status and body), or `0` and why. */
+async function dial(url: string, headers: Record<string, string>): Promise<ApiAloneAnswer> {
+  return await new Promise<ApiAloneAnswer>((resolve) => {
+    const socket = new WebSocket(url, { headers, perMessageDeflate: false })
+    const timer = setTimeout(() => {
+      socket.terminate()
+      resolve({ status: 0, body: 'no answer within 10 s' })
+    }, 10_000)
+    socket.on('error', () => {})
+    socket.once('open', () => {
+      clearTimeout(timer)
+      socket.close()
+      resolve({ status: 101, body: 'open' })
+    })
+    socket.once('unexpected-response', (_request, response) => {
+      let text = ''
+      response.on('data', (chunk: Buffer) => {
+        text += chunk.toString()
+      })
+      response.on('end', () => {
+        clearTimeout(timer)
+        let body: unknown = text
+        try {
+          body = JSON.parse(text)
+        } catch {
+          // Not JSON.
+        }
+        resolve({ status: response.statusCode ?? 0, body })
+      })
+    })
+    socket.once('close', (code, reason) => {
+      clearTimeout(timer)
+      resolve({ status: 0, body: `closed ${code} ${reason.toString()}` })
+    })
+  })
+}
+
+const wsBase = (route: CoreTestRoute) => route.httpUrl.replace(/^http/, 'ws')
+
+/** What each live path answered when dialled at an api process itself, by entry and process. */
+export type LiveDials = Map<string, Record<string, ApiAloneAnswer>>
+
+/**
+ * THE ROWS THE SURFACE RUN SENDS, in order (the driven set, the sampled rows, the edge rows, then
+ * {@link LAST_ENTRIES}), and every row's place: driven, sampled, edge or excepted.
+ *
+ * `apiRoutes` are the api processes' own addresses: a live row's dial is also sent to each of
+ * them, and what they answered goes into `liveDials`.
+ */
+export function surfaceRows(
+  apiRoutes: () => Readonly<Record<string, CoreTestRoute>>,
+  liveDials: LiveDials,
+): { readonly rows: DrivenRow[]; readonly how: ReadonlyMap<string, RowSource> } {
+  const how = new Map<string, RowSource>()
+  const driven = new Map(drivenRows().map((row) => [row.entry, row]))
+  const rows: DrivenRow[] = []
+  const last: DrivenRow[] = []
+  const missing: string[] = []
+  for (const surface of API_SURFACE) {
+    const row = rowOf(surface, driven, apiRoutes, liveDials)
+    if (row === undefined) {
+      if (surface.entry in SURFACE_EXCEPTIONS) how.set(surface.entry, 'excepted')
+      else missing.push(surface.entry)
+      continue
+    }
+    if (surface.entry in SURFACE_EXCEPTIONS) {
+      throw new Error(`${surface.entry} has a case and an exception: one of them is wrong`)
+    }
+    how.set(surface.entry, row.source)
+    if (LAST_ENTRIES.includes(surface.entry)) last.push(row.row)
+    else rows.push(row.row)
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `rows with neither a case nor an exception (add one in surface-rows.ts): ${missing.join(', ')}`,
+    )
+  }
+  for (const entry of Object.keys(SURFACE_EXCEPTIONS)) {
+    if (!API_SURFACE.some((row) => row.entry === entry)) {
+      throw new Error(`${entry} is excepted but is no row of API_SURFACE`)
+    }
+  }
+  last.sort((x, y) => LAST_ENTRIES.indexOf(x.entry) - LAST_ENTRIES.indexOf(y.entry))
+  return { rows: [...rows, ...last], how }
+}
+
+export type RowSource = 'driven' | 'sampled' | 'edge' | 'socket' | 'excepted'
+
+function rowOf(
+  surface: SurfaceRow,
+  driven: ReadonlyMap<string, DrivenRow>,
+  apiRoutes: () => Readonly<Record<string, CoreTestRoute>>,
+  liveDials: LiveDials,
+): { row: DrivenRow; source: RowSource } | undefined {
+  const named = driven.get(surface.entry)
+  if (named !== undefined) return { row: named, source: 'driven' }
+  const name = surface.entry.slice(surface.entry.indexOf(':') + 1)
+  switch (surface.kind) {
+    case 'trpc': {
+      const procedure = procedures[name]
+      if (!procedure) throw new Error(`${surface.entry}: no such procedure`)
+      const type = procedure._def.type === 'query' ? 'query' : 'mutation'
+      // The mount of the synced writes: a submit of a command no registration holds.
+      if (name === 'sync.submit') {
+        return {
+          source: 'sampled',
+          row: {
+            entry: surface.entry,
+            cases: [{ name: 'a command no registration holds', input: () => undefined }],
+            send: (to) =>
+              sendProcedure(to, 'sync.submit', 'mutation', {
+                mutationId: 'mut_api_process_proof_no_command',
+                command: 'apiProcessProof.noSuchCommand',
+                version: 1,
+                input: {},
+              }),
+          },
+        }
+      }
+      return {
+        source: 'sampled',
+        row: {
+          entry: surface.entry,
+          cases: [fromSchema(name)],
+          send: (to, input) => sendProcedure(to, name, type, input),
+        },
+      }
+    }
+    case 'sync':
+      return {
+        source: 'sampled',
+        row: {
+          entry: surface.entry,
+          cases: [
+            {
+              name: procedures[name] ? 'input sampled from the procedure of its name' : 'input {}',
+              input: (fixtures) =>
+                procedures[name] ? (sampledInput(name, fixtures) ?? {}) : ({} as unknown),
+            },
+          ],
+          send: async (to, input) => {
+            const sent = input as { mutationId: string; input: unknown }
+            return await sendProcedure(to, 'sync.submit', 'mutation', {
+              mutationId: sent.mutationId,
+              command: name,
+              version: 1,
+              input: sent.input,
+            })
+          },
+        },
+      }
+    case 'http': {
+      const request = EDGE_REQUESTS[surface.entry]
+      if (request === undefined) return undefined
+      const live = surface.verdict === 'e'
+      return {
+        source: 'edge',
+        row: {
+          entry: surface.entry,
+          cases: [
+            {
+              name: request.perProcess
+                ? `${request.method} (its body is per process: ${request.perProcess})`
+                : request.method,
+              input: (fixtures) => ({
+                path: request.path(fixtures),
+                body: request.body?.(fixtures),
+              }),
+            },
+          ],
+          send: async (to, input) => {
+            const sent = input as { path: string; body: unknown }
+            const headers: Record<string, string> = { ...to.route.clientHeaders }
+            if (request.anonymous) delete headers.cookie
+            if (sent.body !== undefined) headers['content-type'] = 'application/json'
+            const send = async (base: string) =>
+              await answerOf(
+                await fetch(`${base}${sent.path}`, {
+                  method: request.method,
+                  headers,
+                  ...(sent.body === undefined ? {} : { body: JSON.stringify(sent.body) }),
+                  redirect: 'manual',
+                  signal: AbortSignal.timeout(20_000),
+                }),
+              )
+            if (live && to.name === 'A') {
+              const direct: Record<string, ApiAloneAnswer> = {}
+              for (const [api, route] of Object.entries(apiRoutes())) {
+                direct[api] = await send(route.httpUrl)
+              }
+              liveDials.set(surface.entry, direct)
+            }
+            const answer = await send(to.route.httpUrl)
+            return request.perProcess ? { status: answer.status, body: '<per-process>' } : answer
+          },
+        },
+      }
+    }
+    case 'socket': {
+      const path = SOCKET_PATHS[surface.entry]
+      if (path === undefined) return undefined
+      return {
+        source: 'socket',
+        row: {
+          entry: surface.entry,
+          cases: [{ name: `a dial of ${path}`, input: () => path }],
+          send: async (to, input) => {
+            const target = String(input)
+            const headers = { ...to.route.clientHeaders }
+            if (to.name === 'A') {
+              const direct: Record<string, ApiAloneAnswer> = {}
+              for (const [api, route] of Object.entries(apiRoutes())) {
+                direct[api] = await dial(`${wsBase(route)}${target}`, headers)
+              }
+              liveDials.set(surface.entry, direct)
+            }
+            return await dial(`${wsBase(to.route)}${target}`, headers)
+          },
+        },
+      }
+    }
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Whether an api process refused a live path it was dialled at: it did not open, and it did not
+ * serve the route's content (a 2xx). A refusal of any other kind (404, 503 `machine_role_required`)
+ * is the claim of verdict e.
+ */
+export function refusedLive(answer: ApiAloneAnswer): boolean {
+  return answer.status !== 101 && (answer.status < 200 || answer.status >= 300)
+}

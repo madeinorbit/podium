@@ -81,6 +81,7 @@ import {
   openFeedClient,
   startCoreTestCluster,
 } from './core-test-cluster'
+import { TestRouter } from './many-workspaces/router'
 import {
   connectPgTest,
   pgUrlForDatabase,
@@ -705,6 +706,14 @@ export interface ApiAloneHarness {
   census(): Promise<LiveCensus>
   /** Process M's live census. */
   machineCensus(): Promise<LiveCensus>
+  /** Every api process's live census, by name: A, and B behind the router (POD-8169). */
+  apiCensuses(): Promise<Record<string, LiveCensus>>
+  /** An op on an api process itself (POD-8169: its heap's class names). */
+  apiOp(which: 'A' | 'B', op: CoreApiAloneOp): Promise<unknown>
+  /** What the router counted (POD-8169); undefined without it. */
+  routerCounts(): ReturnType<TestRouter['stats']> | undefined
+  /** A process's own address, not the router's (POD-8169: a live path dialled at an api process). */
+  directRoute(which: 'A' | 'B' | 'M'): CoreTestRoute
   /** Problems of a census of an api process: anything live built or armed. */
   liveProblems(census: LiveCensus): string[]
   /** Drive rows; every failure, by entry and case. */
@@ -741,6 +750,17 @@ export interface ApiAloneHarness {
    */
   sessionRow(on: 'M' | 'B', op: CoreSessionRowOp): Promise<unknown>
   close(): Promise<void>
+}
+
+const apiName = (index: number): 'A' | 'B' => (index === A ? 'A' : 'B')
+
+/** The holder id of a machine process, as its `/version` reports it (the router's table). */
+async function holderIdOf(route: CoreTestRoute): Promise<string> {
+  const response = await fetch(`${route.httpUrl}/version`)
+  const body = (await response.json()) as { process?: { holderId?: string } }
+  const holderId = body.process?.holderId
+  if (!holderId) throw new Error(`${route.httpUrl}/version reports no holder id`)
+  return holderId
 }
 
 async function censusOf(route: CoreTestRoute): Promise<LiveCensus> {
@@ -939,6 +959,12 @@ export async function startApiAlone(
   engine: TestStoreEngine,
   opts: {
     /** Withhold the daemon's mark so a test can take commands itself. */ machineCommandMark?: false
+    /**
+     * Send A's requests through the test router of the many-workspace harness (POD-8169):
+     * every HTTP request to the api processes A and B in round robin, never sticky; the live
+     * sockets to M. The live census and the settle step then cover both api processes.
+     */
+    router?: true
   } = {},
 ): Promise<ApiAloneHarness> {
   const pipe = await pipeEnv(engine)
@@ -965,7 +991,9 @@ export async function startApiAlone(
   const clients: FeedTestClient[] = []
   const machineDaemon = apiAloneDaemon()
   const referenceDaemon = apiAloneDaemon()
+  let router: TestRouter | undefined
   const close = async () => {
+    await router?.close()
     for (const client of clients) client.socket.terminate()
     for (const socket of sockets) socket.terminate()
     await reference?.close()
@@ -1272,9 +1300,41 @@ export async function startApiAlone(
       issueId,
     }
     const ref = reference
+    // THE TEST ROUTER (POD-8169): A's requests reach A or B, round robin; the live paths M.
+    const routerPools = async () => ({
+      apis: [
+        { name: 'A', url: world.route(A).httpUrl },
+        { name: 'B', url: world.route(B).httpUrl },
+      ],
+      machines: [
+        {
+          name: 'M',
+          url: world.route(M).httpUrl,
+          holderId: await holderIdOf(world.route(M)),
+        },
+      ],
+      sync: undefined,
+    })
+    if (opts.router) {
+      router = new TestRouter()
+      router.setPools(await routerPools())
+      router.listen()
+    }
+    const routed = (route: CoreTestRoute): CoreTestRoute => {
+      if (router === undefined) return route
+      const ws = router.url.replace(/^http/, 'ws')
+      return {
+        ...route,
+        httpUrl: router.url,
+        clientSocketUrl: route.clientSocketUrl.replace(/^ws:\/\/[^/]+/, ws),
+        daemonSocketUrl: route.daemonSocketUrl.replace(/^ws:\/\/[^/]+/, ws),
+      }
+    }
+    /** The api processes a request of A may reach: A alone, or A and B behind the router. */
+    const apiIndexes = opts.router ? [A, B] : [A]
     const a: ApiAloneProcess = {
       name: 'A',
-      route: world.route(A),
+      route: routed(world.route(A)),
       op: (op) => world.apiAlone(A, op),
     }
     const c: ApiAloneProcess = {
@@ -1338,8 +1398,12 @@ export async function startApiAlone(
     async function driveCase(row: DrivenRow, which: ApiAloneCase): Promise<string[]> {
       const caseNo = ++cases
       const problems: string[] = []
-      const census0 = await censusOf(a.route)
-      problems.push(...liveProblems(census0).map((problem) => `before: ${problem}`))
+      for (const index of apiIndexes) {
+        const census0 = await censusOf(world.route(index))
+        problems.push(
+          ...liveProblems(census0).map((problem) => `before (${apiName(index)}): ${problem}`),
+        )
+      }
       const [beforeA, beforeC] = (await Promise.all([
         a.op({ op: 'snapshot' }),
         c.op({ op: 'snapshot' }),
@@ -1359,7 +1423,7 @@ export async function startApiAlone(
       // run wrote.
       await Promise.all([
         (async () => {
-          await settle(a)
+          for (const index of apiIndexes) await settle({ op: (op) => world.apiAlone(index, op) })
           await settle(machine, true)
         })(),
         settle(c, true),
@@ -1388,8 +1452,12 @@ export async function startApiAlone(
       )
       // The command result's reactions and the bind have completed before the final snapshot.
       if (hasRuns) await Promise.all([settle(machine, true), settle(c, true)])
-      const census1 = await censusOf(a.route)
-      problems.push(...liveProblems(census1).map((problem) => `after: ${problem}`))
+      for (const index of apiIndexes) {
+        const census1 = await censusOf(world.route(index))
+        problems.push(
+          ...liveProblems(census1).map((problem) => `after (${apiName(index)}): ${problem}`),
+        )
+      }
       // Only a run changed the database after the settled snapshots above.
       const [afterA, afterC] = hasRuns
         ? ((await Promise.all([a.op({ op: 'snapshot' }), c.op({ op: 'snapshot' })])) as [
@@ -1481,7 +1549,15 @@ export async function startApiAlone(
         await machineDaemon.inventory(available)
         await referenceDaemon.inventory(available)
       },
-      census: () => censusOf(a.route),
+      census: () => censusOf(world.route(A)),
+      apiCensuses: async () =>
+        Object.fromEntries(
+          await Promise.all(
+            apiIndexes.map(async (index) => [apiName(index), await censusOf(world.route(index))]),
+          ),
+        ),
+      apiOp: (which, op) => world.apiAlone(which === 'A' ? A : B, op),
+      routerCounts: () => router?.stats(),
       machineCensus: () => censusOf(world.route(M)),
       apiOutput: () => world.output(A),
       async stopMachine() {
@@ -1489,9 +1565,12 @@ export async function startApiAlone(
       },
       async startMachine() {
         await world.start(M)
+        // M's holder id is new: the router's table names the process that holds it now.
+        if (router !== undefined) router.setPools(await routerPools())
         machineSocket = await linkDaemon(world, M, daemon, machineDaemon, receiveCommands)
         sockets.push(machineSocket)
       },
+      directRoute: (which) => world.route(which === 'A' ? A : which === 'B' ? B : M),
       async stopApi() {
         await world.stop(A)
       },

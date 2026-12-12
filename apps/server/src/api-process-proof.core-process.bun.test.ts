@@ -1,0 +1,274 @@
+/**
+ * THE SURFACE RUN (POD-8169; design "API without session objects", POD-8105, task 18, A and B),
+ * on both engines.
+ *
+ * The api-alone harness (`test-support/api-alone.ts`) with the test router of the many-workspace
+ * harness in front: api processes A and B (role `api` alone) behind it in round robin, never
+ * sticky; the machine process M (role `machine` alone) holding the workspace and the fake
+ * daemon's link, reached by the router's live paths; a combined reference process C on a copy of
+ * the database. On SQLite the three share one file (the self-hosted shape of POD-8168: one api,
+ * one machine process on one file, and a second api process); on Postgres one database.
+ *
+ * - A. Every row of `API_SURFACE` gets at least one real request through the router
+ *   (`test-support/api-process-proof/surface-rows.ts`; the run fails for a row with neither a
+ *   case nor an exception) and the same request to C. The answer, the rows written and the
+ *   change-log entries must be the same (the harness's comparison), and neither api process may
+ *   build or arm anything live before or after it (their censuses, read before and after every
+ *   request). Verdict e: the router sends the live path to M; the same dial at A and at B
+ *   themselves must not open or serve. Verdict d: sent again with M stopped, each must answer
+ *   its refusal (no 5xx, no `machine_role_required`), from an api process.
+ * - B. After the run: both api processes' censuses are 0, and a heap snapshot of each (after a
+ *   full collection) holds no instance of `Session`, `SessionRegistry`, `DaemonMux` or
+ *   `ClientMux`, searched by constructor name only.
+ *
+ * It prints one `ROW <entry> <verdict> <how> <result> <status of A> <served by>` line per row
+ * and writes `surface-<engine>.json` to `API_PROCESS_PROOF_OUT` when set (the report's table).
+ *
+ * IT RUNS ONLY WITH `API_PROCESS_PROOF=1`: about half an hour on an agent VM, so the Bun lane's
+ * roster holds it skipped. Its trigger is release validation and any change to the boundaries of
+ * `srv/live/` (docs/agents/testing.md, "The api process proof").
+ */
+import { expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { API_SURFACE } from './api-surface'
+import {
+  type ApiAloneAnswer,
+  type ApiAloneHarness,
+  type DrivenRow,
+  startApiAlone,
+} from './test-support/api-alone'
+import {
+  LAST_ENTRIES,
+  type LiveDials,
+  refusedLive,
+  SURFACE_EXCEPTIONS,
+  surfaceRows,
+} from './test-support/api-process-proof/surface-rows'
+
+const ENGINES = ['pg', 'sqlite'] as const
+
+/** The classes an api process must hold no instance of (design B). */
+const LIVE_CLASSES = ['Session', 'SessionRegistry', 'DaemonMux', 'ClientMux'] as const
+
+interface RowResult {
+  entry: string
+  verdict: string
+  how: string
+  result: 'pass' | 'fail' | 'excepted'
+  /** A's answer (through the router) per case. */
+  statuses: number[]
+  /** The api process the router sent each HTTP request of the row to. */
+  servedBy: string[]
+  problems: string[]
+  /** Verdict d: the answer with M stopped. */
+  machineDown?: { status: number; code: string }
+  /** Verdict e: each api process's own answer to the live path. */
+  direct?: Record<string, number>
+}
+
+const codeOf = (answer: ApiAloneAnswer): string => {
+  const text = JSON.stringify(answer.body ?? null)
+  return (
+    text.match(/"code":"([A-Za-z_]+)"/)?.[1] ??
+    text.match(/"error":"([A-Za-z_]+)"/)?.[1] ??
+    String(answer.status)
+  )
+}
+
+/** Wrap a row so its answers on A (through the router) and the api that served each are kept. */
+function recorded(
+  harness: ApiAloneHarness,
+  row: DrivenRow,
+  results: Map<string, RowResult>,
+): DrivenRow {
+  return {
+    ...row,
+    send: async (to, input, which) => {
+      if (to.name !== 'A') return await row.send(to, input, which)
+      const before = harness.routerCounts()?.apiRequests ?? {}
+      const answer = await row.send(to, input, which)
+      const after = harness.routerCounts()?.apiRequests ?? {}
+      const result = results.get(row.entry)
+      if (result) {
+        result.statuses.push(answer.status)
+        for (const [name, count] of Object.entries(after)) {
+          if (count !== (before[name] ?? 0)) result.servedBy.push(name)
+        }
+      }
+      return answer
+    },
+  }
+}
+
+const enabled = process.env.API_PROCESS_PROOF === '1'
+
+for (const engine of ENGINES) {
+  test.skipIf(!enabled)(
+    `${engine}: every entry point answers from an api process as from a combined one, and the api processes hold nothing live`,
+    async () => {
+      const started = performance.now()
+      const harness = await startApiAlone(engine, { router: true })
+      try {
+        for (const [name, census] of Object.entries(await harness.apiCensuses())) {
+          expect(harness.liveProblems(census), `api process ${name} at the start`).toEqual([])
+        }
+        const liveDials: LiveDials = new Map()
+        const { rows, how } = surfaceRows(
+          () => ({ A: harness.directRoute('A'), B: harness.directRoute('B') }),
+          liveDials,
+        )
+        const results = new Map<string, RowResult>()
+        for (const row of API_SURFACE) {
+          results.set(row.entry, {
+            entry: row.entry,
+            verdict: row.verdict,
+            how: how.get(row.entry) ?? 'excepted',
+            result: how.get(row.entry) === 'excepted' ? 'excepted' : 'pass',
+            statuses: [],
+            servedBy: [],
+            problems:
+              how.get(row.entry) === 'excepted' ? [SURFACE_EXCEPTIONS[row.entry] as string] : [],
+          })
+        }
+        const fail = (entry: string, problem: string) => {
+          const result = results.get(entry)
+          if (!result) throw new Error(`no row ${entry}`)
+          result.result = 'fail'
+          result.problems.push(problem)
+        }
+        const wrapped = rows.map((row) => recorded(harness, row, results))
+        const first = wrapped.filter((row) => !LAST_ENTRIES.includes(row.entry))
+        const last = wrapped.filter((row) => LAST_ENTRIES.includes(row.entry))
+
+        // A. Every row but the last ones, through the router, compared with C.
+        for (const failure of await harness.drive(first)) {
+          for (const problem of failure.problems) fail(failure.entry, `${failure.case}: ${problem}`)
+        }
+        const drivenMs = performance.now() - started
+
+        // Verdict e: A and B themselves refuse every live path the router gave M.
+        for (const [entry, direct] of liveDials) {
+          const result = results.get(entry)
+          if (result) {
+            result.direct = Object.fromEntries(
+              Object.entries(direct).map(([api, answer]) => [api, answer.status]),
+            )
+          }
+          for (const [api, answer] of Object.entries(direct)) {
+            if (!refusedLive(answer)) {
+              fail(entry, `the api process ${api} served the live path: ${JSON.stringify(answer)}`)
+            }
+          }
+        }
+        for (const row of API_SURFACE) {
+          if (
+            row.verdict === 'e' &&
+            !liveDials.has(row.entry) &&
+            !(row.entry in SURFACE_EXCEPTIONS)
+          )
+            fail(row.entry, 'its live path was not dialled at the api processes')
+        }
+
+        // Verdict d with the machine process stopped: each answers its refusal from an api process.
+        await harness.stopMachine()
+        const machineDown = wrapped.filter((row) => {
+          const verdict = results.get(row.entry)?.verdict
+          return verdict === 'd' && !LAST_ENTRIES.includes(row.entry)
+        })
+        for (const row of machineDown) {
+          const which = row.cases[0]
+          if (!which) continue
+          const input = which.input(harness.fixtures)
+          const sent = row.entry.startsWith('sync:')
+            ? { mutationId: `mut_machine_down_${row.entry.replace(/\W/g, '_')}`, input }
+            : input
+          const answer = await row
+            .send(harness.a, sent, which)
+            .catch((error: unknown): ApiAloneAnswer => ({ status: 0, body: String(error) }))
+          const result = results.get(row.entry)
+          if (result) result.machineDown = { status: answer.status, code: codeOf(answer) }
+          if (answer.status === 0 || (answer.status >= 500 && answer.status !== 503)) {
+            fail(
+              row.entry,
+              `with M stopped: ${answer.status} ${JSON.stringify(answer.body).slice(0, 300)}`,
+            )
+          }
+          if (JSON.stringify(answer.body ?? null).includes('machine_role_required')) {
+            fail(
+              row.entry,
+              'with M stopped: machine_role_required (a live bridge in an api process)',
+            )
+          }
+        }
+        await harness.startMachine()
+
+        // The rows that end something a later request needs, last.
+        for (const failure of await harness.drive(last)) {
+          for (const problem of failure.problems) fail(failure.entry, `${failure.case}: ${problem}`)
+        }
+
+        // B. Nothing live in either api process after the whole run: the census and the heap.
+        const censuses = await harness.apiCensuses()
+        const heaps: Record<string, unknown> = {}
+        for (const name of ['A', 'B'] as const) {
+          heaps[name] = await harness.apiOp(name, { op: 'heapClasses', names: [...LIVE_CLASSES] })
+        }
+        const totalMs = performance.now() - started
+
+        // The table.
+        for (const result of results.values()) {
+          if (result.result !== 'excepted' && result.statuses.length === 0)
+            fail(result.entry, 'no request of it reached A')
+          console.info(
+            `ROW ${result.entry} ${result.verdict} ${result.how} ${result.result} ${result.statuses.join(',') || '-'} ${[...new Set(result.servedBy)].join(',') || '-'}${result.machineDown ? ` down:${result.machineDown.status}/${result.machineDown.code}` : ''}${result.direct ? ` direct:${JSON.stringify(result.direct)}` : ''}`,
+          )
+        }
+        const table = [...results.values()]
+        const counts = {
+          rows: table.length,
+          pass: table.filter((row) => row.result === 'pass').length,
+          fail: table.filter((row) => row.result === 'fail').length,
+          excepted: table.filter((row) => row.result === 'excepted').length,
+          answered2xx: table.filter((row) => row.statuses.some((s) => s >= 200 && s < 300)).length,
+        }
+        console.info(
+          `SURFACE ${engine}: ${JSON.stringify(counts)}; driven in ${Math.round(drivenMs / 1000)} s, all in ${Math.round(totalMs / 1000)} s; router ${JSON.stringify(harness.routerCounts())}`,
+        )
+        console.info(`CENSUS ${engine}: ${JSON.stringify(censuses)}`)
+        console.info(`HEAP ${engine}: ${JSON.stringify(heaps)}`)
+        const out = process.env.API_PROCESS_PROOF_OUT
+        if (out) {
+          mkdirSync(out, { recursive: true })
+          writeFileSync(
+            join(out, `surface-${engine}.json`),
+            JSON.stringify(
+              { engine, counts, drivenMs, totalMs, censuses, heaps, rows: table },
+              null,
+              2,
+            ),
+          )
+        }
+        for (const result of table) {
+          if (result.result === 'fail')
+            console.error(`FAIL ${result.entry}: ${result.problems.join(' | ')}`)
+        }
+
+        expect(counts.rows).toBe(API_SURFACE.length)
+        expect(table.filter((row) => row.result === 'fail').map((row) => row.entry)).toEqual([])
+        for (const [name, census] of Object.entries(censuses)) {
+          expect(harness.liveProblems(census), `api process ${name} after the run`).toEqual([])
+        }
+        for (const [name, heap] of Object.entries(heaps)) {
+          const { instances } = heap as { instances: Record<string, number> }
+          expect(instances, `the heap of api process ${name}`).toEqual(
+            Object.fromEntries(LIVE_CLASSES.map((cls) => [cls, 0])),
+          )
+        }
+      } finally {
+        await harness.close()
+      }
+    },
+    2_400_000,
+  )
+}

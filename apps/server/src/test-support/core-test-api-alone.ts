@@ -40,6 +40,7 @@ import type { LiveComposition } from '../live/live-composition'
 import type { EffectExecutorRegistry } from '../modules/effects/registry'
 import type { SessionStore } from '../store'
 import { storeEngineFor } from '../store-database'
+import { heapClasses } from './heap-classes'
 import { storeSql } from './store-sql'
 
 export type CoreApiAloneOp =
@@ -70,6 +71,8 @@ export type CoreApiAloneOp =
   | { op: 'offer'; sessionId: string; createdAt: string }
   /** The effect kinds this process holds an executor for; null without a data composition (POD-8161). */
   | { op: 'executorKinds' }
+  /** Instances in this process's heap by constructor name, after a full collection (POD-8169). */
+  | { op: 'heapClasses'; names: readonly string[] }
   /** An effect record as the database holds it, or null (POD-8161). */
   | { op: 'effect'; effectId: string }
   /** Mark a pending effect record `running`, as a run the machine process stopped in leaves it. */
@@ -412,6 +415,8 @@ export function coreTestApiAlone(deps: {
         )
         return null
       }
+      case 'heapClasses':
+        return heapClasses(op.names)
       case 'executorKinds':
         return executors === undefined ? null : executors.kinds().sort()
       case 'effect':
