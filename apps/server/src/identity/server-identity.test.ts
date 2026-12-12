@@ -64,6 +64,26 @@ describe('the identity seam', () => {
     ])
   })
 
+  // POD-8457 regression: the seam spread the store's member rows into a copy, so a
+  // write that stood in for the store's later was never reached by the catch-up.
+  it("follows the store's member rows at each call, not a copy taken when the seam is made", async () => {
+    const deps = identitySeamDeps(store)
+    const original = store.users.memberRows.write
+    const refused = new Error('simulated apply failure')
+    store.users.memberRows.write = async () => {
+      throw refused
+    }
+    try {
+      await expect(deps.memberRows.write(member({ memberId: newMemberId() }))).rejects.toBe(refused)
+    } finally {
+      store.users.memberRows.write = original
+    }
+    const memberId = newMemberId()
+    await deps.memberRows.write(member({ memberId, accountId: 'acct-seam' }))
+    expect(await deps.memberRows.exists?.(memberId)).toBe(true)
+    expect(await deps.memberRows.exists?.(newMemberId())).toBe(false)
+  })
+
   it('says when the workspace database may not be written', () => {
     expect(identitySeamDeps(store).recoveryOnly).toBe(false)
     expect(identitySeamDeps(store, { recoveryOnly: true }).recoveryOnly).toBe(true)

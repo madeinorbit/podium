@@ -79,7 +79,10 @@ export function identitySeamDeps(
   return {
     recoveryOnly: opts.recoveryOnly === true,
     memberRows: {
-      ...store.users.memberRows,
+      // The store's own member rows, read at each call rather than copied here, so whatever
+      // stands in for one of them later (a test's failing write) is what the catch-up uses.
+      write: (change) => store.users.memberRows.write(change),
+      exists: async (memberId) => (await store.users.memberRows.exists?.(memberId)) ?? false,
       // An invitation the catch-up applies goes on the audit trail (POD-8457), once: it
       // runs in the transaction that steps the cursor, so a version the cursor has passed
       // was noted by an earlier run.
