@@ -33,11 +33,16 @@ describe('startServer port-in-use handling', () => {
 
   it('rejects with a typed PortInUseError (never a swallowed throw) when the port is taken', async () => {
     useFreshStateDir('held')
-    held = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    held = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     const { port } = held
 
     useFreshStateDir('second')
     const outcome = await startServer({
+      apiAndMachineInOneProcessForTests: true,
       skipSyncWorkerForTests: true,
       port,
     }).then(
@@ -56,7 +61,11 @@ describe('startServer port-in-use handling', () => {
 
   it('awaits registry persistence and store close before rejecting a failed listen', async () => {
     useFreshStateDir('held-awaited')
-    held = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    held = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     const order: string[] = []
     const dispose = SessionRegistry.prototype.dispose
     // The database's close (POD-8102: the data composition releases the workspace's store; the
@@ -80,7 +89,11 @@ describe('startServer port-in-use handling', () => {
     try {
       useFreshStateDir('failed-awaited')
       await expect(
-        startServer({ skipSyncWorkerForTests: true, port: held.port }),
+        startServer({
+          apiAndMachineInOneProcessForTests: true,
+          skipSyncWorkerForTests: true,
+          port: held.port,
+        }),
       ).rejects.toBeInstanceOf(PortInUseError)
       expect(order).toEqual(['dispose started', 'dispose finished', 'store closed'])
     } finally {

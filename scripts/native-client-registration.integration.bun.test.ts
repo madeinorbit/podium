@@ -62,7 +62,11 @@ it.skipIf(!enabled)(
       mkdirSync(state, { recursive: true })
       process.env.PODIUM_STATE_DIR = serverDir
       applyLocalSetupDefault()
-      coordinator = await startServer({ port: 0, skipSyncWorkerForTests: true })
+      coordinator = await startServer({
+        apiAndMachineInOneProcessForTests: true,
+        port: 0,
+        skipSyncWorkerForTests: true,
+      })
       const admin = await firstAdminMemberId(coordinator.registry.sessionStore)
       await coordinator.identity.core.accounts.setPasswordHash(
         (await coordinator.registry.sessionStore.users.get(admin))!.accountId!,

@@ -56,7 +56,11 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
   let connection: ReturnType<typeof createMachineSupervisorConnection> | undefined
   try {
     applyLocalSetupDefault()
-    server = await startServer({ port: 0, skipSyncWorkerForTests: true })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      skipSyncWorkerForTests: true,
+    })
     const actor = await firstAdminMemberId(server.registry.sessionStore)
     await server.identity.core.accounts.setPasswordHash(
       (await server.registry.sessionStore.users.get(actor))!.accountId!,
@@ -321,7 +325,11 @@ for (const release of historical) {
       let server: Awaited<ReturnType<typeof startServer>> | undefined
       let connection: ReturnType<typeof createMachineSupervisorConnection> | undefined
       try {
-        server = await startServer({ port: 0, skipSyncWorkerForTests: true })
+        server = await startServer({
+          apiAndMachineInOneProcessForTests: true,
+          port: 0,
+          skipSyncWorkerForTests: true,
+        })
         const serverUrl = `ws://127.0.0.1:${server.port}`
         for (const [file, expected] of Object.entries({
           'machine-supervisor.ts': '5107c491520ebd26513399e8dc148407193b6b94',

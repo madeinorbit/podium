@@ -49,7 +49,11 @@ describe('tRPC context carries the accounts repository', () => {
       JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
     )
     process.env.PODIUM_STATE_DIR = stateDir
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     trpc = createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: url('/trpc') })],
     })

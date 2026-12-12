@@ -89,7 +89,11 @@ test.skipIf(process.env.PODIUM_E2E_REAL_AGENTS !== '1')(
       return value
     }
     async function bootServer() {
-      server = await startServer({ port, skipSyncWorkerForTests: true })
+      server = await startServer({
+        apiAndMachineInOneProcessForTests: true,
+        port,
+        skipSyncWorkerForTests: true,
+      })
       await assignHostMachine(server.registry.sessionStore)
       await server.registry.live.machines.ensureHostMachine('picture-browser', token, {
         server: true,

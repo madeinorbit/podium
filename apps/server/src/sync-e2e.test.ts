@@ -20,7 +20,11 @@ describe('metadata oplog e2e (live server)', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-e2e-'))
     process.env.PODIUM_STATE_DIR = stateDir
     saveConfig({ mode: 'all-in-one' })
-    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
   })
   afterAll(async () => {
     for (const s of sockets) s.close()

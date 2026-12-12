@@ -98,7 +98,11 @@ describe('the background worker given every workspace seam (POD-8092)', () => {
     const A = asWorkspaceId('ws_seam_a')
     const B = asWorkspaceId('ws_seam_b')
     // The server: the worker joins its database as its own background worker would.
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     const database = handle.registry.sessionStore.database
     const location = storeLocation(process.env, loadConfig())
     await database.provisionWorkspace(A)

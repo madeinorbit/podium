@@ -257,7 +257,11 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
   let cookie: string
 
   async function bootServer(): Promise<void> {
-    srv = await startServer({ skipSyncWorkerForTests: true, port })
+    srv = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port,
+    })
     // Owned by the first admin (whom the viewers log in as), then enrolled
     // with the daemon's token and allowed to run sessions.
     await assignHostMachine(srv.registry.sessionStore)

@@ -59,6 +59,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         process.env[DATABASE_URL_ENV] = pg.url
       } else delete process.env[DATABASE_URL_ENV]
       server = await startServer({
+        apiAndMachineInOneProcessForTests: true,
         port: 0,
         hostMachine: false,
         skipSyncWorkerForTests: true,

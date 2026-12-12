@@ -89,6 +89,7 @@ describe('a daemon reattach storm', () => {
     // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main
     // process serves no saved data); a test runner turns it off unless asked.
     handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
       skipSyncWorkerForTests: true,
       port: 0,
       syncChild: 'child',

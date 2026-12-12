@@ -50,6 +50,7 @@ describe('startServer plugin seam', () => {
     )
     process.env.PODIUM_STATE_DIR = stateDir
     handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
       skipSyncWorkerForTests: true,
       port: 0,
       plugins: [
@@ -179,6 +180,7 @@ describe('startServer plugin seam', () => {
     const before = process.listeners('uncaughtExceptionMonitor')
     await expect(
       startServer({
+        apiAndMachineInOneProcessForTests: true,
         port: 0,
         trustedProxyHops: -1,
         plugins: [
@@ -234,6 +236,7 @@ describe('startServer plugin seam', () => {
   it('fails boot for a kind outside the plugin prefix', async () => {
     await expect(
       startServer({
+        apiAndMachineInOneProcessForTests: true,
         port: 0,
         plugins: [
           {
@@ -264,9 +267,9 @@ describe('startServer plugin seam', () => {
           run: async () => 'done',
         }),
     }
-    await expect(startServer({ port: 0, plugins: [plugin, plugin] })).rejects.toThrow(
-      "job kind 'test.ping' is defined twice",
-    )
+    await expect(
+      startServer({ apiAndMachineInOneProcessForTests: true, port: 0, plugins: [plugin, plugin] }),
+    ).rejects.toThrow("job kind 'test.ping' is defined twice")
   })
 
   it('core surfaces are untouched by plugin registration', async () => {

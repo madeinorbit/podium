@@ -34,7 +34,11 @@ beforeAll(async () => {
       persistence: 'systemd',
     }),
   )
-  server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+  server = await startServer({
+    apiAndMachineInOneProcessForTests: true,
+    skipSyncWorkerForTests: true,
+    port: 0,
+  })
 }, 30_000)
 
 afterAll(async () => {

@@ -122,7 +122,7 @@ test('hosted Postgres: no instance key or transfer reads, release-only daemon he
     starting = startServer({
       ...options,
       mode: 'hosted',
-      roles: ['api', 'machine'],
+      apiAndMachineInOneProcessForTests: true,
       holdForTests: [asWorkspaceId(workspace.id)],
     })
     let failed: unknown
@@ -277,7 +277,7 @@ test('self-hosted SQLite: ready after migration while health still waits on upda
   let server: ServerHandle | undefined
   let starting: Promise<ServerHandle> | undefined
   try {
-    starting = startServer(options)
+    starting = startServer({ ...options, apiAndMachineInOneProcessForTests: true })
     // Report boot failures immediately, without an unhandled rejection while probing.
     let failed: unknown
     void starting.catch((error) => {
@@ -331,7 +331,7 @@ test('Sync SQLite: ready after its store opens and stopping from the first momen
   let parent: ServerHandle | undefined
   try {
     process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
-    parent = await startServer(options)
+    parent = await startServer({ ...options, apiAndMachineInOneProcessForTests: true })
     sync = await startSyncProcess({ location: join(f.root, 'podium.db'), port: 0 })
     listening.mockRestore()
     const origin = `http://127.0.0.1:${sync.port}`

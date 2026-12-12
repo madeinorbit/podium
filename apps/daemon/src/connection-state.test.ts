@@ -41,7 +41,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
 import { buildReport } from './build-report'
-import { createDaemonConnection, describeSocketError } from './connection-state'
+import { createDaemonConnection as createConnection, describeSocketError } from './connection-state'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
 import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import { loadIdentity } from './identity'
@@ -64,14 +64,93 @@ const temp = (): string => {
 
 const ok: PeerHelloReply = { type: 'peerHelloOk', v: DAEMON_WIRE_VERSION, caps: [], name: 'box' }
 
+/** What a scripted server answers a daemon's hello with, and what it does with its frames. */
+type TestAttachment =
+  | { readonly established: false; readonly reply: PeerHelloReply }
+  | {
+      readonly established: true
+      readonly reply: PeerHelloReply
+      readonly machineId: string
+      deliver(msg: DaemonMessage): void
+      deliverOutput(batch: unknown): void
+      close(): void
+    }
+
+/** A scripted server behind `/daemon`: it answers the first hello; a throw drops the socket. */
+interface TestServer {
+  attach(args: { hello: PeerHello }): Promise<TestAttachment>
+}
+
+type TestOptions = DaemonOptions & { testServer?: TestServer }
+
+/**
+ * The daemon's one transport (POD-8168: no in-process link) in front of a scripted server: a
+ * socket that opens at once, hands the first text frame (the hello) to the server, answers with
+ * its reply, and passes the frames after it, decoded, to the server's `deliver` and
+ * `deliverOutput`.
+ */
+function scriptedServerSocket(server: TestServer): {
+  openSocket: () => FakeSocket
+  sendApplicationFrame: (socket: unknown, msg: DaemonMessage) => boolean
+} {
+  let attachment: Extract<TestAttachment, { established: true }> | undefined
+  return {
+    openSocket: () => {
+      attachment = undefined
+      const socket = new FakeSocket()
+      let helloSeen = false
+      const send = socket.send.bind(socket)
+      socket.send = (data: string | Uint8Array) => {
+        send(data)
+        if (typeof data !== 'string') {
+          const decoded = decodeBinaryEnvelope(data, DaemonPtyOutputMetadata)
+          const meta = decoded.metadata as Record<string, unknown>
+          const { v: _v, ...rest } = meta
+          attachment?.deliverOutput({ ...rest, bytes: decoded.payload })
+          return
+        }
+        if (helloSeen) return
+        helloSeen = true
+        void server.attach({ hello: JSON.parse(data) as PeerHello }).then(
+          (answer) => {
+            if (answer.established) attachment = answer
+            socket.message(answer.reply)
+          },
+          () => socket.emit('close', 1006),
+        )
+      }
+      const close = socket.close.bind(socket)
+      socket.close = () => {
+        attachment?.close()
+        attachment = undefined
+        close()
+      }
+      queueMicrotask(() => socket.emit('open'))
+      return socket
+    },
+    sendApplicationFrame: (_socket, msg) => {
+      attachment?.deliver(msg)
+      return true
+    },
+  }
+}
+
+/** Every connection of these tests: one with a scripted server reaches it over its socket. */
+function createDaemonConnection(
+  deps: Parameters<typeof createConnection>[0] & { options: TestOptions },
+): ReturnType<typeof createConnection> {
+  const server = deps.options.testServer
+  return createConnection(server ? { ...deps, ...scriptedServerSocket(server) } : deps)
+}
+
 function localOptions(
   capture: (hello: PeerHello) => void,
-  extra: Partial<DaemonOptions> = {},
-): DaemonOptions {
+  extra: Partial<TestOptions> = {},
+): TestOptions {
   return {
     serverUrl: 'ws://unused',
     identityDir: temp(),
-    localLink: {
+    testServer: {
       attach: async ({ hello }) => {
         capture(hello)
         return {
@@ -89,7 +168,7 @@ function localOptions(
 }
 
 function connection(
-  options: DaemonOptions,
+  options: TestOptions,
   identity: { token?: string; updatePubkey?: string } = {},
 ) {
   return createDaemonConnection({
@@ -155,7 +234,7 @@ describe('startup admission ownership', () => {
   it('does not commit startup migrations when the server update-key pin refuses admission', async () => {
     const admitted = vi.fn()
     const options = localOptions(() => {}, { machineToken: 'retained-token', onAdmitted: admitted })
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'new-server-key' },
@@ -355,7 +434,7 @@ describe('daemon connection credential state machine', () => {
   it('pins the server key on first bootstrap and refuses later rotation', async () => {
     const firstOptions = localOptions(() => {}, { machineToken: 'local-secret' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-1' },
@@ -372,7 +451,7 @@ describe('daemon connection credential state machine', () => {
     await first.close()
 
     const secondOptions = localOptions(() => {}, { machineToken: 'local-secret', identityDir })
-    secondOptions.localLink = {
+    secondOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-2' },
@@ -391,7 +470,7 @@ describe('daemon connection credential state machine', () => {
   it('pins the update key for an existing bearer and leaves it unchanged on reconnect', async () => {
     const firstOptions = localOptions(() => {}, { machineToken: 'stage-one-token' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: {
@@ -428,7 +507,7 @@ describe('daemon connection credential state machine', () => {
     // blocking here would brick every daemon enrolled before the guard.
     const options = localOptions(() => {}, { identityDir: temp() })
     const identityDir = options.identityDir as string
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-1' },
@@ -455,7 +534,7 @@ describe('daemon connection credential state machine', () => {
     const original = readOrCreateUpdateSigningKey(signingDir)
     const firstOptions = localOptions(() => {}, { machineToken: 'stage-one-token' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, issuedToken: 'token-1', updatePubkey: original.publicKey },
@@ -473,7 +552,7 @@ describe('daemon connection credential state machine', () => {
     const rotated = rotateUpdateSigningKey(signingDir)
     signingDir.close()
     const secondOptions = localOptions(() => {}, { identityDir })
-    secondOptions.localLink = {
+    secondOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: {
@@ -498,7 +577,7 @@ describe('daemon connection credential state machine', () => {
   it('refuses a changed server key on ordinary reconnect', async () => {
     const firstOptions = localOptions(() => {}, { machineToken: 'stage-one-token' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: {
@@ -518,7 +597,7 @@ describe('daemon connection credential state machine', () => {
     await first.close()
 
     const secondOptions = localOptions(() => {}, { identityDir })
-    secondOptions.localLink = {
+    secondOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-2' },
@@ -539,7 +618,7 @@ describe('daemon connection credential state machine', () => {
     const setTimeout = vi.fn()
     const timers: ReconnectTimers = { setTimeout, clearTimeout: vi.fn() }
     const options = localOptions(() => {}, { machineToken: 'bad', reconnectTimers: timers })
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: false,
         reply: { type: 'peerHelloRejected', reason: 'auth-failed', message: 'denied' },
@@ -548,7 +627,9 @@ describe('daemon connection credential state machine', () => {
     const state = connection(options)
     await expect(state.start()).rejects.toThrow(/denied/)
     expect(state.state).toBe('unauthorized')
-    expect(setTimeout).not.toHaveBeenCalled()
+    // Only the socket's open and hello deadlines (10 s each, cleared with the socket): no
+    // reconnect backoff is armed.
+    expect(setTimeout.mock.calls.map((call) => call[1])).toEqual([10_000, 10_000])
   })
 })
 
@@ -1059,57 +1140,16 @@ it('clears accepted binary selection before a reconnect handshake', async () => 
   await state.close()
 })
 
-it('delivers local typed output by reference without changing JSON sends', async () => {
-  const deliver = vi.fn()
-  const deliverOutput = vi.fn()
-  const options = localOptions(() => {}, { machineToken: 'local-secret' })
-  options.localLink = {
-    attach: async () => ({
-      established: true,
-      reply: ok,
-      machineId: MACHINE_ID,
-      deliver,
-      deliverOutput,
-      close: vi.fn(),
-    }),
-  }
-  const state = connection(options)
-  await state.start()
-
-  const bytes = Uint8Array.from([0x00, 0xff, 0x80])
-  const batch = {
-    sessionId: asSessionId('session-local'),
-    sourceFrames: 2,
-    bytes,
-  }
-  state.sendOutput(batch)
-  expect(deliverOutput).toHaveBeenCalledWith(batch)
-  expect(deliverOutput.mock.calls[0]![0]).toBe(batch)
-  expect(deliverOutput.mock.calls[0]![0].bytes).toBe(bytes)
-  expect(deliver).not.toHaveBeenCalled()
-
-  const diagnostic = {
-    type: 'spawnError',
-    sessionId: asSessionId('local-json'),
-    message: 'The ordinary local sender stays unchanged.',
-  } as const
-  state.send(diagnostic)
-  expect(deliver).toHaveBeenCalledWith(diagnostic)
-  expect(deliver.mock.calls[0]![0]).toBe(diagnostic)
-  expect(deliverOutput).toHaveBeenCalledTimes(1)
-  await state.close()
-})
-
 it.each([
   { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_TERMINAL_PICTURE_V1], delivered: true },
   { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1], delivered: false },
-])('hands a picture to an in-process server only when it accepted pictures (%j)', async ({
+])('hands a picture to the server only when it accepted pictures (%j)', async ({
   caps,
   delivered,
 }) => {
   const deliverOutput = vi.fn()
   const options = localOptions(() => {}, { machineToken: 'local-secret' })
-  options.localLink = {
+  options.testServer = {
     attach: async () => ({
       established: true,
       reply: { ...ok, caps },
@@ -1618,11 +1658,11 @@ it('resends a runtime event after a daemon restart between its enqueue and its c
 })
 
 describe('authenticated legacy owner handoff', () => {
-  it('passes the parsed server map to host recovery on the local transport', async () => {
+  it('passes the parsed server map to host recovery', async () => {
     const owners = { 'legacy-session': 'mem_owner' }
     const onConnected = vi.fn()
     const options = localOptions(() => {}, { machineToken: 'local-secret' })
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, legacyBindingOwners: owners },
@@ -1666,7 +1706,7 @@ it('retries the entire inventory handshake after a lookup failure and delivers t
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
   })
-  options.localLink = {
+  options.testServer = {
     attach: async ({ hello }) => {
       hellos.push(hello)
       if (hellos.length === 1) throw new Error('owner lookup unavailable')
@@ -1706,7 +1746,7 @@ it('retries the entire inventory handshake after a lookup failure and delivers t
   await conn.close()
 })
 
-it('retries the whole local handshake when host recovery fails', async () => {
+it('retries the whole handshake when host recovery fails', async () => {
   const state = connection(localOptions(() => {}, { machineToken: 'local-secret' }))
   try {
     await state.start()
@@ -1758,7 +1798,7 @@ it('forwards superseded observations live and replays only retained events after
   const options = localOptions(() => {}, {
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
-    localLink: {
+    testServer: {
       attach: async () => ({
         established: true,
         reply: ok,
@@ -1832,9 +1872,8 @@ it('forwards superseded observations live and replays only retained events after
     delivered.length = 0
     conn.retryHandshake()
     for (const frame of live) conn.send(frame)
-    // The already-scheduled durable retry and reconnect share the 500ms delay.
-    harness.runNext(500)
-    harness.runNext(500)
+    // The closed socket stopped the durable retry; the reconnect redials after its backoff.
+    while (harness.next(500)) harness.runNext(500)
     await vi.waitFor(() => expect(conn.state).toBe('connected'))
     expect(delivered).toEqual([bootstrap, receipt, legacy])
     for (const frame of [bootstrap, receipt, legacy]) conn.acknowledgeRuntimeEvent(frame.deliveryId)
@@ -1860,7 +1899,7 @@ it('resends only overdue runtime events on a live link, backing off while acks l
   const options = localOptions(() => {}, {
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
-    localLink: {
+    testServer: {
       attach: async () => ({
         established: true,
         reply: ok,
@@ -2496,7 +2535,7 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
     const outbox = createRuntimeEventOutbox(testReportStore(temp()))
     const options = localOptions(() => {}, {
       machineToken: 'local-secret',
-      localLink: {
+      testServer: {
         attach: async ({ hello: offered }) => {
           hello = offered
           return {
@@ -2616,7 +2655,7 @@ describe('normalized context metadata negotiation', () => {
     const deliver = vi.fn()
     const runtimeEventOutbox = createRuntimeEventOutbox(testReportStore(temp()))
     const options = localOptions(() => {}, {
-      localLink: {
+      testServer: {
         attach: async () => ({
           established: true,
           reply: { ...ok, caps: admitted ? [CAP_CONTEXT_OBSERVATION_V1] : [] },

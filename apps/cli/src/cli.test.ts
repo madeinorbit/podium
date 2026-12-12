@@ -378,10 +378,10 @@ describe('resolvePlan — launch matrix', () => {
     })
   })
   it('`podium server --roles` carries the parts of one server process (POD-7332)', () => {
-    expect(plan({ mode: 'server' }, ['server', '--roles', 'api, machine'])).toMatchObject({
+    expect(plan({ mode: 'server' }, ['server', '--roles', 'api, worker'])).toMatchObject({
       kind: 'in-process',
       roles: { server: true, daemon: false },
-      serverRoles: ['api', 'machine'],
+      serverRoles: ['api', 'worker'],
     })
     // The Sync process is a process of its own (POD-7766).
     expect(plan({ mode: 'server' }, ['server', '--roles', 'sync'])).toMatchObject({
@@ -394,6 +394,8 @@ describe('resolvePlan — launch matrix', () => {
     for (const [argv, message] of [
       [['server', '--roles', 'api,cache'], /unknown server role 'cache'/],
       [['server', '--roles', 'api,sync'], /machine/],
+      // An api process never holds session objects, on self-hosted too (POD-8168).
+      [['server', '--roles', 'api,machine'], /never run in one process/],
       [['server', '--roles', 'room'], /unknown server role 'room'/],
       [['server', '--roles', ''], /names no server role/],
       [['all-in-one', '--roles', 'api'], /applies to `podium server` only/],
@@ -1049,6 +1051,7 @@ describe('daemonOptionsForPlan', () => {
       serverUrl: 'ws://localhost:18787',
       machineId: 'host-machine-id',
       exitStopsServer: true,
+      inServerProcess: true,
       installCodexHooks: true,
       installGrokHooks: true,
     })

@@ -65,7 +65,11 @@ describe('booting with a vault key that cannot be used', () => {
   }
 
   async function boot() {
-    const handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    const handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     let closed = false
     const close = async () => {
       if (closed) return

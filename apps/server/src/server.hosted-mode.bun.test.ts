@@ -77,6 +77,7 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
       await provisioning.close()
     }
     fixture.server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
       port: 0,
       mode,
       ...(mode === 'hosted' ? { holdForTests: [HOSTED_WORKSPACE] } : {}),

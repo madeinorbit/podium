@@ -197,7 +197,11 @@ describe('viewer catch-up through a real server', () => {
   }
 
   async function boot(): Promise<void> {
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     machineId = handle.registry.live.machines.hostMachine!.id
     cookieHeader = (
       await loginTestClient({

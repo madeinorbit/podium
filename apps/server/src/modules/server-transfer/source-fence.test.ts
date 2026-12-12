@@ -187,12 +187,12 @@ describe('source transfer fence and the transcript mirror', () => {
   it('undoes the steps already taken when a later one fails', async () => {
     const calls: string[] = []
     const fence = sourceTransferFence({
-      daemon: () => ({
-        pauseAndDrain: async () => {
-          calls.push('daemon.pause')
+      background: {
+        pause: async () => {
+          calls.push('background.pause')
         },
-        resume: () => calls.push('daemon.resume'),
-      }),
+        resume: () => calls.push('background.resume'),
+      },
       mirror: {
         pause: async () => {
           calls.push('mirror.pause')
@@ -216,12 +216,12 @@ describe('source transfer fence and the transcript mirror', () => {
     })
     await expect(fence.fence()).rejects.toThrow('store fence refused')
     expect(calls).toEqual([
-      'daemon.pause',
+      'background.pause',
       'mirror.pause',
       'portable.acquire',
       'portable.release',
       'mirror.resume',
-      'daemon.resume',
+      'background.resume',
     ])
   })
 })

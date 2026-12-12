@@ -11,7 +11,11 @@ addSink({
     if (record.msg === 'update grant issued') grants.push({ ...record })
   },
 })
-const server = await startServer({ port: Number(process.env.PODIUM_PORT), host: '127.0.0.1' })
+const server = await startServer({
+  apiAndMachineInOneProcessForTests: true,
+  port: Number(process.env.PODIUM_PORT),
+  host: '127.0.0.1',
+})
 const statuses: { machineId: string; message: UpdateStatusMessage }[] = []
 const updates = server.registry.live.updates
 const onStatus = updates.onStatus.bind(updates)

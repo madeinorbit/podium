@@ -37,7 +37,11 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
   let connection: ReturnType<typeof createMachineSupervisorConnection> | undefined
   let parent: ParentProcess | undefined
   try {
-    server = await startServer({ port: 0, skipSyncWorkerForTests: true })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      skipSyncWorkerForTests: true,
+    })
     if (previous === undefined) delete process.env.PODIUM_STATE_DIR
     else process.env.PODIUM_STATE_DIR = previous
     const coordinator = server

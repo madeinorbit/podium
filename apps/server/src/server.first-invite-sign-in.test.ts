@@ -41,7 +41,11 @@ beforeAll(async () => {
     JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
   )
   process.env.PODIUM_STATE_DIR = stateDir
-  handle = await startServer({ port: 0, skipSyncWorkerForTests: true })
+  handle = await startServer({
+    apiAndMachineInOneProcessForTests: true,
+    port: 0,
+    skipSyncWorkerForTests: true,
+  })
   // Settings > Account: an address, and still no password.
   const users = handle.registry.sessionStore.users
   const accountId = (await users.get(firstAdminMemberId()))?.accountId

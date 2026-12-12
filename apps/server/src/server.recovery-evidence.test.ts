@@ -67,7 +67,12 @@ describe('the recovery pass at a self-hosted start', () => {
     process.env.PODIUM_STATE_DIR = priorStateDir
   })
 
-  const start = async () => await startServer({ skipSyncWorkerForTests: true, port: 0 })
+  const start = async () =>
+    await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
   const live = () => {
     const composition = server?.hosts.live?.loaded(SELF_HOSTED_WORKSPACE_ID)
     if (!composition) throw new Error('the self-hosted workspace is not live')

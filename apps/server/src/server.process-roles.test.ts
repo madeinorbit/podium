@@ -9,9 +9,11 @@ import { startServer } from './server'
 /**
  * ONE BINARY, SEVERAL ROLES (POD-7332; POD-6954 design 4.1 and 4.12).
  *
- * A server process runs any mix of `api` (the HTTP app), `machine` (the client
- * request socket and daemon links) and `worker` (background jobs). Naming none
- * is those three, which is how every self-hosted server runs.
+ * A server process runs a mix of `api` (the HTTP app), `machine` (the client
+ * request socket and daemon links) and `worker` (background jobs), never `api`
+ * with `machine` (POD-8168). Naming none is `api` and `worker`: a self-hosted
+ * server runs its machine role in a child of its own
+ * (`server.machine-child.bun.test.ts`), which a test runner does not start.
  * `sync` is the Sync process, a program of its own (POD-7766): `startServer`
  * refuses it, and so does any list that names it with another role.
  *
@@ -27,6 +29,7 @@ const priorEnv = {
 }
 
 const ALL: readonly ServerProcessRole[] = ['api', 'machine', 'worker']
+const DEFAULT: readonly ServerProcessRole[] = ['api', 'worker']
 
 describe('server process roles', () => {
   let stateDir: string
@@ -53,7 +56,10 @@ describe('server process roles', () => {
 
   async function boot(
     roles?: readonly string[],
-    extra: Pick<Parameters<typeof startServer>[0] & object, 'backgroundWorker' | 'plugins'> = {},
+    extra: Pick<
+      Parameters<typeof startServer>[0] & object,
+      'backgroundWorker' | 'plugins' | 'apiAndMachineInOneProcessForTests'
+    > = {},
   ): Promise<NonNullable<typeof handle>> {
     handle = await startServer({
       port: 0,
@@ -156,9 +162,43 @@ describe('server process roles', () => {
     })
   })
 
-  it('runs every role when none is named: the self-hosted default, its background jobs in one child', async () => {
+  it('runs api and worker when none is named: the self-hosted default, its background jobs in one child', async () => {
     // The child is what a server with no role list starts outside a test runner (POD-7291).
     const server = await boot(undefined, { backgroundWorker: STUB_CHILD })
+    await settled(server, 'worker.backgroundWorker')
+    expect([...server.roles].sort()).toEqual([...DEFAULT].sort())
+    const answered = await surfaces()
+    expect(answered).toMatchObject({ health: 200, api: 200, feed: 404, worker: 404 })
+    // The socket plane is the machine child's: this process upgrades nothing.
+    expect(answered.machine).not.toBe(426)
+    for (const part of [
+      'listener',
+      'api.http',
+      'worker.signInCarryOverSweep',
+      'worker.snapshotCatalogue',
+      'worker.tempFileSweep',
+    ]) {
+      expect(server.started(), part).toContain(part)
+    }
+    expect(server.started()).not.toContain('machine.sockets')
+    expect(server.started()).not.toContain('machine.updateTargetRefresh')
+    // Lane `worker` of the background jobs runs in the child, not on this process's loop.
+    expect(server.started()).toContain('worker.backgroundWorker')
+    expect(server.started()).not.toContain('worker.jobs')
+    expect(server.jobs().backgroundWorker?.name).toBe('background worker')
+    // No session object in the parent (POD-8102, POD-8168): no live composition, no registry.
+    expect(server.permanent?.data).toBeDefined()
+    expect(server.permanent?.live).toBeUndefined()
+    expect(server.hosts.live).toBeUndefined()
+    expect(() => server.registry).toThrow()
+    expect(server.started()).not.toContain('worker.identityChanges')
+  })
+
+  it('the test option runs api and machine in one process: every loop, no message sweep', async () => {
+    const server = await boot(undefined, {
+      backgroundWorker: STUB_CHILD,
+      apiAndMachineInOneProcessForTests: true,
+    })
     await settled(server, 'worker.backgroundWorker')
     expect([...server.roles].sort()).toEqual([...ALL].sort())
     expect(await surfaces()).toEqual({
@@ -168,23 +208,9 @@ describe('server process roles', () => {
       feed: 404,
       worker: 404,
     })
-    for (const part of [
-      'listener',
-      'api.http',
-      'machine.sockets',
-      'worker.signInCarryOverSweep',
-      'worker.snapshotCatalogue',
-      // The update target's refresh runs on the permanent live composition (POD-8102).
-      'machine.updateTargetRefresh',
-      'worker.tempFileSweep',
-    ]) {
-      expect(server.started(), part).toContain(part)
-    }
-    // Lane `worker` of the background jobs runs in the child, not on this process's loop.
-    expect(server.started()).toContain('worker.backgroundWorker')
-    expect(server.started()).not.toContain('worker.jobs')
-    expect(server.jobs().backgroundWorker?.name).toBe('background worker')
-    expect(server.localDaemonLink).toBeDefined()
+    expect(server.started()).toContain('machine.sockets')
+    // The update target's refresh runs on the permanent live composition (POD-8102).
+    expect(server.started()).toContain('machine.updateTargetRefresh')
     // The loops of a live composition run with the machine role (POD-8102).
     expect(server.registry.liveLoops).toBe(true)
     expect(
@@ -193,7 +219,6 @@ describe('server process roles', () => {
     expect(
       (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
     ).toBeUndefined()
-    expect(server.started()).not.toContain('worker.identityChanges')
     // No role keeps a message sweep: waiting mail is the `messages.deliver` job's (POD-7917).
     expect((server.registry as unknown as Record<string, unknown>).messageSweep).toBeUndefined()
   })
@@ -210,7 +235,6 @@ describe('server process roles', () => {
     // An api process calls the pipe but never listens on it (POD-8030).
     expect(server.started()).not.toContain('machine.queryPipe')
     expectOnlyRoles(server, ['api'])
-    expect(server.localDaemonLink).toBeUndefined()
     // An api process holds the workspace's data composition and no session object (POD-8102).
     expect(server.permanent?.data).toBeDefined()
     expect(server.permanent?.live).toBeUndefined()
@@ -223,7 +247,8 @@ describe('server process roles', () => {
     await settled(server)
     expect(await surfaces()).toEqual({
       health: 200,
-      api: 404,
+      // `/version` is every role's (POD-8102); the HTTP app is not.
+      api: 200,
       machine: 426,
       feed: 404,
       worker: 404,
@@ -236,8 +261,6 @@ describe('server process roles', () => {
     expect(server.started()).toContain('machine.queryPipe')
     expect((await fetch(url('/machine-query'), { method: 'POST', body: '{}' })).status).toBe(404)
     expectOnlyRoles(server, ['machine'])
-    // The in-process daemon link is a daemon link: the machine role's.
-    expect(server.localDaemonLink).toBeDefined()
     // The loops run where the links are: the machine role's (POD-8102).
     expect(server.registry.liveLoops).toBe(true)
   })
@@ -247,11 +270,13 @@ describe('server process roles', () => {
     await settled(server, 'worker.jobs')
     expect(await surfaces()).toEqual({
       health: 200,
-      api: 404,
+      // `/version` is every role's (POD-8102); the HTTP app is not.
+      api: 200,
       machine: 404,
       feed: 404,
       worker: 404,
     })
+    expect((await fetch(url('/trpc/auth.status'))).status).toBe(404)
     // No public port: only the health listener is exposed.
     expect(server.started()).toContain('listener.loopback')
     expect(server.started()).not.toContain('listener')
@@ -265,7 +290,6 @@ describe('server process roles', () => {
     // ... and starts no background worker child.
     expect(server.started()).not.toContain('worker.backgroundWorker')
     expectOnlyRoles(server, ['worker'])
-    expect(server.localDaemonLink).toBeUndefined()
     // The background worker builds no composition and no registry (POD-8102): the parts that
     // need the workspace (the sign-in carry-over, the update target) run where it is held.
     expect(server.permanent).toBeUndefined()
@@ -286,9 +310,19 @@ describe('server process roles', () => {
     expect([...explicit.roles].sort()).toEqual(['api', 'worker'])
   })
 
-  it('an explicit list of every role runs machine-link jobs without a child', async () => {
+  it('refuses api with machine, in a list and in the environment (POD-8168)', async () => {
+    await expect(startServer({ port: 0, roles: ['api', 'machine'] })).rejects.toThrow(
+      /never run in one process/,
+    )
+    process.env.PODIUM_SERVER_ROLES = 'machine,worker,api'
+    await expect(startServer({ port: 0 })).rejects.toThrow(/never run in one process/)
+    expect(() => parseServerProcessRoles('api,machine')).toThrow(/never run in one process/)
+  })
+
+  it('a named worker with the test option runs machine-link jobs without a child', async () => {
     // Only a worker-only process runs lane `worker` when roles are named; this one warns.
-    const server = await boot(['api', 'machine', 'worker'])
+    const server = await boot(['worker'], { apiAndMachineInOneProcessForTests: true })
+    expect([...server.roles].sort()).toEqual([...ALL].sort())
     await settled(server, 'machine.linkJobs')
     expect(server.started()).not.toContain('worker.jobs')
     expect(server.started()).not.toContain('worker.backgroundWorker')

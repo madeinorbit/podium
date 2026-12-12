@@ -32,7 +32,11 @@ describe('podium issue CLI ↔ live server (e2e)', () => {
       JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
     )
     process.env.PODIUM_STATE_DIR = stateDir
-    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     await attachHostDaemon(server.registry, () => {}, { repos: ['/repo', '/repo2', '/repo3'] })
     baseUrl = `http://127.0.0.1:${server.port}`
   })
@@ -179,7 +183,11 @@ describe('podium issue CLI ↔ password-protected server (e2e)', () => {
     // The instance password is the FIRST ADMIN's credential row since POD-1554, not
     // auth.json, so this is set BEFORE boot: applyEnvFirstAdminPassword writes it as
     // the server assembles, which is the headless deploy seam a VPS uses.
-    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     const store = server.registry.sessionStore
     await memberCredentials(store.users, () => server.identity.core.accounts).setPassword(
       await firstAdminMemberId(store),

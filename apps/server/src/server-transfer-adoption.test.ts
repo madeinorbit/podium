@@ -141,7 +141,7 @@ describe('target server deferred move adoption', () => {
     mkdirSync(stage, { recursive: true })
     metadataPath = join(stage, 'state.json')
     writeFileSync(metadataPath, JSON.stringify(promotingMetadata()))
-    handle = await startServer({ port: 0 })
+    handle = await startServer({ apiAndMachineInOneProcessForTests: true, port: 0 })
   })
 
   afterAll(async () => {
@@ -184,7 +184,7 @@ describe('target server deferred move adoption', () => {
 
   it('reboots with durable promoted proof and opens the data plane before binding', async () => {
     await handle.close()
-    handle = await startServer({ port: 0 })
+    handle = await startServer({ apiAndMachineInOneProcessForTests: true, port: 0 })
 
     const response = await fetch(`http://127.0.0.1:${handle.port}/readiness`)
     expect(response.status).toBe(200)
@@ -271,7 +271,7 @@ describe('source server deferred move adoption', () => {
       }
       new TransferJournal(join(root, '.server-transfer')).begin(record)
 
-      handle = await startServer({ port: 0 })
+      handle = await startServer({ apiAndMachineInOneProcessForTests: true, port: 0 })
       const engine = handle.registry.live.operations.engine
       const deferred = (await engine.get(operation.id))?.operation
       expect(engine.isAdoptionDeferred(operation.id)).toBe(true)

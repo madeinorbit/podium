@@ -294,6 +294,7 @@ if (hydrateFails?.[0]) failHydrate(hydrateFails[0], Number(hydrateFails[1] ?? 1)
 // tests use the self-hosted installation, the supported shape with unnamed full roles.
 const selfHosted = process.env.PODIUM_CORE_TEST_SELF_HOSTED === '1'
 const startingServer = startServer({
+  apiAndMachineInOneProcessForTests: true,
   port: 0,
   mode: selfHosted ? 'self-hosted' : 'hosted',
   trustedProxyHops: 1,

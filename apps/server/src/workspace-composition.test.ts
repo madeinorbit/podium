@@ -92,6 +92,7 @@ function selfHostedProcess(
     roles,
     runs: { api: true, machine: true, worker: false },
     rolesNamed: true,
+    machineChild: false,
     recoveryOnly: false,
     rehearsal: false,
     instanceId: 'workspace-composition-test',
@@ -114,7 +115,9 @@ function selfHostedProcess(
     channelTargets: openChannelTargets({ now: Date.now, devChannelFeed: () => undefined }),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
   }
-  const children: InstallationChildren = new InstallationChildren(process_, 'off')
+  const children: InstallationChildren = new InstallationChildren(process_, 'off', 'off', () => {
+    throw new Error('no machine child here')
+  })
   return process_
 }
 

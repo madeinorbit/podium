@@ -87,7 +87,11 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
     process.env.PODIUM_MODE = 'server'
     // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main
     // process serves no saved data); a test runner turns it off unless asked.
-    server = await startServer({ port: 0, syncChild: 'child' })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      syncChild: 'child',
+    })
     while (server.syncChild?.status().ready !== true) await new Promise((r) => setTimeout(r, 10))
     ME = await firstAdminMemberId(server.registry.sessionStore)
     const { invitation } = await server.identity.memberships.invite({

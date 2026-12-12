@@ -333,6 +333,7 @@ export async function startTwoMemberInstance(
   // an id of the ordinary form.
   const fixtureIds: string[] = [...FIXTURE_MEMBER_IDS]
   const handle = await startServer({
+    apiAndMachineInOneProcessForTests: true,
     port: 0,
     // Unit runners suppress threads; real browsers need the production sync worker too.
     ...(options.runtimeWorkers ? {} : { skipSyncWorkerForTests: true }),

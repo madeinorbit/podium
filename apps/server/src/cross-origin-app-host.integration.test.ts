@@ -97,7 +97,11 @@ describe('a same-site app host talking to an API on another host', () => {
     // Read once at boot, so it has to be here rather than in a test.
     process.env.PODIUM_ALLOWED_ORIGINS = APP_ORIGIN
     process.env.PODIUM_TRUSTED_PROXY_HOPS = '1'
-    handle = await startServer({ port: 0, skipSyncWorkerForTests: true })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      skipSyncWorkerForTests: true,
+    })
     const trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
     await trpc.setup.complete.mutate({ publicUrl: 'https://api.localtest.me', password: PASSWORD })
     const store = handle.registry.sessionStore

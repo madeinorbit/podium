@@ -1,8 +1,8 @@
 /**
- * THE SYNC PIPE OVER REAL BUN SOCKETS (POD-7767).
+ * THE CHILD PIPE OVER REAL BUN SOCKETS (POD-7767, POD-8168): its Sync instance.
  *
  * A main listener built as `server.ts` builds it (the relay-fact headers stripped, `/feed` handed
- * to the pipe, the client legs routed by `withSyncPipe`) in front of a stand-in child on a Unix
+ * to the pipe, the client legs routed by `withChildPipes`) in front of a stand-in child on a Unix
  * socket that behaves as the Sync process's private listener: it admits or refuses by a header,
  * answers a plain GET with the refusal its upgrade would get, echoes frames and closes on
  * command. The cluster test (`sync-child.core-process.bun.test.ts`) runs the real child.
@@ -16,18 +16,28 @@ import { join } from 'node:path'
 import type { ConnectionFacts } from '@podium/identity'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CHILD_PIPE_FORWARDED_HEADERS,
+  type ChildPipe,
+  type ChildPipeTarget,
+  createChildPipe,
+  PRESSURE_REPORT_STEP_BYTES,
+  withChildPipes,
+} from './child-pipe'
+import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
+import {
   type NativeServer,
   type NativeServerWebSocket,
   type NativeWebSocketHandler,
   serveNative,
 } from './native-socket'
 import {
+  PIPE_PRESSURE_PREFIX,
   RELAY_CLIENT_ADDRESS_HEADER,
   RELAY_SAME_MACHINE_HEADER,
   RELAY_SECURE_HEADER,
+  relayFactHeaders,
   stripRelayFactHeaders,
 } from './relay-facts'
-import { createSyncPipe, type SyncPipe, type SyncPipeTarget, withSyncPipe } from './sync-pipe'
 
 interface ChildSocketData {
   headers: Record<string, string>
@@ -124,24 +134,27 @@ function standInChild(): StandInChild {
 
 interface Main {
   readonly port: number
-  readonly pipe: SyncPipe
+  readonly pipe: ChildPipe
   ready: boolean
 }
 
 /** The main listener: strip, relay `/feed`, route client legs; every other path is 404. */
 function mainListener(
   child: StandInChild,
-  options: { facts?: ConnectionFacts; sendQueueMaxBytes?: number } = {},
+  options: { facts?: ConnectionFacts; sendQueueMaxBytes?: number; machine?: boolean } = {},
 ): Main {
   const state = { ready: true }
-  const target = (): SyncPipeTarget | undefined => (state.ready ? { unix: child.path } : undefined)
-  const pipe = createSyncPipe({
+  const target = (): ChildPipeTarget | undefined => (state.ready ? { unix: child.path } : undefined)
+  const pipe = createChildPipe({
+    name: options.machine ? 'machine' : 'sync',
+    ...(options.machine ? { reportsPressure: true } : {}),
     target,
-    factsOf: () =>
-      options.facts ?? { scheme: 'http', sameMachine: false, clientAddress: '203.0.113.7' },
-    ...(options.sendQueueMaxBytes === undefined
-      ? {}
-      : { sendQueueMaxBytes: options.sendQueueMaxBytes }),
+    relayHeaders: () =>
+      relayFactHeaders(
+        options.facts ?? { scheme: 'http', sameMachine: false, clientAddress: '203.0.113.7' },
+      ),
+    forwardedHeaders: CHILD_PIPE_FORWARDED_HEADERS,
+    sendQueueMaxBytes: options.sendQueueMaxBytes ?? FEED_SEND_QUEUE_MAX_BYTES,
   })
   const base: NativeWebSocketHandler<{ kind: 'other' }> = {
     data: { kind: 'other' },
@@ -160,7 +173,7 @@ function mainListener(
   const server = serveNative({
     port: 0,
     hostname: '127.0.0.1',
-    websocket: withSyncPipe(base, pipe),
+    websocket: withChildPipes(base),
     async fetch(request, srv) {
       stripRelayFactHeaders(request.headers)
       if (new URL(request.url).pathname === '/feed') {
@@ -460,4 +473,69 @@ describe('the Sync pipe', () => {
     // well under that, so only a lost bound fails it.
     expect(growthMiB).toBeLessThan(160)
   }, 30_000)
+})
+
+/** The pressure reports a stand-in child received, as numbers, in order. */
+function pressureReports(child: StandInChild): number[] {
+  return child.received
+    .filter((frame): frame is string => typeof frame === 'string')
+    .filter((frame) => frame.startsWith(PIPE_PRESSURE_PREFIX))
+    .map((frame) => Number(frame.slice(PIPE_PRESSURE_PREFIX.length)))
+}
+
+describe("the machine pipe: the client leg's pressure carried to the child (POD-8168 B2)", () => {
+  it('reports the bytes waiting for a client app that stopped reading, in steps, and zero once it drained', async () => {
+    const child = standInChild()
+    // Above the kernel's socket buffers, which take the first megabytes before Bun buffers any.
+    const main = mainListener(child, { machine: true, sendQueueMaxBytes: 256 * 1024 * 1024 })
+    const raw = rawClient(main.port, false)
+    await raw.opened
+    await until(() => child.sockets.size === 1)
+    raw.socket.pause()
+    const frame = 'p'.repeat(64 * 1024)
+    for (let i = 0; i < 1600 && pressureReports(child).every((n) => n < 1024 * 1024); i++) {
+      for (const socket of child.sockets) socket.sendText(frame)
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+    const rising = pressureReports(child)
+    expect(rising.length).toBeGreaterThan(0)
+    expect(Math.max(...rising)).toBeGreaterThanOrEqual(PRESSURE_REPORT_STEP_BYTES)
+    // A report only when the waiting bytes moved by a step: never one per frame.
+    for (let i = 1; i < rising.length; i++) {
+      expect(Math.abs((rising[i] as number) - (rising[i - 1] as number))).toBeGreaterThanOrEqual(
+        PRESSURE_REPORT_STEP_BYTES,
+      )
+    }
+    raw.socket.resume()
+    await until(() => pressureReports(child).at(-1) === 0, 5_000)
+    // The leg stayed open: pressure is reported, not punished, below the bound.
+    expect(main.pipe.status().sockets).toBe(1)
+  })
+
+  it("drops a client app's frame that carries the pressure prefix: only this process says it", async () => {
+    const child = standInChild()
+    const main = mainListener(child, { machine: true })
+    const { socket } = await openClient(main)
+    await until(() => child.sockets.size === 1)
+    socket.send(`${PIPE_PRESSURE_PREFIX}99999999`)
+    socket.send('after')
+    await until(() => child.received.includes('after'))
+    expect(child.received).not.toContain(`${PIPE_PRESSURE_PREFIX}99999999`)
+  })
+
+  it('the Sync pipe reports nothing', async () => {
+    const child = standInChild()
+    const main = mainListener(child)
+    const raw = rawClient(main.port, false)
+    await raw.opened
+    await until(() => child.sockets.size === 1)
+    raw.socket.pause()
+    for (let i = 0; i < 16; i++) {
+      for (const socket of child.sockets) socket.sendText('q'.repeat(64 * 1024))
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+    raw.socket.resume()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(pressureReports(child)).toEqual([])
+  })
 })

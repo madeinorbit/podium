@@ -14,7 +14,11 @@ const input = JSON.parse(process.env.PODIUM_SYNC_SERVER_FIXTURE ?? '{}') as {
 saveConfig({ mode: 'all-in-one' })
 // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main process
 // serves no saved data); a test runner turns it off unless asked.
-const server = await startServer({ port: 0, syncChild: 'child' })
+const server = await startServer({
+  apiAndMachineInOneProcessForTests: true,
+  port: 0,
+  syncChild: 'child',
+})
 await attachHostDaemon(server.registry, () => {}, { repos: input.repos ?? [] })
 const store = server.registry.sessionStore
 const owner = await firstAdminMemberId(store)

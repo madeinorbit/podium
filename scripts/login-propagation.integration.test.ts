@@ -159,6 +159,7 @@ describe('real daemon-to-daemon login propagation', () => {
       process.env.PATH = join(donorHome, '.local', 'bin') + ':' + process.env.PATH
 
       server = await startServer({
+        apiAndMachineInOneProcessForTests: true,
         skipSyncWorkerForTests: true,
         host: '127.0.0.1',
         port: 0,

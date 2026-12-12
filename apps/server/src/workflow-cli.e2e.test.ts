@@ -47,7 +47,11 @@ describe('podium workflow CLI ↔ live server over the derived surface (e2e)', (
       JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
     )
     process.env.PODIUM_STATE_DIR = stateDir
-    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     const registry = server.registry
     await attachHostDaemon(registry, () => {}, { repos: ['/repo/wt'] })
     await registry.services.settings.setSettingsFor(

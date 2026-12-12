@@ -211,6 +211,7 @@ class Coordinator {
     process.env.PODIUM_STATE_DIR = stateDir
     try {
       const handle = await startServer({
+        apiAndMachineInOneProcessForTests: true,
         skipSyncWorkerForTests: true,
         port: 0,
       })

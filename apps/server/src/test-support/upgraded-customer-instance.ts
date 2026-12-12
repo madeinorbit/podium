@@ -220,7 +220,11 @@ export async function startUpgradedInstance(
   }
   let handle: Awaited<ReturnType<typeof startServer>>
   try {
-    handle = await startServer({ port: 0, skipSyncWorkerForTests: true })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      skipSyncWorkerForTests: true,
+    })
   } catch (error) {
     restoreEnv()
     throw error

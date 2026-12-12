@@ -67,7 +67,11 @@ describe('a headless boot from the environment alone', () => {
     process.env.PODIUM_ALLOWED_ORIGINS = 'https://app.meetpodium.com'
     process.env.PODIUM_UPDATE_SCOPE = 'fleet-only'
     process.env.PODIUM_TRANSCRIPT_LAKE = 'off'
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
   })
 
   afterAll(async () => {
@@ -118,7 +122,11 @@ describe('a headless instance whose UI lives somewhere else', () => {
     // binary always has, instead of whether a bundle is served from it.
     process.env.PODIUM_WEB_DIR = join(stateDir, 'no-web')
     process.env.PODIUM_MOBILE_WEB_DIR = join(stateDir, 'no-mobile-web')
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
   })
 
   afterAll(async () => {

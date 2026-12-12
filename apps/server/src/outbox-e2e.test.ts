@@ -28,7 +28,11 @@ describe('outbox write path e2e (live server)', () => {
     tmpDirs.push(stateDir)
     process.env.PODIUM_STATE_DIR = stateDir
     saveConfig({ mode: 'all-in-one' })
-    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     await attachHostDaemon(server.registry, () => {}, { repos: ['/repo'] })
     trpc = createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: `http://127.0.0.1:${server.port}/trpc` })],

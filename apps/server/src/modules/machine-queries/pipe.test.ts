@@ -24,7 +24,6 @@ import {
   INTERNAL_URL_ENV,
   type LinkHolderPipe,
   linkHolderPipeFor,
-  localLinkHolderPipe,
   MACHINE_QUERY_PIPE_PATH,
   networkLinkHolderPipe,
   PIPE_SECRET_HEADER,
@@ -34,6 +33,7 @@ import {
   type RelayHandler,
   type RelayResult,
   resolveLinkHolderPipeSettings,
+  socketLinkHolderPipe,
 } from './pipe'
 
 const SECRET = 's'.repeat(40)
@@ -70,7 +70,7 @@ function closing<T extends LinkHolderPipe>(pipe: T): T {
 describe('the local adapter', () => {
   it('counts round-trip latency, busy answers, typed timeouts and aborted timeouts once', async () => {
     const dir = stateDir()
-    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'health-holder' }))
+    const holder = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'health-holder' }))
     await holder.listen(async (call) => {
       const request = call.request as { outcome: string }
       if (request.outcome === 'slow') await new Promise((resolve) => setTimeout(resolve, 100))
@@ -78,7 +78,7 @@ describe('the local adapter', () => {
         ? { ok: false, reason: 'busy' }
         : { ok: false, reason: 'timeout' }
     }, notHeld('health-holder'))
-    const caller = closing(localLinkHolderPipe({ stateDir: dir, holder: 'health-caller' }))
+    const caller = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'health-caller' }))
     const before = runtimeCounters.figures().pipe
     await caller.call(
       holder.address as string,
@@ -111,7 +111,7 @@ describe('the local adapter', () => {
 
   it('passes one call over a Unix socket that only its user may open, and the answer back', async () => {
     const dir = stateDir()
-    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    const holder = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'a' }))
     const received: RelayCall[] = []
     await holder.listen(async (call) => {
       received.push(call)
@@ -120,7 +120,7 @@ describe('the local adapter', () => {
     expect(holder.address).toMatch(/^unix:.*pipe\.sock$/)
     const path = (holder.address as string).slice('unix:'.length)
     expect(statSync(path).mode & 0o777).toBe(0o600)
-    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const caller = socketLinkHolderPipe({ stateDir: dir, holder: 'b' })
     const result = await caller.call(holder.address as string, CALL, {
       signal: new AbortController().signal,
     })
@@ -131,7 +131,7 @@ describe('the local adapter', () => {
 
   it('two consecutive builds: fields of the next build are dropped, its new reasons read as failed (POD-8484)', async () => {
     const dir = stateDir()
-    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    const holder = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'a' }))
     const received: RelayCall[] = []
     const answers: unknown[] = [
       { ok: true, answer: { text: 'there' }, servedBy: 'next' },
@@ -145,7 +145,7 @@ describe('the local adapter', () => {
       },
       (call) => ({ holder: 'a', loaded: call.workspaceId === 'ws-1', since: 1 }) as never,
     )
-    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const caller = socketLinkHolderPipe({ stateDir: dir, holder: 'b' })
     const address = holder.address as string
     const signal = new AbortController().signal
     // The next build's call: one field more. The holder reads the call without it.
@@ -168,8 +168,8 @@ describe('the local adapter', () => {
 
   it('a second live process over the same state folder takes a socket of its own', async () => {
     const dir = stateDir()
-    const first = closing(localLinkHolderPipe({ stateDir: dir, holder: 'first-holder' }))
-    const second = closing(localLinkHolderPipe({ stateDir: dir, holder: 'second-holder' }))
+    const first = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'first-holder' }))
+    const second = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'second-holder' }))
     await first.listen(async () => ({ held: false }), notHeld('first-holder'))
     await second.listen(async () => ({ held: false }), notHeld('second-holder'))
     expect(second.address).not.toBe(first.address)
@@ -177,7 +177,7 @@ describe('the local adapter', () => {
 
   it('closing the call aborts the handler', async () => {
     const dir = stateDir()
-    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    const holder = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'a' }))
     let aborted!: () => void
     const handlerAborted = new Promise<void>((resolve) => {
       aborted = resolve
@@ -202,7 +202,7 @@ describe('the local adapter', () => {
       notHeld('a'),
     )
     const close = new AbortController()
-    const calling = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const calling = socketLinkHolderPipe({ stateDir: dir, holder: 'b' })
       .call(holder.address as string, CALL, { signal: close.signal })
       .catch((error: unknown) => error)
     await handlerStarted
@@ -214,11 +214,11 @@ describe('the local adapter', () => {
 
   it('a listener that is gone: PipeBroken, at once', async () => {
     const dir = stateDir()
-    const holder = localLinkHolderPipe({ stateDir: dir, holder: 'a' })
+    const holder = socketLinkHolderPipe({ stateDir: dir, holder: 'a' })
     await holder.listen(async () => ({ held: false }), notHeld('a'))
     const address = holder.address as string
     await holder.close()
-    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const caller = socketLinkHolderPipe({ stateDir: dir, holder: 'b' })
     const started = performance.now()
     await expect(
       caller.call(address, CALL, { signal: new AbortController().signal }),
@@ -228,7 +228,7 @@ describe('the local adapter', () => {
 
   it('a listener that dies in the middle of a call: PipeBroken, not a wait', async () => {
     const dir = stateDir()
-    const holder = localLinkHolderPipe({ stateDir: dir, holder: 'a' })
+    const holder = socketLinkHolderPipe({ stateDir: dir, holder: 'a' })
     let started!: () => void
     const handlerStarted = new Promise<void>((resolve) => {
       started = resolve
@@ -240,7 +240,7 @@ describe('the local adapter', () => {
         }),
       notHeld('a'),
     )
-    const calling = localLinkHolderPipe({ stateDir: dir, holder: 'b' }).call(
+    const calling = socketLinkHolderPipe({ stateDir: dir, holder: 'b' }).call(
       holder.address as string,
       CALL,
       { signal: new AbortController().signal },
@@ -252,7 +252,7 @@ describe('the local adapter', () => {
 
   it('on Windows: a loopback port that refuses a call without its secret', async () => {
     const holder = closing(
-      localLinkHolderPipe({ stateDir: stateDir(), holder: 'a', platform: 'win32' }),
+      socketLinkHolderPipe({ stateDir: stateDir(), holder: 'a', platform: 'win32' }),
     )
     await holder.listen(async () => ({ ok: true, answer: 1 }), notHeld('a'))
     expect(holder.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
@@ -261,7 +261,7 @@ describe('the local adapter', () => {
       body: JSON.stringify(CALL),
     })
     expect(bare.status).toBe(401)
-    const child = localLinkHolderPipe({
+    const child = socketLinkHolderPipe({
       stateDir: stateDir(),
       holder: 'b',
       platform: 'win32',
@@ -276,7 +276,7 @@ describe('the local adapter', () => {
 describe('the holds question (POD-8180)', () => {
   it('the listener answers with its own id from its holds handler', async () => {
     const dir = stateDir()
-    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    const holder = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'a' }))
     const asked: HoldsCall[] = []
     await holder.listen(
       async () => ({ held: false }),
@@ -285,7 +285,7 @@ describe('the holds question (POD-8180)', () => {
         return { holder: 'process-a', loaded: call.workspaceId === 'ws-live' }
       },
     )
-    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const caller = socketLinkHolderPipe({ stateDir: dir, holder: 'b' })
     const ask = (workspaceId: string) =>
       caller.holds(
         holder.address as string,
@@ -299,11 +299,11 @@ describe('the holds question (POD-8180)', () => {
 
   it('a socket nobody listens on is gone: PipeBroken with gone, at once', async () => {
     const dir = stateDir()
-    const holder = localLinkHolderPipe({ stateDir: dir, holder: 'a' })
+    const holder = socketLinkHolderPipe({ stateDir: dir, holder: 'a' })
     await holder.listen(async () => ({ held: false }), notHeld('a'))
     const address = holder.address as string
     await holder.close()
-    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const caller = socketLinkHolderPipe({ stateDir: dir, holder: 'b' })
     const error = await caller
       .holds(address, { workspaceId: 'ws', holder: 'a' }, { signal: new AbortController().signal })
       .catch((caught: unknown) => caught)

@@ -151,7 +151,7 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
     // carries the measurement, including the part of the report it disproved.
     seedOpencodeLogin(tmp)
 
-    const srv = await startServer()
+    const srv = await startServer({ apiAndMachineInOneProcessForTests: true })
     const daemon = await startDaemon({
       serverUrl: `ws://localhost:${srv.port}`,
       machineToken: readOrCreateDaemonSecret(stateDir()),

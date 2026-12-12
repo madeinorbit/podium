@@ -82,7 +82,7 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
     const tmp = mkdtempSync(join(tmpdir(), 'podium-pod2114-'))
     mkdirSync(join(tmp, 'hooks'), { recursive: true })
 
-    const srv = await startServer()
+    const srv = await startServer({ apiAndMachineInOneProcessForTests: true })
     const daemon = await startDaemon({
       serverUrl: `ws://localhost:${srv.port}`,
       machineToken: readOrCreateDaemonSecret(stateDir()),

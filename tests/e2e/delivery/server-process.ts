@@ -43,6 +43,7 @@ addSink(createConsoleSink())
 // worker child, which runs the jobs a self-hosted server runs, the queued input retry among
 // them (POD-7916): without it a row whose forward ended early would wait for its next bind.
 const server = await startServer({
+  apiAndMachineInOneProcessForTests: true,
   port: config.port,
   host: '127.0.0.1',
   syncChild: 'child',

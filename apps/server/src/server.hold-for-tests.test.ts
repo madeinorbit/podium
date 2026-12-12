@@ -23,14 +23,24 @@ describe('the permanent holds of a hosted test server', () => {
   it('refuses holdForTests outside NODE_ENV=test', async () => {
     process.env.NODE_ENV = 'production'
     await expect(
-      startServer({ port: 0, mode: 'hosted', holdForTests: [asWorkspaceId('ws_held')] }),
+      startServer({
+        apiAndMachineInOneProcessForTests: true,
+        port: 0,
+        mode: 'hosted',
+        holdForTests: [asWorkspaceId('ws_held')],
+      }),
     ).rejects.toThrow('holdForTests is for tests only')
   })
 
   it('refuses effectsRunnerOffForTests outside NODE_ENV=test', async () => {
     process.env.NODE_ENV = 'production'
     await expect(
-      startServer({ port: 0, mode: 'hosted', effectsRunnerOffForTests: true }),
+      startServer({
+        apiAndMachineInOneProcessForTests: true,
+        port: 0,
+        mode: 'hosted',
+        effectsRunnerOffForTests: true,
+      }),
     ).rejects.toThrow('effectsRunnerOffForTests is for tests only')
   })
 
