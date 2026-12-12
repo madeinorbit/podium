@@ -1,3 +1,5 @@
+import {ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
+import {cloudServer} from '@/test-support/auth-capabilities'
 /**
  * THE DEFERRED ENGINE STILL ARRIVES (POD-2190).
  *
@@ -120,6 +122,14 @@ afterEach(() => {
 })
 
 describe('UpdatesProvider', () => {
+  it('keeps the hosted app without mounting the server poller, panel or indicator', () => {
+    render(<ServerCapabilitiesContext.Provider value={cloudServer}><UpdatesProvider><Child onMount={() => {}} /></UpdatesProvider></ServerCapabilitiesContext.Provider>)
+    expect(screen.getByTestId('child')).toBeTruthy()
+    expect(screen.queryByTestId('update-panel')).toBeNull()
+    expect(screen.queryByTestId('update-indicator')).toBeNull()
+    expect(mocks.useUpdateState).not.toHaveBeenCalled()
+  })
+
   it('loads the engine on mount, so the offered update reaches both halves', async () => {
     render(
       <UpdatesProvider httpOrigin="http://podium.test">

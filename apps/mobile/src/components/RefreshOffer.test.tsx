@@ -1,3 +1,5 @@
+import {ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
+import {cloudServer} from '../test-support/auth-capabilities'
 import { PRODUCT_VERSION_META } from '@podium/protocol'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -38,6 +40,14 @@ afterEach(() => {
 })
 
 describe('RefreshOffer', () => {
+  it('offers only a client refresh on Podium Cloud', async () => {
+    stampPage('0.1.1-edge.1')
+    serve('0.1.1-edge.2')
+    render(<ServerCapabilitiesContext.Provider value={cloudServer}><RefreshOffer /></ServerCapabilitiesContext.Provider>)
+    expect((await screen.findByTestId('served-build-refresh')).textContent).toContain('Podium Cloud')
+    expect(screen.queryByText(/your server/i)).toBeNull()
+  })
+
   it('says nothing while the server serves the build this page is running', async () => {
     stampPage('0.1.1-edge.1')
     serve('0.1.1-edge.1')

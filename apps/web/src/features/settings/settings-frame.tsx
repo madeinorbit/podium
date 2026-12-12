@@ -1,3 +1,4 @@
+import { currentWorkspaceSlug } from '@/lib/workspace-request'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { SettingsPage } from '@podium/client-core/ui-state'
 import { ArrowLeft, ChevronRight, Lock, Search, Users } from 'lucide-react'
@@ -157,6 +158,7 @@ export function SettingsFrame({
   children: ReactNode
 }) {
   const capabilities = useServerCapabilities()
+  const workspace = capabilities.hosted ? currentWorkspaceSlug() : undefined
   const definition = pageForServer(settingsPage(page), capabilities)
   const description =
     page === 'members' && !viewer.sections.includes('people')
@@ -308,7 +310,7 @@ export function SettingsFrame({
       >
         <ArrowLeft size={16} aria-hidden="true" />
       </button>
-      <span className="settings-sheet-name">Settings</span>
+      <span className="settings-sheet-name">{workspace ? `Settings · ${workspace}` : 'Settings'}</span>
       <span className="settings-sheet-crumb" aria-hidden="true">
         <span className="settings-sheet-separator">/ </span>
         {searching ? 'Search' : (takeover?.title ?? definition.label)}

@@ -1,3 +1,5 @@
+import {ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
+import {cloudServer} from '@/test-support/auth-capabilities'
 import '@/test-support/mock-core-store-handle'
 import { DEFAULT_SETTINGS, type PodiumSettings } from '@podium/runtime'
 /**
@@ -70,6 +72,13 @@ afterEach(() => {
 })
 
 const settings = DEFAULT_SETTINGS
+
+it('names cloud storage for the workspace transcript preference',async () => {
+  const view = render(<ServerCapabilitiesContext.Provider value={cloudServer}><PrivacySection settings={settings} patch={vi.fn()} /></ServerCapabilitiesContext.Provider>)
+  await act(async () => {await flush()})
+  expect(view.getByTestId('transcript-mirror').getAttribute('aria-label')).toContain('Podium Cloud')
+  expect(view.queryByText(/every transcript on the server/)).toBeNull()
+})
 
 const renderSection = async (patch: (p: Partial<PodiumSettings>) => void = () => {}) => {
   const { container } = render(<PrivacySection settings={settings} patch={patch} />)

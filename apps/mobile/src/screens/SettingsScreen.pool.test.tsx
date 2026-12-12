@@ -1,3 +1,5 @@
+import {ServerCapabilitiesContext, legacyServerCapabilities} from '@podium/client-core/react/server-capabilities'
+import {cloudServer} from '../test-support/auth-capabilities'
 import { storeStats } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
@@ -141,7 +143,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function mount(count = 8, scale?: number, status: AuthStatus | null = null) {
+async function mount(count = 8, scale?: number, status: AuthStatus | null = null, server = legacyServerCapabilities) {
   seams.host = createMobilePool(false)
   const data = createHeaderFixture(count, count),
     errors: string[] = [],
@@ -231,7 +233,7 @@ async function mount(count = 8, scale?: number, status: AuthStatus | null = null
       }}
     >
       <AuthStatusContext.Provider value={status}>
-        <Surface />
+        <ServerCapabilitiesContext.Provider value={server}><Surface /></ServerCapabilitiesContext.Provider>
       </AuthStatusContext.Provider>
     </StoreProvider>,
   )
@@ -267,6 +269,15 @@ async function mount(count = 8, scale?: number, status: AuthStatus | null = null
   }
   return { data, view, runtime, errors, seen, show }
 }
+
+it('hosted phone settings keep workspace devices and machine status without host guidance',async () => {
+  seams.devices=[{id:'host', kind:'host', deviceName:'Host recovery', current:false, createdAt:'2026-01-01', expiresAt:'2099-01-01',lastSeenAt:null, platform:null}]
+  const {view} = await mount(8,undefined,{needsAuth:true,authed:true,userId:asUserId('operator'),capabilities:accountCapabilities},cloudServer)
+  expect(view.container.textContent).toContain('Podium Cloud')
+  expect(view.getByText('Manage organisations')).toBeTruthy()
+  expect(view.getByText('Visible fleet')).toBeTruthy()
+  expect(view.container.textContent).not.toMatch(/Server build|Host recovery|network, host|your server/i)
+})
 
 it('measures phone settings and its real device feed at 1x and 4x', async () => {
   for (const scale of [1, 4]) {

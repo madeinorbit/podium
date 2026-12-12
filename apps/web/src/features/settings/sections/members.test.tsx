@@ -1,3 +1,5 @@
+import {ServerCapabilitiesContext} from '@podium/client-core/react/server-capabilities'
+import {cloudServer} from '@/test-support/auth-capabilities'
 import '@/test-support/mock-request-pool.test.fixture'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -58,7 +60,7 @@ const base = {
   },
 }
 function mockApi(
-  options: { mail?: boolean; password?: boolean; refusal?: { path: string; error: string } } = {},
+  options: { host?: boolean; mail?: boolean; password?: boolean; refusal?: { path: string; error: string } } = {},
 ) {
   const data = structuredClone(base)
   const capabilities = options.mail
@@ -107,9 +109,9 @@ function mockApi(
                           id: 'device-anna',
                           current: false,
                           memberId: 'anna',
-                          deviceName: 'Anna’s phone',
+                          deviceName: options.host ? 'Recovery device' : 'Anna’s phone',
                           platform: 'iOS',
-                          kind: 'phone',
+                          kind: options.host ? 'host' : 'phone',
                           createdAt: '2026-01-01',
                           lastSeenAt: '2026-01-02',
                           expiresAt: '2099-01-01',
@@ -126,12 +128,12 @@ function mockApi(
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
-async function openPerson(name = 'Anna') {
+async function openPerson(name = 'Anna', hosted=false) {
   render(<MembersSection />)
   fireEvent.click(await screen.findByRole('button', { name }))
   const flow = frame.openTakeover.mock.calls.at(-1)?.[0]
   expect(flow.title).toBe(name)
-  const rendered = render(flow.content)
+  const rendered = render(hosted ? <ServerCapabilitiesContext.Provider value={cloudServer}>{flow.content}</ServerCapabilitiesContext.Provider> : flow.content)
   return { ...rendered, ui: within(rendered.container) }
 }
 async function openInvite() {
@@ -180,6 +182,12 @@ test('viewer loading waits before making any privileged request', () => {
   render(<MembersSection />)
   expect(screen.getByText('Loading members…')).toBeTruthy()
   expect(request).not.toHaveBeenCalled()
+})
+
+test.each([true,false])('host recovery is specific to self-hosted member devices (hosted %s)',async (hosted) => {
+  mockApi({host:true})
+  const {ui} = await openPerson('Anna',hosted)
+  expect(Boolean(ui.queryByText('Recovery device'))).toBe(!hosted)
 })
 
 test('admin rows open a person page and show device counts and disabled state', async () => {

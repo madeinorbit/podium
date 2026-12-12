@@ -283,7 +283,7 @@ const SettingsHome = observer(function SettingsHome() {
 
   const { hosted } = useServerCapabilities()
   const auth = useAuthStatus()?.capabilities
-  const host = hosted ? 'Podium Cloud' : hostOf(httpOrigin)
+  const host = hosted ? `Podium Cloud · ${profile.name}` : hostOf(httpOrigin)
   const machines = demoFleet?.visibleCount ?? machineCount
   // Accessibility sizes wrap the server card's status lines instead of cutting them.
   const { fontScale } = useWindowDimensions()

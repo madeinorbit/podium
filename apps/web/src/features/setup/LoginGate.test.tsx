@@ -1,3 +1,4 @@
+import {cloudServer} from '@/test-support/auth-capabilities'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -42,6 +43,13 @@ function statusFetch(body: unknown) {
 }
 
 describe('LoginGate', () => {
+  it('uses the server projection before login without advertising host recovery', async () => {
+    vi.stubGlobal('fetch',statusFetch({needsAuth:true, authed:false, readiness:{state:'ready', dataPlane:'available', reason:null, server:{capabilities:cloudServer}}}))
+    render(<LoginGate>{child}</LoginGate>)
+    expect(await screen.findByText('Sign in to Podium Cloud')).toBeTruthy()
+    expect(screen.queryByText(/podium setup/i)).toBeNull()
+  })
+
   it.each([
     'browser',
     'desktop',
