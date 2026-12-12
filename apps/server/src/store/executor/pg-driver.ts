@@ -123,8 +123,8 @@ import {
 import { pgQueryLayer } from './pg-drizzle'
 import {
   notePgStatementPipeline,
-  notePgStatementText,
   pgStatementFiguresCollecting,
+  pgStatementTextNoter,
 } from './pg-statement-figures'
 import {
   PG_CONNECTION_PARAMETERS,
@@ -416,16 +416,14 @@ async function sendPipeline(
   lockAt: number,
 ): Promise<PromiseSettledResult<Rows>[]> {
   const startedAt = performance.now()
-  const collecting = pgStatementFiguresCollecting()
   const queries = steps.map((step, index) => {
-    const onexecute = collecting ? noting(step) : step.onexecute
     const query = connection
       .unsafe(
         step.sql,
         [...(step.params ?? [])] as postgres.ParameterOrJSON<never>[],
-        (onexecute === undefined
+        (step.onexecute === undefined
           ? { prepare: true }
-          : { prepare: true, onexecute }) as postgres.UnsafeQueryOptions,
+          : { prepare: true, onexecute: step.onexecute }) as postgres.UnsafeQueryOptions,
       )
       .execute()
     const failed = (error: unknown): never => {
@@ -439,7 +437,9 @@ async function sendPipeline(
       : query.catch(failed)
   })
   const results = await Promise.allSettled(queries)
-  if (collecting && statements > 0) notePgStatementPipeline(performance.now() - startedAt)
+  if (statements > 0 && pgStatementFiguresCollecting()) {
+    notePgStatementPipeline(performance.now() - startedAt)
+  }
   timing.pipeline(
     performance.now() - startedAt,
     steps.length,
@@ -448,14 +448,6 @@ async function sendPipeline(
     lockAt >= 0,
   )
   return results
-}
-
-/** `step`'s `onexecute`, noting the text its connection prepares (pg-statement-figures.ts). */
-function noting(step: Step): (connection: WatchedConnection) => boolean {
-  return (connection) => {
-    notePgStatementText(connection, step.sql)
-    return step.onexecute === undefined ? true : step.onexecute(connection)
-  }
 }
 
 function firstFailure(results: readonly PromiseSettledResult<Rows>[]): unknown {
@@ -927,6 +919,9 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
       strictTimestamps: options.strictTimestamps ?? strictTimestampsFromEnvironment(),
     }) as unknown as Record<string, postgres.PostgresType>,
     onnotice: () => undefined,
+    // A measurement's count of the texts each connection prepares (pg-statement-figures.ts):
+    // postgres.js calls `debug` with the connection's id for every query it builds.
+    ...(pgStatementFiguresCollecting() ? { debug: pgStatementTextNoter() } : {}),
   })
   const limits: DriverLimits = {
     writeBudgetMs,

@@ -7,11 +7,18 @@
  * to compare the statement tag variants: the Postgres driver (pg-driver.ts) notes each text a
  * connection runs and each pipeline's wall time while it is on. Off, it costs one boolean
  * check per pipeline.
+ *
+ * THE TEXTS COME FROM postgres.js's `debug` HOOK, called with the connection's id for every
+ * query it builds. Not from `onexecute`: postgres.js skips that callback for a query that must
+ * be described first, which is every parameterised text's first run on a connection, so a
+ * text run once per connection would never be counted (the first measurement of POD-8545
+ * undercounted exactly the statements a workspace in the text adds).
  */
 
 let collecting = false
 /** Measurement only, so a plain Map: the connections of one run, never released. */
-const textsByConnection = new Map<object, Set<string>>()
+const textsByConnection = new Map<string, Set<string>>()
+let pools = 0
 let durations: number[] = []
 
 /** Turn the collector on for the rest of the process. */
@@ -23,14 +30,22 @@ export function pgStatementFiguresCollecting(): boolean {
   return collecting
 }
 
-/** `sql` ran on `connection` (postgres.js `onexecute`). */
-export function notePgStatementText(connection: object, sql: string): void {
-  let texts = textsByConnection.get(connection)
-  if (texts === undefined) {
-    texts = new Set()
-    textsByConnection.set(connection, texts)
+/**
+ * A pool's postgres.js `debug` option: notes each text under the pool and the connection's id
+ * (ids start at 1 in every pool). A connection that reconnects keeps its id and loses its
+ * prepared statements, so a count is an upper bound over a run with reconnects.
+ */
+export function pgStatementTextNoter(): (connection: number, sql: string) => void {
+  const pool = ++pools
+  return (connection, sql) => {
+    const key = `${pool}:${connection}`
+    let texts = textsByConnection.get(key)
+    if (texts === undefined) {
+      texts = new Set()
+      textsByConnection.set(key, texts)
+    }
+    texts.add(sql)
   }
-  texts.add(sql)
 }
 
 /** A pipeline that carried at least one caller statement took `ms`. */
