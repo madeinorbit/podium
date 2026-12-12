@@ -25,7 +25,7 @@ import { countStatements, expectConstantStatements } from '../test-support/state
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { probeStatements, type StatementProbeHolder } from './executor/statement-probe'
 import { GLOBAL_CONTEXT } from './executor/transaction-context'
-import type { ScheduleJobRow } from './jobs'
+import type { JobHold, ScheduleJobRow } from './jobs'
 
 let store: SessionStore
 let database: StoreDatabase
@@ -1229,7 +1229,7 @@ describe('the runner', () => {
         payloadJson: null,
       })
     }
-    const holds = []
+    const holds: JobHold[] = []
     for (const key of ['mine', 'taken']) {
       const claimed = await database.jobs.claim({
         workspace: '',
@@ -1249,9 +1249,9 @@ describe('the runner', () => {
       })
     }
     // Another attempt took `taken` over: the guard leaves it alone.
-    const stale = { ...(holds[1] as (typeof holds)[number]), attempt: 99 }
+    const stale = { ...(holds[1] as JobHold), attempt: 99 }
     const released = await countStatements(store, async () =>
-      database.jobs.releaseMany('me', [holds[0] as (typeof holds)[number], stale]),
+      database.jobs.releaseMany('me', [holds[0] as JobHold, stale]),
     )
     expect(released.statements).toBe(1)
     expect([...released.result]).toHaveLength(1)

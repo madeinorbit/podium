@@ -23,6 +23,7 @@ export function bindSlowWriteDatabase(bound: StoreDatabase): void {
 
 export const slowWritePlugin: PodiumPlugin = {
   name: 'core-test-slow-write',
+  register: () => {},
   onRequest: async (request) => {
     const url = new URL(request.url)
     if (url.pathname !== SLOW_WRITE_PATH || request.method !== 'POST') return undefined
