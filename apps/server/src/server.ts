@@ -1994,14 +1994,6 @@ async function bootServer(
         await new SessionToolTokens(workspaceOf<DataComposition>(request).store).sessionOf(token),
     },
   )
-  // Live grants (POD-7311): a member's signed pass for what a screen shows on
-  // the live channel. Admitted like /sync/*; the keys come from configuration on
-  // hosted and from the install's secrets on self-hosted.
-  app.use('/live/*', cors())
-  app.use('/live/*', boundary)
-  app.use('/live/*', guard)
-  // The keys: the configured file is the process's, read once; otherwise each workspace's own
-  // secrets, with their read cached per data composition (DATABASE_RING_TTL_MS).
   /**
    * The host-local first-run bootstrap, which acts as the earliest admin
    * before anyone can sign in. Never on a server whose mode has no default

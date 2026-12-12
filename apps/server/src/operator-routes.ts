@@ -19,8 +19,8 @@
  *   process answers them for any workspace.
  *
  * THE CREDENTIAL IS THE OPERATOR'S OWN: `PODIUM_OPERATOR_TOKEN` from the process's environment,
- * sent as `Authorization: Bearer <token>` and compared in constant time. Not a live grant key
- * (those sign grants) and not any member's sign-in: a member of a workspace cannot reach these.
+ * sent as `Authorization: Bearer <token>` and compared in constant time. It is separate from
+ * any member's sign-in: a member of a workspace cannot reach these.
  *
  * REGISTERED ONLY ON A HOSTED PROCESS WITH THE TOKEN SET, and never bound to a workspace (the
  * edge's `/operator/` row). They are reached on each process's own address inside the private

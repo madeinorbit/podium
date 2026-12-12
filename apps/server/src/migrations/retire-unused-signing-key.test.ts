@@ -36,7 +36,7 @@ describe('SQLite install signing key retirement', () => {
         KEEP,
       )
       expect(runDrizzleMigrations(db, chain)).toEqual([])
-      expect(db.prepare('SELECT value FROM server_secrets WHERE key = ?').get(KEY)).toBeNull()
+      expect(db.prepare('SELECT value FROM server_secrets WHERE key = ?').get(KEY)).toBeUndefined()
     } finally {
       db.close()
     }
@@ -62,8 +62,9 @@ describe.skipIf(testStoreEngine() !== 'pg')('Postgres signing key retirement', (
       }
       const chain = [...PG_MIGRATIONS, migration]
       expect(await migratePg(client, chain)).toEqual([migration.name])
-      const rows = await client`SELECT key, value, updated_at FROM server_secrets ORDER BY key`
-      expect(rows.map((row) => ({ ...row }))).toEqual(KEEP)
+      const rows = await client<{ key: string; value: string; updated_at: Date }[]>`
+        SELECT key, value, updated_at FROM server_secrets ORDER BY key`
+      expect(rows.map((row) => ({ ...row, updated_at: row.updated_at.toISOString() }))).toEqual(KEEP)
       expect(await migratePg(client, chain)).toEqual([])
       expect(await client`SELECT value FROM server_secrets WHERE key = ${KEY}`).toHaveLength(0)
     } finally {
