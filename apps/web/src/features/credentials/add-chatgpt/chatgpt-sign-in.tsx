@@ -311,7 +311,7 @@ export function ChatgptSignIn({
     <form className="settings-measure flex flex-col gap-4" onSubmit={(e) => void start(e)}>
       <p className="settings-prose">
         Sign in with your ChatGPT account so Podium can use your ChatGPT plan. Podium keeps the
-        sign-in on this server and renews it; nothing is stored in your browser.
+        sign-in for this workspace and renews it. Nothing is stored in your browser.
       </p>
       {!credentialId && (
         <label className="settings-label flex flex-col gap-1" htmlFor={`${id}-label`}>

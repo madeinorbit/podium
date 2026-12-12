@@ -79,7 +79,7 @@ function RenameForm({ view, deps }: { view: CredentialView; deps: CredentialDeps
 
 function whereItLives(view: CredentialView, deps: CredentialDeps): string {
   const spec = typeSpecOf(view.type)
-  if (spec?.store === 'vault') return 'Encrypted on this server'
+  if (spec?.store === 'vault') return 'Encrypted in the workspace vault'
   if (view.homes.length === 0) return 'Not signed in on any machine Podium knows of'
   return view.homes.map((home) => deps.machineName(home.machineId)).join(', ')
 }

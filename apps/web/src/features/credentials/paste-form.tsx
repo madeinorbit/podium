@@ -89,7 +89,7 @@ export function PasteForm({
         />
       </label>
       <p className="settings-micro text-muted-foreground">
-        Stored encrypted on the server. After this, Podium shows only a masked form of it.
+        Stored encrypted in the workspace vault. After this, Podium shows only a masked form of it.
       </p>
       {error && (
         <p className="settings-prose text-destructive" role="alert">

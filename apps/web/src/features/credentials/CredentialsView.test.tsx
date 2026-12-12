@@ -317,7 +317,7 @@ describe('acceptance 4: sharing', () => {
     const who = flow().getByLabelText('Share with') as HTMLSelectElement
     // The grantee is a member or everyone; never me.
     expect([...who.options].map((option) => option.textContent)).toEqual([
-      'Everyone on this server',
+      'Everyone in this workspace',
       'Ana',
       'Chen',
     ])
@@ -350,7 +350,7 @@ describe('acceptance 4: sharing', () => {
       ] as CredentialView['sharedWith'],
     })
     openDetail(view, deps)
-    expect(flow().getByText('Everyone on this server')).toBeTruthy()
+    expect(flow().getByText('Everyone in this workspace')).toBeTruthy()
     const ana = flow().getByText('Ana').closest('.settings-list-row') as HTMLElement
     expect(within(ana).getByText('May use and manage it')).toBeTruthy()
     fireEvent.click(within(ana).getByRole('button', { name: 'Stop sharing' }))
