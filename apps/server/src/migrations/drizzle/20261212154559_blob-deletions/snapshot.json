@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "c7cdf85a-c427-4ff5-9e8b-104470a9e19a",
   "prevIds": [
-    "c3d3ffa2-2b8f-490c-8ad8-21a5e871f5cb"
+    "1619c9d2-7cb9-4674-acca-6a35c147d8ca"
   ],
   "ddl": [
     {
@@ -19843,6 +19843,28 @@
           "isExpression": false
         },
         {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "settings_audit_events_created",
+      "entityType": "indexes",
+      "table": "settings_audit_events"
+    },
+    {
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false
+        },
+        {
           "value": "session_id",
           "isExpression": false
         }
@@ -20734,7 +20756,7 @@
       "table": "settings_audit_events"
     },
     {
-      "value": "actor_kind IN ('user', 'agent', 'machine', 'system')",
+      "value": "actor_kind IN ('user', 'agent', 'machine', 'system', 'platform')",
       "name": "settings_audit_events_actor_kind",
       "entityType": "checks",
       "table": "settings_audit_events"
