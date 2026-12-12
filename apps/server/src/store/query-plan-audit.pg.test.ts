@@ -204,6 +204,10 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/blob-deletions.ts:next',
+    'The first due_at entry of the workspace covering index, LIMIT 1: a head seek independent of the retained file count (POD-8560).',
+  ],
+  [
     'apps/server/src/store/jobs.ts:dueScanOfSet',
     "The machine-link runner's due scan of the workspaces it serves (POD-8092): a LATERAL seek " +
       'of idx_jobs_due_workspace (lane, workspace_id, due_at) per listed workspace, each in due ' +
