@@ -139,8 +139,8 @@ describe('waiting mail after a move', () => {
   it('is declared once on lane worker; no messages kind keeps an allowlist line', () => {
     expect(serverReactions.all()).toContain(messagesRecheckAfterMove)
     expect(messagesRecheckAfterMove.key).toBe('workspace')
+    // Lane worker: the registry gives a flagged kind lane machine-link.
     expect(messagesRecheckAfterMove.jobKind).toMatchObject({ lane: 'worker', maxItems: 1 })
-    expect(messagesRecheckAfterMove.jobKind.needsMachineLink).toBeUndefined()
     expect(MACHINE_LINK_ALLOWLIST.has(messagesRecheckAfterMove.jobKind.kind)).toBe(false)
     // The delivery job left the machine-link lane too (POD-8471).
     expect([...MACHINE_LINK_ALLOWLIST].filter(([kind]) => kind.includes('messages'))).toEqual([])

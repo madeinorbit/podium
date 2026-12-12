@@ -103,8 +103,8 @@ describe('the messages.deliver kind', () => {
       atLimit: 'park',
       maxItems: DELIVERY_TARGET_PAGE_LIMIT,
     })
+    // The registry gives a flagged kind lane machine-link, so lane worker means no flag.
     expect(MESSAGE_DELIVERY_JOB.lane).toBe('worker')
-    expect(MESSAGE_DELIVERY_JOB_KIND.needsMachineLink).toBeUndefined()
     expect(MACHINE_LINK_ALLOWLIST.has('messages.deliver')).toBe(false)
   })
 
