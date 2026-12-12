@@ -296,11 +296,13 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       });
       setTimeout(() => { throw new TypeError('private Sync uncaught text'); }, 0);
       setTimeout(() => { void Promise.reject(new Error('private Sync rejection text')); }, 10);
-      setTimeout(async () => {
-        await sync.close();
-        console.log('SYNC_REPORTS=' + JSON.stringify(reports));
-        process.exit(0);
-      }, 100);
+      const deadline = Date.now() + 5_000;
+      while (reports.length < 2 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await sync.close();
+      console.log('SYNC_REPORTS=' + JSON.stringify(reports));
+      process.exit(0);
     `
     const child = Bun.spawn([process.execPath, '--conditions=@podium/source', '-e', script], {
       env: { ...process.env, PODIUM_DEVELOPMENT: '1' },
