@@ -146,9 +146,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
         })
         expect(notice.title).toEndWith(' needs you')
 
-        // The worker ran the reaction; no other process runs the worker lane.
+        // The worker ran the reaction; the api and machine processes run no worker lane (the Sync
+        // process runs no jobs at all).
         expect(await reactionRuns(WORKER)).toBeGreaterThan(0)
-        for (const other of [API, SYNC, MACHINE]) expect(await reactionRuns(other)).toBe(0)
+        for (const other of [API, MACHINE]) expect(await reactionRuns(other)).toBe(0)
 
         // No window of the person is visible: the notices push sent it to their phone, once.
         await until('the notice was pushed', async () =>
