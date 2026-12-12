@@ -34,6 +34,7 @@ import {
   pgStatementFigures,
 } from '../../store/executor/pg-statement-figures'
 import { type PostCommitRegistry, PostCommitRunner } from '../../store/executor/post-commit'
+import { type HeapClasses, heapClasses } from '../heap-classes'
 import { defineLedgerJobKinds, LEDGER_JOBS_ENV } from './ledger-jobs'
 import {
   ACCESS_FIGURES_ENV,
@@ -42,7 +43,6 @@ import {
   IDENTITY_SEAMS_ENV,
   identitySeams,
 } from './process-hooks'
-import { type HeapClasses, heapClasses } from '../heap-classes'
 
 /** Set to `1`: an ordinary self-hosted server, not a hosted process. */
 export const SELF_HOSTED_ENV = 'MANY_WORKSPACES_SELF_HOSTED'

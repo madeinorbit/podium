@@ -147,8 +147,10 @@ async function seedFleet(
   workspace: ProvisionedWorkspace,
   count: number,
   selfHosted: boolean,
+  vaultKeyFile: string,
 ): Promise<Fleet> {
   const database = await StoreDatabase.open(location, null, {
+    vaultKeyFile,
     ...(selfHosted ? { bootWorkspace: workspace.id, migrateAtBoot: false } : {}),
     wakeUp: storeWakeUpOptions(),
   })
@@ -215,8 +217,14 @@ async function seedFleet(
   }
 }
 
-async function seedCorpus(location: string, workspace: ProvisionedWorkspace, selfHosted: boolean) {
+async function seedCorpus(
+  location: string,
+  workspace: ProvisionedWorkspace,
+  selfHosted: boolean,
+  vaultKeyFile: string,
+) {
   const database = await StoreDatabase.open(location, null, {
+    vaultKeyFile,
     ...(selfHosted ? { bootWorkspace: workspace.id, migrateAtBoot: false } : {}),
     wakeUp: storeWakeUpOptions(),
   })
@@ -306,13 +314,17 @@ async function startRig(options: RigOptions): Promise<Rig> {
       await fresh.stop()
       process.env.PODIUM_STATE_DIR = stateDir
     }
-    const workspaces = await provisionWorkspaces(location, ids, { selfHosted })
+    const workspaces = await provisionWorkspaces(location, ids, {
+      selfHosted,
+      vaultKeyFile: cluster.vaultKeyFile,
+    })
     const first = workspaces[0] as ProvisionedWorkspace
     const fleet =
       options.sessions === undefined
         ? undefined
-        : await seedFleet(location, first, options.sessions, selfHosted)
-    if (options.corpus) number('corpus', await seedCorpus(location, first, selfHosted))
+        : await seedFleet(location, first, options.sessions, selfHosted, cluster.vaultKeyFile)
+    if (options.corpus)
+      number('corpus', await seedCorpus(location, first, selfHosted, cluster.vaultKeyFile))
     let copy: string | undefined
     if (options.copy) {
       if (database) copy = await copyPg(database.url)
