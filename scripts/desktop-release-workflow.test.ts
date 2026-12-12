@@ -729,11 +729,11 @@ describe('desktop release workflow', () => {
     // Without it Tauri skips the Finder layout on CI and the DMG opens as a bare folder window.
     expect(desktopWorkflow).toContain("TAURI_BUNDLER_DMG_IGNORE_CI: 'true'")
     expect(leg('darwin-aarch64').artifact_paths).toContain('*.app.tar.gz')
-    expect(desktopWorkflow).toContain('actions/upload-artifact@v4')
-    expect(desktopWorkflow).toContain('actions/download-artifact@v4')
+    expect(desktopWorkflow).toMatch(/actions\/upload-artifact@[a-f0-9]{40}/)
+    expect(desktopWorkflow).toMatch(/actions\/download-artifact@[a-f0-9]{40}/)
     const validation = desktopWorkflow.indexOf('--validate-only')
     const build = desktopWorkflow.indexOf('bun run --cwd apps/desktop build')
-    const collect = desktopWorkflow.indexOf('actions/download-artifact@v4')
+    const collect = desktopWorkflow.indexOf('actions/download-artifact@')
     // The prepare step is the one reading the collected bundles; the script is also invoked
     // for --validate-only earlier and --list-stale pruning later.
     const prepare = desktopWorkflow.indexOf('--bundle-dir dist-desktop-input')
