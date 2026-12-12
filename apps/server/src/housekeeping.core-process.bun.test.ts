@@ -182,7 +182,14 @@ async function createIssue(cluster: Cluster, machineId: string) {
 }
 
 async function runToCompletion(cluster: Cluster, kind: string, key: string) {
-  // Only process 1 loads the job definitions. Read back through the independent API process.
+  // A machine-link runner in either process would invalidate the offline test.
+  expect((await cluster.jobDiagnostics(0)).runners).toHaveLength(0)
+  await until(async () => {
+    const lanes = (await cluster.jobDiagnostics(1)).runners.map((runner) => runner.lane)
+    expect(lanes).not.toContain('machine-link')
+    return lanes.includes('worker')
+  })
+  // Only the worker loads the housekeeping definitions. Read back through the API.
   await cluster.scheduleTestJob(1, { kind, key, noPayload: true })
   await until(async () => {
     const row = await cluster.jobRow(0, kind, key)
