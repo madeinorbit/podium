@@ -16,6 +16,7 @@ import { CHATGPT_RENEW_SCENARIOS } from './chatgpt-renew-scenarios'
 import { CREDENTIAL_IDENTITY_SCENARIOS } from './credential-identity-scenarios'
 import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
 import { ISSUE_CLOSE_SCENARIOS } from './issue-close-scenarios'
+import { ISSUE_START_SCENARIOS } from './issue-start-scenarios'
 import { LIFECYCLE_PASS_SCENARIOS } from './lifecycle-pass-scenarios'
 import { MESSAGE_DUPLICATE_GUARD_SCENARIOS } from './message-duplicate-guards'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
@@ -214,4 +215,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   ...ISSUE_CLOSE_SCENARIOS,
   // A session's lifecycle pass in two machine processes, as a link hand-over leaves (POD-7832).
   ...LIFECYCLE_PASS_SCENARIOS,
+  // One issue start under one mutation id on two api processes (POD-7832).
+  ...ISSUE_START_SCENARIOS,
 }

@@ -1055,13 +1055,6 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: "Pauses this process's own mirror writes while it takes a transfer snapshot.",
   },
   {
-    file: 'packages/sync/src/mutation-ledger.ts',
-    name: 'MutationLedger.inFlight',
-    reason: 'owned',
-    why: 'The in-flight join of applyUnfenced, once per process; its owners POD-8062 and POD-8064 landed and it remains: a finding for POD-7832.',
-    until: 'POD-7832',
-  },
-  {
     file: 'packages/telemetry/src/emitter.ts',
     name: 'TelemetryEmitter.starting',
     reason: 'own-transactions',

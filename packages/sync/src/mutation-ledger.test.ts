@@ -128,31 +128,37 @@ describe('MutationLedger', () => {
     expect(store.rows.get(asMutationId('m-async'))?.result).toBe('{"id":"issue-1","title":"once"}')
   })
 
-  it('applyUnfenced: a replay arriving BEFORE the original resolves joins the same promise', async () => {
-    // A retry during a slow session command (POD-8100 keeps this join for the
-    // unfenced callers). Nothing is recorded yet when the second arrives, so only
-    // the in-flight map can catch it.
-    const { led } = ledger()
+  it('applyUnfenced orders nothing: two deliveries together both run; a later retry replays', async () => {
+    // POD-7832: no in-process join. A caller's "once" is a row of its own (a
+    // send's queue row, a start's record); the receipt only answers a retry
+    // that comes after it, and the first receipt stands.
+    const { led, store } = ledger()
     let runs = 0
-    let release: (v: string) => void = () => {}
-    const body = () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const body = async () => {
       runs += 1
-      return new Promise<string>((resolve) => {
-        release = resolve
-      })
+      const run = runs
+      await gate
+      return `run ${run}`
     }
 
     const aPending = led.applyUnfenced(asMutationId('m-batch'), 'sessions.sendText', body)
     const bPending = led.applyUnfenced(asMutationId('m-batch'), 'sessions.sendText', body)
-    await Promise.resolve()
-    expect(runs).toBe(1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(runs).toBe(2)
 
-    release('done')
-    const a = await aPending
-    const b = await bPending
-    expect(b.outcome).toBe('replayed')
-    expect(a.value).toBe('done')
-    expect(b.value).toBe('done')
+    release()
+    expect((await aPending).outcome).toBe('applied')
+    expect((await bPending).outcome).toBe('applied')
+    expect(store.rows.get(asMutationId('m-batch'))?.result).toBe('"run 1"')
+    expect(await led.applyUnfenced(asMutationId('m-batch'), 'sessions.sendText', body)).toEqual({
+      outcome: 'replayed',
+      value: 'run 1',
+    })
+    expect(runs).toBe(2)
   })
 
   it('a REJECTED async body records nothing, so the mutation stays retryable', async () => {
@@ -177,7 +183,7 @@ describe('MutationLedger', () => {
   })
 
   describe.each(['lookup', 'body', 'record'] as const)('applyUnfenced: %s failure', (stage) => {
-    it.each([false, true])('propagates and permits retry (joiner: %s)', async (withJoiner) => {
+    it('propagates and permits retry', async () => {
       const store = fakeStore()
       const failure = new Error(`${stage} unavailable`)
       let enter!: () => void
@@ -221,15 +227,10 @@ describe('MutationLedger', () => {
       const owner = led.applyUnfenced(id, 'sessions.create', body)
       await entered
       const joinerBody = vi.fn(() => 'must not run')
-      const pending = [owner]
-      if (withJoiner) pending.push(led.applyUnfenced(id, 'sessions.create', joinerBody))
-      // Observe every caller before triggering rejection. Leave the ledger's
-      // internal promise alone so Vitest detects an orphaned rejection itself.
-      const settled = Promise.allSettled(pending)
+      const settled = Promise.allSettled([owner])
       reject(failure)
-      expect(await settled).toEqual(pending.map(() => ({ status: 'rejected', reason: failure })))
+      expect(await settled).toEqual([{ status: 'rejected', reason: failure }])
       await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(joinerBody).not.toHaveBeenCalled()
       expect(lookup).toHaveBeenCalledTimes(1)
       expect(body).toHaveBeenCalledTimes(stage === 'lookup' ? 0 : 1)
       expect(record).toHaveBeenCalledTimes(stage === 'record' ? 1 : 0)
@@ -279,72 +280,6 @@ describe('MutationLedger', () => {
     )
     expect(runs).toBe(1)
     expect(store.rows.get(asMutationId('m-void'))?.result).toBe('null')
-  })
-})
-
-/** Each gate is an actual suspension in the check-run-record pass. The replay
- * enters before releasing the owner, never Promise.all([await a, await b]). */
-describe('MutationLedger.applyUnfenced async suspension admission', () => {
-  it.each([
-    'lookup',
-    'body',
-    'record',
-  ] as const)('joins a replay while the original is suspended at %s', async (stage) => {
-    let release = () => {}
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let entered = () => {}
-    const atGate = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const pause = async () => {
-      entered()
-      await blocked
-    }
-    const rows = new Map<MutationId, string>()
-    let lookups = 0
-    let runs = 0
-    let records = 0
-    const store: AppliedMutationStore = {
-      getAppliedMutation: async (id) => {
-        lookups += 1
-        const prior = rows.get(id)
-        if (stage === 'lookup') await pause()
-        return prior
-      },
-      recordAppliedMutation: async (id, _proc, result) => {
-        records += 1
-        if (stage === 'record') await pause()
-        if (!rows.has(id)) rows.set(id, result)
-      },
-    }
-    const led = new MutationLedger(store, () => 1_000, direct)
-    const id = asMutationId(`suspended-${stage}`)
-    // Lookup and recording cases deliberately use a synchronous body: it is
-    // the store's awaits, not just an async handler, that need admission.
-    const body = () => {
-      runs += 1
-      const value = { run: runs }
-      return stage === 'body' ? pause().then(() => value) : value
-    }
-    const original = led.applyUnfenced(id, 'sessions.sendText', body)
-    await atGate
-    const replay = led.applyUnfenced(id, 'sessions.sendText', body)
-    const lookupsWhileBlocked = lookups
-    release()
-    const [first, second] = await Promise.all([original, replay])
-
-    expect(lookupsWhileBlocked, 'replay must join before a second durable lookup').toBe(1)
-    expect(runs, 'one mutation body despite concurrent delivery').toBe(1)
-    expect(records, 'one durable receipt').toBe(1)
-    expect(first).toEqual({ outcome: 'applied', value: { run: 1 } })
-    expect(second).toEqual({ outcome: 'replayed', value: { run: 1 } })
-    expect(rows.get(id)).toBe('{"run":1}')
-    // Cleanup of the reservation must hand the next replay to durable storage.
-    expect(await led.applyUnfenced(id, 'sessions.sendText', body)).toEqual(second)
-    expect(lookups).toBe(2)
-    expect(runs).toBe(1)
   })
 })
 

@@ -71,11 +71,13 @@ import type { MutationId } from '@podium/model'
  *
  * {@link MutationLedger.applyUnfenced} is the exception, for a body that cannot
  * run inside a write transaction (it waits for a machine or changes a session
- * held in memory): receipt lookup, body, then receipt, each on its own. That is
- * PROCESS-LOCAL admission only: a delivery that arrives while the first one still
- * runs in THIS ledger joins it, and nothing orders deliveries on two processes.
- * Its callers' "once" across processes belongs to their own tasks (POD-8062,
- * POD-8064, the run command).
+ * held in memory): receipt lookup, body, then receipt, each on its own. It orders
+ * NOTHING, in this process or across processes: two deliveries that arrive
+ * together both run the body. Its receipt only lets a LATER retry replay the
+ * answer. Each caller's "once" is a row of its own (POD-7832): a chat send's
+ * queue row under its message id (POD-8062), a start's or a spawn's effect
+ * record, created through the sync write entry point under the envelope's
+ * mutation id and carrying the new session's id.
  *
  * ---------------------------------------------------------------------------
  * WHAT THIS DOES *NOT* DO — the ordering, which belongs to the caller
@@ -212,20 +214,6 @@ type Decision<T> =
   | { readonly kind: 'replayed'; readonly stored: string }
 
 export class MutationLedger {
-  /**
-   * The deliveries {@link applyUnfenced} runs, by mutation id, held through the
-   * receipt: a second delivery of the same id in THIS process joins the first
-   * one's answer instead of running the body again. Per ledger, and one ledger
-   * is built per workspace composition, so this is per workspace. Used by
-   * `applyUnfenced` only; `apply` is ordered by the workspace write lock.
-   *
-   * Remove with POD-8062 and POD-8064: once a message send, an answer and a
-   * session lifecycle command each own their "once" in the database (the
-   * message row's id, the answer, the run command's id), nothing calls
-   * `applyUnfenced` and this map goes with it.
-   */
-  private readonly inFlight = new Map<string, Promise<MutationApplication<unknown>>>()
-
   constructor(
     private readonly store: AppliedMutationStore,
     private readonly now: () => number,
@@ -293,12 +281,11 @@ export class MutationLedger {
    * receipt is looked up, the body runs, then the receipt is recorded, each on
    * its own.
    *
-   * Once per id only within this ledger: a delivery that arrives while the first
-   * still runs joins it ({@link inFlight}). Across two server processes nothing
-   * orders them, and a crash between body and receipt lets the retry run the
-   * body again. Each caller is listed with the task that will own its "once"
-   * (POD-8100 report): message sends and queued input POD-8062, answers
-   * POD-8064, session lifecycle commands the run command's id.
+   * Not once per id by itself (POD-7832): two deliveries that arrive together, in
+   * one server process or in two, both find no receipt and both run the body, and
+   * a crash between body and receipt lets the retry run it again. A caller comes
+   * here only when its body is once by a row of its own (see the file header);
+   * the receipt then only answers a later retry with the first answer.
    */
   async applyUnfenced<T>(
     mutationId: MutationId | undefined,
@@ -307,31 +294,13 @@ export class MutationLedger {
     options: MutationUnfencedOptions = {},
   ): Promise<MutationApplication<Awaited<T>>> {
     if (!mutationId) return { outcome: 'applied', value: await body() }
-
-    const inFlight = this.inFlight.get(mutationId)
-    if (inFlight !== undefined) {
-      return { outcome: 'replayed', value: (await inFlight).value as Awaited<T> }
+    const prior = await this.store.getAppliedMutation(mutationId, options.fallback)
+    if (prior !== undefined) {
+      return { outcome: 'replayed', value: await this.replay<Awaited<T>>(proc, prior, options) }
     }
-
-    // Establish the join point BEFORE the durable lookup yields. Two deliveries
-    // arriving together must not both observe a missing row and run the body.
-    const owner = (async (): Promise<MutationApplication<Awaited<T>>> => {
-      const prior = await this.store.getAppliedMutation(mutationId, options.fallback)
-      if (prior !== undefined) {
-        return { outcome: 'replayed', value: await this.replay<Awaited<T>>(proc, prior, options) }
-      }
-      const value = await body()
-      await this.record(mutationId, proc, value, options.compaction)
-      return { outcome: 'applied', value }
-    })()
-    // Share the promise the owner awaits: a derived value-only promise would
-    // reject unobserved when no concurrent delivery joins it.
-    this.inFlight.set(mutationId, owner)
-    try {
-      return await owner
-    } finally {
-      if (this.inFlight.get(mutationId) === owner) this.inFlight.delete(mutationId)
-    }
+    const value = await body()
+    await this.record(mutationId, proc, value, options.compaction)
+    return { outcome: 'applied', value }
   }
 
   /** A stored receipt's answer: its result, or the answer rebuilt from its digest. */

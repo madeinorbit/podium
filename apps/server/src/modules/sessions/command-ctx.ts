@@ -171,10 +171,8 @@ export async function sessionCommandCtx(
     ...machineSessionPorts(modules, commandSessions),
     credentialSwitch: modules.credentialSwitch,
     ownership: await ownershipSnapshotFromMachines(modules.machines),
-    // THE composition root's ledger (POD-382), never a fresh one: the plane's
-    // unfenced commands join a running delivery only within one ledger
-    // (`applyUnfenced`), so a replay arriving on the other transport while the
-    // original is still running would otherwise apply twice.
+    // THE composition root's ledger (POD-382), never a fresh one: one receipt
+    // store for every transport, so a retry on the other transport replays.
     mutations: modules.mutations,
     // The lifecycle routes onto `records.session.*` (POD-6356). Their
     // contracts are operator-only (tRPC and the in-process MCP; never the

@@ -62,17 +62,17 @@ export async function spawnAgentHandler(
 ): Promise<unknown> {
   // ONE CHILD PER REQUEST ID (POD-4763). The CLI mints the id before its first
   // attempt and repeats it only when no answer came back, so a repeat is
-  // answered with the child the first attempt started. The ledger joins a
-  // repeat that arrives while the first is still running.
+  // answered with the child the first attempt started.
   //
-  // On the sync write entry point (POD-6525) the entry point's own dedup by the
-  // same id is that ledger, and the spawn is a `session.launch` record.
+  // On the sync write entry point (POD-6525), which every transport takes, the
+  // entry point's own dedup by the same id decides that in its write
+  // transaction, and the spawn is a `session.launch` record.
   if (ctx.inEntry && ctx.deps.spawnRecord) return await spawnThroughRecord(ctx, input)
   const mutations = ctx.deps.mutations
   if (!input.requestId || !mutations) return await spawnOnce(ctx, input)
-  // Unfenced: the spawn starts a session on a machine, which must not hold the
-  // workspace's write transaction open. Once per id within this process only;
-  // across processes the spawn's "once" is its run command's (POD-8100).
+  // A gate without the entry point (a hand-built module set): unfenced, as the
+  // spawn starts a session on a machine, which must not hold the workspace's
+  // write transaction open. The receipt answers a later retry only (POD-7832).
   return (
     await mutations.applyUnfenced(asMutationId(input.requestId), 'mail.spawnAgent', () =>
       spawnOnce(ctx, input),

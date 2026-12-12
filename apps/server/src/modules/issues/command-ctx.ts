@@ -538,8 +538,10 @@ export class IssueCommandCtx {
 
   /**
    * {@link withMutation} for a body that cannot run inside a write transaction
-   * (`start`: git and a session on a machine). Once per id within this process
-   * only; its "once" across processes is the run command's (POD-8100 report).
+   * (`start`: git and a session on a machine). The receipt only answers a later
+   * retry; it orders nothing (POD-7832). A start's "once" is its `issue.begin`
+   * record, written through the sync write entry point under the command's
+   * mutation id, and the session id that record carries (`work-effects.ts`).
    */
   async withMutationUnfenced<T>(
     mutationId: MutationId | undefined,

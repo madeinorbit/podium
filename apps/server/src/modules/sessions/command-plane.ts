@@ -1325,10 +1325,11 @@ export async function dispatchSessionCommand<K extends SessionCommandKey>(
   // six lifecycle commands and identical-by-construction for the three that do.
   //
   // UNFENCED (POD-8100): a session command waits for a machine or changes the
-  // session held in memory, so it cannot run inside a write transaction. A
-  // retry during a slow command joins the first delivery in this process; the
-  // "once" across processes belongs to the sends' message row (POD-8062) and to
-  // the lifecycle commands' run command, not to this receipt.
+  // session held in memory, so it cannot run inside a write transaction. The
+  // receipt answers a later retry only and orders nothing (POD-7832): the "once"
+  // belongs to the sync write entry point that routes these commands (its
+  // receipt is decided in the write transaction), to the sends' message row
+  // (POD-8062) and to the launch records, not to this receipt.
   const mutationId = (input as { mutationId?: unknown }).mutationId
   const run = async () =>
     // The handlers' answers differ by command; the cast below names this command's.
