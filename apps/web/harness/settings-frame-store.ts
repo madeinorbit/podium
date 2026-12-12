@@ -382,6 +382,18 @@ if (populated) {
       },
     },
   ]
+  answers['updates.checkSpace.query'] = {
+    machines: [
+      {
+        machineId: 'builder',
+        name: 'Build machine',
+        targetVersion: '0.3.2',
+        status: 'enough',
+        checkedAt: Date.now(),
+        volumes: [],
+      },
+    ],
+  }
   const machines = [
     {
       id: 'studio',

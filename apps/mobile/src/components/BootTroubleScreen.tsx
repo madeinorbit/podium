@@ -53,7 +53,9 @@ export function BootTroubleScreen(
               ? 'Your server is behind this app. Update your server to continue.'
               : 'This app needs an update to continue.'}
         </Text>
-        <Text style={styles.body}>{props.notice.message}</Text>
+        <Text style={styles.body}>
+          {cloudMismatch ? 'Please try connecting to Podium Cloud again later.' : props.notice.message}
+        </Text>
         <PressableScale
           onPress={reload ? refreshToServedBuild : props.onRetry}
           style={styles.button}
