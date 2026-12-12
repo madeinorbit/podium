@@ -807,6 +807,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   // A CREDENTIAL AS A REQUEST CHANGES IT (POD-8190): rows, the provider's check and machine
   // commands. Its notices are the server's own writes, set off by a plain command; no session
   // port: what a running session does is the machine process's health service.
+  const providerFetch: FetchLike =
+    parts.credentialProviderFetch ?? workspaceFetch(parts.capabilities.mode)
   const credentialHealth: RequestCredentialHealth = new CredentialHealth({
     store,
     placements: new Placements({ store, now }),
@@ -816,10 +818,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       resolve: async (key) => await asSystemWrite(async () => await notices.resolveNotices(key)),
     },
     now,
-    ...(parts.credentialProviderFetch ? { fetch: parts.credentialProviderFetch } : {}),
+    fetch: providerFetch,
   })
-  const providerFetch: FetchLike =
-    parts.credentialProviderFetch ?? (async (input, init) => await fetch(input, init))
   const personMemory = new PersonMemoryService({
     facts: store.personMemory,
     sessions: store.sessions,
@@ -2214,7 +2214,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     chatgptSignIn: composeChatgptSignIn({
       store,
       now,
-      fetch: parts.credentialProviderFetch ?? workspaceFetch(parts.capabilities.mode),
+      fetch: providerFetch,
       // A sign-in again to an existing credential: the provider issued the tokens.
       afterRenew: async (record) =>
         await credentialRenewal.afterRenew(record, { providerChecked: true }),
