@@ -125,6 +125,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   )
   const provisionStart = performance.now()
   const workspaces = await provisionWorkspaces(database.url, ids, {
+    vaultKeyFile: cluster.vaultKeyFile,
     sameIds: options.sameIds === true,
     ...(options.pairing ? { pairing: options.pairing } : {}),
     ...(options.members ? { members: options.members } : {}),
@@ -136,7 +137,11 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   const bare =
     bareIds.length === 0
       ? []
-      : await provisionWorkspaces(database.url, bareIds, { bare: true, firstIndex: 100 })
+      : await provisionWorkspaces(database.url, bareIds, {
+          vaultKeyFile: cluster.vaultKeyFile,
+          bare: true,
+          firstIndex: 100,
+        })
   number('provision_ms', round(performance.now() - provisionStart))
   const holders = new Map<string, string>()
   const startMachine = async () => {

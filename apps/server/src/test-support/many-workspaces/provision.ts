@@ -96,6 +96,8 @@ export async function provisionWorkspaces(
     readonly firstIndex?: number
     /** Members besides the administrator, each with the role `member` (POD-8487). */
     readonly members?: number
+    /** The run's vault key file (`Cluster.vaultKeyFile`): the processes' own. */
+    readonly vaultKeyFile?: string
   } = {},
 ): Promise<ProvisionedWorkspace[]> {
   const selfHosted = options.selfHosted === true
@@ -103,6 +105,7 @@ export async function provisionWorkspaces(
   const firstIndex = options.firstIndex ?? 0
   const database = await StoreDatabase.open(location, null, {
     ...(selfHosted ? { bootWorkspace: asWorkspaceId(ids[0] as string), migrateAtBoot: true } : {}),
+    ...(options.vaultKeyFile === undefined ? {} : { vaultKeyFile: options.vaultKeyFile }),
     wakeUp: storeWakeUpOptions(),
   })
   const provisioned: ProvisionedWorkspace[] = []
@@ -257,7 +260,8 @@ export async function provisionWorkspaces(
   } finally {
     await database.close()
   }
-  if (options.bare !== true) await checkProvisioned(location, provisioned, selfHosted)
+  if (options.bare !== true)
+    await checkProvisioned(location, provisioned, selfHosted, options.vaultKeyFile)
   return provisioned
 }
 
@@ -269,9 +273,11 @@ async function checkProvisioned(
   location: string,
   provisioned: readonly ProvisionedWorkspace[],
   selfHosted: boolean,
+  vaultKeyFile: string | undefined,
 ): Promise<void> {
   const database = await StoreDatabase.open(location, null, {
     ...(selfHosted ? { bootWorkspace: provisioned[0]?.id, migrateAtBoot: false } : {}),
+    ...(vaultKeyFile === undefined ? {} : { vaultKeyFile }),
     wakeUp: storeWakeUpOptions(),
   })
   try {

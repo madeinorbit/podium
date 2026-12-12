@@ -197,13 +197,22 @@ export class Cluster {
     private readonly databaseUrl: string | undefined,
   ) {
     mkdirSync(join(options.root, 'logs'), { recursive: true })
-    const keyPath = join(options.root, 'vault.key')
+    const keyPath = this.vaultKeyFile
     if (databaseUrl !== undefined && !existsSync(keyPath)) {
       writeFileSync(keyPath, `${randomBytes(32).toString('base64')}\n`, {
         flag: 'wx',
         mode: 0o600,
       })
     }
+  }
+
+  /**
+   * The vault's outside key file every process of the run shares. Whatever else opens the
+   * database (provisioning) opens it with this file too: the first opener mints the install's
+   * vault key wrapped by its file (POD-8454), and a process on another file cannot open it.
+   */
+  get vaultKeyFile(): string {
+    return join(this.options.root, 'vault.key')
   }
 
   of(kind: ProcessKind): HarnessProcess[] {
@@ -229,7 +238,7 @@ export class Cluster {
     const env: Record<string, string> = {
       ...baseEnv(),
       PODIUM_STATE_DIR: stateDir,
-      PODIUM_VAULT_KEY_FILE: join(this.options.root, 'vault.key'),
+      PODIUM_VAULT_KEY_FILE: this.vaultKeyFile,
       PODIUM_DEVELOPMENT: '1',
       PODIUM_HOST: '127.0.0.1',
       PODIUM_MODE: 'all-in-one',

@@ -95,7 +95,9 @@ async function hostedRun(options: HostedOptions): Promise<void> {
   let drivers: WorkspaceDriver[] = []
   try {
     const provisionStart = performance.now()
-    const workspaces = await provisionWorkspaces(database.url, ids)
+    const workspaces = await provisionWorkspaces(database.url, ids, {
+      vaultKeyFile: cluster.vaultKeyFile,
+    })
     number('provision_ms', round(performance.now() - provisionStart))
 
     // ACCEPTANCE 1: the shape.
@@ -769,7 +771,7 @@ async function selfHostedRun(root: string): Promise<void> {
   const [workspace] = (await provisionWorkspaces(
     join(stateDir, 'podium.db'),
     [SELF_HOSTED_WORKSPACE_ID],
-    { selfHosted: true },
+    { selfHosted: true, vaultKeyFile: cluster.vaultKeyFile },
   )) as [ProvisionedWorkspace]
   delete process.env.PODIUM_STATE_DIR
   const router = new TestRouter()
