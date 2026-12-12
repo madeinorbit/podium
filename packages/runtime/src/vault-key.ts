@@ -154,22 +154,35 @@ function unseal(key: Buffer, wrapped: Buffer): Buffer {
  * it. A missing file is created (0600, in a 0700 directory when that is new) on the
  * first `wrap` only, which the vault calls only when it has no data key yet. An
  * `unwrap` against a missing file fails and creates nothing: a vault whose key is
- * lost must not silently get a new one.
+ * lost must not silently get a new one. With `createIfMissing: false` (hosted), a
+ * missing file fails immediately and this provider never creates a key.
  */
-export async function fileKeyProvider(path: string): Promise<KeyProvider> {
+export async function fileKeyProvider(
+  path: string,
+  options: { createIfMissing?: boolean } = {},
+): Promise<KeyProvider> {
   let key: Buffer | null = existsSync(path) ? readKeyFile(path) : null
   const missing = (): VaultKeyError =>
     new VaultKeyError(
       path,
       'missing',
-      `The vault key file ${path} is missing. Restore it from your backup, or set PODIUM_VAULT_KEY_FILE to where it is.`,
+      options.createIfMissing === false
+        ? `The vault key file ${path} is missing. Set PODIUM_VAULT_KEY_FILE to the shared key file provisioned for every hosted process. Automatic vault key creation is disabled.`
+        : `The vault key file ${path} is missing. Restore it from your backup, or set PODIUM_VAULT_KEY_FILE to where it is.`,
     )
+  if (!key && options.createIfMissing === false) throw missing()
   return {
     get keyId() {
       return key ? keyIdOf(key) : 'file:absent'
     },
     async wrap(dataKey: Buffer): Promise<Buffer> {
-      key ??= existsSync(path) ? readKeyFile(path) : createKeyFile(path)
+      if (!key) {
+        if (existsSync(path)) key = readKeyFile(path)
+        else {
+          if (options.createIfMissing === false) throw missing()
+          key = createKeyFile(path)
+        }
+      }
       return seal(key, dataKey)
     },
     async unwrap(wrapped: Buffer): Promise<Buffer> {

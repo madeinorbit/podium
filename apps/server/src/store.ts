@@ -281,6 +281,8 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
   queryOnly?: boolean
   /** The vault's outside key file. Default: `resolveVaultKeyPath` for this instance. */
   vaultKeyFile?: string
+  /** Hosted processes require the shared key before opening the database and never mint one. */
+  createVaultKey?: boolean
   /** Test seams for destroying the old plaintext keys (`store/legacy-plaintext.ts`). */
   legacyPlaintext?: LegacyPlaintextOptions
   /**
@@ -429,6 +431,10 @@ export class StoreDatabase {
       onReportFailure: (error) => log.error('transaction watchdog sink failed', { err: error }),
     },
   ): Promise<StoreDatabase> {
+    const vaultKeyPath =
+      options.vaultKeyFile ?? resolveVaultKeyPath(process.env, resolveInstanceId(process.env))
+    const createVaultKey = options.createVaultKey ?? true
+    if (!createVaultKey) await fileKeyProvider(vaultKeyPath, { createIfMissing: false })
     /**
      * The executor's report sinks, defined ONCE for every engine and for both of a
      * SQLite file's connections (migration, then runtime): a connection that logged
@@ -491,8 +497,8 @@ export class StoreDatabase {
       if (lifecycle.applied.length > 0)
         log.info('applied migrations', { applied: lifecycle.applied })
       store = new StoreDatabase(location, hostMachine, lifecycle, options.wakeUp ?? {}, {
-        vaultKeyPath:
-          options.vaultKeyFile ?? resolveVaultKeyPath(process.env, resolveInstanceId(process.env)),
+        vaultKeyPath,
+        createVaultKey,
         queryOnly: options.queryOnly === true || options.readOnly === true,
         legacyPlaintext: options.legacyPlaintext ?? {},
         secondWriter: options.secondWriter === true,
@@ -559,6 +565,7 @@ export class StoreDatabase {
      */
     private readonly vaultBoot: {
       readonly vaultKeyPath: string
+      readonly createVaultKey: boolean
       readonly queryOnly: boolean
       readonly legacyPlaintext: LegacyPlaintextOptions
       readonly secondWriter: boolean
@@ -744,7 +751,7 @@ export class StoreDatabase {
     this.workspaces.set(bootWorkspace, Promise.resolve(store))
     await store.refuseAndRepair()
     const vaultStarted = performance.now()
-    await store.openVault(this.vaultBoot.vaultKeyPath, queryOnly)
+    await store.openVault(this.vaultBoot.vaultKeyPath, queryOnly, this.vaultBoot.createVaultKey)
     // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
     if (!queryOnly && this.lifecycle.legacyIdentityStorage) {
       await store.importLegacyCredentials()
@@ -859,7 +866,11 @@ export class StoreDatabase {
       try {
         // A reader (POD-7766) repairs and seeds nothing: the writers did, and it cannot.
         if (this.vaultBoot.readOnly !== true) await store.refuseAndRepair()
-        await store.openVault(this.vaultBoot.vaultKeyPath, this.vaultBoot.queryOnly)
+        await store.openVault(
+          this.vaultBoot.vaultKeyPath,
+          this.vaultBoot.queryOnly,
+          this.vaultBoot.createVaultKey,
+        )
       } catch (error) {
         // A workspace nobody provisioned has no feed row, and a Postgres store refuses
         // its first transaction there (contract C4). Say that, not the statement it hit.
@@ -1693,14 +1704,14 @@ export class SessionStore {
 
   /**
    * Open the vault, then seal the server secrets it protects and move the keys
-   * stored before it. A missing or unusable key never fails the boot: the vault
+   * stored before it. On self-hosted, a missing or unusable key never fails the boot: the vault
    * reports why (`podium vault status`) and the credentials it holds read
    * "needs attention". A read-only (recovery) boot writes nothing.
    */
-  async openVault(keyPath: string, readOnly: boolean): Promise<void> {
+  async openVault(keyPath: string, readOnly: boolean, createKeyIfMissing = true): Promise<void> {
     const vault = await Vault.open({
       keyPath,
-      provider: () => fileKeyProvider(keyPath),
+      provider: () => fileKeyProvider(keyPath, { createIfMissing: createKeyIfMissing }),
       store: {
         readVaultKey: () => this.credentials.readVaultKey(),
         insertVaultKeyIfAbsent: (keyId, wrapped) =>

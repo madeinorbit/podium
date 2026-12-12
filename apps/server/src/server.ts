@@ -777,6 +777,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // background worker opens its own connections on the same location.
   const databaseLocation = storeLocation(process.env, config)
   const database = await StoreDatabase.open(databaseLocation, hostMachine, {
+    createVaultKey: !hosted,
     queryOnly: recoveryOnly,
     // A hosted store opens with no boot workspace: its workspaces open on demand (POD-8089).
     ...(hosted ? {} : { bootWorkspace: SELF_HOSTED_WORKSPACE_ID }),
@@ -2372,6 +2373,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         placement === 'child' || placement.command === undefined
           ? () =>
               backgroundWorkerCommand({
+                mode: capabilities.mode,
                 location: databaseLocation,
                 hostMachine,
                 // On Windows the local pipe is a loopback port with a secret, which the child
@@ -2402,7 +2404,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     void jobsStarting
     // THE SYNC CHILD (POD-7767): one Sync process of its own, started once the database is booted
     // and this listener is bound. It reads the database the boot migrated, on a private socket.
-    children.startSyncChild(() => productionSyncChildCommand())
+    children.startSyncChild(() => productionSyncChildCommand({ mode: capabilities.mode }))
     // Bootstrap reads have their own thread; jobs run in the background worker process.
     syncWorkerStarting = (async () => {
       if (rehearsal) return

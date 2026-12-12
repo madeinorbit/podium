@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { on, once } from 'node:events'
-import { cp, lstat, mkdtemp, rm } from 'node:fs/promises'
+import { cp, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1287,6 +1287,12 @@ export async function startCoreTestCluster(
   }
 
   try {
+    if (!copyOf && !selfHosted) {
+      await writeFile(join(root, 'vault.key'), `${randomBytes(32).toString('base64')}\n`, {
+        flag: 'wx',
+        mode: 0o600,
+      })
+    }
     if (copyOf) {
       await cp(join(copyOf.root, 'vault.key'), join(root, 'vault.key')).catch(() => undefined)
       await cp(join(copyOf.root, '0'), join(root, '0'), {

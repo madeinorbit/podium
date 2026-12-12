@@ -64,6 +64,7 @@ import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { type ServerMode, serverCapabilities } from './server-mode'
 import {
   STORE_SECOND_WRITER_ENV,
   StoreDatabase,
@@ -76,6 +77,8 @@ const log = createLogger('server:background-worker')
 
 /** Set to `1` in the child's environment: the entry runs the background worker. */
 export const BACKGROUND_WORKER_ENV = 'PODIUM_BACKGROUND_WORKER'
+/** The parent's deployment mode, carried to its supervised worker. */
+export const BACKGROUND_WORKER_MODE_ENV = 'PODIUM_BACKGROUND_WORKER_MODE'
 /** The parent's host machine id, so the child never mints one. */
 export const BACKGROUND_WORKER_HOST_MACHINE_ENV = 'PODIUM_BACKGROUND_WORKER_HOST_MACHINE'
 /**
@@ -90,6 +93,8 @@ export const BACKGROUND_WORKER_HEARTBEAT_ENV = 'PODIUM_BACKGROUND_WORKER_HEARTBE
 export const BACKGROUND_WORKER_STOP_BOUND_MS = 5_000
 
 export interface BackgroundWorkerOptions {
+  /** Hosted workers require the deployment's shared vault key. Default: self-hosted. */
+  readonly mode?: ServerMode
   /** The store's location: a SQLite file path or a Postgres URL. */
   readonly location: string
   readonly hostMachine: HostMachine
@@ -145,6 +150,7 @@ export async function startBackgroundWorker(
   const bootWorkspace =
     storeEngineFor(options.location) === 'pg' ? undefined : SELF_HOSTED_WORKSPACE_ID
   const database = await StoreDatabase.open(options.location, options.hostMachine, {
+    createVaultKey: options.mode !== 'hosted',
     ...(bootWorkspace === undefined ? {} : { bootWorkspace }),
     // Migrating is the serving process's boot (SQLite) or the deploy step (Postgres).
     migrateAtBoot: false,
@@ -297,6 +303,7 @@ export async function startBackgroundWorker(
  * app) and `bun` in a source checkout, where the CLI's source entry follows.
  */
 export function backgroundWorkerCommand(input: {
+  readonly mode?: ServerMode
   readonly location: string
   readonly hostMachine: HostMachine
   readonly env?: NodeJS.ProcessEnv
@@ -315,6 +322,7 @@ export function backgroundWorkerCommand(input: {
     // Not the parent's own lifecycle line or supervisor: the child's line is its own.
     ...withoutLifecycleChannel(unsupervisedEnv({ ...(input.env ?? process.env) })),
     [BACKGROUND_WORKER_ENV]: '1',
+    [BACKGROUND_WORKER_MODE_ENV]: input.mode ?? 'self-hosted',
     ...(input.hostMachine ? { [BACKGROUND_WORKER_HOST_MACHINE_ENV]: input.hostMachine.id } : {}),
     ...(storeEngineFor(input.location) === 'pg' ? {} : { [STORE_SECOND_WRITER_ENV]: '1' }),
   }
@@ -347,11 +355,15 @@ export function withServedEffectKinds(
 export async function runBackgroundWorkerChildIfRequested(
   env: NodeJS.ProcessEnv = process.env,
   options: {
+    readonly mode?: ServerMode
     readonly workspaces?: BackgroundWorkerWorkspaces
     readonly identity?: IdentitySeam
   } = {},
 ): Promise<boolean> {
   if (env[BACKGROUND_WORKER_ENV] !== '1') return false
+  const mode = serverCapabilities({
+    mode: options.mode ?? (env[BACKGROUND_WORKER_MODE_ENV] as ServerMode | undefined),
+  }).mode
   const { loadConfig } = await import('@podium/runtime/config')
   const { storeLocation } = await import('./store')
   const location = storeLocation(env, loadConfig())
@@ -389,6 +401,7 @@ export async function runBackgroundWorkerChildIfRequested(
   process.once('SIGTERM', () => stop('SIGTERM'))
   process.once('SIGINT', () => stop('SIGINT'))
   worker = await startBackgroundWorker({
+    mode,
     location,
     hostMachine: machine ? { id: asMachineId(machine) } : null,
     secondWriter: storeIsSecondWriter(location, env),

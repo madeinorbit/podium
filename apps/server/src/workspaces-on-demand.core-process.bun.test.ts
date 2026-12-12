@@ -34,7 +34,8 @@
  * - acceptance 9: M's `/version` before, during and after A is live; the store is released.
  */
 import { expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -832,6 +833,10 @@ test.each(
   ENGINES,
 )("%s: a process whose key cannot open A's vault does not serve A; B is served (acceptance 6)", async (engine) => {
   const dir = await mkdtemp(join(tmpdir(), 'podium-vault-'))
+  await writeFile(join(dir, 'other-vault.key'), `${randomBytes(32).toString('base64')}\n`, {
+    flag: 'wx',
+    mode: 0o600,
+  })
   const env = { [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`, [ON_DEMAND_IDLE_DROP_MS_ENV]: '60000' }
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 2,

@@ -300,6 +300,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
   const trustedProxyHops = options.trustedProxyHops ?? 0
   const started = new Set<string>()
   const database = await StoreDatabase.open(options.location, hostMachine, {
+    createVaultKey: mode !== 'hosted',
     readOnly: true,
     // READ LEASES PER WORKSPACE (POD-8093): hosted, Postgres.
     ...(mode === 'hosted' ? { workspaceReadLeases: { exempt: () => false } } : {}),

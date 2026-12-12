@@ -38,7 +38,7 @@ import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
-import type { ServerMode } from './server-mode'
+import { type ServerMode, serverCapabilities } from './server-mode'
 import { storeEngineFor } from './store-database'
 import type { SyncPrivateListener, SyncProcessHandle } from './sync-process'
 
@@ -46,6 +46,8 @@ const log = createLogger('server:sync-child')
 
 /** Set to `1` in the child's environment: the entry runs the Sync child. */
 export const SYNC_CHILD_ENV = 'PODIUM_SYNC_CHILD'
+/** The parent's deployment mode, carried to its supervised Sync child. */
+export const SYNC_CHILD_MODE_ENV = 'PODIUM_SYNC_CHILD_MODE'
 /** The effect kinds the server serves, as JSON, for the `kindTokens` of a welcome. */
 export const SYNC_CHILD_EFFECT_KINDS_ENV = 'PODIUM_SYNC_CHILD_EFFECT_KINDS'
 /** Windows only: the secret of this child start, required on every request to it. */
@@ -115,6 +117,7 @@ export async function prepareSyncChildSocket(path: string): Promise<void> {
  */
 export function syncChildCommand(
   input: {
+    readonly mode?: ServerMode
     readonly env?: NodeJS.ProcessEnv
     readonly execPath?: string
     readonly compiled?: boolean
@@ -133,6 +136,7 @@ export function syncChildCommand(
     // Not the parent's own lifecycle line or supervisor: the child's line is its own.
     ...withoutLifecycleChannel(unsupervisedEnv({ ...(input.env ?? process.env) })),
     [SYNC_CHILD_ENV]: '1',
+    [SYNC_CHILD_MODE_ENV]: input.mode ?? 'self-hosted',
     // A secret made for this start: a restart reads the command again and gets a new one.
     ...(syncChildUsesUnixSocket(input.platform)
       ? {}
@@ -183,7 +187,9 @@ export async function runSyncChildIfRequested(
   const { storeLocation } = await import('./store')
   const { startSyncProcess } = await import('./sync-process')
   const location = storeLocation(env, loadConfig())
-  const mode = overrides.mode ?? 'self-hosted'
+  const mode = serverCapabilities({
+    mode: overrides.mode ?? (env[SYNC_CHILD_MODE_ENV] as ServerMode | undefined),
+  }).mode
   const lifecycle = connectLifecycleChannel({
     role: 'server',
     version: captureServerBuildVersion(),

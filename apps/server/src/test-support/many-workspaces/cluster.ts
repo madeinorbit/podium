@@ -16,7 +16,15 @@
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -168,6 +176,13 @@ export class Cluster {
     private readonly databaseUrl: string | undefined,
   ) {
     mkdirSync(join(options.root, 'logs'), { recursive: true })
+    const keyPath = join(options.root, 'vault.key')
+    if (databaseUrl !== undefined && !existsSync(keyPath)) {
+      writeFileSync(keyPath, `${randomBytes(32).toString('base64')}\n`, {
+        flag: 'wx',
+        mode: 0o600,
+      })
+    }
   }
 
   of(kind: ProcessKind): HarnessProcess[] {
