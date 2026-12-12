@@ -1446,10 +1446,7 @@ export class MessageDeliveryService {
   }
 
   /** One hand-on after a commit; a failed attempt leaves its row to the delivery job. */
-  private async handOn(
-    message: MessageRow,
-    cooldowns?: Map<string, number>,
-  ): Promise<void> {
+  private async handOn(message: MessageRow, cooldowns?: Map<string, number>): Promise<void> {
     try {
       await this.attemptDelivery(this.deps.writers.delivery, message, {
         viaSweep: true,

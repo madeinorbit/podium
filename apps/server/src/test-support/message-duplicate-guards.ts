@@ -118,7 +118,7 @@ export const MESSAGE_DUPLICATE_GUARD_SCENARIOS: Readonly<Record<string, EffectOn
       )
     ).map((row) => row.id),
   })),
-  'messages.duplicate-confirm': scenario(async (store, messages) => {
+  'messages.duplicate-confirm': scenario(async (_store, messages) => {
     await messages.onQueuedInputApplied(DUPLICATE_MESSAGE, DUPLICATE_SESSION)
     return await messages.handOnOf(DUPLICATE_MESSAGE)
   }),
@@ -133,7 +133,7 @@ export const MESSAGE_DUPLICATE_GUARD_SCENARIOS: Readonly<Record<string, EffectOn
     })
     return await messages.retractOf(RETRACT_MESSAGE)
   }),
-  'messages.duplicate-retract-finish': scenario(async (store, messages) =>
-    await messages.cancel(writer(store), RETRACT_MESSAGE),
+  'messages.duplicate-retract-finish': scenario(
+    async (store, messages) => await messages.cancel(writer(store), RETRACT_MESSAGE),
   ),
 }
