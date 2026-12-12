@@ -1,6 +1,7 @@
 // workspace-scoped (POD-6959)
 import type { BlobKey } from '@podium/blob-store'
 import { and, asc, eq, lte, or, sql } from 'drizzle-orm'
+import { dialectOf } from './executor/dialect-prepared'
 import {
   inListOf,
   inListSize,
@@ -21,24 +22,33 @@ export interface BlobDeletion {
   dueAt: number
 }
 
-const enqueue = preparedFamily((db, t, size: number) =>
-  db
+/** One JSON parameter carries distinct targets; neither engine issues per-key inserts. */
+const enqueue = prepared((db, t) => {
+  const pg = dialectOf(db) === 'pg'
+  const field = (name: string) =>
+    pg ? sql`r.${sql.identifier(name)}` : sql`json_extract(r.value, ${`$.${name}`})`
+  const rows = pg
+    ? sql`json_to_recordset(CAST(${sql.placeholder('rows')} AS json)) AS r(key text, prefix boolean)`
+    : sql`json_each(${sql.placeholder('rows')}) AS r`
+  const selected = db
+    .select({
+      workspaceId: sql`${WORKSPACE}`.as('workspace_id'),
+      key: sql`${field('key')}`.as('key'),
+      isPrefix: sql`${field('prefix')}`.as('is_prefix'),
+      requestedAt: sql`CAST(${sql.placeholder('requestedAt')} AS bigint)`.as('requested_at'),
+      dueAt: sql`CAST(${sql.placeholder('dueAt')} AS bigint)`.as('due_at'),
+    })
+    .from(rows)
+    .where(sql`true`)
+  return db
     .insert(t.blobDeletions)
-    .values(
-      Array.from({ length: size }, (_, i) => ({
-        workspaceId: WORKSPACE,
-        key: sql.placeholder(`key${i}`),
-        isPrefix: sql.placeholder(`prefix${i}`),
-        requestedAt: sql.placeholder('requestedAt'),
-        dueAt: sql.placeholder('dueAt'),
-      })),
-    )
+    .select(selected as never)
     .onConflictDoUpdate({
       target: [t.blobDeletions.workspaceId, t.blobDeletions.key, t.blobDeletions.isPrefix],
       set: { requestedAt: sql`excluded.requested_at`, dueAt: sql`excluded.due_at` },
     })
-    .prepare(),
-)
+    .prepare()
+})
 
 const due = prepared((db, t) =>
   db
@@ -127,20 +137,14 @@ export class BlobDeletionsRepository {
     requestedAt: number,
     dueAt: number,
   ): Promise<void> {
-    // Power-of-two chunks keep the prepared family small, without duplicate upsert targets
-    // (Postgres refuses those). A workspace can request the same key and its prefix together.
+    // Postgres refuses duplicate upsert targets in one statement.
     const unique = [...new Map(rows.map((r) => [`${r.isPrefix}:${r.key}`, r])).values()]
-    for (let offset = 0; offset < unique.length; ) {
-      const size = 2 ** Math.floor(Math.log2(Math.min(256, unique.length - offset)))
-      const batch = unique.slice(offset, offset + size)
-      offset += size
-      const values: Record<string, string | number | boolean> = { requestedAt, dueAt }
-      batch.forEach((r, i) => {
-        values[`key${i}`] = r.key
-        values[`prefix${i}`] = r.isPrefix
-      })
-      await enqueue(this.db, batch.length).run(values)
-    }
+    if (unique.length === 0) return
+    await enqueue(this.db).run({
+      rows: JSON.stringify(unique.map((r) => ({ key: r.key, prefix: r.isPrefix }))),
+      requestedAt,
+      dueAt,
+    })
   }
 
   async due(now: number, limit = 500): Promise<BlobDeletion[]> {

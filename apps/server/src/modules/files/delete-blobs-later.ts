@@ -1,5 +1,4 @@
 import { type BlobKey, type BlobStore, blobKey } from '@podium/blob-store'
-import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { SessionStore } from '../../store'
 import { currentScope } from '../../store/executor/context'
@@ -15,7 +14,6 @@ export interface BlobDeletions {
   transact: TransactionRunner
   delete(targets: BlobDeletionTargets): Promise<void>
 }
-const log = createLogger('server:blob-deletion')
 
 /** Storage is resolved and touched only after the caller's transaction commits. */
 async function deleteAfterCommit(
@@ -23,15 +21,11 @@ async function deleteAfterCommit(
   targets: BlobDeletionTargets,
 ): Promise<void> {
   const remove = async () => {
-    try {
-      const source = files()
-      if ('prefix' in targets) {
-        for await (const entry of source.list(targets.prefix)) await source.delete(entry.key)
-      } else {
-        for (const key of targets) await source.delete(key)
-      }
-    } catch (error) {
-      log.warn('blob deletion failed; the orphan audit will retry', { err: describeError(error) })
+    const source = files()
+    if ('prefix' in targets) {
+      for await (const entry of source.list(targets.prefix)) await source.delete(entry.key)
+    } else {
+      for (const key of targets) await source.delete(key)
     }
   }
   if (currentScope().kind === 'transaction') afterCommit(remove, 'blob.delete-after-commit')
@@ -55,14 +49,14 @@ export async function deleteBlobsLater(
       : targets.map((key) => ({ key: blobKey(key), isPrefix: false }))
   if (rows.length === 0) return
   const delayDays = options.delayDays ?? blobDeleteDelayDays()
+  if (delayDays === 0) {
+    await deleteAfterCommit(
+      () => options.files ?? fileJobStorage(tx.database).files.forWorkspace(workspaceId),
+      targets,
+    )
+    return
+  }
   await tx.queries.createOrJoinTransaction(async () => {
-    if (delayDays === 0) {
-      await deleteAfterCommit(
-        () => options.files ?? fileJobStorage(tx.database).files.forWorkspace(workspaceId),
-        targets,
-      )
-      return
-    }
     const requestedAt = (options.now ?? Date.now)(),
       dueAt = requestedAt + delayDays * 86_400_000
     await tx.blobDeletions.enqueue(rows, requestedAt, dueAt)

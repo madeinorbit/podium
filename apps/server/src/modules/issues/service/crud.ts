@@ -755,8 +755,7 @@ export class IssueCrudModule {
     return current && current.claimed?.issueId !== issueId ? undefined : bytes
   }
 
-  /** artifact-remove that also deletes the snapshot's store dir.
-   *  The dir delete is best-effort AFTER the committed panel update. */
+  /** Artifact removal and its blob deletion request share the panel transaction. */
   async panelArtifactRemove(
     writer: IssueWriter,
     id: string,
@@ -1757,14 +1756,11 @@ export class IssueCrudModule {
         // a half-deleted issue must never be observable.
         await this.store.deps.store.sessions.detachTombstonesFromIssue(scope, id)
         await this.store.deps.store.issues.deleteIssue(id)
+        // A restored draft must still find its files; retain the prefixes with its removal.
+        // Keep them when an upload could not be handed back: they may hold its only copy.
         if (!opts?.keepArtifacts) await this.store.deps.artifacts?.removeIssue(id)
       },
     })
-    // Hard delete: drop any artifact snapshots too (, best-effort).
-    // Awaited: a retry that reuses the client-minted id must not move files
-    // into a directory this is still deleting (POD-2148).
-    // Kept when a chat upload could not be handed back: the dir may hold its
-    // only copy, and a retry under this id re-adopts it in place.
   }
 
   /** Build the issue half of a cross-aggregate restore without exposing the row

@@ -30,6 +30,7 @@ const stopped = new Error('holder lost')
 const stores: SessionStore[] = []
 const handles = new WeakMap<object, Map<string, BlobStore>>()
 afterEach(async () => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
   for (const store of stores.splice(0)) await store.close()
 })
@@ -183,6 +184,30 @@ async function fixture(given?: SessionStore, storage = new MemoryBlobStorage()) 
 }
 
 describe('durable chat upload moves', () => {
+  it('retains the source and commits its delayed deletion with a completed move', async () => {
+    vi.stubEnv('PODIUM_BLOB_DELETE_DELAY_DAYS', '14')
+    const f = await fixture()
+    await f.begin()
+    // A failed finish rolls back both the move state and the deletion request.
+    const enqueue = f.store.blobDeletions.enqueue.bind(f.store.blobDeletions)
+    const spy = vi
+      .spyOn(f.store.blobDeletions, 'enqueue')
+      .mockImplementationOnce(async (...args) => {
+        await enqueue(...args)
+        f.fault.arm()
+      })
+    await expect(f.run()).rejects.toBeInstanceOf(TransactionFaultError)
+    spy.mockRestore()
+    expect(await f.store.blobDeletions.nextDue()).toBeUndefined()
+    expect((await f.store.pendingUploads.get(f.row.id))?.move).toBe('claiming')
+    await f.run()
+    expect(await f.places()).toBe(2)
+    expect((await f.store.pendingUploads.get(f.row.id))?.move).toBeUndefined()
+    const rows = await f.store.blobDeletions.due(Number.MAX_SAFE_INTEGER)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.key).toBe(f.pending.fileKey(f.row))
+    expect(rows[0]!.dueAt - rows[0]!.requestedAt).toBe(14 * 86_400_000)
+  })
   it('is the sole held worker with the required recovery and retry limits', async () => {
     const f = await fixture()
     expect(f.kind).toMatchObject({

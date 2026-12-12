@@ -170,8 +170,8 @@ export class PendingUploadStore {
   }
 
   /**
-   * Delete everything older than `maxAgeMs`: the bytes (a claimed upload's
-   * leftover source included), then the row. A failed delete, such as a
+   * Delete everything older than `maxAgeMs`: request removal of the bytes (a claimed
+   * upload's leftover source included) in the row's transaction. A failed delete, such as a
    * server-transfer fence on the local disk, ends the pass rather than failing
    * it: the next one picks up the rest.
    */
@@ -190,8 +190,8 @@ export class PendingUploadStore {
         }
         try {
           await this.deletions.transact(async () => {
-            await this.records.delete(upload.id)
             if (key !== undefined) await this.deletions.delete([key])
+            await this.records.delete(upload.id)
           })
           removed += 1
         } catch {

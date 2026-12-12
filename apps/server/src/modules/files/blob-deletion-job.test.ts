@@ -6,6 +6,7 @@ import type { SessionStore } from '../../store'
 import { currentScope } from '../../store/executor/context'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { countStatements } from '../../test-support/statement-count'
 import { PendingUploadStore } from '../issues/pending-uploads'
 import { createJobKinds } from '../jobs/kinds'
 import { blobDeleteDelayDays } from './blob-delete-delay'
@@ -95,6 +96,16 @@ async function fixture() {
 }
 
 describe('ordinary file retention', () => {
+  it('enqueues a batch and its job in two statements at 5 and 200 keys', async () => {
+    const f = await fixture()
+    for (const size of [5, 200]) {
+      const keys = Array.from({ length: size }, (_, i) => blobKey(`artifacts/i/a/${i}`))
+      await f.store.transact(async () => {
+        const tally = await countStatements(f.store, () => f.queue(keys))
+        expect(tally.statements).toBe(2)
+      })
+    }
+  })
   it('defaults to immediate deletion and validates the shared retention setting', () => {
     expect(blobDeleteDelayDays({})).toBe(0)
     expect(blobDeleteDelayDays({ PODIUM_BLOB_DELETE_DELAY_DAYS: '14' })).toBe(14)
