@@ -468,7 +468,10 @@ describe.runIf(testStoreEngine() === 'pg')('hosted identity notices across proce
         }),
       { timeout: 10_000, interval: 20 },
     )
-    expect(identityRuns(IDENTITY_MEMBERSHIP_CATCH_UP.kind)?.done).toBeGreaterThan(caughtUp)
+    // By the worker's job: a run is counted once its commit returned.
+    await vi.waitFor(() =>
+      expect(identityRuns(IDENTITY_MEMBERSHIP_CATCH_UP.kind)?.done).toBeGreaterThan(caughtUp),
+    )
     // No reload: the same data load, the same store, the one listen.
     expect(machine.hosts.data.counts().loads).toBe(loads)
     expect(machine.hosts.data.loaded(A)?.store).toBe(store)
@@ -498,10 +501,16 @@ describe.runIf(testStoreEngine() === 'pg')('hosted identity notices across proce
         expect(await invitationById(control.runtime.db()).run({ id: 'expires-soon' })).toEqual([]),
       { timeout: 10_000, interval: 20 },
     )
-    await vi.waitFor(() => expect(worker.identityRunner?.diagnostics().running).toBe(0))
-    expect(identityRuns(IDENTITY_SEPARATE_INVITATION_EXPIRY.kind)).toMatchObject({
-      runs: 2,
-      done: 2,
-    })
+    // Once: the run at listening found nothing; the run at the deadline swept it, and no other.
+    await vi.waitFor(() =>
+      expect(identityRuns(IDENTITY_SEPARATE_INVITATION_EXPIRY.kind)).toMatchObject({
+        runs: 2,
+        done: 2,
+      }),
+    )
+    // Nothing is left to sweep: a done run deletes its row.
+    expect(
+      await worker.database.jobs.get(A, IDENTITY_SEPARATE_INVITATION_EXPIRY.kind, ''),
+    ).toBeUndefined()
   })
 })

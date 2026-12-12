@@ -40,6 +40,7 @@
  */
 import type { IdentityChange, WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
+import type { WorkspaceId } from '@podium/model'
 import { INLINE_LANE_ALLOWLIST } from '../modules/jobs/inline-lane-allowlist'
 import { type JobKinds, jobKinds } from '../modules/jobs/kinds'
 import {
@@ -220,7 +221,7 @@ export interface IdentityListeningOptions {
    * The workspace whose job rows the notices become. The seam's own id is the one its notices
    * name, which may differ: a per-tenant machine serves `local` with the cloud's workspace id.
    */
-  readonly workspaceId: string
+  readonly workspaceId: WorkspaceId
 }
 
 /**
