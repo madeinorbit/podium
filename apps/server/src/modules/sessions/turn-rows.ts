@@ -179,31 +179,8 @@ export async function sendTurnOnRows(
     return { ok: true, queued: true, position }
   }
   const principal = input.principal ?? SYSTEM_INBOX_PRINCIPAL
-  // ONE LEDGER INTENT, ONE ROW (POD-1703): a message already queued is that turn. Its delivery
-  // is asked for again, in case the last one ended without creating the next; a parked agent's
-  // wake is asked for again with it.
   const sourceMessageId = input.sourceMessageId
-  if (sourceMessageId !== undefined) {
-    const rows = await store.sync.listQueuedMessages(sessionId)
-    if (rows.some((queuedRow) => queuedRow.sourceMessageId === sourceMessageId)) {
-      if (parked) await wakeForQueuedRow(parts, row, principal, undefined)
-      else await store.transact(async () => await ensureDeliverCommands(store, sessionId))
-      return await queued()
-    }
-  }
-
   const origin = input.inputOrigin ?? 'controller'
-  await recordInboxSendOnRows(parts, input.writer, sessionId, {
-    attribution: principal.attribution,
-    kind: 'text',
-    clearOffer: origin === 'human' || origin === 'controller',
-  })
-  if (
-    sourceMessageId !== undefined &&
-    !(await parts.handingOn(input.writer, sourceMessageId, sessionId))
-  ) {
-    return await refused('not_running', MESSAGE_ENDED_REASON)
-  }
   const actor = inboxActorColumns(principal.attribution.actor)
   const queuedRow: QueuedRowInput = {
     id: sourceMessageId ?? input.mutationId ?? randomUUID(),
@@ -221,16 +198,35 @@ export async function sendTurnOnRows(
     delivery: via === 'interrupt' ? 'interrupt' : queuedDeliveryFor(origin),
     attachmentsJson: attachments.length ? JSON.stringify(attachments) : null,
   }
-  if (parked) {
-    await wakeForQueuedRow(parts, row, principal, queuedRow)
-    return await queued()
-  }
-  // THE ROW AND ITS DELIVERY IN ONE TRANSACTION (POD-8062): an id already queued inserts
-  // nothing, and the session's open delivery stays the one it has.
-  await store.transact(async () => {
-    await enqueueWithRetry(store, queuedRow)
-    await ensureDeliverCommands(store, sessionId)
+  // ONE ADMISSION ACROSS PROCESSES (POD-7808): check the durable row under the workspace's
+  // write lock, then save its admission event, hand-off and enqueue together. A repeat asks
+  // for the existing turn's delivery without clearing another offer or appending another event.
+  const admitted = await store.transact(async () => {
+    const rows = await store.sync.listQueuedMessages(sessionId)
+    if (rows.some((entry) => entry.id === queuedRow.id)) {
+      if (parked) await wakeForQueuedRow(parts, row, principal, undefined)
+      else await ensureDeliverCommands(store, sessionId)
+      return true
+    }
+    if (
+      sourceMessageId !== undefined &&
+      !(await parts.handingOn(input.writer, sourceMessageId, sessionId))
+    ) {
+      return false
+    }
+    await recordInboxSendOnRows(parts, input.writer, sessionId, {
+      attribution: principal.attribution,
+      kind: 'text',
+      clearOffer: origin === 'human' || origin === 'controller',
+    })
+    if (parked) await wakeForQueuedRow(parts, row, principal, queuedRow)
+    else {
+      await enqueueWithRetry(store, queuedRow)
+      await ensureDeliverCommands(store, sessionId)
+    }
+    return true
   })
+  if (!admitted) return await refused('not_running', MESSAGE_ENDED_REASON)
   return await queued()
 }
 

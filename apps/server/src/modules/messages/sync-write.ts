@@ -245,11 +245,11 @@ export async function submitMailWrite(
  * the write's recorded result. The relay, an older CLI and the shipped mobile
  * app read these shapes; removing this breaks their mail.
  *
- *  - a send or a reply: the hand-on's outcome after the commit, as the inline
- *    send answered it (delivered, queued with its position, held, a late dead
- *    letter); a replay, or a dead letter answered in the write, as recorded;
+ *  - a send or a reply: the current saved delivery status and queue position,
+ *    including on a replay served by another process; a dead letter answered
+ *    in the write keeps its recorded reason;
  *  - an ask: the bounded wait for the answer, and the target's status;
- *  - a retract: the row once the machine answered;
+ *  - a retract: its current row, including a request still waiting for the machine;
  *  - anything else, a spawn included: the recorded result. A spawn's names its
  *    start's `session.launch` record (`effectId`), which waits for its machine
  *    and is never waited on here (POD-8365).
@@ -287,6 +287,7 @@ async function withHandOn(messages: MessageDeliveryService, result: unknown): Pr
   const recorded = result as Record<string, unknown> | null
   const id = recorded?.id
   if (recorded === null || typeof id !== 'string') return result
+  if (recorded.disposition === 'dead_letter') return result
   const outcome = await messages.handOnOf(id)
   if (outcome === undefined) return result
   const rest = Object.fromEntries(

@@ -149,7 +149,7 @@ describe('the mail writes are on the sync write entry point', () => {
     appliedReply(
       await submit(f.o, envelope('mail.send', { to: f.agent, body: 'mine', messageId: id }, id)),
     )
-    await f.o.reg.modules.messages.handOnOf(id)
+    await f.o.store.effectsSettled()
     const rowsFor = async () =>
       (await changeRows(f.o)).filter(
         // The feed's row id names the session, the sender and the message.
@@ -214,11 +214,9 @@ describe('the mail writes are on the sync write entry point', () => {
     expect(spy.mock.calls.map(([env]) => env.mutationId)).toEqual([id, id])
     const replies = await Promise.all(spy.mock.results.map(async (r) => await r.value))
     expect(replies.map((r) => (r.reply as { replayed?: boolean }).replayed)).toEqual([false, true])
-    // The write answered at its commit ("queued"); the route answers as it
-    // always did, with what the hand-on after the commit found. The repeat is
-    // the recorded answer, and nothing is handed on twice.
+    // Both adapters read the same saved state, including on a receipt replay.
     expect(first).toMatchObject({ id, ok: true, disposition: 'held' })
-    expect(again).toMatchObject({ id, ok: true, disposition: 'queued' })
+    expect(again).toMatchObject({ id, ok: true, disposition: 'held' })
     expect(
       (await f.o.store.messages.listLedger({ issueId: lonely.id as IssueId })).map((m) => m.id),
     ).toEqual([id])
@@ -394,7 +392,7 @@ describe("an issue's agent mail is on the sync write entry point", () => {
     const sent = (await f.o.call.issues.mailSend({ id: lonely.id, body: 'for the box' })) as {
       id: string
     }
-    // The route answers with the hand-on after the commit, as it did inline.
+    // The route reads the saved state after the write commits.
     expect(sent).toMatchObject({ ok: true, disposition: 'held', body: 'for the box' })
     await vi.waitFor(async () =>
       expect(
