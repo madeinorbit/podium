@@ -26,6 +26,7 @@ import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
 import { MUTATION_RECEIPT_SCENARIOS } from './mutation-receipt-scenarios'
 import { QUEUED_WAKE_SCENARIOS } from './queued-wake'
 import { seedMessage } from './seed-message'
+import { SEND_ONCE_SCENARIOS } from './send-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
 import { UPLOAD_MOVE_SCENARIOS } from './upload-move-scenarios'
 
@@ -220,4 +221,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   ...ISSUE_START_SCENARIOS,
   // A credential restart owed at a turn boundary two machine processes hear (POD-7832).
   ...CREDENTIAL_RESTART_SCENARIOS,
+  // One chat send under one message id on two machine processes (POD-7832).
+  ...SEND_ONCE_SCENARIOS,
 }

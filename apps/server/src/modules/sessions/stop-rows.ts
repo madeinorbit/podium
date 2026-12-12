@@ -96,7 +96,7 @@ export async function stopSessionRows(
         // Decided here, under the workspace write lock: a pass that read an older row acts on
         // nothing (POD-7832).
         if (input.atRevision !== undefined && !wishStillPending(row, input.atRevision))
-          return { ok: false, reason: WISH_MOVED, moved: true }
+          return { ok: false, reason: WISH_MOVED, moved: true as const }
         if (row.handoffTargetMachineId)
           return {
             ok: false,
