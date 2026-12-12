@@ -200,7 +200,10 @@ const createInput = z.object({
    *  grok) receive it on the launch command; others seed the composer draft.
    *  Mobile/web spawn must send this — resumeAndSend PTY type-in is not a
    *  substitute for Grok's first turn (POD-549). */
-  initialPrompt: z.string().max(256 * 1024).optional(),
+  initialPrompt: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   /** Per-spawn model/effort. Same vocabulary as issues.start (`auto` = no
    *  override). Validated against the live catalog at createSession. */
   model: z.string().min(1).max(4096).optional(),
@@ -212,7 +215,9 @@ const createInput = z.object({
    *  byte-identical and invisible to every fixture, so the shared instance has to
    *  be the one in the chain. */
   sessionId: z.string().max(36).uuid().pipe(SessionIdField).optional(),
-  draftIssue: z.object({ repoPath: z.string().max(4096), issueId: IssueIdField.optional() }).optional(),
+  draftIssue: z
+    .object({ repoPath: z.string().max(4096), issueId: IssueIdField.optional() })
+    .optional(),
   // LEGACY(remove-after: 2027-01): browser bytes for a new draft issue, sent by
   // web clients cached before chat uploads (POD-2148); removing it drops their
   // new-task attachments until they reload.

@@ -98,7 +98,8 @@ const plain = <S extends z.ZodTypeAny>(
 
 /** An issue's labels as the server stores them: trimmed, deduplicated, sorted. */
 const IssueLabels = z
-  .array(z.string().max(4096)).max(4096)
+  .array(z.string().max(4096))
+  .max(4096)
   .transform((labels) => [...new Set(labels.map((l) => l.trim()).filter(Boolean))].sort())
 
 /** `sync.submit` is served over tRPC; the other adapters come with POD-6359. */
@@ -204,16 +205,19 @@ export const ISSUE_RECORD = defineSyncedKind({
 // ---------------------------------------------------------------------------
 
 /** The feed's id of a per-user session row: `userEntityKey(user, session)`. */
-const SessionUserStateRef = z.string().max(4096).refine(
-  (id) => {
-    try {
-      return parseUserEntityKey(id).kind === 'session'
-    } catch {
-      return false
-    }
-  },
-  { message: 'a per-user session row id' },
-)
+const SessionUserStateRef = z
+  .string()
+  .max(4096)
+  .refine(
+    (id) => {
+      try {
+        return parseUserEntityKey(id).kind === 'session'
+      } catch {
+        return false
+      }
+    },
+    { message: 'a per-user session row id' },
+  )
 
 const PER_USER_EDIT: CommandPolicy = {
   action: 'read',
@@ -269,16 +273,19 @@ export const SESSION_USER_STATE_RECORD = defineSyncedKind({
 // ---------------------------------------------------------------------------
 
 /** The feed's id of a per-user issue row: `userEntityKey(user, issue)`. */
-const IssueUserStateRef = z.string().max(4096).refine(
-  (id) => {
-    try {
-      return parseUserEntityKey(id).kind === 'issue'
-    } catch {
-      return false
-    }
-  },
-  { message: 'a per-user issue row id' },
-)
+const IssueUserStateRef = z
+  .string()
+  .max(4096)
+  .refine(
+    (id) => {
+      try {
+        return parseUserEntityKey(id).kind === 'issue'
+      } catch {
+        return false
+      }
+    },
+    { message: 'a per-user issue row id' },
+  )
 
 const PER_USER_ISSUE_EDIT: CommandPolicy = {
   ...PER_USER_EDIT,
@@ -332,16 +339,19 @@ export const ISSUE_USER_STATE_RECORD = defineSyncedKind({
 
 /** The feed's id of one layout row: `layoutRowId(user, key)`, a key from the
  *  closed vocabulary. */
-const LayoutRowRef = z.string().max(4096).refine(
-  (id) => {
-    try {
-      return isLayoutKey(parseLayoutRowId(id).key)
-    } catch {
-      return false
-    }
-  },
-  { message: 'a layout row id' },
-)
+const LayoutRowRef = z
+  .string()
+  .max(4096)
+  .refine(
+    (id) => {
+      try {
+        return isLayoutKey(parseLayoutRowId(id).key)
+      } catch {
+        return false
+      }
+    },
+    { message: 'a layout row id' },
+  )
 
 const LAYOUT_WRITE: CommandPolicy = {
   action: 'write',
@@ -469,17 +479,20 @@ export const SESSION_RECORD = defineSyncedKind({
 
 /** A feed id a parser accepts, as a ref schema. */
 const rowRef = (parse: (id: string) => unknown, message: string) =>
-  z.string().max(4096).refine(
-    (id) => {
-      try {
-        parse(id)
-        return true
-      } catch {
-        return false
-      }
-    },
-    { message },
-  )
+  z
+    .string()
+    .max(4096)
+    .refine(
+      (id) => {
+        try {
+          parse(id)
+          return true
+        } catch {
+          return false
+        }
+      },
+      { message },
+    )
 
 const OWN_ROW_WRITE: CommandPolicy = {
   action: 'write',
@@ -701,10 +714,14 @@ export const EFFECT_RECORD = defineSyncedKind({
 // ---------------------------------------------------------------------------
 
 /** An existing profile's id: a minted `agp_<uuid>` or a starter's `agp_seed_<name>`. */
-const AgentProfileRef = z.string().max(4096).regex(/^agp_[A-Za-z0-9_-]+$/, 'an agent profile id')
+const AgentProfileRef = z
+  .string()
+  .max(4096)
+  .regex(/^agp_[A-Za-z0-9_-]+$/, 'an agent profile id')
 /** A new profile's id, minted on the device (ADR 12 D4). */
 const NewAgentProfileId = z
-  .string().max(4096)
+  .string()
+  .max(4096)
   .regex(/^agp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'agp_<uuid>')
 
 const AGENT_PROFILE_RATIONALE =

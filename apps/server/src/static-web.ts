@@ -9,7 +9,7 @@ import {
   mobileSessionRedirect,
 } from '@podium/model'
 import type { Context, Hono } from 'hono'
-import { shellHeaders, type ShellPolicy } from './shell-headers'
+import { type ShellPolicy, shellHeaders } from './shell-headers'
 
 /**
  * A STALE PAGE, SEEN FROM THE SERVER (POD-3224, question 12).
@@ -633,17 +633,18 @@ export function registerWebStatic(
     : isolationHeaders
   const serveShell = (c: Context) => {
     const html = serveIndex(indexPath)
-    return serveFile(indexPath, acceptedEncodings(c.req.header('accept-encoding')), Buffer.from(html, 'utf8'), {
-      ...isolationHeaders,
-      ...shellHeaders(html, c.req.url, opts),
-    })
+    return serveFile(
+      indexPath,
+      acceptedEncodings(c.req.header('accept-encoding')),
+      Buffer.from(html, 'utf8'),
+      {
+        ...isolationHeaders,
+        ...shellHeaders(html, c.req.url, opts),
+      },
+    )
   }
   if (opts.networkEntryPath) {
-    app.get(opts.networkEntryPath, (c) =>
-      existsSync(indexPath)
-        ? serveShell(c)
-        : c.notFound(),
-    )
+    app.get(opts.networkEntryPath, (c) => (existsSync(indexPath) ? serveShell(c) : c.notFound()))
   }
   const handler = async (c: Context) => {
     if (opts.lazy && !existsSync(indexPath)) return c.notFound()
@@ -708,6 +709,10 @@ export function registerWebStatic(
  * Register its route eagerly and probe the files per request so the completed
  * build appears without another server restart.
  */
-export function registerDesktopWebStatic(app: Hono, webDir: string, policy: ShellPolicy = {}): boolean {
+export function registerDesktopWebStatic(
+  app: Hono,
+  webDir: string,
+  policy: ShellPolicy = {},
+): boolean {
   return registerWebStatic(app, webDir, { lazy: true, ...policy })
 }

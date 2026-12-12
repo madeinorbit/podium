@@ -56,10 +56,16 @@ export const ApprovalOp = z.discriminatedUnion('kind', [
     kind: z.literal('automation-schedule'),
     name: z.string().min(1).max(4096),
     runAt: z.string().max(4096).datetime({ offset: true }),
-    prompt: z.string().min(1).max(256 * 1024),
+    prompt: z
+      .string()
+      .min(1)
+      .max(256 * 1024),
     target: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('current') }),
-      z.object({ kind: z.literal('session'), sessionId: z.string().min(1).max(4096).pipe(SessionIdField) }),
+      z.object({
+        kind: z.literal('session'),
+        sessionId: z.string().min(1).max(4096).pipe(SessionIdField),
+      }),
       z.object({
         kind: z.literal('fresh'),
         repoPath: z.string().min(1).max(4096),

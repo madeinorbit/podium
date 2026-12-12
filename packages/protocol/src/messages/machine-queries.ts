@@ -396,7 +396,10 @@ export const MACHINE_QUERY_KINDS = {
   machineRefresh: machineQueryKind({
     kind: 'machine.refresh',
     request: z.object({
-      what: z.array(z.enum(['inventory', 'models', 'quota', 'checkouts'])).max(4096).min(1),
+      what: z
+        .array(z.enum(['inventory', 'models', 'quota', 'checkouts']))
+        .max(4096)
+        .min(1),
     }),
     answer: z.object({ changed: z.boolean() }),
     maxAnswerBytes: 64,

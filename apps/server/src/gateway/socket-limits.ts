@@ -1,5 +1,10 @@
 import { MACHINE_QUERY_MAX_ANSWER_BYTES } from '@podium/protocol'
-import { MACHINE_COMMAND_FILE_CHUNK_BYTES, MACHINE_REPORT_BATCH_MAX_BYTES, MACHINE_REPORT_BATCH_MAX_ITEMS, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
+import {
+  MACHINE_COMMAND_FILE_CHUNK_BYTES,
+  MACHINE_REPORT_BATCH_MAX_BYTES,
+  MACHINE_REPORT_BATCH_MAX_ITEMS,
+  MACHINE_REPORT_KINDS,
+} from '@podium/protocol/daemon'
 import { frameEnvelopeType } from './ws-send'
 
 export const CLIENT_MESSAGE_BYTES = 1024 * 1024
@@ -8,21 +13,35 @@ export const HELLO_TIMEOUT_MS = 10_000
 // MachineReportSender counts only the JSON bodies. Budget the actual wrapper
 // for every item, including the longest kind, largest sequence and removal mark.
 // The zero used for each body stands in for the comma between successive items.
-const longestKind = Object.keys(MACHINE_REPORT_KINDS).sort((a,b) => b.length - a.length)[0]
-const itemBytes = Buffer.byteLength(JSON.stringify({
-  seq: Number.MAX_SAFE_INTEGER, kind: longestKind, body: 0, removed: true,
-}))
-const batchBytes = Buffer.byteLength(JSON.stringify({
-  type: 'machineReports', epoch: Number.MAX_SAFE_INTEGER, items: [],
-}))
-export const REPORT_MESSAGE_BYTES = MACHINE_REPORT_BATCH_MAX_BYTES + itemBytes * MACHINE_REPORT_BATCH_MAX_ITEMS + batchBytes - 1
+const longestKind = Object.keys(MACHINE_REPORT_KINDS).sort((a, b) => b.length - a.length)[0]
+const itemBytes = Buffer.byteLength(
+  JSON.stringify({
+    seq: Number.MAX_SAFE_INTEGER,
+    kind: longestKind,
+    body: 0,
+    removed: true,
+  }),
+)
+const batchBytes = Buffer.byteLength(
+  JSON.stringify({
+    type: 'machineReports',
+    epoch: Number.MAX_SAFE_INTEGER,
+    items: [],
+  }),
+)
+export const REPORT_MESSAGE_BYTES =
+  MACHINE_REPORT_BATCH_MAX_BYTES + itemBytes * MACHINE_REPORT_BATCH_MAX_ITEMS + batchBytes - 1
 
 // Only these two messages can outgrow a full report batch. Leave the same
 // envelope allowance as the internal query pipe. Bun has one native ceiling
 // for the entire listener, so check the specific plane again before dispatch.
 const QUERY_MESSAGE_BYTES = MACHINE_QUERY_MAX_ANSWER_BYTES + 64 * 1024
 const FILE_MESSAGE_BYTES = 4 * Math.ceil(MACHINE_COMMAND_FILE_CHUNK_BYTES / 3) + 64 * 1024
-export const DAEMON_MESSAGE_BYTES = Math.max(REPORT_MESSAGE_BYTES, QUERY_MESSAGE_BYTES, FILE_MESSAGE_BYTES)
+export const DAEMON_MESSAGE_BYTES = Math.max(
+  REPORT_MESSAGE_BYTES,
+  QUERY_MESSAGE_BYTES,
+  FILE_MESSAGE_BYTES,
+)
 
 export function refuseOversizedMessage(
   socket: { close(code: number, reason: string): void },

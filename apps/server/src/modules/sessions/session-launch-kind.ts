@@ -38,7 +38,11 @@ const IssueSessionLaunch = z
   .object({
     /** The model and effort the issue resolved, a deliberate `auto` included. */
     launchSelection: z
-      .object({ model: z.string().min(1).max(4096), effort: z.string().min(1).max(4096), forced: z.boolean() })
+      .object({
+        model: z.string().min(1).max(4096),
+        effort: z.string().min(1).max(4096),
+        forced: z.boolean(),
+      })
       .strict(),
     /** The issue's planned worktree: the run's first step makes it (POD-8068). */
     workFolder: IssueWorkFolderPlan.optional(),

@@ -151,10 +151,13 @@ export const UNKNOWN_RELAY_SESSION = 'unknown-session'
 // is the whole point — it fails at acquire time instead of at reset time.
 // Rules live in @podium/protocol so the CLI, the web read binding and this
 // schema cannot drift apart.
-const lockName = z.string().max(4096).superRefine((name, ctx) => {
-  const problem = lockNameProblem(name)
-  if (problem != null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem })
-})
+const lockName = z
+  .string()
+  .max(4096)
+  .superRefine((name, ctx) => {
+    const problem = lockNameProblem(name)
+    if (problem != null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem })
+  })
 
 // Shared input fragments. repoPath is REQUIRED: a lock is meaningless without
 // its repo scope; the CLI injects it from the cwd (repos.inferFromPath).

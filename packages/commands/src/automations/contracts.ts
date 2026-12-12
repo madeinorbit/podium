@@ -170,7 +170,10 @@ const automationFields = z.object({
   agentKind: AgentKind,
   model: z.string().max(4096).optional(),
   effort: z.string().max(4096).optional(),
-  prompt: z.string().min(1).max(256 * 1024),
+  prompt: z
+    .string()
+    .min(1)
+    .max(256 * 1024),
   enabled: z.boolean().optional(),
   sessionMode: AutomationSessionMode.optional(),
 })
@@ -242,7 +245,9 @@ export const automationSetEnabledInput = z.object({
   id: z.string().min(1).max(4096).pipe(AutomationIdField),
   enabled: z.boolean(),
 })
-export const automationRemoveInput = z.object({ id: z.string().min(1).max(4096).pipe(AutomationIdField) })
+export const automationRemoveInput = z.object({
+  id: z.string().min(1).max(4096).pipe(AutomationIdField),
+})
 
 // ---------------------------------------------------------------------------
 // Shared policy cells, so a repeated rule cannot drift between the four.

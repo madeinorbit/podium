@@ -1058,7 +1058,6 @@ export const RuntimeCommandMessage = z.discriminatedUnion('type', [
 ])
 export type RuntimeCommandMessage = z.infer<typeof RuntimeCommandMessage>
 
-
 /**
  * WHY A DRIVER QUEUE GAVE UP ON TURNS IT HAD ALREADY ACCEPTED.
  *
@@ -1127,7 +1126,6 @@ export const RuntimeQueueDrainAbandonedMessage = z.object({
   reason: QueueDrainAbandonedReason,
 })
 export type RuntimeQueueDrainAbandonedMessage = z.infer<typeof RuntimeQueueDrainAbandonedMessage>
-
 
 /**
  * daemon → server: the ask that opens an interaction's durable life.

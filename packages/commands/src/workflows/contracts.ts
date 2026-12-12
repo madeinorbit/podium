@@ -84,19 +84,21 @@ export interface WorkflowCommandContract<In extends z.ZodTypeAny = z.ZodTypeAny,
 // step ids are rejected by the SCHEMA, not the service; that stays true here).
 // ---------------------------------------------------------------------------
 
-const workflowSteps = WorkflowStep.array().max(4096).superRefine((steps, context) => {
-  const seen = new Set<string>()
-  steps.forEach((step, index) => {
-    if (seen.has(step.id)) {
-      context.addIssue({
-        code: 'custom',
-        message: `duplicate workflow step id: ${step.id}`,
-        path: [index, 'id'],
-      })
-    }
-    seen.add(step.id)
+const workflowSteps = WorkflowStep.array()
+  .max(4096)
+  .superRefine((steps, context) => {
+    const seen = new Set<string>()
+    steps.forEach((step, index) => {
+      if (seen.has(step.id)) {
+        context.addIssue({
+          code: 'custom',
+          message: `duplicate workflow step id: ${step.id}`,
+          path: [index, 'id'],
+        })
+      }
+      seen.add(step.id)
+    })
   })
-})
 
 const scopeInput = z.object({
   scope: WorkflowScope,
@@ -259,7 +261,10 @@ const WORKFLOW_VISIBILITY = 'personal' as const
 export const workflowCreateInput = scopeInput.extend({
   name: z.string().trim().min(1).max(120),
   description: z.string().max(2_000).default(''),
-  instructions: z.string().max(256 * 1024).default(''),
+  instructions: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
   steps: workflowSteps.default([]),
 })
 
@@ -304,7 +309,10 @@ export const workflowCreateContract = {
 
 export const workflowReviseInput = z.object({
   workflowId: z.string().min(1).max(4096),
-  instructions: z.string().max(256 * 1024).default(''),
+  instructions: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
   steps: workflowSteps.default([]),
 })
 
@@ -557,7 +565,10 @@ export const workflowSkipInput = z.object({
   runId: z.string().max(4096).optional(),
   stepId: z.string().min(1).max(4096),
   mutationId: mutationIdInput,
-  reason: z.string().max(256 * 1024).default(''),
+  reason: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
 })
 
 export const workflowSkipContract = {

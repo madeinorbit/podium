@@ -79,8 +79,9 @@ export const WORKFLOW_QUERIES = {
     }),
     async (service, input, caller) => await service.list(input, caller),
   ),
-  get: query(z.object({ id: z.string().min(1).max(4096) }), async (service, input, caller) =>
-    await service.get(input, caller),
+  get: query(
+    z.object({ id: z.string().min(1).max(4096) }),
+    async (service, input, caller) => await service.get(input, caller),
   ),
   bindings: query(actorInput, async (service, _input, caller) => await service.bindings(caller)),
   /** The live runs, or with `includeTerminal` one page of the whole history,
@@ -95,8 +96,9 @@ export const WORKFLOW_QUERIES = {
     async (service, input, caller) => await service.runs(input, caller),
   ),
   prime: query(actorInput, async (service, _input, caller) => await service.prime(caller)),
-  status: query(z.object({ runId: z.string().max(4096).optional() }), async (service, input, caller) =>
-    await service.status(input, caller),
+  status: query(
+    z.object({ runId: z.string().max(4096).optional() }),
+    async (service, input, caller) => await service.status(input, caller),
   ),
 } as const
 

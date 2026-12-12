@@ -46,14 +46,20 @@ it('finds an unbounded nested input through a wrapper, an array and a union', ()
 
 it('bounds all strings and arrays in API inputs, including pass-through commands', async () => {
   const roots = new Map<string, unknown>()
-  const procedures = appRouter._def.procedures as unknown as Record<string, { _def: { inputs: unknown[] } }>
+  const procedures = appRouter._def.procedures as unknown as Record<
+    string,
+    { _def: { inputs: unknown[] } }
+  >
   for (const [name, procedure] of Object.entries(procedures)) {
     procedure._def.inputs.forEach((input, i) => roots.set(`trpc.${name}[${i}]`, input))
   }
   const plain = plainCommands()
   for (const name of plain.names()) {
     const { registration } = plain.lookup(name)!
-    roots.set(`plain.${name}`, ('contract' in registration ? registration.contract : registration.def).input)
+    roots.set(
+      `plain.${name}`,
+      ('contract' in registration ? registration.contract : registration.def).input,
+    )
   }
   const { reg } = await makeOracle()
   const sync = reg.services.syncWrite.registry
@@ -72,13 +78,15 @@ it('bounds all strings and arrays in API inputs, including pass-through commands
 
 it('bounds inline Zod strings in HTTP routes outside tRPC', () => {
   const gaps: string[] = []
-  const files = readdirSync(import.meta.dirname, { recursive: true, encoding: 'utf8' })
-    .filter(name => /(?:^|[-/])routes?\.ts$|member-links\.ts$/.test(name))
+  const files = readdirSync(import.meta.dirname, { recursive: true, encoding: 'utf8' }).filter(
+    (name) => /(?:^|[-/])routes?\.ts$|member-links\.ts$/.test(name),
+  )
   expect(files).toContain('member-routes.ts')
   for (const file of files) {
     const source = readFileSync(join(import.meta.dirname, file), 'utf8')
     for (const match of source.matchAll(/\bz\s*\.string\(\)(?:\s*\.\w+\([^()]*\))*/g)) {
-      if (!match[0].includes('.max(')) gaps.push(`${file}:${source.slice(0, match.index).split('\n').length}`)
+      if (!match[0].includes('.max('))
+        gaps.push(`${file}:${source.slice(0, match.index).split('\n').length}`)
     }
   }
   expect(gaps).toEqual([])

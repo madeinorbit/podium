@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
@@ -88,6 +87,7 @@ import { captureServerBuildVersion, serverBuildSourceDigest } from './build-vers
 import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
+import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
 import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
 import { registerAssetRoute } from './file-asset-route'
 import { createServerFileStorage } from './file-storage'
@@ -2187,7 +2187,8 @@ async function bootServer(
   // in-memory and offline deep links paint "Task not found."
   if (mobileWebDir) {
     registerWebStatic(app, mobileWebDir, {
-      hosted, allowedOrigins,
+      hosted,
+      allowedOrigins,
       basePath: '/mobile',
       networkEntryPath: MOBILE_WEB_RELOAD_PATH,
       lazy: true,

@@ -172,7 +172,10 @@ export const findDuplicatesInput = z.object({
   threshold: z.number().optional(),
 })
 
-export const staleInput = z.object({ repoPath: z.string().max(4096).optional(), days: z.number().optional() })
+export const staleInput = z.object({
+  repoPath: z.string().max(4096).optional(),
+  days: z.number().optional(),
+})
 
 export const doctorInput = repoScoped
 
@@ -180,7 +183,10 @@ export const preflightInput = repoScoped
 
 export const searchInput = z.object({
   repoPath: z.string().max(4096).optional(),
-  text: z.string().max(256 * 1024).optional(),
+  text: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   status: z.enum(['open', 'closed', 'ready', 'blocked', 'deferred']).optional(),
   stage: IssueStage.optional(),
   priority: z.number().int().optional(),
@@ -285,7 +291,10 @@ export const panelApplyInput = z.object({
     'deferred-add',
     'deferred-remove',
   ]),
-  text: z.string().max(256 * 1024).optional(),
+  text: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   index: z.number().int().min(1).optional(),
   path: z.string().max(4096).optional(),
   title: z.string().max(4096).optional(),
@@ -313,8 +322,14 @@ export const createInput = z.object({
   startSessionId: SessionIdField.optional(),
   repoPath: z.string().max(4096),
   title: z.string().min(1).max(4096),
-  description: z.string().max(256 * 1024).optional(),
-  brief: z.string().max(256 * 1024).optional(),
+  description: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
+  brief: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   parentBranch: z.string().max(4096).optional(),
   defaultAgent: z.string().max(4096).optional(),
   defaultModel: z.string().max(4096).optional(),
@@ -324,7 +339,11 @@ export const createInput = z.object({
   machineId: MachineIdField.optional(),
   startNow: z.boolean(),
   linear: z
-    .object({ id: z.string().max(4096).optional(), identifier: z.string().max(4096), url: z.string().max(4096) })
+    .object({
+      id: z.string().max(4096).optional(),
+      identifier: z.string().max(4096),
+      url: z.string().max(4096),
+    })
     .optional(),
   priority: z.number().int().min(0).max(4).optional(),
   type: IssueType.optional(),
@@ -367,8 +386,14 @@ export const updateInput = z.object({
   id: IssueIdField,
   patch: z.object({
     title: z.string().max(4096).optional(),
-    description: z.string().max(256 * 1024).optional(),
-    brief: z.string().max(256 * 1024).optional(),
+    description: z
+      .string()
+      .max(256 * 1024)
+      .optional(),
+    brief: z
+      .string()
+      .max(256 * 1024)
+      .optional(),
     stage: IssueStage.optional(),
     parentBranch: z.string().max(4096).optional(),
     defaultAgent: z.string().max(4096).optional(),
@@ -382,10 +407,16 @@ export const updateInput = z.object({
     type: IssueType.optional(),
     assignee: UserIdField.optional(),
     parentId: IssueIdField.optional(),
-    acceptance: z.string().max(256 * 1024).optional(),
+    acceptance: z
+      .string()
+      .max(256 * 1024)
+      .optional(),
     dueAt: z.string().max(4096).optional(),
     deferUntil: z.string().max(4096).optional(),
-    closedReason: z.string().max(256 * 1024).optional(),
+    closedReason: z
+      .string()
+      .max(256 * 1024)
+      .optional(),
     // No `pinned`: an issue's pin is a pin record of mine (`records.pin`,
     // POD-6692), never a field of the issue.
     // Manual order (POD-168): fractional key, validated so a malformed key
@@ -523,7 +554,10 @@ export const unshareInput = shareInput
 // the server. An older client that still sends one has it stripped, not honoured.
 export const addCommentInput = z.object({
   id: IssueIdField,
-  body: z.string().min(1).max(256 * 1024),
+  body: z
+    .string()
+    .min(1)
+    .max(256 * 1024),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
@@ -536,7 +570,10 @@ export const addCommentInput = z.object({
 export const editCommentInput = z.object({
   id: IssueIdField,
   commentId: z.string().min(1).max(200),
-  body: z.string().min(1).max(256 * 1024),
+  body: z
+    .string()
+    .min(1)
+    .max(256 * 1024),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
@@ -619,7 +656,10 @@ export const collaboratorsInput = z.object({ id: IssueIdField })
 
 export const setNeedsHumanInput = z.object({
   id: IssueIdField,
-  question: z.string().max(256 * 1024).optional(),
+  question: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   // Structured question metadata (issue #53): suggested answers rendered as
   // answer chips — the Task dock's decision band on web, the Tray on mobile —
   // plus the asking session (defaults to the caller's own session).
@@ -627,7 +667,14 @@ export const setNeedsHumanInput = z.object({
   askedBy: SessionIdField.optional(),
 })
 
-export const answerQuestionInput = z.object({ id: IssueIdField, answer: z.string().trim().min(1).max(256 * 1024) })
+export const answerQuestionInput = z.object({
+  id: IssueIdField,
+  answer: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256 * 1024),
+})
 
 export const clearNeedsHumanInput = byIssueId
 
@@ -699,7 +746,10 @@ export const setCoordinatorInput = z.object({
 
 export const closeInput = z.object({
   id: IssueIdField,
-  reason: z.string().max(256 * 1024).optional(),
+  reason: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   /** The agent knows a session on the issue is still working and closes anyway [POD-5762]. */
   confirmInterrupt: z.boolean().optional(),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
@@ -713,7 +763,10 @@ export const duplicateInput = z.object({ id: IssueIdField, canonicalId: z.string
  *  (POD-4763), repeated verbatim when the sender retries. */
 export const mailSendInput = z.object({
   id: IssueIdField,
-  body: z.string().min(1).max(256 * 1024),
+  body: z
+    .string()
+    .min(1)
+    .max(256 * 1024),
   messageId: MessageId.optional(),
 })
 

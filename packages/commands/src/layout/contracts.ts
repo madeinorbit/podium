@@ -85,7 +85,8 @@ export type LayoutSetInput = z.infer<typeof layoutSetInput>
 /** Forget one or more layout keys (reset to client default). Empty refused. */
 export const layoutClearInput = z.object({
   keys: z
-    .array(z.string().max(4096)).max(4096)
+    .array(z.string().max(4096))
+    .max(4096)
     .min(1)
     .superRefine((keys: string[], ctx: z.RefinementCtx) => {
       for (const [i, key] of keys.entries()) {

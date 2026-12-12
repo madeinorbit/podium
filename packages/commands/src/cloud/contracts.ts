@@ -185,7 +185,10 @@ export const cloudCreateMachineInput = z.object({
   displayName: z.string().min(1).max(4096),
   size: cloudRuntimeSizeInput,
   repo: cloudRepoInput.optional(),
-  purpose: z.string().max(256 * 1024).optional(),
+  purpose: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
 })
 
 export const cloudCreateMachineContract = {
@@ -227,7 +230,10 @@ export const cloudCreateAgentInput = z.object({
   size: cloudRuntimeSizeInput.optional(),
   repo: cloudRepoInput,
   issueId: IssueIdField.optional(),
-  purpose: z.string().max(256 * 1024).optional(),
+  purpose: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   sourceSession: cloudSourceSessionInput.optional(),
 })
 

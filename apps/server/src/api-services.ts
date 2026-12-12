@@ -242,13 +242,13 @@ import { asSystemWrite } from './plain-command-scope'
 import type { WorkspaceLimitsOf } from './plan-limits'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import type { ServerCapabilities } from './server-mode'
-import { workspaceFetch } from './workspace-fetch'
 import { soleMemberFor } from './sole-member'
 import type { SessionStore } from './store'
 import type { EffectRow } from './store/effects'
 import { spanOpen } from './store/executor/executor'
 import type { SettingsAuditRow } from './store/settings-audit'
 import { systemIssueNoticeInTransaction } from './system-notices'
+import { workspaceFetch } from './workspace-fetch'
 
 const log = createLogger('server:api-services')
 

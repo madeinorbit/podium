@@ -181,7 +181,10 @@ export const machineShareInput = machineUnshareInput.extend({
 })
 
 export const machineRevokeInput = z.object({ id: z.string().max(4096) })
-export const machineUninstallInput = z.object({ id: z.string().max(4096), force: z.boolean().optional() })
+export const machineUninstallInput = z.object({
+  id: z.string().max(4096),
+  force: z.boolean().optional(),
+})
 export const machineMoveServerInput = z.object({
   targetMachineId: z.string().min(1).max(4096).pipe(MachineIdField),
   publicUrl: z.string().min(1).max(2048),
@@ -282,7 +285,10 @@ export const repoRenameFolderInput = z.object({
 
 export const repoCloneGithubInput = z.object({
   machineId: MachineIdField,
-  repository: z.string().max(4096).regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u),
+  repository: z
+    .string()
+    .max(4096)
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u),
   destination: z.string().min(1).max(4096),
 })
 

@@ -42,7 +42,11 @@ const MenuAnswer = z
     interactionId: z.string().min(1).max(4096).optional(),
     skip: z.literal(true).optional(),
     // Checked against the command plane's own schema at create (`admit`).
-    choices: z.array(z.record(z.string().max(4096), z.unknown())).min(1).max(4096).optional(),
+    choices: z
+      .array(z.record(z.string().max(4096), z.unknown()))
+      .min(1)
+      .max(4096)
+      .optional(),
   })
   .strict()
 
@@ -50,7 +54,11 @@ const InteractionAnswerInput = z
   .object({
     via: z.literal('interaction'),
     interactionId: z.string().min(1).max(4096),
-    text: z.string().min(1).max(256 * 1024).optional(),
+    text: z
+      .string()
+      .min(1)
+      .max(256 * 1024)
+      .optional(),
     answer: z
       .object({ kind: z.string().min(1).max(4096) })
       .passthrough()
@@ -58,9 +66,26 @@ const InteractionAnswerInput = z
   })
   .strict()
 
-const IssueAnswer = z.object({ via: z.literal('issue'), text: z.string().trim().min(1).max(256 * 1024) }).strict()
+const IssueAnswer = z
+  .object({
+    via: z.literal('issue'),
+    text: z
+      .string()
+      .trim()
+      .min(1)
+      .max(256 * 1024),
+  })
+  .strict()
 
-const ToolAnswer = z.object({ via: z.literal('tool'), text: z.string().min(1).max(256 * 1024) }).strict()
+const ToolAnswer = z
+  .object({
+    via: z.literal('tool'),
+    text: z
+      .string()
+      .min(1)
+      .max(256 * 1024),
+  })
+  .strict()
 
 export const SessionAnswerInput = z.discriminatedUnion('via', [
   MenuAnswer,

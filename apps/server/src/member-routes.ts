@@ -19,7 +19,10 @@ import type { UsersRepository } from './store/users'
 import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 export const REAUTH_REQUIRED = 'reauth_required'
-const MemberTarget = z.object({ id: z.string().min(1).max(4096), current: z.string().max(1024).optional() })
+const MemberTarget = z.object({
+  id: z.string().min(1).max(4096),
+  current: z.string().max(1024).optional(),
+})
 export const MEMBER_ACTIONS = [
   'setRole',
   'disable',

@@ -10,8 +10,12 @@ export function bodyLimit(path: string): number {
   if (path.startsWith('/sync/') || path === '/bootstrap') return 8 * MIB
   // Only a dedicated upload may use the higher limit. A mixed tRPC batch
   // must not turn every other procedure into an upload route.
-  if (path === '/trpc/sessions.uploadImage' || path === '/trpc/files.write' ||
-    path === '/trpc/sessions.create') return MAX_REQUEST_BODY_BYTES
+  if (
+    path === '/trpc/sessions.uploadImage' ||
+    path === '/trpc/files.write' ||
+    path === '/trpc/sessions.create'
+  )
+    return MAX_REQUEST_BODY_BYTES
   return MIB
 }
 
@@ -44,7 +48,10 @@ async function bodyBytes(request: Request, limit: number): Promise<number> {
 // A create can also carry browser uploads. Count only those fields against
 // the upload allowance so a create without attachments is ordinary JSON.
 async function draftBytes(request: Request): Promise<number> {
-  const json = await request.clone().json().catch(() => undefined)
+  const json = await request
+    .clone()
+    .json()
+    .catch(() => undefined)
   const input = new URL(request.url).searchParams.get('batch') === '1' ? json?.[0] : json
   if (!Array.isArray(input?.draftArtifacts)) return 0
   let bytes = 0
@@ -60,8 +67,11 @@ export const limitRequestBody: MiddlewareHandler = async (c, next) => {
   if (bytes > limit) {
     return c.json({ error: 'request_too_large', maxBytes: limit }, 413)
   }
-  if (c.req.path === '/trpc/sessions.create' && bytes > MIB &&
-      bytes - await draftBytes(c.req.raw) > MIB) {
+  if (
+    c.req.path === '/trpc/sessions.create' &&
+    bytes > MIB &&
+    bytes - (await draftBytes(c.req.raw)) > MIB
+  ) {
     return c.json({ error: 'request_too_large', maxBytes: MIB }, 413)
   }
   await next()

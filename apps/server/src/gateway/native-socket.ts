@@ -6,8 +6,8 @@
 
 import { createLogger } from '@podium/logger'
 import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
-import { HELLO_TIMEOUT_MS } from './socket-limits'
 import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
+import { HELLO_TIMEOUT_MS } from './socket-limits'
 import { type GatewaySocket, shouldCompressWebSocketFrame, WS_MAX_PAYLOAD_BYTES } from './ws-send'
 
 const log = createLogger('server:gateway:ws')

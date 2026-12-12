@@ -150,7 +150,10 @@ export const setupCompleteInput = z.object({
   /** Which host mode this reachable box is (the web runs this step for both);
    *  absent preserves the existing mode (default all-in-one on first run). */
   mode: z.enum(['all-in-one', 'server']).optional(),
-  password: z.string().max(256 * 1024).optional(),
+  password: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   acknowledgeNoPassword: z.literal(true).optional(),
   /** The web setup's telemetry answers. Rides THIS payload so the
    *  wizard commits atomically — and because setting a password closes the /trpc
