@@ -158,7 +158,8 @@ export class WorkspaceLifecycle {
    */
   queueSuspensionChanges(kind: SuspensionKind, job: JobKindRef<SuspensionChange>): void {
     if (job.lane !== 'worker') throw new Error('suspension notices require a worker job')
-    if (this.suspensionJobs.has(kind)) throw new Error(`suspension job for ${kind} registered twice`)
+    if (this.suspensionJobs.has(kind))
+      throw new Error(`suspension job for ${kind} registered twice`)
     this.suspensionJobs.set(kind, job)
   }
 
@@ -341,8 +342,12 @@ export class WorkspaceLifecycle {
       await scheduleJob(this.database, job, {
         key: eventId,
         payload: {
-          id: eventId, workspaceId: id, event: event.event,
-          kind: event.kind, reason: event.detail ?? '', at: event.at,
+          id: eventId,
+          workspaceId: id,
+          event: event.event,
+          kind: event.kind,
+          reason: event.detail ?? '',
+          at: event.at,
         },
       })
     }

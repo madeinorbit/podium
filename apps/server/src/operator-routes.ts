@@ -78,8 +78,8 @@ export interface OperatorRouteDeps {
   /** The process's holder id, as `/version` reports it. */
   readonly holderId: string
   /** The workspace lifecycle over this process's database (POD-8490). */
-  readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift'>
-    & Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob'>>
+  readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift'> &
+    Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob'>>
 }
 
 /** The suspension kinds the operator sets and lifts here (POD-8490). */
@@ -238,11 +238,17 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
   })
 
   /** The answer of a suspension change: the workspace's state after it, or the refusal. */
-  async function answered(id: WorkspaceId, kind: OperatorSuspensionKind, change: () => Promise<boolean>): Promise<Response> {
+  async function answered(
+    id: WorkspaceId,
+    kind: OperatorSuspensionKind,
+    change: () => Promise<boolean>,
+  ): Promise<Response> {
     try {
       const changed = await change()
       return Response.json({
-        workspaceId: id, changed, ...(await deps.lifecycle.stateOf(id)),
+        workspaceId: id,
+        changed,
+        ...(await deps.lifecycle.stateOf(id)),
         ...(deps.lifecycle.hasSuspensionJob?.(kind)
           ? { notification: { status: changed ? 'queued' : 'unchanged' } }
           : {}),
