@@ -72,7 +72,8 @@ export interface Isolation {
   foreignDaemonFrames: number
 }
 
-type Frame = { type: string; [key: string]: unknown }
+/** A JSON frame a socket of the harness received. */
+export type Frame = { type: string; [key: string]: unknown }
 
 /** The answer to one request the harness sent: its status, code and (shortened) text. */
 export interface CallOutcome {
@@ -82,6 +83,8 @@ export interface CallOutcome {
   readonly text: string
   /** Markers of another workspace in the text. */
   readonly foreign: number
+  /** The whole text, uncut (POD-8447: a case checks it holds the caller's own data). */
+  readonly full: string
   /** The whole answer of a call that succeeded. */
   readonly value?: unknown
 }
@@ -421,15 +424,17 @@ export class FakeDaemon {
     if (frame.type === 'machineQuery') {
       const query = frame as { id: string; kind: string }
       this.queries[query.kind] = (this.queries[query.kind] ?? 0) + 1
-      // A checkout scan finds nothing on this machine; it runs no other kind.
+      // A checkout scan finds nothing on this machine; a file search finds one MARKED path (the
+      // answer names its workspace, POD-8447); it runs no other kind.
+      const answer =
+        query.kind === 'checkout.scan'
+          ? { repositories: [], diagnostics: [] }
+          : query.kind === 'file.search'
+            ? { paths: [`${this.workspace.marker}found.ts`] }
+            : undefined
       this.send(
-        (query.kind === 'checkout.scan'
-          ? {
-              type: 'machineQueryAnswer',
-              id: query.id,
-              ok: true,
-              answer: { repositories: [], diagnostics: [] },
-            }
+        (answer !== undefined
+          ? { type: 'machineQueryAnswer', id: query.id, ok: true, answer }
           : {
               type: 'machineQueryAnswer',
               id: query.id,
@@ -884,6 +889,7 @@ export class FakeClient {
         code: 'OK',
         text: text.slice(0, 400),
         foreign: this.foreignIn(text, as.sent),
+        full: text,
         value: answer,
       }
     } catch (error) {
@@ -895,6 +901,7 @@ export class FakeClient {
         code: data?.code ?? 'UNKNOWN',
         text: text.slice(0, 400),
         foreign: this.foreignIn(text, as.sent),
+        full: text,
       }
     }
   }
@@ -934,6 +941,7 @@ export class FakeClient {
       code,
       text: text.slice(0, 400),
       foreign: this.foreignIn(text, init.sent),
+      full: text,
     }
   }
 
@@ -975,6 +983,26 @@ export class FakeClient {
         from,
       )
       .catch(() => undefined)
+  }
+
+  /** Every frame the `/client` socket received, parsed, in order (binary terminal bytes aside). */
+  get clientFrames(): readonly Frame[] {
+    return this.log.frames
+  }
+
+  /** Every frame the `/feed` socket received, parsed, in order. */
+  get feedFrames(): readonly Frame[] {
+    return this.feedLog.frames
+  }
+
+  /** Send one frame as it is on the `/client` socket (a presence room's join or update). */
+  send(frame: unknown): void {
+    this.socket?.send(JSON.stringify(frame))
+  }
+
+  /** Resolve with the first `/client` frame from index `from` on that `matches`. */
+  async clientFrame(matches: (frame: Frame) => boolean, timeoutMs = 10_000, from = 0) {
+    return await this.log.waitFor((frame): frame is Frame => matches(frame), timeoutMs, from)
   }
 
   /** Resolve once the feed brought a change whose text holds `text`. */
