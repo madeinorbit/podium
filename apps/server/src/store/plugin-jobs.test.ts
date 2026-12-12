@@ -9,7 +9,7 @@ import { createJobKinds, type JobKindRef, NO_PAYLOAD } from '../modules/jobs/kin
 import { JobRunner } from '../modules/jobs/runner'
 import { loadPluginJobKinds } from '../plugin-job-kinds'
 import { pluginJobs } from '../plugin-jobs'
-import type { PluginJobKindDefinition, PodiumPlugin } from '../plugins'
+import type { PluginJobKindDefinition, PodiumPlugin, ServerErrorReport } from '../plugins'
 import type { SessionStore } from '../store'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
 
@@ -114,6 +114,61 @@ describe('plugin jobs on the background worker', () => {
     await expect(start([plugin('other.ping')])).rejects.toThrow(
       "plugin 'test': job kind 'other.ping' must start with 'test.'",
     )
+  })
+
+  it('a failed background job reports job-failed with its kind and workspace, without user text', async () => {
+    const reports: ServerErrorReport[] = []
+    const test: PodiumPlugin = {
+      name: 'test',
+      register() {},
+      onServerError(report) {
+        reports.push(report)
+      },
+      jobKinds(registry) {
+        registry.define({
+          ...definition('test.fails'),
+          retry: { limit: 1 },
+          run: async () => {
+            throw new TypeError('private job user text')
+          },
+        })
+      },
+    }
+    const background = await start([test])
+    await store.database.jobs.schedule({
+      workspace: store.workspaceId,
+      kind: 'test.fails',
+      key: '',
+      lane: 'worker',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    background.runner.kick()
+    await vi.waitFor(() => expect(reports).toHaveLength(1), { timeout: 10_000 })
+    expect(reports[0]).toMatchObject({
+      kind: 'job-failed',
+      jobKind: 'test.fails',
+      workspaceId: store.workspaceId,
+      role: 'worker',
+      errorClass: 'TypeError',
+    })
+    expect(JSON.stringify(reports)).not.toContain('private job user text')
+  })
+
+  it('a worker boot failure reports boot-failed', async () => {
+    const reports: ServerErrorReport[] = []
+    await expect(
+      start([
+        {
+          ...plugin('other.ping'),
+          onServerError(report) {
+            reports.push(report)
+          },
+        },
+      ]),
+    ).rejects.toThrow('must start with')
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ kind: 'boot-failed', role: 'worker' })
   })
 
   it('fails worker boot when two plugins define the same kind', async () => {

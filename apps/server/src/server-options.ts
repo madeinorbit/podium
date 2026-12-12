@@ -1,7 +1,7 @@
 import type { WorkspaceId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import type { IdentitySeam } from './identity/server-identity'
-import type { PodiumPlugin } from './plugins'
+import type { PodiumPlugin, ServerErrorReport } from './plugins'
 import type { ServerRoleConfig } from './roles'
 import type { ServerMode } from './server-mode'
 import type { WorkspaceLimits } from './workspace-limits'
@@ -36,6 +36,8 @@ export interface StartServerOptions {
   roles?: readonly string[]
   /** Build-time extensions (the cloud seam — plugins.ts). OSS ships none. */
   plugins?: PodiumPlugin[]
+  /** Sync's composition-root callback; other roles use the plugin hook. */
+  onServerError?: (report: ServerErrorReport) => void
   /**
    * A HOSTED PROCESS'S WORKSPACES (POD-8102): what a workspace loaded on demand takes from the
    * composition root. `identity(id)` is the identity seam of workspace `id`, asked at each

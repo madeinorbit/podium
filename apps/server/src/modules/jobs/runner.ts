@@ -55,6 +55,7 @@ import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { countLiveConstruction } from '../../live/live-census'
+import type { ReportServerError } from '../../server-errors'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
@@ -196,6 +197,8 @@ export interface JobRunnerOptions {
   readonly onRun?: (result: JobRunResult) => void
   /** Called after every scan that read the database (POD-7947: it answers again). */
   readonly afterScan?: () => void
+  /** Sanitized diagnostics supplied by this process's composition root. */
+  readonly reportError?: ReportServerError
   readonly random?: () => number
 }
 
@@ -737,6 +740,9 @@ export class JobRunner {
       }
       const payload = kind.payload.safeParse(parsePayload(claimed.payloadJson))
       if (!payload.success) {
+        this.options.reportError?.('job-failed', new Error('job payload schema mismatch'), {
+          jobKind: kind.kind,
+        })
         return result(await this.failAtLimit(kind, hold, 'the payload does not match its schema'))
       }
       const workspaceId =
@@ -835,6 +841,7 @@ export class JobRunner {
         return result(await this.releaseAfterAbort(hold), describeError(error))
       }
       const message = describeError(error)
+      this.options.reportError?.('job-failed', error, { jobKind: kind.kind })
       try {
         return result(await this.failed(kind, hold, message), message)
       } catch (finishError) {

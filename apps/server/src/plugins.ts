@@ -118,6 +118,8 @@ export interface PluginJobs {
 export interface PodiumPlugin {
   /** Diagnostic name (logs/errors); e.g. 'podium-cloud'. */
   name: string
+  /** Best-effort diagnostics only: no error message or user content is included. Never awaited. */
+  onServerError?(report: ServerErrorReport): void
   /**
    * Declare job kinds once at boot in every process role, before a background worker claims
    * jobs or `register` schedules them. Each name must start with this plugin's `name` and a
@@ -168,6 +170,20 @@ export interface PodiumPlugin {
    * each field wins. A call that throws refuses the action with `limits_unavailable`.
    */
   workspaceLimits?(workspaceId: WorkspaceId): Promise<WorkspaceLimits | null>
+}
+
+/** A server failure safe to send to an error tracker. `stack` contains frames only. */
+export interface ServerErrorReport {
+  readonly kind: 'http-5xx' | 'uncaught' | 'unhandled-rejection' | 'job-failed' | 'boot-failed'
+  readonly errorClass: string
+  readonly stack: string
+  readonly workspaceId?: string
+  /** The registered route pattern, never a request URL or path parameter. */
+  readonly route?: string
+  readonly jobKind?: string
+  readonly role: string
+  readonly release: string
+  readonly requestId?: string
 }
 
 /**

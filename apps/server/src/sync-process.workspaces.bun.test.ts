@@ -29,6 +29,7 @@ import WebSocket from 'ws'
 import { MemberAccessFollower } from './gateway/member-access-follower'
 import { type IdentitySeamDeps, openServerIdentity } from './identity/server-identity'
 import { effectPublication } from './modules/effects/published-input'
+import type { ServerErrorReport } from './plugins'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { StoreDatabase } from './store'
 import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
@@ -55,6 +56,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   let sync: SyncProcessHandle
   const cookies = new Map<WorkspaceId, string>()
   const priorStateDir = process.env.PODIUM_STATE_DIR
+  const errors: ServerErrorReport[] = []
 
   /** Name the setup step that failed: a Postgres error carries no frame of this file. */
   async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
@@ -125,6 +127,9 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       await step(`compose ${workspaceId}`, async () => await stores.store(workspaceId))
     }
     sync = await startSyncProcess({
+      onServerError(report) {
+        errors.push(report)
+      },
       location: database.url,
       mode: 'hosted',
       port: 0,
@@ -266,6 +271,74 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       },
     })
     expect(response.status).toBe(404)
+  })
+
+  test('a started Sync process reports an uncaught error through its callback with role sync', () => {
+    errors.length = 0
+    process.emit(
+      'uncaughtExceptionMonitor',
+      new TypeError('private Sync user text'),
+      'uncaughtException',
+    )
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({ kind: 'uncaught', role: 'sync', errorClass: 'TypeError' })
+    expect(JSON.stringify(errors)).not.toContain('private Sync user text')
+  })
+
+  test('real uncaught and rejected Sync work reaches the callback while the existing safety net survives', async () => {
+    const script = `
+      import { startSyncProcess } from ${JSON.stringify(import.meta.path.replace('sync-process.workspaces.bun.test.ts', 'sync-process.ts'))};
+      import { installProcessSafetyNet } from ${JSON.stringify(new URL('../../../packages/runtime/src/process-safety.ts', import.meta.url).pathname)};
+      installProcessSafetyNet('sync-report-test');
+      const reports = [];
+      const sync = await startSyncProcess({ location: ${JSON.stringify(database.url)}, mode: 'hosted', port: 0,
+        onServerError(report) { reports.push(report); }
+      });
+      setTimeout(() => { throw new TypeError('private Sync uncaught text'); }, 0);
+      setTimeout(() => { void Promise.reject(new Error('private Sync rejection text')); }, 10);
+      setTimeout(async () => {
+        await sync.close();
+        console.log('SYNC_REPORTS=' + JSON.stringify(reports));
+        process.exit(0);
+      }, 100);
+    `
+    const child = Bun.spawn([process.execPath, '--conditions=@podium/source', '-e', script], {
+      env: { ...process.env, PODIUM_DEVELOPMENT: '1' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 20_000,
+    })
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    expect(exitCode, stderr).toBe(0)
+    const line = stdout.split('\n').find((value) => value.startsWith('SYNC_REPORTS='))
+    expect(line, stdout).toBeDefined()
+    if (!line) throw new Error('missing Sync reports')
+    const reports = JSON.parse(line.slice('SYNC_REPORTS='.length)) as ServerErrorReport[]
+    expect(reports.map(({ kind, role }) => ({ kind, role }))).toEqual([
+      { kind: 'uncaught', role: 'sync' },
+      { kind: 'unhandled-rejection', role: 'sync' },
+    ])
+    expect(JSON.stringify(reports)).not.toContain('private Sync')
+  }, 30_000)
+
+  test('a Sync boot failure reports boot-failed and detaches its observers', async () => {
+    const reports: ServerErrorReport[] = []
+    const before = process.listeners('uncaughtExceptionMonitor')
+    await expect(
+      startSyncProcess({
+        location: join(stateDir, 'missing-database', 'missing.db'),
+        onServerError(report) {
+          reports.push(report)
+        },
+      }),
+    ).rejects.toThrow()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ kind: 'boot-failed', role: 'sync' })
+    expect(process.listeners('uncaughtExceptionMonitor')).toEqual(before)
   })
 
   test('a failed composition releases its store and the next socket retries immediately', async () => {

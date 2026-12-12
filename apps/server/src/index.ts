@@ -24,6 +24,7 @@ export type {
   PluginWorkspace,
   PodiumPlugin,
   PodiumPluginHooks,
+  ServerErrorReport,
   WorkspaceLimits,
 } from './plugins'
 export type { ServerRoleConfig } from './roles'

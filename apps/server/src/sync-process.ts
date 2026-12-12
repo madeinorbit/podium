@@ -103,6 +103,7 @@ import { type IdentitySeam, openServerIdentity } from './identity/server-identit
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { composeReadLedger } from './read-composition'
 import { createProcessReadiness, processReadinessResponse } from './ready-route'
+import { type ReportServerError, type ServerErrorHook, serverErrors } from './server-errors'
 import type { ServerMode } from './server-mode'
 import type { SessionStore } from './store'
 import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
@@ -130,6 +131,8 @@ const NO_FEED_IDENTITY: ServerReadiness = {
 } as ServerReadiness
 
 export interface SyncProcessOptions {
+  /** Optional diagnostics from the hosted composition root. Sync loads no plugins. */
+  readonly onServerError?: ServerErrorHook
   /** The store's location: a SQLite file a server booted, or a Postgres URL. */
   readonly location: string
   /** `self-hosted` (default): the one workspace; `hosted`: any workspace of the database. */
@@ -296,6 +299,30 @@ async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
 }
 
 export async function startSyncProcess(options: SyncProcessOptions): Promise<SyncProcessHandle> {
+  const errors = serverErrors(options.onServerError, 'sync')
+  const detach = errors.installProcessHandlers()
+  try {
+    const handle = await bootSyncProcess(options, errors.report)
+    const close = handle.close.bind(handle)
+    handle.close = async () => {
+      try {
+        await close()
+      } finally {
+        detach()
+      }
+    }
+    return handle
+  } catch (error) {
+    errors.report('boot-failed', error)
+    detach()
+    throw error
+  }
+}
+
+async function bootSyncProcess(
+  options: SyncProcessOptions,
+  reportError: ReportServerError,
+): Promise<SyncProcessHandle> {
   const mode = options.mode ?? 'self-hosted'
   const routerAddresses = resolveRouterAddresses(process.env, options.routerAddresses)
   const effectKinds = options.effectKinds ?? SERVED_EFFECT_KINDS
@@ -819,6 +846,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
         try {
           return await upgradeFeed(request, url, upgrade ? srv : undefined)
         } catch (err) {
+          reportError('http-5xx', err, { route: '/feed' })
           const chain: string[] = []
           for (let at: unknown = err; at !== undefined && chain.length < 5; ) {
             chain.push(at instanceof Error ? (at.stack ?? at.message) : String(at))

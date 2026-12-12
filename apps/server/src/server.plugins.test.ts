@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { HTTPException } from 'hono/http-exception'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type JobKindRef, NO_PAYLOAD } from './modules/jobs/kinds'
 import { PlanLimitReached } from './plan-limits'
@@ -8,6 +9,7 @@ import type {
   PluginMachineWorkspace,
   PluginWorkspace,
   PodiumPluginHooks,
+  ServerErrorReport,
   WorkspaceLimits,
 } from './plugins'
 import { startServer } from './server'
@@ -37,6 +39,8 @@ describe('startServer plugin seam', () => {
   // The plan's limits the plugin answers (POD-8439); none unless a case sets them.
   let limits: WorkspaceLimits | null = null
   const limitsAsked: string[] = []
+  const errors: ServerErrorReport[] = []
+  let brokenObserver = false
 
   beforeAll(async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-plugin-'))
@@ -51,6 +55,10 @@ describe('startServer plugin seam', () => {
       plugins: [
         {
           name: 'test-cloud',
+          onServerError(report) {
+            errors.push(report)
+            if (brokenObserver) throw new Error('error observer failed')
+          },
           jobKinds: (kinds) => {
             hookOrder.push('jobKinds')
             ping = kinds.define({
@@ -81,6 +89,14 @@ describe('startServer plugin seam', () => {
             hooks.hono.get('/cloud/ping', (c) =>
               c.json({ pong: true, workspace: workspaceOf<DataComposition>(c.req.raw).id }),
             )
+            hooks.hono.get('/cloud/fail/:id', () => {
+              throw new TypeError('private user text')
+            })
+            hooks.hono.get('/cloud/status/:status', (c) => {
+              throw new HTTPException(Number(c.req.param('status')) as 400 | 503, {
+                message: 'private user text',
+              })
+            })
           },
           onWorkspace: (workspace) => {
             workspaces.push(workspace)
@@ -112,6 +128,74 @@ describe('startServer plugin seam', () => {
     const res = await fetch(`http://127.0.0.1:${handle.port}/cloud/ping`)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ pong: true, workspace: handle.permanent?.data.id })
+  })
+
+  it('a throwing route reports one http-5xx with its workspace and no message or path parameter', async () => {
+    errors.length = 0
+    const response = await fetch(
+      `http://127.0.0.1:${handle.port}/cloud/fail/private-user-parameter`,
+      {
+        headers: { 'x-request-id': 'error-request' },
+      },
+    )
+    expect(response.status).toBe(500)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({
+      kind: 'http-5xx',
+      errorClass: 'TypeError',
+      route: '/cloud/fail/:id',
+      workspaceId: handle.permanent?.data.id,
+      requestId: 'error-request',
+    })
+    expect(errors[0]?.release).toBeTruthy()
+    expect(JSON.stringify(errors)).not.toContain('private user text')
+    expect(JSON.stringify(errors)).not.toContain('private-user-parameter')
+  })
+
+  it('a throwing error hook leaves the HTTP answer intact', async () => {
+    brokenObserver = true
+    try {
+      const response = await fetch(`http://127.0.0.1:${handle.port}/cloud/fail/ignored`)
+      expect(response.status).toBe(500)
+      expect(await response.text()).toBe('Internal Server Error')
+    } finally {
+      brokenObserver = false
+    }
+  })
+
+  it('reports an HTTPException 5xx and leaves 4xx unreported', async () => {
+    errors.length = 0
+    for (const status of [400, 503]) {
+      expect((await fetch(`http://127.0.0.1:${handle.port}/cloud/status/${status}`)).status).toBe(
+        status,
+      )
+    }
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({ kind: 'http-5xx', errorClass: 'HTTPException' })
+  })
+
+  it('reports an early boot failure and removes its process observers', async () => {
+    const reports: ServerErrorReport[] = []
+    const before = process.listeners('uncaughtExceptionMonitor')
+    await expect(
+      startServer({
+        port: 0,
+        trustedProxyHops: -1,
+        plugins: [
+          {
+            name: 'boot-report',
+            register() {},
+            onServerError(report) {
+              reports.push(report)
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow('trustedProxyHops')
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ kind: 'boot-failed', errorClass: 'Error' })
+    expect(reports[0]?.workspaceId).toBeUndefined()
+    expect(process.listeners('uncaughtExceptionMonitor')).toEqual(before)
   })
 
   it('register is offered the app, config, role and jobs, and no registry', () => {

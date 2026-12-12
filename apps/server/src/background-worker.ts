@@ -60,6 +60,7 @@ import { machineQueriesWithoutLinks } from './modules/machine-queries/without-li
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import type { PodiumPlugin } from './plugins'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { pluginServerErrorHook, type ReportServerError, serverErrors } from './server-errors'
 import { type ServerMode, serverCapabilities } from './server-mode'
 import {
   STORE_SECOND_WRITER_ENV,
@@ -134,6 +135,30 @@ export interface BackgroundWorker {
 export async function startBackgroundWorker(
   options: BackgroundWorkerOptions,
 ): Promise<BackgroundWorker> {
+  const errors = serverErrors(pluginServerErrorHook(options.plugins), 'worker')
+  const detach = errors.installProcessHandlers()
+  try {
+    const handle = await bootBackgroundWorker(options, errors.report)
+    const close = handle.close.bind(handle)
+    handle.close = async (boundMs) => {
+      try {
+        await close(boundMs)
+      } finally {
+        detach()
+      }
+    }
+    return handle
+  } catch (error) {
+    errors.report('boot-failed', error)
+    detach()
+    throw error
+  }
+}
+
+async function bootBackgroundWorker(
+  options: BackgroundWorkerOptions,
+  reportError: ReportServerError,
+): Promise<BackgroundWorker> {
   const { loadConfig } = await import('@podium/runtime/config')
   const config = loadConfig()
   await loadServerJobKinds(config)
@@ -204,6 +229,7 @@ export async function startBackgroundWorker(
     kinds,
     database,
     lane: 'worker',
+    reportError,
     workspaceStore,
     machineQueries: (workspaceId, store) => machineQueries.of(workspaceId, store),
   })
@@ -217,6 +243,7 @@ export async function startBackgroundWorker(
       const { identitySeamDeps } = await import('./identity/server-identity')
       const seams = options.workspaces
       identityRunner = identityJobRunner({
+        reportError,
         database,
         workspaceStore,
         identityOf: async (workspaceId, store) => {

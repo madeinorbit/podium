@@ -46,6 +46,7 @@ export async function startServerProcess(
   const mode = opts.mode ?? 'self-hosted'
   return await startSyncProcess({
     location: storeLocation(process.env, config),
+    ...(opts.onServerError ? { onServerError: opts.onServerError } : {}),
     mode,
     ...(opts.port === undefined ? {} : { port: opts.port }),
     host,

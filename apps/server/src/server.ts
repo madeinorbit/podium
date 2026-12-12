@@ -180,6 +180,12 @@ import { compressHttpResponse } from './response-compression'
 import { resolveServerRole } from './roles'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import {
+  pluginServerErrorHook,
+  type ReportServerError,
+  serverErrorRole,
+  serverErrors,
+} from './server-errors'
 import { configuredMcpUrl, MCP_URL_ENV, serverMcpUrl } from './server-mcp-url'
 import { type ServerCapabilities, serverCapabilities } from './server-mode'
 import type { StartServerOptions } from './server-options'
@@ -661,6 +667,30 @@ function tlsFromEnv(
  * workspace for its whole life through the same hosts, and builds that identity itself.
  */
 export async function startServer(opts: StartServerOptions = {}): Promise<ServerHandle> {
+  const errors = serverErrors(pluginServerErrorHook(opts.plugins), serverErrorRole(opts.roles))
+  const detach = errors.installProcessHandlers()
+  try {
+    const handle = await bootServer(opts, errors.report)
+    const close = handle.close.bind(handle)
+    handle.close = async () => {
+      try {
+        await close()
+      } finally {
+        detach()
+      }
+    }
+    return handle
+  } catch (error) {
+    errors.report('boot-failed', error)
+    detach()
+    throw error
+  }
+}
+
+async function bootServer(
+  opts: StartServerOptions,
+  reportError: ReportServerError,
+): Promise<ServerHandle> {
   // The process age here is what came before the server's own boot: the CLI,
   // the reclaim of a predecessor and the module load (POD-7541).
   bootStage('server entered', performance.now())
@@ -1409,10 +1439,16 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       return c.json(suspended.body, suspended.status)
     }
     if (error instanceof MachineRoleRequired) {
+      reportError('http-5xx', error, { route: c.req.routePath })
       c.header('cache-control', 'no-store')
       return c.json({ error: error.code, message: error.message }, 503)
     }
-    if (error instanceof HTTPException) return error.getResponse()
+    if (error instanceof HTTPException) {
+      const response = error.getResponse()
+      if (response.status >= 500) reportError('http-5xx', error, { route: c.req.routePath })
+      return response
+    }
+    reportError('http-5xx', error, { route: c.req.routePath })
     log.error('unhandled request error', { err: error, path: c.req.path })
     return c.text('Internal Server Error', 500)
   })
@@ -2392,6 +2428,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       const pollMs = jobPollMsFromEnvironment(process.env)
       const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
       const jobPoll = {
+        reportError,
         ...(pollMs === undefined ? {} : { pollMs }),
         ...(heldConcurrency === undefined ? {} : { heldConcurrency }),
       }
@@ -2460,6 +2497,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           const { identityJobRunner } = await import('./identity/identity-changes')
           if (jobsClosing) return
           const identityRunner = identityJobRunner({
+            reportError,
             database,
             workspaceStore,
             identityOf: async (workspaceId) => {
