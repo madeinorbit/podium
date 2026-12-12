@@ -50,27 +50,29 @@ beforeEach(async () => {
   store = await openTestStore(':memory:')
   database = store.database
   kinds = createJobKinds(new Map([['test.flagged', 'POD-0000']]))
-  // Provisioning and migrations seed retention and one-time file-discovery jobs. This
+  // Provisioning and migrations seed retention, usage and one-time file-discovery jobs. This
   // registry tests synthetic kinds only; postpone those rows outside its due scan.
-  for (const kind of [
-    'housekeeping.event-log-prune',
-    'housekeeping.change-log-prune',
-    'housekeeping.maintenance-commands-prune',
-    'housekeeping.applied-mutations-prune',
-    'housekeeping.projector-lag',
-    'files.orphan-audit',
-  ]) {
+  for (const [kind, key] of [
+    ['housekeeping.event-log-prune', ''],
+    ['housekeeping.change-log-prune', ''],
+    ['housekeeping.maintenance-commands-prune', ''],
+    ['housekeeping.applied-mutations-prune', ''],
+    ['housekeeping.projector-lag', ''],
+    ['files.orphan-audit', ''],
+    // The workspace's storage reading, keyed by the workspace (POD-8483 found it due here).
+    ['usage.measure', store.workspaceId],
+  ] as const) {
     const row = await database.jobs.claim({
       workspace: store.workspaceId,
       kind,
-      key: '',
+      key,
       lane: 'worker',
       holder: 'fixture',
       holdMs: 1_000,
     })
     if (row)
       await database.jobs.finish(
-        { workspaceId: store.workspaceId, kind, key: '', holder: 'fixture', attempt: row.attempt },
+        { workspaceId: store.workspaceId, kind, key, holder: 'fixture', attempt: row.attempt },
         { kind: 'again', delayMs: 86_400_000 },
       )
   }
