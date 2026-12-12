@@ -143,6 +143,7 @@
  * |                        |       | socket (apps/server/src/server.ts says so)      |
  * | loopProfile            | BOOT  | the sampler is armed once, at startup           |
  * | fileStorage            | BOOT  | the server builds its blob storage once         |
+ * | usage                  | BOOT  | the background worker registers the cadence     |
  * | updateChannel          | LIVE  | every machine listing; `podium channel` writes  |
  * |                        |       | it from another process entirely                |
  * | publicUrl / appUrl     | LIVE  | thunks, per request (`serverIdentity`, the      |

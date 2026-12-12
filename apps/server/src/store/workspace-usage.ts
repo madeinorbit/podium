@@ -105,7 +105,12 @@ const writeMeasurement = preparedGlobal((db, t) =>
  * reports 0 row bytes: dbstat is optional, and no physical-size claim is made there.
  */
 const estimateRowBytes = prepared((db, t) => {
-  if (dialectOf(db) !== 'pg') return db.select({ bytes: sql<number>`0` }).from(t.syncFeed).where(inWorkspace(t.syncFeed)).prepare()
+  if (dialectOf(db) !== 'pg')
+    return db
+      .select({ bytes: sql<number>`0` })
+      .from(t.syncFeed)
+      .where(inWorkspace(t.syncFeed))
+      .prepare()
   const values: unknown[] = Object.values(t)
   const tables = new Map(
     values

@@ -166,10 +166,14 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
   it('uses three reservation statements and one release statement regardless of accepted bytes', async () => {
     const f = await fixture()
     for (const bytes of [1, 1000]) {
-      const reserved = await countStatements(f.store, () => f.lifecycle.reserveUploadBytes(WS, bytes, null))
+      const reserved = await countStatements(f.store, () =>
+        f.lifecycle.reserveUploadBytes(WS, bytes, null),
+      )
       expect(reserved.result).toEqual({ ok: true })
       expect(reserved.statements).toBe(3)
-      const released = await countStatements(f.store, () => f.lifecycle.releaseUploadBytes(WS, bytes))
+      const released = await countStatements(f.store, () =>
+        f.lifecycle.releaseUploadBytes(WS, bytes),
+      )
       expect(released.statements).toBe(1)
     }
   })
@@ -236,13 +240,23 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
   it('measures install-owned usage while the workspace is suspended', async () => {
     const f = await fixture()
     await f.put('artifacts/suspended', 19)
-    await f.lifecycle.suspend(WS, { kind: 'billing', level: 'suspended', reason: 'usage test', by: 'test' })
+    await f.lifecycle.suspend(WS, {
+      kind: 'billing',
+      level: 'suspended',
+      reason: 'usage test',
+      by: 'test',
+    })
     await f.run()
     expect((await f.saved())?.storedBlobBytes).toBe(19)
     expect(await f.lifecycle.reserveUploadBytes(WS, 1, null)).toEqual({ ok: true })
-    await expect(f.store.transact(async () => {
-      await f.store.sync.appendChanges([{ entity: 'agentProfile', entityId: 'ap_usage_refused', op: 'upsert', payload: '{}' }], Date.now())
-    })).rejects.toThrow(WorkspaceSuspendedError)
+    await expect(
+      f.store.transact(async () => {
+        await f.store.sync.appendChanges(
+          [{ entity: 'agentProfile', entityId: 'ap_usage_refused', op: 'upsert', payload: '{}' }],
+          Date.now(),
+        )
+      }),
+    ).rejects.toThrow(WorkspaceSuspendedError)
   })
 
   it('serializes competing reserves on separate Postgres connections', async () => {
