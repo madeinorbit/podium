@@ -62,6 +62,8 @@ interface RowResult {
   result: 'pass' | 'fail' | 'excepted'
   /** A's answer (through the router) per case. */
   statuses: number[]
+  /** Successful application answers; a 200 carrying an explicit refusal does not count. */
+  successes: number
   /** The api process the router sent each HTTP request of the row to. */
   servedBy: string[]
   problems: string[]
@@ -96,6 +98,16 @@ function recorded(
       const result = results.get(row.entry)
       if (result) {
         result.statuses.push(answer.status)
+        const data =
+          (answer.body as { result?: { data?: unknown } } | null)?.result?.data ?? answer.body
+        const outcome = data as { ok?: boolean; outcome?: string } | null
+        if (
+          answer.status >= 200 &&
+          answer.status < 300 &&
+          outcome?.ok !== false &&
+          outcome?.outcome !== 'rejected'
+        )
+          result.successes += 1
         for (const [name, count] of Object.entries(after)) {
           if (count !== (before[name] ?? 0)) result.servedBy.push(name)
         }
@@ -142,6 +154,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
             how: how.get(row.entry) ?? 'excepted',
             result: how.get(row.entry) === 'excepted' ? 'excepted' : 'pass',
             statuses: [],
+            successes: 0,
             servedBy: [],
             problems:
               how.get(row.entry) === 'excepted' ? [SURFACE_EXCEPTIONS[row.entry] as string] : [],
@@ -158,6 +171,24 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
           .map((row) => recorded(harness, row, results))
         const first = wrapped.filter((row) => !LAST_ENTRIES.includes(row.entry))
         const last = wrapped.filter((row) => LAST_ENTRIES.includes(row.entry))
+        const out = process.env.API_PROCESS_PROOF_OUT
+        if (out) mkdirSync(out, { recursive: true })
+        const checkpoint = () => {
+          if (out)
+            writeFileSync(
+              join(out, `surface-${engine}.partial.json`),
+              JSON.stringify(
+                {
+                  engine,
+                  complete: false,
+                  elapsedMs: Math.round(performance.now() - started),
+                  rows: [...results.values()],
+                },
+                null,
+                2,
+              ),
+            )
+        }
 
         const drive = async (rows: readonly DrivenRow[]) => {
           for (const row of rows) {
@@ -172,6 +203,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
             console.info(
               `END ${engine} ${row.entry} ${results.get(row.entry)?.result} ${Math.round(performance.now() - startedRow)} ms`,
             )
+            checkpoint()
           }
         }
         // A. Every row but the last ones, through the router, compared with C.
@@ -255,10 +287,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
         for (const result of results.values()) {
           if (result.result !== 'excepted' && result.statuses.length === 0)
             fail(result.entry, 'no request of it reached A')
-          if (
-            result.how === 'sampled' &&
-            !result.statuses.some((status) => status >= 200 && status < 300)
-          ) {
+          if (result.how === 'sampled' && result.successes === 0) {
             fail(
               result.entry,
               'the generated input produced no successful answer; add a valid fixture or a documented exception before claiming coverage',
@@ -281,13 +310,12 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
         )
         console.info(`CENSUS ${engine}: ${JSON.stringify(censuses)}`)
         console.info(`HEAP ${engine}: ${JSON.stringify(heaps)}`)
-        const out = process.env.API_PROCESS_PROOF_OUT
         if (out) {
           mkdirSync(out, { recursive: true })
           writeFileSync(
             join(out, `surface-${engine}.json`),
             JSON.stringify(
-              { engine, counts, drivenMs, totalMs, censuses, heaps, rows: table },
+              { engine, complete: true, counts, drivenMs, totalMs, censuses, heaps, rows: table },
               null,
               2,
             ),
