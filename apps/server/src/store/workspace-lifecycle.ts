@@ -19,7 +19,6 @@ import { and, eq, sql } from 'drizzle-orm'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
-  param,
   prepared,
   preparedGlobal,
   type StoreDb,
@@ -206,7 +205,7 @@ const deleteSuspension = preparedGlobal((db, t) =>
 const writeSuspendedLevel = prepared((db, t) =>
   db
     .update(t.syncFeed)
-    .set({ suspendedLevel: param(t.syncFeed.suspendedLevel, 'level') })
+    .set({ suspendedLevel: P('level') })
     .where(inWorkspace(t.syncFeed))
     .prepare(),
 )
@@ -346,6 +345,6 @@ export class WorkspaceLifecycleStatements {
     level: 'suspended' | 'deleting' | null,
   ): Promise<number> {
     const result = await writeSuspendedLevel(workspaceDb).run({ level })
-    return result.changes
+    return Number(result.changes)
   }
 }

@@ -274,6 +274,11 @@ describe('workspace table manifest', () => {
       'schema_version',
       'server_secrets',
       'user_credentials',
+      // The workspace lifecycle (POD-8490): the service's record of each workspace, kept by the
+      // install, so a suspended or deleted workspace's state outlives its data.
+      'workspace_lifecycle_events',
+      'workspace_state',
+      'workspace_suspensions',
     ])
   })
 
