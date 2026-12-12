@@ -517,6 +517,15 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'updated_at',
     text: 'workspace_id key value',
   },
+  workspace_state: {
+    text: 'workspace_id',
+  },
+  workspace_suspensions: {
+    text: 'workspace_id kind level reason set_by',
+  },
+  workspace_lifecycle_events: {
+    text: 'workspace_id id event kind level by detail',
+  },
   applied_mutations: {
     text: 'mutation_id proc result workspace_id',
   },
@@ -529,7 +538,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   sync_capture_guard: {},
   sync_feed: {
-    text: 'workspace_id feed_id epoch',
+    text: 'workspace_id feed_id epoch suspended_level',
   },
   sync_access_moves: {
     text: 'workspace_id human_id',

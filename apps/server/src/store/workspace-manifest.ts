@@ -237,6 +237,27 @@ export const TABLE_MANIFEST = {
     reason:
       'operational window leases (POD-7342), keyed by workspace and member; the global handle avoids the workspace write lock, as jobs does. The repository binds both keys; no row is synced or captured',
   },
+  workspace_state: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      "one row per workspace ever provisioned (POD-8490), keyed by its id and written in the global context by the lifecycle; install class because it must outlive the workspace's purge as its tombstone, and no row is synced to a client app",
+  },
+  workspace_suspensions: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      "a workspace's suspensions by kind (POD-8490), set and lifted by the lifecycle in the global context; the lock reads their derived level from sync_feed. Install class because the service writes it about a workspace, not the workspace about itself, and no row is synced to a client app",
+  },
+  workspace_lifecycle_events: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'random',
+    reason:
+      "a workspace's lifecycle history (POD-8490): provisioned, suspended, lifted, deletion and purge, written with the change it records and never purged, so it outlives the workspace; no row is synced to a client app",
+  },
   jobs: {
     class: 'install',
     origin: 'schema',
@@ -552,6 +573,9 @@ export const INSTALL_TABLE_EXPORTS = {
   server_secrets: 'serverSecrets',
   jobs: 'jobs',
   member_window_presence: 'memberWindowPresence',
+  workspace_state: 'workspaceState',
+  workspace_suspensions: 'workspaceSuspensions',
+  workspace_lifecycle_events: 'workspaceLifecycleEvents',
 } as const satisfies Partial<Record<InstallTableName, string>>
 export type InstallTableExport = (typeof INSTALL_TABLE_EXPORTS)[keyof typeof INSTALL_TABLE_EXPORTS]
 
@@ -631,6 +655,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         "the background job queue (POD-7291): jobs is an install table written in the global context, so a claim or a hold renewal takes no workspace's write lock",
+    },
+  ],
+  [
+    'apps/server/src/store/workspace-lifecycle.ts',
+    {
+      reason:
+        "the workspace lifecycle's statements (POD-8490): workspace_state, workspace_suspensions and workspace_lifecycle_events are install tables written in the global context; the derived sync_feed.suspended_level is a workspace definition run inside the workspace's system write",
     },
   ],
   [

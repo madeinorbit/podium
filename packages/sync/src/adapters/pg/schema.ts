@@ -171,6 +171,7 @@ export const syncFeed = pgTable(
     mintedAt: int8('minted_at').notNull().$type<SqliteRow<'syncFeed'>['mintedAt']>(),
     headSeq: int8('head_seq').notNull().$type<SqliteRow<'syncFeed'>['headSeq']>(),
     floorSeq: int8('floor_seq').notNull().$type<SqliteRow<'syncFeed'>['floorSeq']>(),
+    suspendedLevel: textC('suspended_level').$type<SqliteRow<'syncFeed'>['suspendedLevel']>(),
   },
   (table) => [primaryKey({ name: 'sync_feed_pk', columns: [table.workspaceId] })],
 )

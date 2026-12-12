@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseServerProcessRoles, type ServerProcessRole } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { NO_PAYLOAD } from './modules/jobs/kinds'
 import { startServer } from './server'
 
 /**
@@ -53,7 +52,7 @@ describe('server process roles', () => {
 
   async function boot(
     roles?: readonly string[],
-    extra: Pick<Parameters<typeof startServer>[0] & object, 'backgroundWorker' | 'plugins'> = {},
+    extra: Pick<Parameters<typeof startServer>[0] & object, 'backgroundWorker'> = {},
   ): Promise<NonNullable<typeof handle>> {
     handle = await startServer({
       port: 0,
@@ -124,37 +123,6 @@ describe('server process roles', () => {
       expect(roles, `'${part}' started in a process running ${roles.join(',')}`).toContain(owner)
     }
   }
-
-  it.each(ALL)('declares plugin kinds before register, once in role %s', async (role) => {
-    const calls: string[] = []
-    let ping: import('./modules/jobs/kinds').JobKindRef<undefined>
-    const server = await boot([role], {
-      backgroundWorker: 'off',
-      plugins: [
-        {
-          name: 'test',
-          jobKinds: (kinds) => {
-            calls.push('jobKinds')
-            ping = kinds.define({
-              kind: 'test.ping',
-              payload: NO_PAYLOAD,
-              maxItems: 1,
-              run: async () => 'done',
-            })
-          },
-          register: async ({ jobs }) => {
-            calls.push('register')
-            await jobs.schedule(ping, { key: 'boot', payload: undefined, dueAt: 4_000_000_000_000 })
-          },
-        },
-      ],
-    })
-    await settled(server, role === 'machine' ? 'machine.linkJobs' : undefined)
-    expect(calls).toEqual(['jobKinds', 'register'])
-    expect(await server.database.jobs.get('', 'test.ping', 'boot')).toMatchObject({
-      lane: 'worker',
-    })
-  })
 
   it('runs every role when none is named: the self-hosted default, its background jobs in one child', async () => {
     // The child is what a server with no role list starts outside a test runner (POD-7291).

@@ -4,7 +4,6 @@ import type { Hono } from 'hono'
 import type { ApiServices } from './api-services'
 import type { DataEvents } from './data-events'
 import type { EventBus } from './modules/bus'
-import type { JobKind, JobKindDefinition, JobKindRef } from './modules/jobs/kinds'
 import type { RegistryModules } from './relay'
 import type { ServerRoleConfig } from './roles'
 import type { EntryPoint } from './workspace-edge'
@@ -25,7 +24,6 @@ import type { EntryPoint } from './workspace-edge'
  *    with `workspaceOf(request)` (exported by this package, POD-8091): the data
  *    composition the edge bound the request to, for that request only.
  *  - `config` / `role` — the deployment identity the process booted with.
- *  - `jobs` — schedule a declared background job on lane `worker`.
  *
  * A process serves many workspaces and has no one registry: a plugin acts per workspace through
  * `onWorkspace` and `onMachineWorkspace` (POD-8184), and per request through `workspaceOf`.
@@ -45,46 +43,6 @@ export interface PodiumPluginHooks {
   config: PodiumConfig
   /** The resolved runtime role (roles.ts). */
   role: ServerRoleConfig
-  readonly jobs: PluginJobs
-}
-
-/** A plugin declares the server's usual job options, on lane `worker` only. */
-export type PluginJobKindDefinition<Payload> = Omit<
-  JobKindDefinition<Payload>,
-  'lane' | 'needsMachineLink' | 'needsIdentity'
-> & {
-  readonly lane?: 'worker'
-  readonly needsMachineLink?: never
-  readonly needsIdentity?: never
-}
-
-/** The registry given to {@link PodiumPlugin.jobKinds}. */
-export interface PluginJobKinds {
-  define<Payload>(definition: PluginJobKindDefinition<Payload>): JobKind<Payload>
-}
-
-/** Scheduling for plugin code, including routes registered by the plugin. */
-export interface PluginJobs {
-  /**
-   * Schedule a declared worker kind in a short server-store write, outside a transaction.
-   * Omit `workspaceId` for install-level work (the normal case for billing across workspaces).
-   * `dueAt` is epoch milliseconds; omitted means now. Returns the row's due time (the earlier
-   * time wins), or `null` when the row is parked.
-   *
-   * There is no `scheduleIn`: the plugin's platform Postgres database (billing, identity) is
-   * separate from the pools database holding jobs. To write and schedule atomically, write an
-   * outbox row in the plugin's database and let a recurring kind pick it up. Never put secrets
-   * in a job's key or payload.
-   */
-  schedule<Payload>(
-    kind: JobKindRef<Payload>,
-    options: {
-      readonly workspaceId?: WorkspaceId
-      readonly key: string
-      readonly payload: Payload
-      readonly dueAt?: number
-    },
-  ): Promise<number | null>
 }
 
 /** One composable server extension. `register` runs once during startServer,
@@ -92,17 +50,6 @@ export interface PluginJobs {
 export interface PodiumPlugin {
   /** Diagnostic name (logs/errors); e.g. 'podium-cloud'. */
   name: string
-  /**
-   * Declare job kinds once at boot in every process role, before a background worker claims
-   * jobs or `register` schedules them. Each name must start with this plugin's `name` and a
-   * dot (for example `podium-cloud.billing.sync`); a clash or wrong prefix fails boot.
-   * Kinds use the server's normal retry, hold and recurring options, on lane `worker` only.
-   *
-   * Handlers must be idempotent and safe to repeat: the plugin's platform database is separate
-   * from the pools database holding jobs, so its writes never commit atomically with the job's
-   * finish. A crash between the plugin's write and the finish can run the handler again.
-   */
-  jobKinds?(registry: PluginJobKinds): void
   /**
    * Runs before HTTP dispatch and WebSocket negotiation, and before the
    * workspace edge (workspace-edge.ts, the `plugin onRequest` row). Return a

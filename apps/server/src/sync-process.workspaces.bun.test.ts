@@ -375,21 +375,11 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         throw new Error('the mock does not load a workspace')
       },
     }
-    let declarations = 0
     try {
       await processEntry.startServerProcess({
         roles: ['sync'],
         mode: 'hosted',
         workspaces,
-        plugins: [
-          {
-            name: 'test',
-            register: () => undefined,
-            jobKinds: () => {
-              declarations++
-            },
-          },
-        ],
         ...{
           composeForTests: () => {
             throw new Error('fixture reached production config')
@@ -399,7 +389,6 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       expect(start).toHaveBeenCalledTimes(1)
       expect(start.mock.calls[0]?.[0]).not.toHaveProperty('composeForTests')
       expect(start.mock.calls[0]?.[0].workspaces).toBe(workspaces)
-      expect(declarations).toBe(1)
     } finally {
       start.mockRestore()
     }

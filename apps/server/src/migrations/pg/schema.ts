@@ -4008,6 +4008,25 @@ export const workflows = pgTable(
   ],
 )
 
+export const workspaceLifecycleEvents = pgTable(
+  'workspace_lifecycle_events',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceLifecycleEvents'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['id']>(),
+    at: int8('at').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['at']>(),
+    event: textC('event').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['event']>(),
+    kind: textC('kind').$type<SqliteRow<'workspaceLifecycleEvents'>['kind']>(),
+    level: textC('level').$type<SqliteRow<'workspaceLifecycleEvents'>['level']>(),
+    by: textC('by').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['by']>(),
+    detail: textC('detail').$type<SqliteRow<'workspaceLifecycleEvents'>['detail']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_lifecycle_events_pk', columns: [table.workspaceId, table.id] }),
+  ],
+)
+
 export const workspaceMeta = pgTable(
   'workspace_meta',
   {
@@ -4032,5 +4051,37 @@ export const workspaceSecrets = pgTable(
   },
   (table) => [
     primaryKey({ name: 'workspace_secrets_pk', columns: [table.workspaceId, table.key] }),
+  ],
+)
+
+export const workspaceState = pgTable(
+  'workspace_state',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceState'>['workspaceId']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'workspaceState'>['createdAt']>(),
+    deletedAt: int8('deleted_at').$type<SqliteRow<'workspaceState'>['deletedAt']>(),
+    purgeStartedAt: int8('purge_started_at').$type<SqliteRow<'workspaceState'>['purgeStartedAt']>(),
+  },
+  (table) => [primaryKey({ name: 'workspace_state_pk', columns: [table.workspaceId] })],
+)
+
+export const workspaceSuspensions = pgTable(
+  'workspace_suspensions',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceSuspensions'>['workspaceId']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'workspaceSuspensions'>['kind']>(),
+    level: textC('level').notNull().$type<SqliteRow<'workspaceSuspensions'>['level']>(),
+    reason: textC('reason').notNull().$type<SqliteRow<'workspaceSuspensions'>['reason']>(),
+    setBy: textC('set_by').notNull().$type<SqliteRow<'workspaceSuspensions'>['setBy']>(),
+    setAt: int8('set_at').notNull().$type<SqliteRow<'workspaceSuspensions'>['setAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_suspensions_pk', columns: [table.workspaceId, table.kind] }),
+    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
+    check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
   ],
 )

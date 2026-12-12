@@ -4855,3 +4855,73 @@ export const memoryFactEvidence = sqliteTable(
     index('idx_memory_fact_evidence_session').on(table.workspaceId, table.sessionId, table.atMs),
   ],
 )
+
+/**
+ * WHAT THE SERVICE KNOWS OF EACH WORKSPACE (POD-8490): one row per workspace ever provisioned,
+ * written by `WorkspaceLifecycle.provision` in the global context. An INSTALL table
+ * (`store/workspace-manifest.ts`): it outlives the workspace's purge as its tombstone
+ * (`deleted_at`), and nothing of it is synced to a client app. Times are epoch milliseconds.
+ */
+export const workspaceState = sqliteTable(
+  'workspace_state',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+    /** When the purge finished: the workspace's rows are gone and this row is its tombstone. */
+    deletedAt: integer('deleted_at'),
+    /** When the purge began (POD-8495). */
+    purgeStartedAt: integer('purge_started_at'),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId], name: 'workspace_state_pk' })],
+)
+
+/**
+ * A WORKSPACE'S SUSPENSIONS (POD-8490): one row per actor's kind of suspension, each set and
+ * lifted by its own actor (`billing`, `abuse`, `deletion`). The workspace's effective level is
+ * the strongest row's (`read_only` < `suspended` < `deleting`); the strongest level that
+ * refuses writes is copied to `sync_feed.suspended_level` in the same transaction. An INSTALL
+ * table written in the global context; never synced.
+ */
+export const workspaceSuspensions = sqliteTable(
+  'workspace_suspensions',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    /** `billing` | `abuse` | `deletion`. */
+    kind: text().notNull(),
+    /** `read_only` | `suspended` | `deleting`. */
+    level: text().notNull(),
+    /** Why, in the actor's words, for the operator and the account page. */
+    reason: text().notNull(),
+    /** Who set it: `operator`, `platform`, `purge`. */
+    setBy: text('set_by').notNull(),
+    setAt: integer('set_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.kind], name: 'workspace_suspensions_pk' }),
+    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
+    check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
+  ],
+)
+
+/**
+ * WHAT HAPPENED TO EACH WORKSPACE (POD-8490): provisioned, suspended, suspension lifted,
+ * deletion scheduled or cancelled, purge started or finished. Written in the same transaction
+ * as the change it records and never purged, so it outlives the workspace as its history. An
+ * INSTALL table; never synced.
+ */
+export const workspaceLifecycleEvents = sqliteTable(
+  'workspace_lifecycle_events',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    id: text().notNull(),
+    at: integer().notNull(),
+    event: text().notNull(),
+    kind: text(),
+    level: text(),
+    by: text().notNull(),
+    detail: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'workspace_lifecycle_events_pk' }),
+  ],
+)
