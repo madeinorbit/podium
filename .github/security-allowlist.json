@@ -192,6 +192,11 @@
       "reviewBy": "2027-01-11"
     },
     {
+      "id": "GHSA-c8x8-7fp4-3x9w",
+      "reason": "prosemirror-view@1.42.0: Unused editor dependency in the manifest; no BlockNote, Tiptap or ProseMirror import exists in shipped app/package sources. Defer the aligned editor-family update to POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
       "id": "GHSA-f65p-4m7j-42xc",
       "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
       "reviewBy": "2027-01-11"
@@ -224,6 +229,11 @@
     {
       "id": "GHSA-hqq3-7jhf-c5jx",
       "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-j95f-988m-3j2f",
+      "reason": "@tiptap/core@3.27.3: Unused editor dependency in the manifest; no BlockNote, Tiptap or ProseMirror import exists in shipped app/package sources. Defer the aligned editor-family update to POD-8633.",
       "reviewBy": "2027-01-11"
     },
     {
