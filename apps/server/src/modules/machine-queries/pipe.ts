@@ -383,7 +383,7 @@ async function postRequest<T>(
   body: RelayCall | HoldsCall,
   signal: AbortSignal,
   secret: string | undefined,
-  shape: z.ZodType<T>,
+  shape: z.ZodType<T, z.ZodTypeDef, unknown>,
   options: { readonly fresh?: boolean },
 ): Promise<T> {
   let url: string
