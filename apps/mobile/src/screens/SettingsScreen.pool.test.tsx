@@ -289,7 +289,7 @@ it('hosted phone settings keep workspace devices and machine status without host
       createdAt: '2026-01-01',
       expiresAt: '2099-01-01',
       lastSeenAt: null,
-      platform: null,
+      platform: 'linux',
     },
   ]
   const { view } = await mount(

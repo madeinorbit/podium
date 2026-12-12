@@ -230,7 +230,7 @@ describe('add machine choices', () => {
       kind: 'server-move',
       awaiting: [{ id: 'server-move-recovery' }],
     } as typeof status.operation
-    state.machines = [machine({ hostsServer: true })]
+    state.machines = [machine({ serviceAssignment: { server: true, agentExecution: true } })]
     const panel = frame(<MachinesPanel />)
     renderSettingsPool(
       hosted ? (
