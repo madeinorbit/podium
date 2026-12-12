@@ -56,7 +56,7 @@ export async function deleteBlobsLater(
     )
     return
   }
-  await tx.queries.createOrJoinTransaction(async () => {
+  await tx.transact(async () => {
     const requestedAt = (options.now ?? Date.now)(),
       dueAt = requestedAt + delayDays * 86_400_000
     await tx.blobDeletions.enqueue(rows, requestedAt, dueAt)
@@ -70,7 +70,7 @@ export async function deleteBlobsLater(
 
 export function blobDeletionsFor(store: SessionStore, files?: BlobStore): BlobDeletions {
   return {
-    transact: store.queries.createOrJoinTransaction,
+    transact: async (fn) => await store.transact(fn),
     delete: (targets) => deleteBlobsLater(store, store.workspaceId, targets, { files }),
   }
 }

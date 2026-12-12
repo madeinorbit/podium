@@ -201,7 +201,7 @@ export async function deleteObjectsAfterCommit(
   objects: readonly CommandFileObjects[],
 ): Promise<void> {
   if (objects.length === 0) return
-  await store.queries.createOrJoinTransaction(async () => {
+  await store.transact(async () => {
     const named = await store.machineCommandFiles.keysStillNamed(
       objects.map((file) => file.storageKey),
     )
