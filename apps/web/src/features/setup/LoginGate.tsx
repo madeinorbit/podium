@@ -29,6 +29,7 @@ import { WorkingMark } from '@/lib/motion/WorkingMark'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { ServerAuthStatusContext } from '@/lib/server-auth-status'
 import type { AuthBootstrap } from '@/lib/use-kernel-replica'
+import { beginDesktopSignIn } from './DesktopWelcome'
 import { InviteView } from './InviteView'
 import { AsciiWordmark, prefersReducedMotion } from './podium-wordmark'
 
@@ -72,7 +73,7 @@ function originHost(httpOrigin: string): string {
 
 /* ── Login view ───────────────────────────────────────────────────────────── */
 
-/** Account providers and native handover use the same server-reported destination. */
+/** Only custom servers supply their own account page to a native Cloud build. */
 function AccountSignInButton({
   capabilities,
   httpOrigin,
@@ -84,7 +85,8 @@ function AccountSignInButton({
 }): ReactNode {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const destination = accountPageUrl(
+  const origins = nativeDesktopBridge()?.hostedOrigins
+  const destination = origins?.api === httpOrigin ? origins.signIn : accountPageUrl(
     capabilities,
     'sign-in',
     window.location.pathname + window.location.search + window.location.hash,
@@ -113,23 +115,7 @@ function AccountSignInButton({
           }
           setBusy(true)
           setError(null)
-          void (async () => {
-            if (!desktop.beginCloudSignIn)
-              throw new Error('Update Podium Desktop to sign in through your browser.')
-            const response = await fetch(`${httpOrigin}/platform/auth/handoff/begin`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: { 'content-type': 'application/json' },
-              body: '{}',
-            })
-            if (!response.ok) throw new Error('Could not start sign-in')
-            const { challenge } = await response.json()
-            if (typeof challenge !== 'string' || !/^[a-f0-9]{64}$/.test(challenge))
-              throw new Error('Invalid sign-in challenge')
-            const page = new URL(destination)
-            page.searchParams.set('handoff', 'desktop')
-            await desktop.beginCloudSignIn(page.href, challenge)
-          })()
+          void beginDesktopSignIn(desktop, httpOrigin, destination)
             .catch((cause) =>
               setError(
                 cause instanceof Error

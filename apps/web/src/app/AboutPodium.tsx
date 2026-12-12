@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { PODIUM_REPO_URL } from '@/features/tips/github-star-link'
 import { PodiumMark } from '@/lib/icons/PodiumMark'
+import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { pageBuildVersion } from '@/lib/logging/build-version'
 
 export interface AboutPodiumProps {
@@ -67,6 +68,7 @@ export function AboutPodium({ open, onClose, version }: AboutPodiumProps): JSX.E
           <div className="mt-5 w-full border-foreground/10 border-t pt-3">
             <p className="font-mono text-[11px] tabular-nums text-text-dim">
               {version ?? pageBuildVersion()}
+              {nativeDesktopBridge()?.staging && ' · Staging'}
             </p>
             <p className="mt-1 text-[11px] text-text-faint">© {new Date().getFullYear()}</p>
           </div>

@@ -3,6 +3,7 @@ import { configureDevelopmentChecks, setClockWakeSource } from '@podium/mobx-hel
 import type { JSX } from 'react'
 import { StrictMode, Suspense, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { DesktopWelcome, desktopWelcome } from '@/features/setup/DesktopWelcome'
 import { LoginGate } from '@/features/setup/LoginGate'
 import { restartPodiumShell } from '@/features/setup/restart-shell'
 import { installInterfaceIdentityResponder } from '@/lib/boot-interface'
@@ -167,6 +168,7 @@ restoreReloadRoute()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Podium web root was not found')
+const welcome = desktopWelcome()
 const params = new URLSearchParams(window.location.search)
 const showMotionDemo = params.get('e2e') === '1' && params.get('motion-demo') === '1'
 // Demo mode (POD-5277): made-up data, no server. Bypasses every gate that asks
@@ -198,7 +200,9 @@ if (!redirectPhoneToMobileApp()) {
     <StrictMode>
       <AppStarted />
       <ThemeProvider>
-        {serverTransportBlocked ? (
+        {welcome ? (
+          <DesktopWelcome {...welcome} />
+        ) : serverTransportBlocked ? (
           <ServerTransportBlockedPage reason={serverTransportError} />
         ) : remoteUnreachable && unreachableServerUrl ? (
           <Suspense fallback={<div className="app-loading" aria-hidden="true" />}>
