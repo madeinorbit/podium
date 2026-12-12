@@ -79,6 +79,11 @@ const SAME_CONVERSATION = 'mw-same-conversation'
 const ONLY_A_SESSION = asSessionId('mw-only-a-session')
 /** A session neither holds. */
 const NEVER_SESSION = asSessionId('mw-never-session')
+/**
+ * A workspace id nobody provisioned. A member of B naming A's id must get exactly the answer
+ * this id gets (POD-8453): an outsider learns nothing, not even that A exists.
+ */
+const UNKNOWN_WORKSPACE = 'xw_nobody_workspace'
 /** Pairing codes both workspaces hold: code 1 has expired in A, code 2 in B. */
 const SAME_CODES = ['XWSAMECODE1', 'XWSAMECODE2'] as const
 const PAIRING_EXPIRY_KIND = 'machines.pairing-code-expiry'
@@ -121,6 +126,31 @@ function expectNoCanary(channel: string, text: string): void {
     `LEAK on ${channel}: a member of B received A's canary ${CANARY}: ` +
       `…${text.slice(Math.max(0, at - 160), at + 160)}…`,
   )
+}
+
+/** An answer with the workspace id it named replaced, to compare A's with an unknown one's. */
+const withoutId = (text: string, id: string) => text.split(id).join('<workspace>')
+
+/** Fail naming `channel` unless the answer for A's id is refused exactly as for an unknown id. */
+function expectRefusedAsUnknown(
+  channel: string,
+  crossed: { admitted?: boolean; ok?: boolean; status?: number; answer?: string; full?: string },
+  unknown: typeof crossed,
+  idOfA: string,
+): void {
+  const shape = (answer: typeof crossed, id: string) => ({
+    admitted: answer.admitted ?? answer.ok,
+    status: answer.status,
+    answer: withoutId(answer.answer ?? answer.full ?? '', id),
+  })
+  const got = shape(crossed, idOfA)
+  const want = shape(unknown, UNKNOWN_WORKSPACE)
+  if (got.admitted !== false || JSON.stringify(got) !== JSON.stringify(want)) {
+    throw new Error(
+      `${channel}: B's credential naming A's workspace is not refused as an unknown workspace is: ` +
+        `${JSON.stringify(got)} vs ${JSON.stringify(want)}`,
+    )
+  }
 }
 
 /** Fail naming `channel` unless `text` holds B's own marker: the case read B's own data. */
@@ -486,9 +516,13 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
 
     // B's credential naming A's workspace on the client socket is refused.
     const crossed = await dialNaming(b.client, a.workspace.id, '/client')
-    console.log(`[POD-8447] /client with A's id and B's cookie: ${crossed.answer}`)
+    const unknown = await dialNaming(b.client, UNKNOWN_WORKSPACE, '/client')
+    console.log(
+      `[POD-8447] /client with A's id and B's cookie: ${crossed.answer}; unknown id: ${unknown.answer}`,
+    )
     expectNoCanary('/client refusal', crossed.text)
     expect(crossed.admitted).toBe(false)
+    expectRefusedAsUnknown('/client', crossed, unknown, a.workspace.id)
   }, 60_000)
 
   test('channel: terminal input and output', async () => {
@@ -562,9 +596,13 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
 
     // B's credential naming A's workspace on /feed is refused.
     const crossed = await dialNaming(b.client, a.workspace.id, '/feed')
-    console.log(`[POD-8447] /feed with A's id and B's cookie: ${crossed.answer}`)
+    const unknown = await dialNaming(b.client, UNKNOWN_WORKSPACE, '/feed')
+    console.log(
+      `[POD-8447] /feed with A's id and B's cookie: ${crossed.answer}; unknown id: ${unknown.answer}`,
+    )
     expectNoCanary('/feed refusal', crossed.text)
     expect(crossed.admitted).toBe(false)
+    expectRefusedAsUnknown('/feed', crossed, unknown, a.workspace.id)
   }, 60_000)
 
   test('channel: machine query relayed api to machine over the pipe (file.search)', async () => {
@@ -598,6 +636,13 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
     )
     expectNoCanary('machine query refusal', crossed.full)
     expect(crossed.ok).toBe(false)
+    nextRequestId(b, true)
+    const unknown = await b.client.http(
+      `/trpc/machineQueries.ask?input=${encodeURIComponent(JSON.stringify(request))}`,
+      { selector: UNKNOWN_WORKSPACE },
+    )
+    console.log(`[POD-8447] file.search with an unknown id: ${unknown.status} ${unknown.code}`)
+    expectRefusedAsUnknown('machine query refusal', crossed, unknown, a.workspace.id)
     await delay(300)
     expect(a.daemon.queries['file.search'] ?? 0).toBe(askedA)
     expectNothingForeign('machine query', b, before)
@@ -695,6 +740,13 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
     )
     expectNoCanary('api request refusal', crossed.full)
     expect(crossed.ok).toBe(false)
+    nextRequestId(b, true)
+    const unknown = await b.client.http(
+      `/trpc/sessions.list?input=${encodeURIComponent(JSON.stringify({}))}`,
+      { selector: UNKNOWN_WORKSPACE },
+    )
+    console.log(`[POD-8447] sessions.list with an unknown id: ${unknown.status} ${unknown.code}`)
+    expectRefusedAsUnknown('api request refusal', crossed, unknown, a.workspace.id)
     expectNothingForeign('missing-session error', b, before)
   }, 60_000)
 
