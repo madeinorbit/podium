@@ -45,6 +45,7 @@ import {
   type ControlMessage,
   type DaemonMessage,
   type MachineCommandMessage,
+  type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
@@ -198,6 +199,8 @@ export class FakeDaemon {
    * workspace's one session.
    */
   heldSessions: readonly SessionId[] | undefined
+  /** Run shell starts and sends for the api process proof; other harness callers only park. */
+  executeShellCommands = false
   /** Machine commands received, by id: kind, how many times, and when first (ms epoch). */
   readonly commands = new Map<
     string,
@@ -477,26 +480,67 @@ export class FakeDaemon {
       mark: this.commandMark,
     })
     if (seen) return
-    if (command.kind === 'session.park') {
-      this.parkedSessions.add(
-        (command.body as { sessionId?: string } | undefined)?.sessionId ?? this.workspace.sessionId,
-      )
-    }
-    void this.reports
-      .send([
-        {
-          kind: 'machineCommandResult',
-          body: {
-            epoch: command.epoch,
-            id: command.id,
-            state: command.kind === 'session.park' ? 'succeeded' : 'failed',
-            ...(command.kind === 'session.park'
-              ? { result: { wasRunning: true } }
-              : { reason: 'the harness daemon runs no other command' }),
+    void this.executeCommand(command)
+      .then((outcome) =>
+        this.reports.send([
+          {
+            kind: 'machineCommandResult',
+            body: {
+              epoch: command.epoch,
+              id: command.id,
+              ...outcome,
+            },
           },
-        },
-      ])
+        ]),
+      )
       .catch(() => undefined)
+  }
+
+  private async executeCommand(
+    command: MachineCommandMessage,
+  ): Promise<{ state: 'succeeded'; result: unknown } | { state: 'failed'; reason: string }> {
+    const sessionId =
+      (command.body as { sessionId?: string })?.sessionId ?? this.workspace.sessionId
+    if (command.kind === 'session.park') {
+      this.parkedSessions.add(sessionId)
+      return { state: 'succeeded', result: { wasRunning: true } }
+    }
+    if (this.executeShellCommands && command.kind === 'session.run') {
+      const body = command.body as SessionRunCommandBody
+      const setup = body.setup
+      if (setup?.spawn.agentKind !== 'shell') {
+        return { state: 'failed', reason: 'the harness only starts shells' }
+      }
+      const cwd = setup.workFolder?.path ?? setup.spawn.cwd
+      const requestId = `material:${command.id}`
+      this.send({
+        type: 'sessionStartMaterialRequest',
+        requestId,
+        commandId: command.id,
+        sessionId: body.sessionId,
+        cwd,
+      })
+      const material = await this.log.waitFor(
+        (frame): frame is Extract<ControlMessage, { type: 'sessionStartMaterial' }> =>
+          frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
+      )
+      if (!material.ok) return { state: 'failed', reason: material.reason }
+      this.parkedSessions.delete(body.sessionId)
+      this.send({
+        type: 'bind',
+        sessionId: body.sessionId,
+        cmd: 'shell',
+        agentKind: 'shell',
+        cwd,
+        geometry: setup.spawn.geometry ?? { cols: 80, rows: 24 },
+      })
+      return { state: 'succeeded', result: { cwd } }
+    }
+    if (this.executeShellCommands && command.kind === 'session.deliver') {
+      if (this.parkedSessions.has(sessionId)) return { state: 'failed', reason: 'not_running' }
+      return { state: 'succeeded', result: { shellInput: 'typed' } }
+    }
+    return { state: 'failed', reason: 'the harness daemon runs no other command' }
   }
 
   /**
