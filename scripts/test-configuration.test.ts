@@ -682,7 +682,7 @@ describe('test lane configuration', () => {
     // `vitest run` and the footer, the resolution check and this guard all vanish
     // together, which is precisely the state POD-2728 was filed about.
     expect(pkg.scripts.test).toBe(
-      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:workspace-scope && bun run lint:harness-ambient && bun run lint:api-boundary && bun run lint:public-emails && bun run lint:relation-reads && bun run audit:daemon-db && bun scripts/test-lean.ts',
+      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:workspace-scope && bun run lint:process-guards && bun run lint:harness-ambient && bun run lint:api-boundary && bun run lint:public-emails && bun run lint:relation-reads && bun run audit:daemon-db && bun scripts/test-lean.ts',
     )
     // What a request may import (POD-8185): the api boundary runs on every default gate.
     expect(pkg.scripts['lint:api-boundary']).toBe(
@@ -708,6 +708,8 @@ describe('test lane configuration', () => {
     expect(pkg.scripts['lint:server-host-access']).toBe('bun scripts/check-server-host-access.ts')
     // New process-level state is listed with its key (POD-8103, process-state.ts).
     expect(pkg.scripts['lint:workspace-scope']).toBe('bun scripts/check-workspace-scope.ts')
+    // New in-memory guards are listed with their reason (POD-8132, process-guards.ts).
+    expect(pkg.scripts['lint:process-guards']).toBe('bun scripts/check-process-guards.ts')
     // The daemon database stays behind apps/daemon/src/db/ (POD-7685); the probe runs first.
     expect(pkg.scripts['audit:daemon-db']).toBe(
       'bun scripts/audit-daemon-db.ts --probe && bun scripts/audit-daemon-db.ts',

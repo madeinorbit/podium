@@ -364,6 +364,28 @@ database rows; for files, the file store is the guard.
   The local store's limit: one host, one local file system mount; a network mount (NFS, SMB)
   needs object storage ([configuration.md](../configuration.md#podium_file_storage_)).
 
+### Which tool for which need
+
+| Need | Use | Established by | Code to copy |
+| --- | --- | --- | --- |
+| Follow-up work that must run once per key, now or later | A job keyed by what must not run twice, scheduled in the reason's transaction | POD-7291, POD-8114 | `modules/jobs/schedule.ts` (`scheduleJob`); `issues.close-park` |
+| An action on a machine, once | A machine command: its id, and its partition for order | POD-7680, POD-8068 | `modules/sessions/run-request.ts` (`sessionPartition`) |
+| A decision that rests on rows | Read and write inside the write transaction | POD-8100 | `packages/sync/src/mutation-ledger.ts` (`MutationLedger.apply`) |
+| One thing made once | A unique row: `INSERT … ON CONFLICT DO NOTHING`, then read it | POD-8113, POD-8111 | `modules/credentials/vault.ts` (`insertVaultKeyIfAbsent`) |
+| One call outside the database in flight per key | A held job (`held: true`, a short `holdMs`) | POD-8106 | `modules/credentials/chatgpt-plan/renew-job.ts` |
+| Files | The file store's conditions (`ifAbsent`, `ifMatch`) | POD-8128 | `packages/blob-store/src/local.ts` |
+
+**The rule.** Nothing in one process's memory makes work for a key wait or drops a second
+caller: no "running" set or map, busy flag, in-flight counter, promise tail or saved
+in-flight promise, and no `KeyedMutex`. `bun run lint:process-guards`
+(`scripts/check-process-guards.ts`, part of `bun run test`) finds such a field by its shape,
+whatever its name, in the server and in every package it runs. Each one that stays is listed in
+`apps/server/src/process-guards.ts` with one of eight reasons (the order of one link, this
+process's own work, coalescing, a cache fill, waiting for a machine, this process's own links,
+a projection of stored rows, or owned by a named task) and a `why`. For coalescing and link
+order the `why` names the stored value or fenced write that makes a second process harmless.
+An entry the check no longer finds fails as stale: whoever moves or renames the code updates it.
+
 ## Reactions
 
 Server code that must run because a record was saved is a **reaction** (POD-7842; POD-7833
