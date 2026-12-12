@@ -107,7 +107,17 @@ const RELEASING_METHODS = new Set(['delete', 'clear', 'shift', 'pop', 'splice'])
 /** Methods that put into their receiver. */
 const TAKING = new Set(MUTATING_METHODS.filter((m) => !RELEASING_METHODS.has(m)))
 /** Methods that read the receiver's value: `const p = this.x.get(k)` holds `x`'s value. */
-const READING_METHODS = new Set(['get', 'has', 'at', 'then', 'catch', 'finally', 'peek'])
+const READING_METHODS = new Set([
+  'get',
+  'has',
+  'at',
+  'then',
+  'catch',
+  'finally',
+  'peek',
+  'keys',
+  'values',
+])
 /** Array methods whose result is made of what their callback returns. */
 const DERIVING = new Set(['map', 'flatMap', 'filter'])
 /** Keyed reads: `this.x.has(k)` and `this.x.get(k)`. */

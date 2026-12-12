@@ -224,6 +224,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: "Runs this process's own post-commit effects one batch at a time, in commit order; another process drains its own commits.",
   },
   {
+    file: 'apps/server/src/store/executor/post-commit.ts',
+    name: 'PostCommitRunner.inFlightEffects',
+    reason: 'own-transactions',
+    why: "This process's own post-commit effects still running, awaited when it drains or closes; another process runs the effects of its own commits.",
+  },
+  {
     file: 'apps/server/src/store/executor/scheduler.ts',
     name: 'createScheduler:pending',
     reason: 'own-transactions',
