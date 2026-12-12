@@ -112,7 +112,8 @@ const enabled = process.env.API_PROCESS_PROOF === '1'
  * fix, or the broken build of acceptance 4). The table then holds them alone, and the run does
  * not claim the whole surface.
  */
-const only = process.env.API_PROCESS_PROOF_ROWS?.split(',')
+const only = (process.env.API_PROCESS_PROOF_ROWS || undefined)
+  ?.split(',')
   .map((entry) => entry.trim())
   .filter(Boolean)
 const surface =
