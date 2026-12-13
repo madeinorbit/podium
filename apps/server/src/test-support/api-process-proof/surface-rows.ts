@@ -50,6 +50,7 @@ import {
 } from '../api-alone'
 import type { ApiAloneCase, ApiAloneFixtures } from '../api-alone-inputs'
 import type { CoreTestRoute } from '../core-test-cluster'
+import { recordSurfaceInput } from './record-inputs'
 
 /** Rows the surface run does not send on this deployment, each with why and what covers it. */
 export const SURFACE_EXCEPTIONS: Readonly<Record<string, string>> = {
@@ -95,6 +96,8 @@ const procedures = appRouter._def.procedures as unknown as Record<string, Proced
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
 function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   const extra = fixtures.surface
+  const recordInput = recordSurfaceInput(name, fixtures)
+  if (recordInput !== undefined) return recordInput
   if (extra && ['issues.archive', 'issues.close', 'issues.delete'].includes(name)) {
     const command = name.slice('issues.'.length) as keyof typeof extra.destructiveIssueIds
     return { id: extra.destructiveIssueIds[command] }
