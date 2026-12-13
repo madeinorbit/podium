@@ -156,7 +156,7 @@ const PhaseGroup = observer(function PhaseGroup({
   const dependencies = useFullDependencyInteraction()
   const ready = settled(
     () =>
-      task.row.drawable &&
+      task.entity.exists &&
       (void task.counter,
       void task.workComplete,
       void task.matches,

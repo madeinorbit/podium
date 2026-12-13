@@ -210,7 +210,10 @@ export const FlightDeckV6Task = observer(function FlightDeckV6Task({
 }) {
   const contentId = useId()
   const dependencies = useFullDependencyInteraction()
-  const ready = settled(() => task.row.drawable && (void task.word, true))
+  // The strip reads the shared record and its word. The older drawable
+  // answer assembles a navigation issue (roster, inverse edges and history),
+  // including for every offscreen placeholder.
+  const ready = settled(() => task.entity.exists && (void task.word, true))
   if (ready !== true)
     return (
       <div role="status" aria-label="Loading task">

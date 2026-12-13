@@ -109,10 +109,16 @@ export function useFlightDeckWindow(
     priorLayout.current = null
     priorViewportKey.current = viewportKey
   }
+  // Callers rebuild row descriptors while drawing another slice or changing
+  // a title. Only keys and estimated sizes affect geometry: treating each
+  // descriptor array as a new layout forces a synchronous viewport read on
+  // every such render. Text still comes from the current descriptors below.
+  const geometry = JSON.stringify(rows.map((row) => [row.key, row.size]))
+  // biome-ignore lint/correctness/useExhaustiveDependencies: geometry includes every row key and size; text is read from the current rows, independently of layout
   const layout = useMemo(() => {
     void revision
     return layoutOf(rows, sizes.current)
-  }, [rows, revision, scope])
+  }, [geometry, revision, scope])
   const current = useRef(layout)
   current.current = layout
 
@@ -395,7 +401,7 @@ export function useFlightDeckWindow(
     },
     text: (key) => {
       const index = layout.index.get(key)
-      return index === undefined ? undefined : layout.rows[index]!.text
+      return index === undefined ? undefined : rows[index]!.text
     },
     measure,
     reveal,
