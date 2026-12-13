@@ -170,7 +170,7 @@ export function createPoolHost({
     slot.startup = null
     slot.publication = { pool: null, startup: null }
     let disposed = false
-    let stopScreens: (() => void) | undefined
+    let stopScreens: ReturnType<typeof attachPoolScreens> | undefined
     let stopStartup: (() => void) | undefined
     let selectedSources: ReturnType<typeof attachPoolScreens> | undefined
     let stopSelectedNavigation: (() => void) | undefined
