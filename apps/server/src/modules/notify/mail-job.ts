@@ -87,7 +87,7 @@ export const noticeMailJob = jobKinds.define({
       if (notice && send) return {notice,settings,count:state.pending}
     })
     if (!result) return 'done'
-    if ('again' in result) return {again:result.again}
+    if (result.again) return {again:result.again}
     if (!address || !url || !link || ctx.signal.aborted) return 'done'
     const delivery = new NotificationDelivery({getSettings:()=> result.settings},{
       ...DEFAULT_NOTIFICATION_PUSHERS,
