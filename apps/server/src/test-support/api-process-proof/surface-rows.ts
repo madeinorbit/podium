@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import { SESSION_INTERRUPT_KIND } from '@podium/model'
 import {
+  CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
   parseSyncRecord,
   SYNC_WIRE_VERSION_HEADER,
@@ -788,7 +789,7 @@ export const EDGE_REQUESTS: Readonly<Record<string, EdgeRequest>> = {
 
 /** The dial of each socket row (verdict e, and `/feed`), by entry: its path and query. */
 const SOCKET_PATHS: Readonly<Record<string, string>> = {
-  'socket:/client': '/client',
+  'socket:/client': `/client?cap=${encodeURIComponent(CAP_SYNC_HTTP_V1)}`,
   'socket:/daemon': '/daemon',
   'socket:/machine': '/machine',
   'socket:/desktop-stream/': '/desktop-stream/api-process-proof',
@@ -1312,7 +1313,20 @@ function rowOf(
         source: 'socket',
         row: {
           entry: surface.entry,
-          cases: [{ name: `a dial of ${path}`, input: () => path }],
+          cases: [
+            {
+              name: `a dial of ${path}`,
+              input: () => path,
+              ...(surface.entry === 'socket:/client'
+                ? {
+                    expect: ({ answer }: { answer: ApiAloneAnswer }) =>
+                      answer.status === 101
+                        ? []
+                        : [`expected the capable client socket to open: ${JSON.stringify(answer)}`],
+                  }
+                : {}),
+            },
+          ],
           send: async (to, input) => {
             const target = String(input)
             const headers = { ...to.route.clientHeaders }
@@ -1339,5 +1353,5 @@ function rowOf(
  * is the claim of verdict e.
  */
 export function refusedLive(answer: ApiAloneAnswer): boolean {
-  return answer.status !== 101 && (answer.status < 200 || answer.status >= 300)
+  return answer.status > 0 && answer.status !== 101 && (answer.status < 200 || answer.status >= 300)
 }
