@@ -1,7 +1,7 @@
 import type { PodiumClientApi } from '@podium/client-core/api'
 import { useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { WorklistPoolHandle } from '../create'
 import type { MobxPool } from '../pool'
 import type { createPoolProjection } from '../runtime-pool'
@@ -61,6 +61,12 @@ interface PoolSlot {
   project: typeof createPoolProjection | null
   ready: boolean
   startup: StartupPool | null
+  publication: PoolPublication
+}
+
+interface PoolPublication {
+  readonly pool: MobxPool | null
+  readonly startup: StartupPool | null
 }
 
 export interface StartupPool {
@@ -85,13 +91,15 @@ export function createPoolHost({
   function slotFor(runtime: object): PoolSlot {
     let slot = slots.get(runtime)
     if (slot === undefined) {
-      slot = { handle: null, error: null, listeners: new Set(), project: null, ready: false, startup: null }
+      slot = { handle: null, error: null, listeners: new Set(), project: null, ready: false, startup: null,
+        publication: { pool: null, startup: null } }
       slots.set(runtime, slot)
     }
     return slot
   }
 
   function notify(slot: PoolSlot): void {
+    slot.publication = { pool: slot.ready ? slot.handle?.pool ?? null : null, startup: slot.startup }
     for (const listener of slot.listeners) listener()
   }
 
@@ -154,16 +162,10 @@ export function createPoolHost({
           issueIds: viewport.sections.flatMap((section) => section.ids), yieldToHost: yieldStartup,
         }
         slot.handle = createRuntimeWorklistPool(runtime, options)
-        globalThis.performance?.mark('podium:worklist-attachment', { detail: {
-          viewportRows: viewport?.sections.flatMap((section) => section.ids).length ?? 0,
-          startup: !!slot.handle.startup,
-          issues: slot.handle.pool.tables.issue.size,
-        } })
         slot.project = createPoolProjection
         const complete = () => {
           if (disposed || slot.ready || !slot.handle) return
           stopScreens = attachPoolScreens(screens, runtime, slot.handle.pool, fail)
-          slot.handle.startup?.release?.()
           slot.startup = null
           slot.ready = true
           notify(slot)
@@ -171,7 +173,6 @@ export function createPoolHost({
         if (viewport && slot.handle.startup) {
           const handle = slot.handle
           slot.startup = { pool: handle.pool, viewport }
-          globalThis.performance?.mark('podium:worklist-viewport')
           notify(slot)
           stopStartup = afterStartupPaint(async () => {
             if (await handle.startup!.finish()) complete()
@@ -204,31 +205,39 @@ export function createPoolHost({
     return dispose
   }
 
-  function usePool(): MobxPool | null {
+  function usePublication(): PoolPublication {
     const runtime = useClientRuntime()
     const slot = slotFor(runtime)
-    return useSyncExternalStore(
+    const current = useSyncExternalStore(
       (listener) => {
         slot.listeners.add(listener)
         return () => slot.listeners.delete(listener)
       },
       () => {
         if (slot.error !== null) throw slot.error
-        return slot.ready ? (slot.handle?.pool ?? null) : null
+        return slot.publication
       },
     )
+    const deferred = useDeferredValue(current)
+    // Only the same pool's warm handoff is deferrable. Principal changes,
+    // disposal and errors take effect immediately, with no retired records.
+    return current.pool !== null && deferred.startup?.pool === current.pool ? deferred : current
+  }
+
+  function usePool(): MobxPool | null {
+    const runtime = useClientRuntime()
+    const slot = slotFor(runtime)
+    const pool = usePublication().pool
+    useEffect(() => {
+      // The completed tree has committed: its observers now own the fields
+      // that startup retained while the old viewport accepted input.
+      if (pool && slot.handle?.pool === pool) slot.handle.startup?.release?.()
+    }, [pool, slot])
+    return pool
   }
 
   function useStartupPool(): StartupPool | null {
-    const runtime = useClientRuntime()
-    const slot = slotFor(runtime)
-    return useSyncExternalStore(
-      (listener) => { slot.listeners.add(listener); return () => { slot.listeners.delete(listener) } },
-      () => {
-        if (slot.error !== null) throw slot.error
-        return slot.startup
-      },
-    )
+    return usePublication().startup
   }
 
   /**
