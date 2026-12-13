@@ -24,7 +24,7 @@ import {
   preparePoolScreens,
   screenOptions,
 } from './screens'
-import { afterStartupPaint, yieldStartup } from './startup-scheduler'
+import { afterStartupPaint, createStartupYield } from './startup-scheduler'
 import { readWorklistViewport, type WorklistViewport } from './warm-worklist'
 
 export interface PoolHostOptions {
@@ -200,7 +200,7 @@ export function createPoolHost({
         if (viewport)
           options.startup = {
             issueIds: viewport.sections.flatMap((section) => section.ids),
-            yieldToHost: yieldStartup,
+            yieldToHost: createStartupYield(),
           }
         slot.handle = createRuntimeWorklistPool(runtime, options)
         slot.project = createPoolProjection

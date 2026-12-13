@@ -10,6 +10,21 @@ export function yieldStartup(): Promise<void> {
     : new Promise((resolve) => setTimeout(resolve, 0))
 }
 
+/** Small batches stay coherent, but a cheap batch needs no browser task of
+ * its own. Yield after a short work budget, then start a fresh turn's budget. */
+export function createStartupYield(
+  postTask: () => Promise<void> = yieldStartup,
+  now: () => number = () => performance.now(),
+  budgetMs = 8,
+): () => Promise<void> {
+  let started = now()
+  return async () => {
+    if (now() - started < budgetMs) return
+    await postTask()
+    started = now()
+  }
+}
+
 /** Cancel the frame callbacks on principal teardown; a hidden tab waits for paint. */
 export function afterStartupPaint(
   task: () => Promise<void>,

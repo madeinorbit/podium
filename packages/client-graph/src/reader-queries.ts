@@ -540,7 +540,7 @@ export class ReaderQueries {
    * design "Search and references"). Tracked through the stubs; `#N` alone
    * names no repository and stays unresolved.
    */
-  private stubIdentity(identities: IssueIdentities, identifier: string): string | undefined {
+  private stubIdentity(identities: IssueIdentityReader, identifier: string): string | undefined {
     if (!this.pool.collections.available) return undefined
     for (const key of identities.aliasKeys(identifier)) {
       if (key.startsWith('#')) continue
