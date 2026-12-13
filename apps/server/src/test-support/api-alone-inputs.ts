@@ -1619,8 +1619,13 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
         lifecycle: 'wake',
       }),
       expect: ({ answer, added }) => {
-        const data = (answer.body as { result?: { data?: { disposition?: unknown } } } | null)
-          ?.result?.data
+        const data = (
+          answer.body as {
+            result?: {
+              data?: { id?: unknown; ok?: boolean; queued?: boolean; disposition?: unknown }
+            }
+          } | null
+        )?.result?.data
         const launches = (added.effects ?? [])
           .map((row) => JSON.parse(row) as Record<string, unknown>)
           .filter((row) => row.kind === 'session.launch')
@@ -1632,10 +1637,15 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
           } | null
         )?.spawnAgent?.wakeMessageId
         return [
-          ...(answer.status === 200 && data?.disposition === 'spawning'
+          // A rebuilt receipt can still say held while the machine runs the queued launch.
+          // Its concrete launch, first-turn message and observed start prove the wake.
+          ...(answer.status === 200 &&
+          data?.ok === true &&
+          data.queued === true &&
+          (data.disposition === 'spawning' || data.disposition === 'held')
             ? []
-            : [`the send did not spawn: ${answer.status} ${JSON.stringify(answer.body)}`]),
-          ...(launches.length === 1 && typeof woke === 'string'
+            : [`the send did not accept the queued wake: ${JSON.stringify(answer.body)}`]),
+          ...(launches.length === 1 && typeof woke === 'string' && woke === data?.id
             ? []
             : [`expected one launch naming the message, got ${JSON.stringify(launches)}`]),
           ...((added.queued_messages ?? []).length === 1
