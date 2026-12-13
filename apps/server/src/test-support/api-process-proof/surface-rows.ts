@@ -426,6 +426,26 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
 const fromSchema = (name: string): ApiAloneCase => ({
   name: 'from the input schema',
   input: (fixtures) => sampledInput(name, fixtures),
+  ...(name === 'sessions.interrupt'
+    ? {
+        name: 'the simulated driver acknowledges the interrupt before the route wait expires',
+        expect: ({ answer, added }) => {
+          const commands = (added.machine_commands ?? []).map((row) => JSON.parse(row))
+          return answer.status === 200 &&
+            commands.some(
+              (row) =>
+                row.kind === 'session.interrupt' &&
+                row.state === 'succeeded' &&
+                (typeof row.result_json === 'string'
+                  ? JSON.parse(row.result_json)
+                  : row.result_json
+                )?.ended === 'stopped',
+            )
+            ? []
+            : [`the simulated interrupt was not acknowledged: ${JSON.stringify(answer)}`]
+        },
+      }
+    : {}),
   ...(name === 'machines.applyUpdate'
     ? {
         name: 'the source checkout receives its exact updater outcome',

@@ -17,6 +17,7 @@ import {
   RepoCloneCommandBody,
   SessionAnswerCommandBody,
   SessionConfigureCommandBody,
+  SessionInterruptCommandBody,
   type SessionRunCommandBody,
   WorktreeRemoveCommandBody,
 } from '@podium/protocol/daemon'
@@ -292,6 +293,9 @@ export function apiAloneDaemon(
       case 'session.answer':
         SessionAnswerCommandBody.parse(command.body)
         return {}
+      case 'session.interrupt':
+        SessionInterruptCommandBody.parse(command.body)
+        return { ended: 'stopped' }
       case 'session.configure': {
         const { model, effort } = SessionConfigureCommandBody.parse(command.body)
         return { ok: true, effective: 'next-turn', granted: { model, effort } }
