@@ -201,8 +201,15 @@ export function wireDaemonSocket(
     verifyOnly: recoveryTransportOnly(registry),
   })
   let acceptor: HandshakeAcceptor | undefined
-  let pendingPreAuthFrames = 0
-  let preAuthSerial = Promise.resolve()
+  // FRAMES WAIT IN ONE ORDERED CHAIN until this socket's attach has landed (POD-8655). The
+  // handshake reply goes out BEFORE the attach (it must be the first frame), and the attach can
+  // take a while: it judges every frame queued while the daemon was away before it links the
+  // machine (POD-6293). A daemon answers the reply at once, so its first frames, the report
+  // handshake among them, would otherwise be handled while the machine is not yet linked here,
+  // and every answer to them dropped.
+  let pendingFrames = 0
+  let serial = Promise.resolve()
+  let attached = false
   const receiveDaemonMessage = async (raw: string | Buffer): Promise<void> => {
     if (failed) return
     if (typeof raw !== 'string') {
@@ -389,6 +396,7 @@ export function wireDaemonSocket(
       } else {
         await registry.gateway.attachDaemon(principal, transport, [...acceptedCaps])
       }
+      attached = true
       // A machine that just paired reports an EMPTY agent list until install.sh finishes: the
       // daemon itself looks again every 10 s for its first three minutes and reports a change
       // (POD-8005). The server never asks.
@@ -461,29 +469,34 @@ export function wireDaemonSocket(
     }
   }
   ws.on('message', (raw) => {
-    if (typeof raw !== 'string' || principal !== undefined || failed) {
-      return receiveDaemonMessage(raw)
+    // Straight through once attached and nothing waits ahead, so the order holds. A binary
+    // frame before the handshake is refused at once.
+    if (failed || (attached && pendingFrames === 0)) return receiveDaemonMessage(raw)
+    if (principal === undefined) {
+      if (typeof raw !== 'string') return receiveDaemonMessage(raw)
+      // Only an unauthenticated socket is held to the limit; an authenticated one waits for
+      // its own attach.
+      if (pendingFrames > MAX_QUEUED_PREAUTH_FRAMES) {
+        failed = true
+        ws.terminate()
+        return
+      }
     }
-    if (pendingPreAuthFrames > MAX_QUEUED_PREAUTH_FRAMES) {
-      failed = true
-      ws.terminate()
-      return
-    }
-    pendingPreAuthFrames += 1
-    preAuthSerial = preAuthSerial
+    pendingFrames += 1
+    serial = serial
       .then(() => receiveDaemonMessage(raw))
       .catch((error: unknown) => {
         if (failed) return
         failed = true
-        log.warn('terminated a daemon connection after credential preparation failed', {
+        log.warn('terminated a daemon connection after its handshake or attach failed', {
           err: error,
         })
         ws.terminate()
       })
       .finally(() => {
-        pendingPreAuthFrames -= 1
+        pendingFrames -= 1
       })
-    return preAuthSerial
+    return serial
   })
   // THE DETACH WORK, ONCE (POD-8102, design 3.6): the socket's close runs it, or the live
   // composition's close runs it first, with the socket still open, and the late close finds
