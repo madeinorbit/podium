@@ -22,6 +22,11 @@ export interface RowSource {
    * background iterator. Transient IDs only; released when startup ends. */
   bootstrapPosition?(kind: 'issue' | 'session', id: string): number
   releaseBootstrap?(): void
+  /** Current held members and resume peers needed to open one formal mission. */
+  bootstrapRelated?(issueId: string): {
+    readonly rootId: string
+    readonly rows: readonly { readonly kind: 'issue' | 'session'; readonly id: string }[]
+  } | undefined
   /** Always-resident companion records, when this source owns that channel. */
   companions?(): RowRecord[]
   /** One callback per publication, coalesced: never a transient half-applied list. */

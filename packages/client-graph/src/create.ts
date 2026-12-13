@@ -11,6 +11,7 @@ export interface WorklistPoolHandle {
   readonly startup?: {
     finish(): Promise<boolean>
     load?(rows: readonly { readonly kind: 'issue' | 'session'; readonly id: string }[]): Promise<boolean>
+    prioritize?(issueId: string): Promise<string | undefined>
     release?(): void
   }
   dispose(): void
@@ -121,17 +122,27 @@ export function createWorklistPool(
     ...(bootstrapping
       ? {
           startup: {
+            async prioritize(issueId): Promise<string | undefined> {
+              if (disposed || !source.bootstrapRelated) return undefined
+              const scope = source.bootstrapRelated(issueId)
+              if (!scope) return undefined
+              // Checkout facts are shared records, already cached on the device.
+              // Navigation may need one before the background lane stream reaches it.
+              pool.apply({ type: 'update', rows: source.snapshot('worktree') })
+              return (await this.load!(scope.rows)) ? scope.rootId : undefined
+            },
             async load(requested): Promise<boolean> {
               if (disposed) return false
               if (!bootstrapping) return true
               const loadingGeneration = generation
+              let complete = true
               for (let at = 0; at < requested.length; at += 16) {
                 if (disposed || generation !== loadingGeneration) return false
                 if (!bootstrapping) return true
                 const batch: RowRecord[] = []
                 for (const { kind, id } of requested.slice(at, at + 16)) {
                   const value = row(kind, id)
-                  if (value === undefined) continue
+                  if (value === undefined) { complete = false; continue }
                   const record = positioned({ kind, id, value })
                   if (kind === 'session') sessions.delete(id)
                   newer.add(`${kind}:${id}`)
@@ -140,7 +151,7 @@ export function createWorklistPool(
                 if (batch.length) pool.apply({ type: 'update', rows: batch }, { bootstrap: true })
                 if (at + 16 < requested.length) await startup!.yieldToHost()
               }
-              return !disposed && generation === loadingGeneration
+              return complete && !disposed && generation === loadingGeneration
             },
             finish(): Promise<boolean> {
               if (completion) return completion

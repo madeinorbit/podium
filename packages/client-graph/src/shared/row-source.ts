@@ -55,6 +55,7 @@ import { repositoriesFromCheckouts } from './checkout-repositories'
 import { ExitSignals } from './exit-signals'
 import { FeedDiagnostics } from './feed-diagnostics'
 import { issueInput } from './issue-input'
+import { SCHEMA } from './schema'
 import type { SliceIssue, SliceSession, SliceWorktree } from './slice-types'
 import type { CollectionLoaderPort, RowRecord, RowSource, RowSourceEvent } from './source'
 
@@ -1123,6 +1124,97 @@ export function createRowSource(
     return position
   }
 
+  /** One gesture's ID closure over the existing raw ownership index and the
+   * declared provenance/collapse rules. Values stay in the source and pool. */
+  function bootstrapRelated(issueId: string) {
+    const loader = replica.loader?.()
+    if (!loader) return undefined
+    let rootId = issueId
+    const ancestors = new Set<string>()
+    while (!ancestors.has(rootId)) {
+      ancestors.add(rootId)
+      const current = loader.stubOf('issueProjection', rootId) ?? row('issue', rootId)
+      const parentId = (current as AnyRow | undefined)?.parentId
+      if (typeof parentId !== 'string') break
+      const parent = loader.stubOf('issueProjection', parentId) ?? row('issue', parentId)
+      if (!parent || (parent as AnyRow).archived || (parent as AnyRow).deletedAt) break
+      rootId = parentId
+    }
+    const pending = readPending()
+    const issueIds = new Set<string>()
+    const formal = [rootId]
+    for (let at = 0; at < formal.length; at++) {
+      const id = formal[at]!
+      if (issueIds.has(id)) continue
+      const value = row('issue', id) as AnyRow | undefined
+      if (!value) continue
+      if (id !== rootId && !SCHEMA.issue.relations.parent.where?.test(value)) continue
+      issueIds.add(id)
+      formal.push(...loader.stubsByParent(id))
+    }
+    if (!issueIds.has(issueId) || !issueIds.has(rootId)) return undefined
+    const sessionIds = new Set<string>()
+    const started = new Map<string, string[]>()
+    for (const id of enumerateIds('issue', pending)) {
+      const projection = pending.issueProjections.has(id)
+        ? row('issue', id)
+        : readRow('issueProjections', id)
+      const starter = (projection as AnyRow | undefined)?.startedBySession
+      if (typeof starter !== 'string') continue
+      let candidates = started.get(starter)
+      if (!candidates) started.set(starter, (candidates = []))
+      candidates.push(id)
+    }
+    const pendingOwners = new Map<string, string[]>()
+    for (const id of pending.sessions.keys()) {
+      const session = row('session', id) as AnyRow | undefined
+      if (typeof session?.issueId !== 'string') continue
+      let ids = pendingOwners.get(session.issueId)
+      if (!ids) pendingOwners.set(session.issueId, (ids = []))
+      ids.push(id)
+    }
+    const todo = [...issueIds]
+    for (let at = 0; at < todo.length; at++) {
+      const id = todo[at]!
+      for (const sessionId of [
+        ...issueSessionFacts.sessionIds(id),
+        ...(pendingOwners.get(id) ?? []),
+      ]) {
+        // A pending detach wins over the raw ownership summary too.
+        const session = row('session', sessionId) as AnyRow | undefined
+        if (session?.issueId !== id || sessionIds.has(sessionId)) continue
+        sessionIds.add(sessionId)
+        for (const candidate of started.get(sessionId) ?? []) {
+          if (issueIds.has(candidate)) continue
+          const value = row('issue', candidate) as AnyRow | undefined
+          const relation = SCHEMA.issue.relations.missionStartedBy
+          if (!value || relation.kind !== 'belongsTo' || !relation.where?.test(value)) continue
+          issueIds.add(candidate)
+          todo.push(candidate)
+        }
+      }
+    }
+    // Resume twins can belong to another issue. Admit the entire group so a
+    // partial graph cannot choose a different survivor for the early pane.
+    const collapse = SCHEMA.session.collapse!
+    const resumes = new Set<string>()
+    for (const id of sessionIds) {
+      const value = row('session', id)
+      const key = value && collapse.groupKey(value as AnyRow)
+      if (key) resumes.add(key)
+    }
+    if (resumes.size)
+      for (const id of enumerateIds('session', pending)) {
+        const value = pending.sessions.has(id) ? row('session', id) : readRow('sessions', id)
+        const key = value && collapse.groupKey(value as AnyRow)
+        if (key && resumes.has(key)) sessionIds.add(id)
+      }
+    return { rootId, rows: [
+      ...[...issueIds].map((id) => ({ kind: 'issue' as const, id })),
+      ...[...sessionIds].map((id) => ({ kind: 'session' as const, id })),
+    ] }
+  }
+
   /** Every row of one kind, once: server truth folded with pending overlays,
    *  plus pending inserts no server row covers yet. */
   function* enumerate(
@@ -1482,6 +1574,7 @@ export function createRowSource(
     bootstrapRows,
     bootstrapPosition,
     releaseBootstrap: () => bootstrapOrders.clear(),
+    bootstrapRelated,
     // The per-user records (POD-6673, POD-6675) are companions too: a pool
     // attached over a replica that already holds them (a warm start, a seeded
     // fixture) paints them from its first publication, not only after the next

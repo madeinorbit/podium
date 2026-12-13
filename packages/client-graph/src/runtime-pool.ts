@@ -402,7 +402,7 @@ export function createRuntimeWorklistPool(
     handle.pool.bindUi(runtime.ui)
     attached = handle
     const activeHandle = handle
-    finishAttach = () => {
+    const attachReadSources = () => {
       const pool = activeHandle.pool
       issueSearch(pool).bind((input) => runtime.api.issues.searchNormalized.query(input))
       const principal = runtime.principal
@@ -452,6 +452,11 @@ export function createRuntimeWorklistPool(
           activeHandle.pool,
           runtime as Parameters<typeof attachHeaderSource>[1],
         )
+    }
+    // Read-side sources follow each bounded admission. Global runtime writers
+    // and sounds wait for the full graph, so unrelated pending starts are safe.
+    attachReadSources()
+    finishAttach = () => {
       const phasePool = activeHandle.pool
       stopSounds = runtime.attachSessionPhases?.(() => phasePool.sessionPhaseChanges.get())
       if (runtime.fixtureClock) {
@@ -517,6 +522,8 @@ export function createRuntimeWorklistPool(
     ...(warm
       ? {
           startup: {
+            load: warm.load?.bind(warm),
+            prioritize: warm.prioritize?.bind(warm),
             finish(): Promise<boolean> {
               if (startupCompletion) return startupCompletion
               startupCompletion = Promise.resolve().then(async () => {

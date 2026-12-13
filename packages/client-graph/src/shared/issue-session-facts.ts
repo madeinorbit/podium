@@ -31,6 +31,11 @@ export class IssueSessionFactsIndex {
   read: IssueSessionFactReader = (id, field) =>
     (this.values[field].get(id) ?? EMPTY[field]) as IssueSessionFacts[typeof field]
 
+  /** Addressed startup uses this existing ownership index, archived seats included. */
+  sessionIds(issueId: string): readonly string[] {
+    return [...(this.owners.get(issueId)?.keys() ?? [])]
+  }
+
   install(id: string, row: Readonly<Record<string, unknown>> | undefined): void {
     runInAction(() => {
       this.stats.contributions++
