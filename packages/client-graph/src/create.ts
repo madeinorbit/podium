@@ -1,10 +1,20 @@
+import { isExcluded } from '@podium/model/browser'
+import { SideSet } from '@podium/sync/side-state'
 import { MobxPool, type PoolLazyOptions } from './pool'
-import type { LocalsSource, RowSource } from './shared/source'
+import type { LocalsSource, RowRecord, RowSource } from './shared/source'
+import type { SliceIssue } from './shared/slice-types'
 import { worklistView } from './worklist/view-model'
 
 export interface WorklistPoolHandle {
   readonly pool: MobxPool
+  /** Present only while a bounded warm viewport is published before the full graph. */
+  readonly startup?: { finish(): Promise<boolean> }
   dispose(): void
+}
+
+export interface PoolStartup {
+  readonly issueIds: readonly string[]
+  readonly yieldToHost: () => Promise<void>
 }
 
 /** Follow the caller's row and local channels; the caller owns those channels. */
@@ -13,6 +23,7 @@ export function createWorklistPool(
   locals: LocalsSource,
   loader: Omit<PoolLazyOptions, 'load' | 'issueIdByRef'> = {},
   selectionOwner: 'locals' | 'worklist' = 'locals',
+  startup?: PoolStartup,
 ): WorklistPoolHandle {
   const row = source.row?.bind(source)
   if (row === undefined) {
@@ -29,23 +40,77 @@ export function createWorklistPool(
     issueIdByRef: source.issueIdByRef?.bind(source),
     ...(source.loader === undefined ? {} : { loader: source.loader.bind(source) }),
   })
-  // POD-7094: every row the device holds is in the pool.
-  pool.apply({
-    type: 'replace',
-    rows: [
+  const warmRows: RowRecord[] = startup && source.bootstrapRows
+    ? startup.issueIds.flatMap((id) => {
+        const value = row('issue', id)
+        return value && !isExcluded(value as SliceIssue) ? [{ kind: 'issue' as const, id, value }] : []
+      })
+    : []
+  let bootstrapping = warmRows.length > 0
+  let disposed = false
+  let iterator: Iterator<RowRecord> | undefined
+  const newer = new SideSet<string>('pool.bootstrap.newer')
+  const initialRows = bootstrapping
+    ? [...source.snapshot('repo'), ...source.snapshot('machine'), ...warmRows]
+    : [
       ...source.snapshot('session'),
       ...source.snapshot('issue'),
       ...source.snapshot('worktree'),
       ...(source.companions?.() ?? []),
-    ],
+    ]
+  pool.apply({ type: 'replace', rows: initialRows })
+  const offRows = source.subscribe((event) => {
+    if (bootstrapping) {
+      if (event.type === 'replace') {
+        // A scope replacement invalidates the queued seed. Keep only the
+        // current viewport until its replacement has been ingested too.
+        iterator?.return?.()
+        iterator = event.rows[Symbol.iterator]()
+        newer.clear()
+        pool.apply({ type: 'replace', rows: event.rows.filter((record) =>
+          record.kind === 'repo' || record.kind === 'machine' ||
+          (record.kind === 'issue' && startup!.issueIds.includes(record.id)),
+        ) })
+        return
+      }
+      for (const record of event.rows) newer.add(`${record.kind}:${record.id}`)
+    }
+    pool.apply(event)
   })
-  const offRows = source.subscribe((event) => pool.apply(event))
   const offLocals = locals.subscribe((changed) => {
     if (selectionOwner === 'locals') worklistView(pool).applyLocals(locals.get(), changed)
   })
   return {
     pool,
+    ...(bootstrapping ? { startup: {
+      async finish(): Promise<boolean> {
+        if (disposed) return false
+        iterator ??= source.bootstrapRows!()[Symbol.iterator]()
+        while (!disposed) {
+          const batch: RowRecord[] = []
+          let ended = false
+          for (let at = 0; at < 32; at++) {
+            const next = iterator.next()
+            if (next.done) { ended = true; break }
+            if (!newer.has(`${next.value.kind}:${next.value.id}`)) batch.push(next.value)
+          }
+          if (batch.length) pool.apply({ type: 'update', rows: batch })
+          if (ended) {
+            bootstrapping = false
+            iterator = undefined
+            newer.clear()
+            return true
+          }
+          await startup!.yieldToHost()
+        }
+        return false
+      },
+    } } : {}),
     dispose(): void {
+      disposed = true
+      iterator?.return?.()
+      iterator = undefined
+      newer.clear()
       offRows()
       offLocals()
       pool.dispose()

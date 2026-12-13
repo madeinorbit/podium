@@ -16,6 +16,8 @@ export interface RowSource {
   readonly issueSessionFact?: IssueSessionFactReader
   /** Current rows of one kind, in stream order. */
   snapshot(kind: RowRecord['kind']): RowRecord[]
+  /** Initial records can be consumed between tasks without composing the whole graph first. */
+  bootstrapRows?(): Iterable<RowRecord>
   /** Always-resident companion records, when this source owns that channel. */
   companions?(): RowRecord[]
   /** One callback per publication, coalesced: never a transient half-applied list. */

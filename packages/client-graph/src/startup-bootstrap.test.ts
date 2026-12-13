@@ -1,0 +1,108 @@
+import { expect, it } from 'vitest'
+import { createWorklistPool } from './create'
+import { fixedLocals } from './shared/locals-source'
+import type { RowRecord, RowSource, RowSourceEvent } from './shared/source'
+
+const stamp = '2026-10-05T12:00:00Z'
+const issue = (id: string, title = id): RowRecord => ({
+  kind: 'issue', id, value: {
+    id, title, seq: 1, audience: 'human', stage: 'in_progress',
+    repoPath: '/synthetic', createdAt: stamp, updatedAt: stamp,
+  } as never,
+})
+const rows = () => Array.from({ length: 97 }, (_, at) => issue(`task-${at}`))
+
+function fixture(initial = rows()) {
+  let current = new Map(initial.map((row) => [`${row.kind}:${row.id}`, row]))
+  const listeners = new Set<(event: RowSourceEvent) => void>()
+  const source: RowSource = {
+    snapshot: (kind) => [...current.values()].filter((row) => row.kind === kind),
+    row: (kind, id) => current.get(`${kind}:${id}`)?.value,
+    bootstrapRows() {
+      // Intentionally capture stale values: an intervening feed event must win.
+      return [...current.values()]
+    },
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+  }
+  const emit = (event: RowSourceEvent) => {
+    if (event.type === 'replace') current = new Map()
+    for (const row of event.rows) {
+      const key = `${row.kind}:${row.id}`
+      if (row.value === undefined) current.delete(key)
+      else current.set(key, row)
+    }
+    for (const listener of listeners) listener(event)
+  }
+  const open = (yieldToHost: () => Promise<void> = async () => {}) =>
+    createWorklistPool(
+      source, fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(stamp) }).source,
+      { worklist: 'demand' }, 'worklist', { issueIds: ['task-0'], yieldToHost },
+    )
+  return { source, emit, open }
+}
+
+it('publishes the addressed viewport first and keeps its model through the complete graph', async () => {
+  const f = fixture()
+  let turns = 0
+  const handle = f.open(async () => { turns++ })
+  try {
+    expect([...handle.pool.tables.issue.keys()]).toEqual(['task-0'])
+    const first = handle.pool.issueObject('task-0')
+    expect(first.title).toBe('task-0')
+    expect(await handle.startup!.finish()).toBe(true)
+    expect(turns).toBe(3)
+    expect(handle.pool.tables.issue.size).toBe(97)
+    expect(handle.pool.issueObject('task-0')).toBe(first)
+  } finally { handle.dispose() }
+})
+
+it('keeps new feed and optimistic values ahead of queued records, including removals and inserts', async () => {
+  const f = fixture()
+  let turns = 0
+  const handle = f.open(async () => {
+    if (turns++ !== 0) return
+    f.emit({ type: 'update', rows: [
+      issue('task-90', 'Current edit'),
+      { kind: 'issue', id: 'task-91', value: undefined },
+      issue('new-task'),
+    ] })
+  })
+  try {
+    expect(await handle.startup!.finish()).toBe(true)
+    expect(handle.pool.issueObject('task-90').title).toBe('Current edit')
+    expect(handle.pool.tables.issue.has('task-91')).toBe(false)
+    expect(handle.pool.issueObject('new-task').title).toBe('new-task')
+    expect(handle.pool.tables.issue.size).toBe(97)
+  } finally { handle.dispose() }
+})
+
+it('replaces queued scope data without reintroducing records from the previous scope', async () => {
+  const f = fixture()
+  let turns = 0
+  const handle = f.open(async () => {
+    if (turns++ === 0) f.emit({ type: 'replace', rows: [issue('task-0', 'New scope'), issue('other')] })
+  })
+  try {
+    expect(await handle.startup!.finish()).toBe(true)
+    expect([...handle.pool.tables.issue.keys()].sort()).toEqual(['other', 'task-0'])
+    expect(handle.pool.issueObject('task-0').title).toBe('New scope')
+  } finally { handle.dispose() }
+})
+
+it('cancels work on disposal and cannot publish into the retired pool', async () => {
+  const f = fixture()
+  const handle = f.open(async () => { handle.dispose() })
+  expect(await handle.startup!.finish()).toBe(false)
+  expect(handle.pool.tables.issue.size).toBe(0)
+  f.emit({ type: 'update', rows: [issue('late')] })
+  expect(handle.pool.tables.issue.size).toBe(0)
+})
+
+it('uses the complete path when no remembered row survives', () => {
+  const f = fixture([issue('other')])
+  const handle = f.open()
+  try {
+    expect(handle.startup).toBeUndefined()
+    expect([...handle.pool.tables.issue.keys()]).toEqual(['other'])
+  } finally { handle.dispose() }
+})

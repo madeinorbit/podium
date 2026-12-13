@@ -1083,7 +1083,7 @@ export function createRowSource(
 
   /** Every row of one kind, once: server truth folded with pending overlays,
    *  plus pending inserts no server row covers yet. */
-  function enumerate(kind: 'session' | 'issue', pending: PendingByRow): RowRecord[] {
+  function* enumerate(kind: 'session' | 'issue', pending: PendingByRow): Generator<RowRecord> {
     const ids: string[] = []
     const seen = new Set<string>()
     const add = (id: string | null): void => {
@@ -1100,7 +1100,6 @@ export function createRowSource(
       for (const id of pending.issueUserStates.keys()) add(id)
       for (const id of pending.issueProjections.keys()) add(id)
     }
-    const out: RowRecord[] = []
     for (const id of ids) {
       stats.rowsVisited += 1
       const value = retain(`${kind}:${id}`, resolve(kind, id, pending))
@@ -1110,9 +1109,8 @@ export function createRowSource(
       }
       // An insert a server row already covers, or a patch on a row that is
       // gone, resolves to nothing: not a row.
-      if (value !== undefined) out.push({ kind, id, value })
+      if (value !== undefined) yield { kind, id, value }
     }
-    return out
   }
 
   /** Every current lane, inside a replace or a `snapshot()` (whose one
@@ -1362,7 +1360,7 @@ export function createRowSource(
     }
   }
 
-  function snapshot(kind: RowRecord['kind']): RowRecord[] {
+  function* snapshotRows(kind: RowRecord['kind'], bootstrapping = false): Generator<RowRecord> {
     // Fail fast (POD-4574): reading a disposed source silently serves
     // whatever it last held — a stale arm reads stale rows and matches
     // nothing, which once looked like a 54-row rollup bug. Both arms get it.
@@ -1391,14 +1389,25 @@ export function createRowSource(
             : kind === 'issue' || kind === 'session'
               ? enumerate(kind, readPending())
               : []
-    return rows.map((record) => {
+    for (const record of rows) {
       const key = `${record.kind}:${record.id}`
       const value = retain(key, record.value)
       // Later snapshots may serve fresh truth before its scheduled flush.
       // They must not hide that change from existing subscribers.
-      if (initial && !published.has(key)) published.set(key, value)
-      return { ...record, value }
-    })
+      if ((initial || bootstrapping) && !published.has(key)) published.set(key, value)
+      yield { ...record, value }
+    }
+  }
+
+  function snapshot(kind: RowRecord['kind']): RowRecord[] {
+    return [...snapshotRows(kind)]
+  }
+
+  function* bootstrapRows(): Generator<RowRecord> {
+    for (const kind of [
+      'session', 'issue', 'worktree', 'repo', 'machine', 'automation', 'automationRun', 'effect',
+      ...(Object.keys(PER_USER_KINDS) as PerUserKind[]), ...RECORD_COMPANION_KINDS,
+    ] as const) yield* snapshotRows(kind, true)
   }
 
   /** One row by id, as `snapshot(kind)` would carry it, with no enumeration
@@ -1427,6 +1436,7 @@ export function createRowSource(
     diagnostics,
     issueSessionFact: issueSessionFacts.read,
     snapshot,
+    bootstrapRows,
     // The per-user records (POD-6673, POD-6675) are companions too: a pool
     // attached over a replica that already holds them (a warm start, a seeded
     // fixture) paints them from its first publication, not only after the next
