@@ -257,9 +257,9 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     for (const listener of [...h.wakeListeners]) listener()
     // A listener that registers now, as the session follower at a live load, and waits.
     h.feed.on(['session'], () => {})
-    const busy = new Promise<string>((resolve) => setTimeout(() => resolve('busy'), 50))
-    expect(await Promise.race([h.feed.settled().then(() => 'settled'), busy])).toBe('busy')
-    expect(await Promise.race([h.feed.positioned().then(() => 'positioned'), busy])).toBe(
+    const busy = () => new Promise<string>((resolve) => setTimeout(() => resolve('busy'), 50))
+    expect(await Promise.race([h.feed.settled().then(() => 'settled'), busy()])).toBe('busy')
+    expect(await Promise.race([h.feed.positioned().then(() => 'positioned'), busy()])).toBe(
       'positioned',
     )
     expect(h.reads.length).toBeGreaterThan(3)
