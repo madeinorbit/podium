@@ -79,6 +79,7 @@ const SYSTEM_ACTORS: ReadonlySet<string> = new Set([
   'organisation',
   'account-deleted',
   'upgrade',
+  'operator',
 ])
 
 /**

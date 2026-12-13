@@ -134,31 +134,53 @@ export function settingsAuditRow(input: {
 }
 
 /**
- * AN OPERATOR'S SUPPORT ACCESS, AS THE WORKSPACE'S ADMINS READ IT (POD-8457 for
- * POD-8432). The hosted platform opens and closes it; the row names the operator as a
- * `platform` actor with no human of the workspace, and holds no secret: the reason is
- * the operator's own words, the ticket a reference.
+ * SUPPORT ACCESS, AS THE WORKSPACE'S ADMINS READ IT (POD-8457 for POD-8549). Three actions on
+ * the one command `support.access`:
+ *
+ * - `opened`: a support grant was made. By the consenting admin (a `user` row), or by the
+ *   platform's operator for break-glass (a `platform` row `operator:<id>`, with the reason).
+ * - `closed`: a grant was ended early, by an admin or the operator.
+ * - `request`: one request the staff account made under the grant: a `platform` row whose actor
+ *   is the staff account (`support:<account id>`), naming the grant and the route or procedure.
+ *
+ * No row holds a secret or workspace content: the reason is the operator's own words, the route
+ * a path pattern or procedure name.
  */
-export function supportAccessRow(input: {
-  operatorId: string
-  action: 'opened' | 'closed'
-  /** Why, in the operator's words; never workspace content. */
-  reason?: string
-  ticket?: string
-  /** When an opened access ends by itself. */
-  expiresAt?: string
-  now: string
-}): SettingsAuditRow {
+export function supportAccessRow(
+  input: (
+    | {
+        action: 'opened' | 'closed'
+        /** `member:<id>` (an admin of the workspace) or `operator:<id>`. */
+        by: string
+        expiresAt?: string
+        reason?: string
+      }
+    | { action: 'request'; accountId: string; route: string; outcome: SettingsAuditOutcome }
+  ) & { grantId: string; now: string },
+): SettingsAuditRow {
+  if (input.action === 'request') {
+    return {
+      command: SUPPORT_ACCESS_COMMAND,
+      outcome: input.outcome,
+      actorKind: 'platform',
+      actorId: `support:${input.accountId}`,
+      onBehalfOf: null,
+      detail: { action: 'request', grantId: input.grantId, route: input.route },
+      redactedPaths: [],
+      createdAt: input.now,
+    }
+  }
+  const member = input.by.startsWith('member:') ? input.by.slice('member:'.length) : undefined
   return {
     command: SUPPORT_ACCESS_COMMAND,
     outcome: 'applied',
-    actorKind: 'platform',
-    actorId: `operator:${input.operatorId}`,
-    onBehalfOf: null,
+    ...(member
+      ? { actorKind: 'user' as const, actorId: member, onBehalfOf: member }
+      : { actorKind: 'platform' as const, actorId: input.by, onBehalfOf: null }),
     detail: {
       action: input.action,
+      grantId: input.grantId,
       ...(input.reason !== undefined ? { reason: input.reason } : {}),
-      ...(input.ticket !== undefined ? { ticket: input.ticket } : {}),
       ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
     },
     redactedPaths: [],

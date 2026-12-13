@@ -19,6 +19,17 @@ export interface DataEventMap {
    * arrived and deliberately NOT `input.snapshot`, the client's whole log ring buffer.
    */
   'client.crashed': { origin: LogOrigin; err: unknown; crashId?: string }
+  /**
+   * The platform's operator opened BREAK-GLASS support access (POD-8549, the operator route):
+   * the notice the platform mails the workspace's admins. The reason is the operator's own.
+   */
+  'support.break-glass': {
+    grantId: string
+    staffAccountId: string
+    operatorId: string
+    reason: string
+    expiresAt: string
+  }
 }
 
 type Listener<E extends keyof DataEventMap> = (payload: DataEventMap[E]) => void | Promise<void>

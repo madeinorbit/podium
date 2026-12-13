@@ -170,6 +170,16 @@ export const identityMembership = sqliteTable(
     createdBy: text('created_by'),
     createdAt: time('created_at').notNull(),
     updatedAt: time('updated_at').notNull(),
+    /**
+     * A SUPPORT GRANT (POD-8549), set only on a membership with role `support`: when it stops
+     * admitting (required for such a row), who granted it (`member:<id>` of the consenting
+     * admin, `operator:<id>` for break-glass), the operator's reason (break-glass), and when it
+     * was ended early. Null on every other membership.
+     */
+    expiresAt: time('expires_at'),
+    grantedBy: text('granted_by'),
+    reason: text('reason'),
+    endedAt: time('ended_at'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.memberId] }),

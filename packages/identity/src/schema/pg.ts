@@ -189,6 +189,16 @@ export const identityMembership = pgTable(
     createdBy: text('created_by'),
     createdAt: timestamp('created_at').notNull(),
     updatedAt: timestamp('updated_at').notNull(),
+    /**
+     * A SUPPORT GRANT (POD-8549), set only on a membership with role `support`: when it stops
+     * admitting (required for such a row), who granted it (`member:<id>` of the consenting
+     * admin, `operator:<id>` for break-glass), the operator's reason (break-glass), and when it
+     * was ended early. Null on every other membership.
+     */
+    expiresAt: timestamp('expires_at'),
+    grantedBy: text('granted_by'),
+    reason: text('reason'),
+    endedAt: timestamp('ended_at'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.memberId] }),

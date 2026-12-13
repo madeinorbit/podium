@@ -198,6 +198,21 @@ export interface PodiumPlugin {
    * without it.
    */
   onWorkspacePurged?(workspaceId: WorkspaceId): Promise<void>
+
+  /**
+   * WHO MAY HOLD A SUPPORT GRANT (POD-8549): the Podium staff accounts a workspace admin can let
+   * in from the People screen, and the only accounts the break-glass route accepts. Asked each
+   * time a grant is shown or made; never stored. Absent on every plugin (a self-hosted server):
+   * the People screen shows no support section, and every grant is refused. Several plugins
+   * answering: their lists are joined.
+   */
+  supportStaff?(): Promise<readonly SupportStaffAccount[]>
+}
+
+/** One Podium staff account that may hold a support grant: its platform account id and name. */
+export interface SupportStaffAccount {
+  readonly accountId: string
+  readonly label: string
 }
 
 /** A server failure safe to send to an error tracker. `stack` contains frames only. */

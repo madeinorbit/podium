@@ -82,6 +82,10 @@ export function coarselyPermitted(
   if (principal.kind === 'system') return false
   if (!command.exposedOn(transport)) return false
   const capability = principal.capability
+  // A support member (POD-8549) reads and nothing else, whatever its capability says.
+  if (principal.kind === 'user' && principal.support === true && command.action !== 'read') {
+    return false
+  }
   if (command.roleFloor === 'admin' && capability.role !== 'admin') return false
   // With no target, `authorize` answers the role question alone: may this role
   // perform this action at all.

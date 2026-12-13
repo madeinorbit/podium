@@ -179,7 +179,11 @@ import {
 import { sessionOfActingOwner } from './modules/sessions/session-tool-tokens'
 import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
-import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
+import {
+  operatorTokenFor,
+  registerOperatorRoutes,
+  supportBreakGlassEnabled,
+} from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import { pluginJobs } from './plugin-jobs'
@@ -241,6 +245,8 @@ import { probeStatements } from './store/executor/statement-probe'
 import { workspaceQueries } from './store/executor/sync-drizzle'
 import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
 import { proveMachineHello } from './store/machines'
+import { isSupportPrincipal, recordSupportAccess, supportStaffOf } from './support-access'
+import { breakGlassGrants } from './support-break-glass'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -1653,12 +1659,18 @@ async function bootServer(
   })
   // THE DEPLOYMENT OPERATOR'S VIEW OF THIS PROCESS (POD-8104, operator-routes.ts): hosted only,
   // and only with its own token; unbound (the edge's `/operator/` row).
+  // WHO MAY HOLD A SUPPORT GRANT (POD-8549): the plugins' staff lists, or nobody.
+  const supportStaff = supportStaffOf(opts.plugins)
   const operatorToken = operatorTokenFor(capabilities.mode, process.env)
   if (operatorToken !== undefined) {
     registerOperatorRoutes(app, {
       token: operatorToken,
       holderId,
       lifecycle: database.workspaceLifecycle,
+      // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
+      ...(supportBreakGlassEnabled(process.env)
+        ? { supportGrants: breakGlassGrants(dataHost, supportStaff) }
+        : {}),
       hosts: {
         data: dataHost,
         ...(machineQueryPipe ? { pipeInFlight: machineQueryPipe.pipe.inFlight } : {}),
@@ -2021,6 +2033,9 @@ async function bootServer(
         resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
       allowedOrigins,
       workspaceLimits: data.limits,
+      // Podium support access (POD-8549): only where a plugin names the staff.
+      ...(supportStaff ? { supportStaff } : {}),
+      appendAudit: (row) => data.store.settingsAudit.append(row),
     }
   })
   registerAdminRoutes(app, (request) => {
@@ -2212,8 +2227,9 @@ async function bootServer(
         const bootstrapAccount = isSetupBootstrap(hono.req.path, request)
           ? await data.store.users.earliestAdmin()
           : undefined
+        const resolution = await memberOfRequest(request)
         const principal =
-          (await principalOfRequest(request)) ??
+          (resolution.kind === 'member' ? resolution.principal : undefined) ??
           (bootstrapAccount
             ? userCommandPrincipal(data.id, asUserId(bootstrapAccount.id), bootstrapAccount.role)
             : undefined)
@@ -2235,6 +2251,18 @@ async function bootServer(
           cloud,
           principal,
           capability: principal.capability,
+          // A support member's calls go on the audit trail, each one (POD-8549).
+          ...(resolution.kind === 'member' && isSupportPrincipal(resolution.principal)
+            ? {
+                supportAccess: (route: string, outcome: 'applied' | 'refused') =>
+                  recordSupportAccess(data.store.settingsAudit, {
+                    grantId: resolution.memberId,
+                    accountId: resolution.accountId,
+                    route,
+                    outcome,
+                  }),
+              }
+            : {}),
           // The accounts repository, WITHOUT which every credential write refuses.
           // `auth.*` is per-account since POD-1554, so `familyState` forwards this to
           // InstanceService and `requireAccountStore` throws 'account store unavailable'

@@ -54,6 +54,7 @@ import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../comm
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
 import type { UploadBytes } from '../files/stored-bytes'
+import { isSupportPrincipal, supportMayRunMachineCommand } from '../../support-access'
 import {
   abandonMachineCommand,
   cancelMachineCommand,
@@ -436,6 +437,10 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
       if (kind === undefined) {
         // A machine command a person may ask for (POD-8015); any other kind refuses alike.
         const request = statusOf(deps, input.kind)?.request
+        // A support member runs nothing on a machine (POD-8549): its kind's rule says so.
+        if (isSupportPrincipal(ctx.principal) && !supportMayRunMachineCommand(input.kind)) {
+          return undefined
+        }
         return request === undefined
           ? undefined
           : await request.allowed(input.target, ctx.principal, requestContext(deps))

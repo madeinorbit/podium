@@ -403,11 +403,18 @@ export interface CredentialOperations {
   renew(request: Request, facts: ConnectionFacts): Promise<Headers>
 }
 
+/**
+ * A member's role. `support` (POD-8549) is a Podium staff account let in by a time-limited
+ * support grant: it never comes from an invitation, and only the grant operations make or
+ * end it.
+ */
+export type MemberRole = 'admin' | 'member' | 'support'
+
 export type Resolution =
   | {
       kind: 'member'
       memberId: string
-      role: 'admin' | 'member'
+      role: MemberRole
       accountId: string
       /** null: admitted by the same-machine rule; no device signed in. */
       deviceSignIn: { id: string; kind: DeviceKind; expiresAt: Date } | null
@@ -423,8 +430,8 @@ export type Resolution =
   | { kind: 'https_required' }
 
 export type HeldSignIn =
-  | { deviceSignInId: string; memberId: string; role: 'admin' | 'member' }
-  | { sameMachine: true; memberId: string; role: 'admin' | 'member' }
+  | { deviceSignInId: string; memberId: string; role: MemberRole }
+  | { sameMachine: true; memberId: string; role: MemberRole }
 
 // ---------------------------------------------------------------------------
 // Memberships (section 2.6). Built in src/membership.
@@ -468,11 +475,54 @@ export interface MembershipOperations {
    * primary key. For the sign-in carry-over (POD-6751), which builds it.
    */
   accountOfActiveMember(memberId: string): Promise<string | undefined>
+  /**
+   * SUPPORT GRANTS (POD-8549): a membership with role `support` for a Podium staff account,
+   * active until `expiresAt` or until it is ended. A grant is made by a workspace admin
+   * (consent, at most {@link SUPPORT_CONSENT_MAX_HOURS}) or by the platform's operator
+   * (break-glass, at most {@link SUPPORT_BREAK_GLASS_MAX_HOURS}, with a reason). Whether an
+   * account may hold one at all is the server's question (its staff list); this package
+   * only keeps the row. A grant past its expiry admits nobody: resolution and revalidation
+   * compare the time, so nothing has to run when it passes.
+   */
+  grantSupport(input: {
+    /** An admin of the workspace (consent), or `{ system: 'operator' }` (break-glass). */
+    actor: Actor
+    /** `operator:<operator account id>` for a break-glass grant; derived from an admin actor. */
+    operatorId?: string
+    accountId: string
+    hours: number
+    kind: 'consent' | 'break-glass'
+    reason?: string
+  }): Promise<SupportGrantView>
+  /** Ends a grant now. A grant already ended or expired is left as it is. */
+  endSupport(input: { actor: Actor; memberId: string }): Promise<SupportGrantView | undefined>
+  /** The grants that admit someone now (active and unexpired), earliest expiry first. */
+  supportGrants(): Promise<SupportGrantView[]>
+}
+
+/** The longest consent grant an admin can give, in hours (POD-8549). */
+export const SUPPORT_CONSENT_MAX_HOURS = 72
+/** The longest break-glass grant the operator can open, in hours (POD-8549). */
+export const SUPPORT_BREAK_GLASS_MAX_HOURS = 4
+
+/** One support grant, as the People screen and the operator read it. */
+export interface SupportGrantView {
+  /** The grant's membership; its member id is the grant's id. */
+  memberId: string
+  accountId: string | null
+  account: { name: string; email: string | null } | null
+  createdAt: Date
+  expiresAt: Date
+  endedAt: Date | null
+  /** `member:<id>` of the admin who consented, or `operator:<id>` for a break-glass grant. */
+  grantedBy: string
+  reason: string | null
 }
 
 export type Actor =
   | { memberId: string }
-  | { system: 'host' | 'setup' | 'organisation' | 'account-deleted' | 'upgrade' }
+  /** `operator`: the platform's operator opening a break-glass support grant (POD-8549). */
+  | { system: 'host' | 'setup' | 'organisation' | 'account-deleted' | 'upgrade' | 'operator' }
 
 /**
  * The system actors that only the hosted platform has: an organisation's rule (an account
@@ -480,6 +530,7 @@ export type Actor =
  * deletion. A workspace records their changes as made by the platform (POD-8457).
  */
 export const PLATFORM_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
+  'operator',
   'organisation',
   'account-deleted',
 ])
@@ -510,7 +561,7 @@ export interface MembershipSnapshot {
   version: number
   authorizationVersion?: number
   status: 'invited' | 'active' | 'disabled' | 'removed'
-  role: 'admin' | 'member'
+  role: MemberRole
   accountId: string | null
   profile: { name: string; image: string | null; email: string | null } | null
   actor: Actor
@@ -540,7 +591,7 @@ export interface MemberWrite {
   /** A newer authority revision fences work even when intervening changes collapsed. */
   authorizationVersion?: number
   state: 'invited' | 'active' | 'disabled' | 'removed'
-  role: 'admin' | 'member'
+  role: MemberRole
   accountId: string | null
   profile: { name: string; image: string | null; email: string | null } | null
   actor: Actor
@@ -779,6 +830,10 @@ export class MembershipRefused extends Error {
       | 'email-mismatch'
       | 'email-unverified'
       | 'not-allowed'
+      /** An account that already holds an unexpired support grant here (POD-8549). */
+      | 'support-active'
+      /** A support grant's length or reason is out of its bounds (POD-8549). */
+      | 'support-invalid'
       /** The workspace's plan allows no more seats; {@link MembershipRefused.seats} says how many. */
       | 'plan-limit'
       /** The plan's limit could not be read, so a seat is not given. */

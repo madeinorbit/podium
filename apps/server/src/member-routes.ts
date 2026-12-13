@@ -2,6 +2,7 @@ import {
   type Capabilities,
   MembershipRefused,
   type MembershipView,
+  type SupportGrantView,
   type WorkspaceIdentity,
 } from '@podium/identity'
 import { asUserId, LoginEmail, type UserId } from '@podium/model'
@@ -15,7 +16,9 @@ import {
   planLimitAnswer,
   type WorkspaceLimitsOf,
 } from './plan-limits'
+import { type SettingsAuditRow, supportAccessRow } from './store/settings-audit'
 import type { UsersRepository } from './store/users'
+import { SUPPORT_CONSENT_HOURS, type SupportStaffOf } from './support-access'
 import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 export const REAUTH_REQUIRED = 'reauth_required'
@@ -101,6 +104,13 @@ export function registerMemberRoutes(
     signInOfOwn?: (request: Request, desktop: boolean) => Promise<Headers | undefined>
     /** The workspace's plan limits (POD-8439): a `plan-limit` refusal names its upgrade link. */
     workspaceLimits?: WorkspaceLimitsOf
+    /**
+     * The Podium staff accounts that may hold a support grant (POD-8549, the plugins'
+     * `supportStaff`). Absent on a self-hosted server: the support routes answer 404.
+     */
+    supportStaff?: SupportStaffOf
+    /** Appends one row to the workspace's audit trail (a grant opened or closed). */
+    appendAudit?: (row: SettingsAuditRow) => Promise<void>
   },
 ) {
   const routes = new Hono()
@@ -119,9 +129,11 @@ export function registerMemberRoutes(
             ? 409
             : error.code === 'unavailable'
               ? 404
-              : error.code === 'not-allowed'
-                ? 403
-                : 400
+              : error.code === 'support-active'
+                ? 409
+                : error.code === 'not-allowed'
+                  ? 403
+                  : 400
       const messages: Partial<Record<MembershipRefused['code'], string>> = {
         'last-admin': 'The last administrator cannot be demoted, disabled or removed',
         'admin-required': 'Administrator required',
@@ -130,6 +142,8 @@ export function registerMemberRoutes(
         'email-mismatch': 'Use the invited email',
         'not-allowed': 'This action is unavailable for this membership',
         'invitation-invalid': 'Link is invalid or no longer available',
+        'support-active': 'Podium support already has access; end it first',
+        'support-invalid': 'Choose 4, 24 or 72 hours',
       }
       return c.json(
         { error: messages[error.code] ?? 'Membership change refused', code: error.code },
@@ -355,6 +369,115 @@ export function registerMemberRoutes(
       .strict()
       .parse(await c.req.json())
     return c.json(await links.complete(body))
+  })
+  // -------------------------------------------------------------------------
+  // PODIUM SUPPORT ACCESS (POD-8549): an admin lets a Podium staff account in for 4, 24 or 72
+  // hours, sees the grants that admit someone now, and ends one at once. Only the staff the
+  // plugins name may hold one; with no plugin (self-hosted) these routes do not answer.
+  // -------------------------------------------------------------------------
+  const supportUnavailable = (c: Context) =>
+    c.json({ error: 'Podium support access is not available', code: 'support-unavailable' }, 404)
+  /** A grant as the People screen shows it: who, until when, who let them in, and why. */
+  const grantJson = async (
+    users: UsersRepository,
+    staff: readonly { accountId: string; label: string }[],
+    grant: SupportGrantView,
+  ) => {
+    const admin = grant.grantedBy.startsWith('member:')
+      ? grant.grantedBy.slice('member:'.length)
+      : undefined
+    const adminName = admin ? (await users.get(asUserId(admin)))?.displayName : undefined
+    return {
+      id: grant.memberId,
+      accountId: grant.accountId,
+      name:
+        staff.find((entry) => entry.accountId === grant.accountId)?.label ??
+        grant.account?.name ??
+        'Podium support',
+      createdAt: grant.createdAt.toISOString(),
+      expiresAt: grant.expiresAt.toISOString(),
+      grantedBy: admin
+        ? { kind: 'member' as const, id: admin, name: adminName ?? 'Removed member' }
+        : { kind: 'operator' as const, id: null, name: 'Podium (break-glass)' },
+      reason: grant.reason,
+    }
+  }
+  routes.get('/support', async (c) => {
+    const options = deps(c.req.raw)
+    const actor = await admin(c.req.raw)
+    if (!actor) return c.json({ error: 'Administrator required' }, 403)
+    if (!options.supportStaff) return supportUnavailable(c)
+    const [staff, grants] = await Promise.all([
+      options.supportStaff(),
+      options.identity.memberships.supportGrants(),
+    ])
+    return c.json({
+      staff,
+      hours: SUPPORT_CONSENT_HOURS,
+      grants: await Promise.all(grants.map((grant) => grantJson(options.users, staff, grant))),
+    })
+  })
+  routes.post('/support/grant', async (c) => {
+    const options = deps(c.req.raw)
+    const actor = await admin(c.req.raw)
+    if (!actor) return c.json({ error: 'Administrator required' }, 403)
+    if (!options.supportStaff) return supportUnavailable(c)
+    const body = z
+      .object({
+        accountId: z.string().min(1).max(4096).optional(),
+        hours: z.number().int(),
+        current: z.string().max(1024).optional(),
+      })
+      .parse(await c.req.json())
+    if (!(SUPPORT_CONSENT_HOURS as readonly number[]).includes(body.hours))
+      throw new MembershipRefused('support-invalid')
+    // Letting someone into the workspace is confirmed like the other admin changes.
+    if (!(await confirmed(c.req.raw, actor, body.current))) return reauthRequired(c)
+    const staff = await options.supportStaff()
+    // With one staff account there is nothing to choose: it is that one.
+    const accountId = body.accountId ?? (staff.length === 1 ? staff[0]?.accountId : undefined)
+    if (!accountId || !staff.some((entry) => entry.accountId === accountId)) {
+      return c.json({ error: 'Choose a Podium support account', code: 'support-staff' }, 400)
+    }
+    const grant = await options.identity.memberships.grantSupport({
+      actor: { memberId: actor.memberId },
+      accountId,
+      hours: body.hours,
+      kind: 'consent',
+    })
+    await options.appendAudit?.(
+      supportAccessRow({
+        action: 'opened',
+        grantId: grant.memberId,
+        by: grant.grantedBy,
+        expiresAt: grant.expiresAt.toISOString(),
+        now: new Date().toISOString(),
+      }),
+    )
+    return c.json({ grant: await grantJson(options.users, staff, grant) })
+  })
+  routes.post('/support/end', async (c) => {
+    const options = deps(c.req.raw)
+    const actor = await admin(c.req.raw)
+    if (!actor) return c.json({ error: 'Administrator required' }, 403)
+    if (!options.supportStaff) return supportUnavailable(c)
+    const { id } = z.object({ id: z.string().min(1).max(4096) }).parse(await c.req.json())
+    // Ending access is never confirmed: it must be one click.
+    const ended = await options.identity.memberships.endSupport({
+      actor: { memberId: actor.memberId },
+      memberId: id,
+    })
+    if (ended) {
+      await options.appendAudit?.(
+        supportAccessRow({
+          action: 'closed',
+          grantId: ended.memberId,
+          by: `member:${actor.memberId}`,
+          now: new Date().toISOString(),
+        }),
+      )
+    }
+    return c.json({ ok: true, ended: ended !== undefined })
   })
   function linkFor(c: Context, token: string): URL {
     const options = deps(c.req.raw)

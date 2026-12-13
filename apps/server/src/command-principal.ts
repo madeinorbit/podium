@@ -106,6 +106,11 @@ export interface UserCommandPrincipal extends WorkspaceBound {
   readonly kind: 'user'
   readonly user: UserId
   readonly capability: Capability
+  /**
+   * A Podium staff account let in by a support grant (POD-8549): read only, and refused at
+   * every entry point whose support rule does not allow it (`support-access.ts`).
+   */
+  readonly support?: true
 }
 
 /**
@@ -151,9 +156,12 @@ export function userCommandPrincipal(
     kind: 'user',
     workspaceId,
     user,
+    // A support member reads and changes nothing (POD-8549): the viewer capability, and a mark
+    // every support rule reads.
+    ...(role === 'support' ? { support: true as const } : {}),
     capability: {
       workspaceId,
-      role: role === 'admin' ? 'admin' : 'worker',
+      role: role === 'admin' ? 'admin' : role === 'support' ? 'viewer' : 'worker',
       // One member scope for every person (design §4.1, POD-6288): an admin is
       // a member plus the admin role's actions, never an unscoped bypass.
       scope: { kind: 'owned', userId: user },

@@ -43,6 +43,7 @@ import {
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
 import { runWithQueryRoute } from './store/executor/query-tags'
+import { type SupportAccess, supportEdgeAdmits } from './support-access'
 import { measureWorkspaceLoop, recordWorkspaceEntry } from './workspace-activity'
 import { HostRefusal, type WorkspaceHold } from './workspace-host'
 import {
@@ -493,6 +494,14 @@ export interface ServedWorkspace {
 export interface EdgeComposition {
   readonly id: WorkspaceId
   readonly memberOfRequest: MemberOfRequest
+  /** Writes one request of a support member to the workspace's audit trail (POD-8549). */
+  readonly recordSupportAccess?: (access: SupportAccess) => Promise<void>
+}
+
+/** A support member's request the edge's support rules refuse (POD-8549). */
+const SUPPORT_REFUSAL: EdgeRefusal = {
+  status: 403,
+  body: { error: 'support_refused', message: 'Podium support can only read this workspace.' },
 }
 
 /** What the edge needs of the process's data host (`workspace-host.ts`). */
@@ -918,6 +927,21 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         : await runInWorkspaceLog(found.workspace.id, () => serveAsApi(entry, resolve))
       const denied = gate(entry, request, found.workspace.id, caller)
       if (denied) return { kind: 'refused', entry, refusal: denied }
+      // A SUPPORT MEMBER (POD-8549): admitted only where its entry point's support rule says so,
+      // and every request recorded on the trail. A tRPC request is recorded per procedure, by the
+      // procedure middleware, which also applies each procedure's own rule.
+      if (caller.kind === 'member' && caller.role === 'support') {
+        const admitted = supportEdgeAdmits(entry.path, request.method, upgrade)
+        if (!admitted || entry.path !== '/trpc/') {
+          await found.composition?.recordSupportAccess?.({
+            grantId: caller.memberId,
+            accountId: caller.accountId,
+            route: upgrade ? `socket ${entry.path}` : `${request.method} ${routedPath(request)}`,
+            outcome: admitted ? 'applied' : 'refused',
+          })
+        }
+        if (!admitted) return { kind: 'refused', entry, refusal: SUPPORT_REFUSAL }
+      }
     }
     return { kind: 'bound', entry, workspace: found.workspace }
   }

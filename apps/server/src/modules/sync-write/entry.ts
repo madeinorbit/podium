@@ -48,6 +48,7 @@ import type {
   OutboxEnvelope,
 } from '@podium/sync'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import { isSupportPrincipal, supportMaySubmit } from '../../support-access'
 import { outsideWriteProvenance, withWriteProvenance } from '../../write-provenance'
 import { coarselyPermitted, parseCommandInput } from '../front-door'
 import { scopedMutationId } from './legacy-receipt'
@@ -207,6 +208,10 @@ export class SyncWriteEntry {
     const command = this.deps.registry.lookup(envelope.command)
     if (command === undefined) return answer(rejected({ kind: 'invalid', details: ['command'] }))
     if (!coarselyPermitted(command, principal, transport, this.deps.workspaceId)) {
+      return answer(rejected(UNAUTHORIZED))
+    }
+    // A support member submits nothing its command's support rule does not allow (POD-8549).
+    if (isSupportPrincipal(principal) && !supportMaySubmit(envelope.command)) {
       return answer(rejected(UNAUTHORIZED))
     }
     if (envelope.version !== command.version)

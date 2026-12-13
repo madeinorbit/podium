@@ -155,9 +155,17 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
     if (machineId) facts.machine = names.machines.get(machineId) ?? machineId
   }
   if (row.command === SUPPORT_ACCESS_COMMAND) {
-    if (detail.action === 'opened' || detail.action === 'closed') facts.action = detail.action
+    if (detail.action === 'opened' || detail.action === 'closed' || detail.action === 'request')
+      facts.action = detail.action
     const until = text(detail.expiresAt)
     if (until) facts.until = until
+    // The grant the access was made under, and what was asked (POD-8549).
+    const grant = text(detail.grantId)
+    if (grant) facts.grant = grant
+    const route = text(detail.route)
+    if (route) facts.route = route
+    const reason = text(detail.reason)
+    if (reason) facts.reason = reason
   }
   // Removal can record both the person and a machine whose custody was released.
   if (row.command === 'members.remove' && machineId && memberId)
@@ -202,6 +210,8 @@ function platformName(actorId: string | null): string {
   if (actorId === 'organisation') return 'The organisation (Podium Cloud)'
   if (actorId === 'account-deleted') return 'Account deletion (Podium Cloud)'
   if (actorId?.startsWith('operator:')) return 'Podium support'
+  // A staff account under a support grant (POD-8549).
+  if (actorId?.startsWith('support:')) return 'Podium support'
   return 'Podium Cloud'
 }
 

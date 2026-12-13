@@ -40,6 +40,7 @@ import { openPluginHooks } from './plugin-workspace-hooks'
 import type { ServerCapabilities } from './server-mode'
 import type { ServerProcess } from './server-process-context'
 import type { SessionStore } from './store'
+import { recordSupportAccess, type SupportAccess } from './support-access'
 import type { SyncDeltaPorts } from './sync/route-support'
 import { runInWorkspaceLog } from './workspace-log-context'
 
@@ -78,6 +79,8 @@ export interface DataComposition {
   readonly planUsage?: () => Promise<WorkspacePlanUsage | null>
   /** Who a request is, in this workspace: one function for every transport (POD-6746). */
   readonly memberOfRequest: MemberOfRequest
+  /** Writes one request of a support member to the audit trail (POD-8549, the edge's caller). */
+  readonly recordSupportAccess: (access: SupportAccess) => Promise<void>
   /** A member's password and address, through their account (POD-6746). */
   readonly credentials: MemberCredentials
   /** Data-level notifications, also in an api process that holds no live composition. */
@@ -252,6 +255,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
           usage: () => process.database.workspaceLifecycle.usageOf(id),
         }),
       memberOfRequest,
+      recordSupportAccess: (access) => recordSupportAccess(store.settingsAudit, access),
       credentials,
       events,
       syncServing: { authority: ledger.ledger.authority, serving },

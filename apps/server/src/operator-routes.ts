@@ -23,6 +23,14 @@
  *   process answers them for any workspace.
  * - POST and DELETE /operator/workspaces/<id>/deletion schedule (explicit graceMs) and cancel deletion.
  *
+ * - `POST /operator/workspaces/<id>/support-grants` (body `{ staffAccountId, hours, reason,
+ *   operatorId? }`): BREAK-GLASS SUPPORT ACCESS (POD-8549). Opens a support grant for a Podium
+ *   staff account the plugins name, at most 4 hours, with a reason, granted by
+ *   `operator:<operatorId>` (the staff account itself when absent); writes `support.access` on
+ *   the workspace's trail and emits the `support.break-glass` data event the platform's mail
+ *   consumes. THE ROUTE EXISTS ONLY WITH `PODIUM_SUPPORT_BREAK_GLASS=1`; without it the path
+ *   answers 404 like any unknown one.
+ *
  * THE CREDENTIAL IS THE OPERATOR'S OWN: `PODIUM_OPERATOR_TOKEN` from the process's environment,
  * sent as `Authorization: Bearer <token>` and compared in constant time. It is separate from
  * any member's sign-in: a member of a workspace cannot reach these.
@@ -59,6 +67,41 @@ const log = createLogger('server:operator')
 /** The environment variable that holds the operator token. */
 export const OPERATOR_TOKEN_ENV = 'PODIUM_OPERATOR_TOKEN'
 
+/** The setting that turns on the break-glass support route (POD-8549): exactly `1`. */
+export const SUPPORT_BREAK_GLASS_ENV = 'PODIUM_SUPPORT_BREAK_GLASS'
+
+/** Whether this process serves the break-glass support route. */
+export function supportBreakGlassEnabled(
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return env[SUPPORT_BREAK_GLASS_ENV]?.trim() === '1'
+}
+
+/** A break-glass request, as the route validated it. */
+export interface BreakGlassRequest {
+  readonly staffAccountId: string
+  readonly operatorId: string
+  readonly hours: number
+  readonly reason: string
+}
+
+/** The opened grant, or why it was not opened. */
+export type BreakGlassAnswer =
+  | {
+      readonly grant: {
+        readonly id: string
+        readonly staffAccountId: string
+        readonly expiresAt: string
+        readonly grantedBy: string
+      }
+    }
+  | { readonly refused: 'support_staff_unknown' | 'support_active' | 'already_a_member' }
+
+/** Opens break-glass grants (server.ts builds it over the data host, only with the setting). */
+export interface OperatorSupportGrants {
+  open(id: WorkspaceId, request: BreakGlassRequest): Promise<BreakGlassAnswer>
+}
+
 /** What a live composition says about itself, for the operator. */
 export interface LiveWorkspaceFigures {
   readonly clientSockets: number
@@ -93,7 +136,12 @@ export interface OperatorRouteDeps {
     'stateOf' | 'suspend' | 'lift' | 'usageOf' | 'scheduleDeletion' | 'cancelDeletion'
   > &
     Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob' | 'statesOf'>>
+  /** Present only with `PODIUM_SUPPORT_BREAK_GLASS=1`: the break-glass route (POD-8549). */
+  readonly supportGrants?: OperatorSupportGrants
 }
+
+/** The longest break-glass grant, in hours (the identity package refuses longer ones too). */
+const BREAK_GLASS_MAX_HOURS = 4
 
 /** The suspension kinds the operator sets and lifts here (POD-8490). */
 export const OPERATOR_SUSPENSION_KINDS = ['abuse', 'billing'] as const
@@ -283,6 +331,54 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
       return await deps.lifecycle.lift(id, kind, 'operator')
     })
   })
+
+  // BREAK-GLASS SUPPORT ACCESS (POD-8549): registered only with its setting.
+  const supportGrants = deps.supportGrants
+  if (supportGrants !== undefined) {
+    app.post('/operator/workspaces/:id/support-grants', async (c) => {
+      const id = asWorkspaceId(c.req.param('id'))
+      const body = (await c.req.json().catch(() => undefined)) as
+        | { staffAccountId?: unknown; hours?: unknown; reason?: unknown; operatorId?: unknown }
+        | undefined
+      const staffAccountId = typeof body?.staffAccountId === 'string' ? body.staffAccountId : ''
+      const reason = typeof body?.reason === 'string' ? body.reason.trim() : ''
+      const hours = body?.hours
+      const operatorId =
+        typeof body?.operatorId === 'string' && body.operatorId.trim() !== ''
+          ? body.operatorId.trim()
+          : staffAccountId
+      if (
+        staffAccountId.trim() === '' ||
+        reason === '' ||
+        typeof hours !== 'number' ||
+        !Number.isInteger(hours) ||
+        hours < 1 ||
+        hours > BREAK_GLASS_MAX_HOURS
+      ) {
+        return Response.json(
+          {
+            error: 'support_grant_invalid',
+            message: `the body is { staffAccountId, hours: 1 to ${BREAK_GLASS_MAX_HOURS}, reason: a non-empty text, operatorId? }`,
+          },
+          { status: 400 },
+        )
+      }
+      // A line about the grant, never its reason (the operator's words go to the audit trail).
+      log.warn('the operator opens break-glass support access', {
+        workspaceId: id,
+        staffAccountId,
+        hours,
+      })
+      const answer = await supportGrants.open(id, { staffAccountId, operatorId, hours, reason })
+      if ('refused' in answer) {
+        return Response.json(
+          { error: answer.refused },
+          { status: answer.refused === 'support_staff_unknown' ? 400 : 409 },
+        )
+      }
+      return Response.json({ workspaceId: id, ...answer })
+    })
+  }
 
   /** The answer of a suspension change: the workspace's state after it, or the refusal. */
   async function answered(

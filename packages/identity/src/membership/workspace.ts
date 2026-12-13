@@ -90,7 +90,12 @@ export function workspaceIdentity(
             stale: new Date(now.getTime() - LAST_SEEN_EVERY_MS),
           })
         }
-        if (row.status === 'active' && row.memberId !== null) {
+        // A support grant admits only until it expires (POD-8549); past it, the staff account
+        // is nobody here. Compared now, on every resolution: no job ends a grant on time.
+        const grantLapsed =
+          row.role === 'support' &&
+          (row.grantExpiresAt === null || row.grantExpiresAt.getTime() <= now.getTime())
+        if (row.status === 'active' && row.memberId !== null && !grantLapsed) {
           return {
             kind: 'member',
             memberId: row.memberId,
@@ -103,7 +108,8 @@ export function workspaceIdentity(
         // Signed in, and not a member here. A membership that is only invited
         // names no account yet; it is known by the address it was issued for.
         let membership: 'none' | 'invited' | 'disabled' | 'removed' = 'none'
-        if (row.status === 'disabled' || row.status === 'removed') {
+        if (grantLapsed) membership = 'removed'
+        else if (row.status === 'disabled' || row.status === 'removed') {
           membership = row.status
         } else {
           const invited = await invitedMembershipByEmail(db()).run({

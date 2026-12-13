@@ -29,22 +29,26 @@ import {
   type MembershipOperations,
   MembershipRefused,
   type MembershipView,
+  SUPPORT_BREAK_GLASS_MAX_HOURS,
+  SUPPORT_CONSENT_MAX_HOURS,
+  type SupportGrantView,
 } from '../types'
 import type { BoundWorkspace, MembershipEngine } from './engine'
 import { type LegacyLinkImporter, legacyLinkImport } from './legacy-link'
 import {
+  activeSupportGrants,
   anyMembership,
   consumeInvitation,
   deleteAccount,
   deleteCodesOfAccount,
   deleteInvitationsOfMember,
   deleteLoginMethodsOfAccount,
+  endSupportGrantRow,
   type InvitationRow,
   invitationByHash,
   invitationById,
   liveMembershipOfAccount,
   liveMembershipsOfAccount,
-  type MembershipRole,
   type MembershipRow,
   type MembershipStatus,
   membershipOf,
@@ -56,10 +60,16 @@ import {
   redactMembershipEvents,
   revokeInvitationById,
   revokeInvitationsOfMember,
+  type SupportGrantRow,
   seatsOfWorkspace,
+  setSupportGrant,
+  supportGrantOf,
 } from './statements'
 
 const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
+/** The longest reason a break-glass grant keeps. */
+const MAX_SUPPORT_REASON = 1000
 const DEFAULT_INVITATION_DAYS = 7
 const MAX_INVITATION_DAYS = 30
 
@@ -211,24 +221,60 @@ export function membershipOperations(
         pending.set(row.memberId, { id: row.id, expiresAt: row.expiresAt })
       }
     }
-    return memberships.map((row) => ({
-      memberId: row.memberId,
-      role: row.role as MembershipRole,
-      status: row.status as MembershipStatus,
-      version: row.version,
-      account:
-        row.accountId === null || row.accountName === null || row.accountEmail === null
-          ? null
-          : {
-              id: row.accountId,
-              name: row.accountName,
-              email: isGeneratedIdentifier(row.accountEmail) ? null : row.accountEmail,
-              image: row.accountImage,
-            },
-      invitedEmail: row.invitedEmail,
-      hasPassword: withPassword.has(row.memberId),
-      pendingInvitation: row.status === 'invited' ? (pending.get(row.memberId) ?? null) : null,
-    }))
+    // Support grants are not members of the roster: they are listed as grants (POD-8549).
+    return memberships.flatMap((row) => {
+      if (row.role === 'support') return []
+      return [
+        {
+          memberId: row.memberId,
+          role: row.role as 'admin' | 'member',
+          status: row.status as MembershipStatus,
+          version: row.version,
+          account:
+            row.accountId === null || row.accountName === null || row.accountEmail === null
+              ? null
+              : {
+                  id: row.accountId,
+                  name: row.accountName,
+                  email: isGeneratedIdentifier(row.accountEmail) ? null : row.accountEmail,
+                  image: row.accountImage,
+                },
+          invitedEmail: row.invitedEmail,
+          hasPassword: withPassword.has(row.memberId),
+          pendingInvitation: row.status === 'invited' ? (pending.get(row.memberId) ?? null) : null,
+        },
+      ]
+    })
+  }
+
+  const supportGrantView = (row: SupportGrantRow): SupportGrantView => ({
+    memberId: row.memberId,
+    accountId: row.accountId,
+    account:
+      row.accountId === null || row.accountName === null
+        ? null
+        : {
+            name: row.accountName,
+            email:
+              row.accountEmail === null || isGeneratedIdentifier(row.accountEmail)
+                ? null
+                : row.accountEmail,
+          },
+    createdAt: row.createdAt,
+    // A support row always has an expiry; a row without one never admitted anybody.
+    expiresAt: row.expiresAt ?? row.createdAt,
+    endedAt: row.endedAt,
+    grantedBy: row.grantedBy ?? 'unknown',
+    reason: row.reason,
+  })
+
+  async function supportGrant(memberId: string): Promise<SupportGrantRow | undefined> {
+    return (await supportGrantOf(db()).run({ workspaceId, memberId }))[0]
+  }
+
+  /** A support row is changed only by the grant operations (POD-8549). */
+  function refuseSupportRow(row: MembershipRow | undefined): void {
+    if (row?.role === 'support') refuse('not-allowed')
   }
 
   async function viewOf(memberId: string): Promise<MembershipView> {
@@ -395,6 +441,7 @@ export function membershipOperations(
         } else {
           memberId = input.memberId
           const existing = await membership(memberId)
+          refuseSupportRow(existing)
           if (!existing) {
             // A member row without a membership (a move): the invitation binds to it.
             if (!(await memberExists(memberId))) return refuse('not-allowed')
@@ -544,6 +591,7 @@ export function membershipOperations(
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (row?.status !== 'active') return refuse('unavailable')
         if (row.role === input.role) return
         if (input.role === 'member' && (await isLastAdmin(row))) return refuse('last-admin')
@@ -555,6 +603,7 @@ export function membershipOperations(
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (!row || (row.status !== 'active' && row.status !== 'disabled')) {
           return refuse('unavailable')
         }
@@ -576,6 +625,7 @@ export function membershipOperations(
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (!row || (row.status !== 'active' && row.status !== 'disabled')) {
           return refuse('unavailable')
         }
@@ -593,6 +643,7 @@ export function membershipOperations(
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (!row || (row.status !== 'active' && row.status !== 'disabled')) {
           return refuse('unavailable')
         }
@@ -643,6 +694,98 @@ export function membershipOperations(
           )
         })
       }
+    },
+
+    async grantSupport(input) {
+      const max =
+        input.kind === 'consent' ? SUPPORT_CONSENT_MAX_HOURS : SUPPORT_BREAK_GLASS_MAX_HOURS
+      if (!Number.isInteger(input.hours) || input.hours < 1 || input.hours > max) {
+        return refuse('support-invalid')
+      }
+      const reason = input.reason?.trim() ? input.reason.trim().slice(0, MAX_SUPPORT_REASON) : null
+      let grantedBy: string
+      if (input.kind === 'consent') {
+        // Consent is an admin's own act, never the platform's.
+        if (!('memberId' in input.actor)) return refuse('admin-required')
+        grantedBy = `member:${input.actor.memberId}`
+      } else {
+        // Break-glass is the operator's, with a reason, and nobody else's.
+        const operator = input.operatorId?.trim()
+        if (!('system' in input.actor) || input.actor.system !== 'operator' || !operator) {
+          return refuse('not-allowed')
+        }
+        if (reason === null) return refuse('support-invalid')
+        grantedBy = `operator:${operator}`
+      }
+      const memberId = await change(async () => {
+        await requireActor(input.actor)
+        const [account] = await accountById(db()).run({ id: input.accountId })
+        if (!account) throw new IdentityRefused('unknown-account')
+        const now = runtime.now()
+        const [live] = await liveMembershipOfAccount(db()).run({
+          workspaceId,
+          accountId: input.accountId,
+        })
+        if (live) {
+          // A member of the workspace is let in as a member, never by a grant.
+          if (live.role !== 'support') return refuse('already-a-member')
+          const earlier = await supportGrant(live.memberId)
+          if (earlier?.expiresAt && earlier.expiresAt.getTime() > now.getTime()) {
+            return refuse('support-active')
+          }
+          // A lapsed grant still holds the account's one live membership: it ends now.
+          await endSupportGrantRow(db()).run({ workspaceId, memberId: live.memberId, now })
+          await engine.write({ ...live, status: 'removed' }, 'update', input.actor)
+        }
+        const memberId = runtime.config.newMemberId()
+        await engine.write(
+          {
+            workspaceId,
+            memberId,
+            accountId: input.accountId,
+            role: 'support',
+            status: 'active',
+            invitedEmail: null,
+            createdBy: grantedBy,
+          },
+          'insert',
+          input.actor,
+        )
+        await setSupportGrant(db()).run({
+          workspaceId,
+          memberId,
+          expiresAt: new Date(now.getTime() + input.hours * HOUR_MS),
+          grantedBy,
+          reason,
+        })
+        return memberId
+      })
+      const row = await supportGrant(memberId)
+      if (!row) throw new Error(`identity: support grant ${memberId} is missing after its write`)
+      return supportGrantView(row)
+    },
+
+    async endSupport(input) {
+      const ended = await change(async () => {
+        await requireActor(input.actor)
+        const row = await membership(input.memberId)
+        if (row?.role !== 'support') return refuse('unavailable')
+        if (row.status !== 'active') return false
+        const now = runtime.now()
+        await endSupportGrantRow(db()).run({ workspaceId, memberId: row.memberId, now })
+        // Removed: the member row follows, and the access change closes the staff account's
+        // sockets in every process.
+        await engine.write({ ...row, status: 'removed' }, 'update', input.actor)
+        return true
+      })
+      if (!ended) return undefined
+      const row = await supportGrant(input.memberId)
+      return row ? supportGrantView(row) : undefined
+    },
+
+    async supportGrants() {
+      const rows = await activeSupportGrants(db()).run({ workspaceId, now: runtime.now() })
+      return rows.map(supportGrantView)
     },
 
     async accountOfActiveMember(memberId) {

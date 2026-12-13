@@ -147,6 +147,8 @@ export async function listCredentials(
   store: CredentialsStore,
   userId: UserId,
 ): Promise<CredentialView[]> {
+  // Podium support reads no credential, not even its existence (POD-8549).
+  if ((await store.users.get(userId))?.role === 'support') return []
   const own = await store.credentials.listVisibleTo(userId)
   // A removed credential stays listed, as `revoked`, while a machine has not
   // yet confirmed removing what Podium placed there (§8 "visibly").

@@ -16,8 +16,8 @@ import {
 } from './user'
 
 describe('roles are a CLOSED enum with a totality obligation (ADR 9 D1.4)', () => {
-  it('is exactly admin and member — ADR 9 D1.4’s minimum, and the whole set today', () => {
-    expect([...USER_ROLES]).toEqual(['admin', 'member'])
+  it('is admin and member (ADR 9 D1.4’s minimum) and support (POD-8549)', () => {
+    expect([...USER_ROLES]).toEqual(['admin', 'member', 'support'])
   })
 
   it('the zod enum and the vocabulary are ONE list, not two that agree', () => {
@@ -44,6 +44,7 @@ describe('roles are a CLOSED enum with a totality obligation (ADR 9 D1.4)', () =
     expect(decided).toEqual([
       ['admin', true],
       ['member', false],
+      ['support', false],
     ])
   })
 

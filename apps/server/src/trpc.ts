@@ -51,6 +51,7 @@ import { workspaceSuspendedIn } from './store/executor/errors'
 import { withOperation } from './store/executor/operation-scope'
 import { runWithQueryRouteNamed } from './store/executor/query-tags'
 import type { UsersRepository } from './store/users'
+import { isSupportPrincipal, supportMayCall } from './support-access'
 import type { DataComposition } from './workspace-composition'
 import { principalKind, runWithWorkLog } from './workspace-log-context'
 
@@ -99,6 +100,11 @@ export interface Context {
    *  historical ambient operator. */
   capability: Capability
   principal: CommandPrincipal
+  /**
+   * A support member's request (POD-8549): records one call on the workspace's audit trail.
+   * Present only when {@link principal} is a support member.
+   */
+  supportAccess?: (route: string, outcome: 'applied' | 'refused') => Promise<void>
 
   overrideScope?: boolean
   /**
@@ -520,11 +526,30 @@ const toMachineChild = core.middleware(async ({ ctx, path, type, getRawInput, si
   return { ok: true, data, marker: undefined } as unknown as Awaited<ReturnType<typeof next>>
 })
 
-/** The base procedure: the always-on timing middleware, the operation scope,
- *  and refusals answered as refusals. */
+/**
+ * A SUPPORT MEMBER'S CALL (POD-8549, `support-access.ts`): refused unless the procedure's support
+ * rule says `read`, a procedure without a rule included (default deny), and recorded on the
+ * workspace's audit trail either way. Before the machine child: a refused call goes nowhere.
+ */
+const supportRules = core.middleware(async ({ ctx, path, type, next }) => {
+  if (!isSupportPrincipal(ctx.principal)) return await next()
+  const allowed = supportMayCall(path, type)
+  await ctx.supportAccess?.(`trpc ${path}`, allowed ? 'applied' : 'refused')
+  if (!allowed) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'Podium support can only read this workspace.',
+    })
+  }
+  return await next()
+})
+
+/** The base procedure: the always-on timing middleware, the support rules, the operation
+ *  scope, and refusals answered as refusals. */
 const baseProcedure = core.procedure
   .use(rpcTiming)
   .use(callNamed)
+  .use(supportRules)
   .use(toMachineChild)
   .use(oneOperation)
   .use(refusals)

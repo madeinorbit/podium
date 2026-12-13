@@ -11,10 +11,10 @@
  */
 
 import {
-  agentIdentityFromSessionId,
   type Attribution,
   actorAgent,
   actorUser,
+  agentIdentityFromSessionId,
   type SessionId,
   type UserId,
   type UserRole,
@@ -69,7 +69,12 @@ export const controlSubjectFromCommand = (principal: CommandPrincipal): ControlS
       return {
         kind: 'user',
         human: principal.user,
-        role: principal.capability.role === 'admin' ? 'admin' : 'member',
+        role:
+          principal.support === true
+            ? 'support'
+            : principal.capability.role === 'admin'
+              ? 'admin'
+              : 'member',
       }
     case 'agent':
       return {
@@ -103,6 +108,8 @@ export function mayWatch(
   subject: ControlSubject,
   ctx: SessionControlContext,
 ): true | ControlPolicyRefusal {
+  // Podium support never attaches to a session's terminal (POD-8549): it reads transcripts.
+  if (subject.role === 'support') return 'unauthorized'
   if (ctx.machineUse !== 'granted') return 'unauthorized'
   if (subject.kind === 'system') return true
   if (!subject.human) return 'unauthorized'
@@ -119,6 +126,8 @@ export function mayDrive(
   subject: ControlSubject,
   ctx: SessionControlContext,
 ): true | ControlPolicyRefusal {
+  // No terminal input, ever, under a support grant (POD-8549).
+  if (subject.role === 'support') return 'unauthorized'
   const watch = mayWatch(subject, ctx)
   if (watch !== true) return watch
   if (subject.kind === 'system') return true
