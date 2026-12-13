@@ -113,6 +113,8 @@ it('hands a live worktree session back and forth between independent daemons', a
       targetRepo,
     )
     git(targetRepo, 'remote', 'set-url', 'origin', originUrl)
+    git(targetRepo, 'config', 'user.name', 'Test')
+    git(targetRepo, 'config', 'user.email', 'person@example.com')
     const worktreeName = 'issue-qa-shared-transfer'
     const branch = 'issue/qa-shared-transfer'
     const worktree = join(sourceRepo, '.worktrees', worktreeName)
@@ -494,6 +496,7 @@ it('hands a live worktree session back and forth between independent daemons', a
 
     // The packaged upgrade reconnects the original machine after its export. Its
     // retained source binding must admit a new return, without losing replay fences.
+    await waitFor(() => !existsSync(worktree), 15_000, 'original worktree freed')
     const originalDaemon = required(processes[0], 'original daemon')
     await originalDaemon.stop()
     await originalDaemon.restart()
@@ -526,7 +529,11 @@ it('hands a live worktree session back and forth between independent daemons', a
         `${source.resumeValue}.jsonl`,
       )
       await waitFor(
-        () => readFileSync(previousTranscript, 'utf8').includes(marker),
+        () => {
+          const transcript = readFileSync(previousTranscript, 'utf8')
+          const promptAt = transcript.lastIndexOf(marker)
+          return promptAt >= 0 && transcript.indexOf('"type":"assistant"', promptAt) > promptAt
+        },
         15_000,
         `completed turn before transfer ${index + 2}`,
       )
@@ -621,6 +628,11 @@ it('hands a live worktree session back and forth between independent daemons', a
         repoPath: destination.repo,
         worktreePath: destinationWorktree,
       })
+      await waitFor(
+        () => !existsSync(previousWorktree),
+        15_000,
+        `source worktree freed after transfer ${index + 2}`,
+      )
       previousHome = destination.home
       previousWorktree = destinationWorktree
       previousMachineId = destination.machineId
