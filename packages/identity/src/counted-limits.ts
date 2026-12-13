@@ -155,6 +155,11 @@ export function createCountedLimits(database: IdentityDatabase): CountedLimits {
     database.dialect === 'pg' ? pgIdentityTables : sqliteIdentityTables,
     database.dialect,
   )
+  return countedLimitsForHandle(db)
+}
+
+/** A handle already registered by the runtime, including the current library transaction. */
+export function countedLimitsForHandle(db: object): CountedLimits {
   return {
     async count(attempts, now) {
       if (attempts.length < 1 || attempts.length > 2)

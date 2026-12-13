@@ -520,6 +520,49 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         )
       })
 
+      if (edition === 'cloud') {
+        it('browser and core share one identifier lock across addresses and core restarts', async () => {
+          const browser = (email: string, password: string, form = false) => {
+            if (!core.libraryHandler) throw new Error('Missing cloud library routes')
+            return core.libraryHandler(
+              new Request('https://api.podium.test/platform/auth/sign-in/email', {
+                method: 'POST',
+                headers: {
+                  origin: 'https://app.podium.test',
+                  'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+                },
+                body: form
+                  ? new URLSearchParams({ email, password })
+                  : JSON.stringify({ email, password }),
+              }),
+              https(),
+            )
+          }
+          const email = 'bob@example.test'
+          // A good browser sign-in clears the previous failure.
+          expect(await signInAs(email, 'wrong')).toEqual({ refused: 'invalid' })
+          const signedIn = await browser(email, BOB_PASSWORD)
+          expect(signedIn.status).toBe(200)
+          expect(signedIn.headers.get('set-cookie')).toContain('session_token')
+
+          for (let n = 0; n < 8; n++) {
+            if (n === 4) core = (await buildIdentity(runtime.config)).core
+            const form = n % 2 === 1
+            const response = await browser(form ? email.toUpperCase() : email, 'wrong', form)
+            expect(response.status).toBe(401)
+          }
+          core = (await buildIdentity(runtime.config)).core
+          const locked = await browser(email, BOB_PASSWORD)
+          expect(locked.status).toBe(429)
+          expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0)
+          expect(locked.headers.has('set-cookie')).toBe(false)
+          expect(await signInAs(email, BOB_PASSWORD)).toMatchObject({ refused: 'throttled' })
+          expect((await browser('alice@example.test', ALICE_PASSWORD)).status).toBe(200)
+          ahead += 5 * 60_000
+          expect((await browser(email, BOB_PASSWORD)).status).toBe(200)
+        })
+      }
+
       // 3 -----------------------------------------------------------------
       test(2, async () => {
         const signIn = issued(await signInAs('alice@example.test', ALICE_PASSWORD))

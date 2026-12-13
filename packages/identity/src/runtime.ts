@@ -6,6 +6,7 @@
  * Reference: docs/design/people-and-sign-in.md, sections 2.1 to 2.3.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createAuthMiddleware } from '@better-auth/core/api'
 import { runWithAdapter } from '@better-auth/core/context'
 import { APIError } from '@better-auth/core/error'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
@@ -13,12 +14,14 @@ import type { BetterAuthOptions } from 'better-auth'
 import { betterAuth } from 'better-auth/minimal'
 import { bearer } from 'better-auth/plugins/bearer'
 import { type AnnouncedChange, announceChange } from './change-notices'
+import { countedLimitsForHandle } from './counted-limits'
 import { hashedSessionTokens, type LibraryAdapter } from './hashed-session-tokens'
 import { accountMailLink } from './mail-links'
 import { retireSessionCookie } from './retired-cookies'
 import { pgIdentityTables } from './schema/pg'
 import { sqliteIdentityTables } from './schema/sqlite'
-import { signToken } from './secrets'
+import { normaliseEmail, signToken } from './secrets'
+import { signInBudget } from './sign-in'
 import {
   accountForAuthentication,
   deletePasswordMethod,
@@ -231,6 +234,18 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
   }
   const mail = config.mail
 
+  // Match the library's resolved endpoint and parsed body for both JSON and form
+  // posts. Package calls already check and charge this budget in signIn.password.
+  function browserAttempt(path: string | undefined, email: unknown, headers?: Headers) {
+    if (path !== '/sign-in/email' || deviceScope.getStore() || typeof email !== 'string') return
+    const limits = config.database.countedLimits ?? countedLimitsForHandle(runtime.db())
+    return {
+      budget: signInBudget(limits),
+      identifier: normaliseEmail(email),
+      source: headers?.get(CLIENT_ADDRESS_HEADER) ?? null,
+    }
+  }
+
   function options(variant: {
     baseURL: string
     trustedOrigins: string[]
@@ -341,6 +356,34 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
           '/sign-in/email': (request, current) =>
             request.headers.get(CLIENT_ADDRESS_HEADER) ? current : false,
         },
+      },
+      // Keep the library's short source limit, origin checks, session and audit hooks.
+      // Only a credential refusal costs a guess; validation errors and 429s do not.
+      hooks: {
+        before: createAuthMiddleware(async (ctx) => {
+          const attempt = browserAttempt(ctx.path, ctx.body?.email, ctx.headers)
+          if (!attempt) return
+          const { budget, identifier, source } = attempt
+          const retry = await budget.lockedFor(identifier, source, now().getTime())
+          if (retry > 0) {
+            throw new APIError(
+              'TOO_MANY_REQUESTS',
+              { message: 'Too many requests. Please try again later.' },
+              { 'retry-after': String(retry), 'x-retry-after': String(retry) },
+            )
+          }
+        }),
+        after: createAuthMiddleware(async (ctx) => {
+          const attempt = browserAttempt(ctx.path, ctx.body?.email, ctx.headers)
+          if (!attempt) return
+          const { budget, identifier, source } = attempt
+          const { returned, newSession } = ctx.context
+          if (returned instanceof APIError && returned.statusCode === 401) {
+            await budget.failed(identifier, source, now().getTime())
+          } else if (newSession) {
+            await budget.succeeded(identifier)
+          }
+        }),
       },
       disabledPaths: DISABLED_LIBRARY_PATHS,
       advanced: {
