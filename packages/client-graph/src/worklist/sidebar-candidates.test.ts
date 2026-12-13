@@ -189,24 +189,24 @@ describe('the pool files only candidates', () => {
       issue('fold-2', { stage: 'done', closedReason: 'completed', parentId: null }),
       closedAgentTask('merge-3', { branch: 'issue/3', gitState: { shared: false, ahead: 1 } }),
     ], true)
-    const summaries = vi.spyOn(pool.visibleInputs, 'seatSummary')
+    const seats = vi.spyOn(pool.visibleInputs, 'seatList')
     const values: boolean[][] = []
     const stop = autorun(() => values.push(
       ['open-1', 'fold-2', 'merge-3'].map((id) => worklistView(pool).knownRow(id)!.flat),
     ))
     try {
       expect(values.at(-1)).toEqual([true, true, true])
-      expect(summaries).not.toHaveBeenCalled()
+      expect(seats).not.toHaveBeenCalled()
       update(pool, [issue('open-1', { audience: 'agent' })])
       expect(values.at(-1)).toEqual([false, true, true])
-      expect(summaries).toHaveBeenCalled()
+      expect(seats).toHaveBeenCalled()
       update(pool, [session('live-1', 'open-1')])
       expect(values.at(-1)).toEqual([true, true, true])
       update(pool, [session('live-1', 'open-1', { archived: true })])
       expect(values.at(-1)).toEqual([false, true, true])
     } finally {
       stop()
-      summaries.mockRestore()
+      seats.mockRestore()
     }
   })
 
