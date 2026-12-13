@@ -84,7 +84,10 @@ export interface HarnessProcess {
    * (process-hooks.ts, POD-8487).
    */
   ask<T>(message: { readonly type: string }, answer: string, timeoutMs?: number): Promise<T>
-  /** The `access-applied` messages it sent, in order (process-hooks.ts, POD-8487). */
+  /**
+   * The `access-applied` (process-hooks.ts, POD-8487) and `workspace-purged` (server-root.ts,
+   * POD-8501) messages it sent, in order.
+   */
   readonly events: readonly Record<string, unknown>[]
   /** Instances of these constructor names in its heap (`MANY_WORKSPACES_HEAP_CLASSES=1`, POD-8169). */
   heapClasses(names: readonly string[]): Promise<HeapClassesAnswer>
@@ -327,7 +330,8 @@ export class Cluster {
     let killedHard = false
     const events: Record<string, unknown>[] = []
     child.on('message', (message: { type?: string }) => {
-      if (message?.type === 'access-applied') events.push(message as Record<string, unknown>)
+      if (message?.type === 'access-applied' || message?.type === 'workspace-purged')
+        events.push(message as Record<string, unknown>)
     })
     const entry: HarnessProcess = {
       exited,

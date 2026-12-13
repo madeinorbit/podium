@@ -566,10 +566,11 @@ per finished run (`ledger-jobs.ts`). Each run takes one to five minutes on an ag
 
 `lifecycle.ts` (POD-8501) runs the life of one workspace beside another on one `machine`, one
 `api`, one Sync and one worker-only process with S3 storage (the in-process fake): suspend, lift,
-then delete and purge. It checks the closes, the answers, the jobs, the daemon's saved reports
-and a stale command, and B's rows in every table that carries `workspace_id` (the list comes from
-the table manifest). Run it on an agent VM with `bun run test:workspace-lifecycle`; a run takes
-about 20 seconds. Cases whose behaviour is not built yet print `PENDING`; they never pass.
+then delete and purge. It checks the closes, the answers, the jobs, the daemon's saved reports,
+a stale command, the purge (A's rows down to the tombstone, its objects gone, the platform hook
+called once) and the refusal to provision A again, and B's rows in every table that carries
+`workspace_id` (the list comes from the table manifest). Run it on an agent VM with
+`bun run test:workspace-lifecycle`; a run takes about 20 seconds.
 
 ### The api process proof
 

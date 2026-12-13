@@ -20,15 +20,15 @@
  * 2. LIFT: A's client and daemon come back and are served; A's job runs; the reports A's daemon
  *    saved while suspended are applied; a machine command of A created before the suspension,
  *    whose `start_by` passed during it, is expired and never sent.
- * 3. DELETE A (grace 0, `PODIUM_BLOB_DELETE_DELAY_DAYS=0`), the purge and the file job run: A has
- *    no row in any table that carries a workspace id (the query is generated from the table
- *    manifest, `store/workspace-manifest.ts`), and no object under its prefix. B's rows per table
- *    and its objects equal those before step 1, but for what B's own work in step 1 changed
- *    (measured around each piece of it).
- * 4. `provision(A)` again is refused.
- *
- * Steps 3 and 4 are PENDING cases until the deletion request (POD-8496) and the purge (POD-8495)
- * are built: printed `PENDING`, listed in the result, never counted as passed.
+ * 3. DELETE A (the operator's deletion request, grace 0; `PODIUM_BLOB_DELETE_DELAY_DAYS=0` and
+ *    `PODIUM_SIGNED_URL_MAX_SECONDS=0`): A's sockets close; the purge (`workspace.purge`) and the
+ *    file job (`workspace.purge-blobs`) run on the worker. A has no row in any table that carries
+ *    a workspace id (the query is generated from the table manifest, `store/workspace-manifest.ts`)
+ *    but the tombstone's (`PURGE_KEEP`), no object under its prefix; the platform's purge hook (a
+ *    fake plugin, server-root.ts) was called once; A is answered as an unknown workspace. B's rows
+ *    per table and its objects equal those before step 1, but for what B's own work in step 1
+ *    changed (measured around each piece of it), and B is still served.
+ * 4. `provision(A)` again is refused (`workspace_deleted`).
  *
  * It prints `PASS`/`FAIL` and `NUMBER` lines and writes `<out>/result.json` (figures.ts): the
  * report of the issue reads its timings and counts from there. Run it on an agent VM only.
@@ -38,16 +38,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { S3Fake } from '@podium/blob-store/s3-fake'
-import { WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
+import { asWorkspaceId } from '@podium/model'
+import { WORKSPACE_DELETED_CLOSE, WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
 import { getTableName, type Table } from 'drizzle-orm'
 import * as pgOnlyTables from '../../migrations/pg/pg-only-tables'
 import { PG_ONLY_TABLES } from '../../migrations/pg/schema-overrides'
+import { StoreDatabase, storeWakeUpOptions } from '../../store'
 import { pairingCodeHash } from '../../store/machine-pairing-codes'
 import { TABLE_MANIFEST } from '../../store/workspace-manifest'
+import { PURGE_KEEP } from '../../store/workspace-purge'
 import { JOB_CHANNEL } from '../../store/workspace-wake-up-pg'
+import { LifecycleRefusal } from '../../workspace-lifecycle'
 import type { CloseRecord, WorkspaceDriver } from './driver'
 import { check, number, round, waitUntil, writeResult } from './figures'
 import { type Rig, startRig, stopRig } from './proof'
+import { PURGE_HOOK_ENV } from './server-root'
 
 // ---- the answers this scenario expects ------------------------------------------------------
 
@@ -84,6 +89,9 @@ function storageEnv(bucket: S3Fake, endpoint: string): Record<string, string> {
     PODIUM_FILE_STORAGE_ACCESS_KEY_ID: 'test-key',
     PODIUM_FILE_STORAGE_SECRET_ACCESS_KEY: 'test-secret',
     PODIUM_BLOB_DELETE_DELAY_DAYS: '0',
+    PODIUM_SIGNED_URL_MAX_SECONDS: '0',
+    // The fake platform's purge hook (server-root.ts): each call is told to the harness.
+    [PURGE_HOOK_ENV]: '1',
   }
 }
 
@@ -429,6 +437,241 @@ async function storeFiles(driver: WorkspaceDriver, n: number): Promise<string[]>
   return failed
 }
 
+// ---- step 3: deletion, purge, files ----------------------------------------------------------
+
+/** The operator's deletion request on the api process (POD-8496): grace 0, purge due now. */
+async function scheduleDeletion(
+  life: LifeRig,
+  id: string,
+): Promise<{ status: number; text: string }> {
+  const api = life.rig.cluster.of('api')[0]
+  if (!api) throw new Error('no api process')
+  const response = await fetch(`${api.url}/operator/workspaces/${id}/deletion`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${life.rig.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ graceMs: 0 }),
+  })
+  return { status: response.status, text: await response.text() }
+}
+
+interface LifecycleEventRow {
+  event: string
+  at: string | number
+  detail: string | null
+}
+
+async function eventsOf(query: Query, id: string): Promise<LifecycleEventRow[]> {
+  return await query<LifecycleEventRow>(
+    'SELECT event, at, detail FROM workspace_lifecycle_events WHERE workspace_id = $1 ORDER BY at, id',
+    [id],
+  )
+}
+
+async function stateRow(query: Query, id: string) {
+  return (
+    await query<{ deleted_at: string | null; blobs_removed_at: string | null }>(
+      'SELECT deleted_at, blobs_removed_at FROM workspace_state WHERE workspace_id = $1',
+      [id],
+    )
+  )[0]
+}
+
+/**
+ * STEP 3. The deletion request with grace 0; A drains; the purge runs on the worker and the file
+ * job after it (`PODIUM_BLOB_DELETE_DELAY_DAYS=0`). Then: no row of A but the tombstone's
+ * (`PURGE_KEEP`), no object under A's prefix, the platform hook called once, and A answered as
+ * an unknown workspace.
+ */
+async function step3(
+  life: LifeRig,
+  query: Query,
+  tables: readonly string[],
+  timings: Record<string, number>,
+): Promise<{ purged: boolean }> {
+  const { rig, bucket, a, b } = life
+  const A = a.workspace.id
+  const worker = rig.cluster.of('worker')[0]
+  const hookCallsBefore = (worker?.events ?? []).filter(
+    (event) => event.type === 'workspace-purged',
+  ).length
+  const fromA = closeCounts(a)
+  const requestedAt = Date.now()
+  const request = await scheduleDeletion(life, A)
+  check(
+    '3 request',
+    request.status === 200,
+    `POST deletion (grace 0): ${request.status} ${request.text}`,
+  )
+  // A's sockets: closed for the deletion, as suspended (its grace) or deleted (its purge).
+  const deletionClose = (record: CloseRecord) =>
+    (record.code === WORKSPACE_SUSPENDED_CLOSE.code &&
+      record.reason === WORKSPACE_SUSPENDED_CLOSE.reason) ||
+    (record.code === WORKSPACE_DELETED_CLOSE.code &&
+      record.reason === WORKSPACE_DELETED_CLOSE.reason)
+  const closed = await waitUntil(
+    () => {
+      const seen = closesSince(a, fromA)
+      return (
+        !a.client.socketOpen &&
+        !a.client.feedOpen &&
+        !a.daemon.linked &&
+        seen.client.filter(deletionClose).length >= 2 &&
+        seen.daemon.some(deletionClose)
+      )
+    },
+    "A's sockets close for its deletion",
+    10_000,
+    10,
+  ).then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  const seen = closesSince(a, fromA)
+  const lastClose = Math.max(0, ...[...seen.client, ...seen.daemon].map((record) => record.at))
+  if (closed === undefined) timings.deletion_to_last_close_ms = lastClose - requestedAt
+  check(
+    '3 drain',
+    closed === undefined,
+    `${closed ?? `A's sockets closed in ${lastClose - requestedAt} ms`}: ${JSON.stringify(seen)}`,
+  )
+
+  // The purge: the tombstone's deleted_at, then the file job's blobs_removed_at.
+  const purged = await waitUntil(
+    async () => (await stateRow(query, A))?.deleted_at != null,
+    "A's purge finished",
+    120_000,
+    200,
+  ).then(
+    () => true,
+    () => false,
+  )
+  const removed =
+    purged &&
+    (await waitUntil(
+      async () => (await stateRow(query, A))?.blobs_removed_at != null,
+      "A's files removed",
+      60_000,
+      200,
+    ).then(
+      () => true,
+      () => false,
+    ))
+  timings.deletion_to_files_removed_ms = Date.now() - requestedAt
+  const events = await eventsOf(query, A)
+  const at = (name: string) => {
+    const row = events.find((event) => event.event === name)
+    return row === undefined ? Number.NaN : Number(row.at)
+  }
+  const finished = events.find((event) => event.event === 'purge finished')
+  const detail = finished?.detail
+    ? (JSON.parse(finished.detail) as { deleted?: Record<string, number> })
+    : {}
+  timings.purge_run_ms = at('purge finished') - at('purge started')
+  timings.request_to_purge_started_ms = at('purge started') - requestedAt
+  timings.purge_finished_to_files_removed_ms = at('blobs removed') - at('purge finished')
+  number('purge_deleted_per_table', detail.deleted ?? null)
+  number(
+    'a_events',
+    events.map((event) => event.event),
+  )
+  if (!purged || !removed) {
+    const workerLog = (worker?.records() ?? [])
+      .filter((record) => {
+        const text = JSON.stringify(record)
+        return text.includes('workspace.purge') || (record.level !== 'info' && text.includes(A))
+      })
+      .slice(-10)
+      .map((record) => JSON.stringify(record).slice(0, 800))
+    const jobs = await query<Record<string, unknown>>(
+      "SELECT workspace_id, kind, job_key, due_at, holder, attempt, parked_at, last_error FROM jobs WHERE kind LIKE 'workspace.%'",
+    )
+    console.log(`the purge's job rows: ${JSON.stringify(jobs)}`)
+    check(
+      '3 purge',
+      false,
+      `purge finished: ${purged}, files removed: ${removed}; A's events ${JSON.stringify(events.map((e) => e.event))}; the worker's purge records: ${workerLog.join(' | ')}`,
+    )
+    return { purged }
+  }
+  check(
+    '3 purge',
+    true,
+    `purge ran ${timings.purge_run_ms} ms, files removed ${timings.purge_finished_to_files_removed_ms} ms after it; deleted ${JSON.stringify(detail.deleted)}`,
+  )
+
+  // No row of A but the tombstone's.
+  const left = nonZero(await countsOf(query, tables, A))
+  const outsideTombstone = Object.fromEntries(
+    Object.entries(left).filter(([table]) => !PURGE_KEEP.has(table)),
+  )
+  check(
+    '3 rows',
+    Object.keys(outsideTombstone).length === 0 && left.workspace_state === 1,
+    `A's rows outside the tombstone: ${JSON.stringify(outsideTombstone)}; the tombstone: ${JSON.stringify(
+      Object.fromEntries(Object.entries(left).filter(([table]) => PURGE_KEEP.has(table))),
+    )}`,
+  )
+  const objects = objectsOf(bucket, A)
+  check(
+    '3 objects',
+    objects.length === 0,
+    `A's objects after the file job: ${JSON.stringify(objects)}`,
+  )
+  const hookCalls = (worker?.events ?? [])
+    .filter((event) => event.type === 'workspace-purged')
+    .slice(hookCallsBefore)
+  check(
+    '3 hook',
+    hookCalls.length === 1 && hookCalls[0]?.workspaceId === A,
+    `the platform's purge hook was called ${hookCalls.length} times: ${JSON.stringify(hookCalls)}`,
+  )
+  // A is answered as an unknown workspace, to anybody.
+  const path = `/trpc/sessions.list?input=${encodeURIComponent(JSON.stringify({}))}`
+  const shape = (answer: { status: number; full?: string }, id: string) => ({
+    status: answer.status,
+    body: (answer.full ?? '').split(id).join('<workspace>'),
+  })
+  const unknown = shape(
+    await b.client.http(path, { selector: UNKNOWN_WORKSPACE }),
+    UNKNOWN_WORKSPACE,
+  )
+  const asNonMember = shape(await b.client.http(path, { selector: A }), A)
+  check(
+    '3 not found',
+    JSON.stringify(asNonMember) === JSON.stringify(unknown),
+    `after the purge, B's member naming A: ${JSON.stringify(asNonMember)}; an unknown workspace: ${JSON.stringify(unknown)}`,
+  )
+  const redial = await a.daemon.connect().then(
+    () => 'linked',
+    (error: Error) => error.message,
+  )
+  check(
+    '3 daemon redial',
+    !a.daemon.linked && redial !== 'linked',
+    `A's daemon dialling after the purge: ${redial}`,
+  )
+  return { purged }
+}
+
+/**
+ * STEP 4. `provision(A)` once more, as the platform would (`StoreDatabase.provisionWorkspace` →
+ * `WorkspaceLifecycle.provision`): the refusal's code, or `provisioned` when it was not refused.
+ */
+async function provisionAgain(rig: Rig, id: string): Promise<string> {
+  const database = await StoreDatabase.open(rig.database.url, null, {
+    vaultKeyFile: rig.cluster.vaultKeyFile,
+    wakeUp: storeWakeUpOptions(),
+  })
+  try {
+    await database.provisionWorkspace(asWorkspaceId(id))
+    return 'provisioned'
+  } catch (error) {
+    return error instanceof LifecycleRefusal ? error.code : `error: ${(error as Error).message}`
+  } finally {
+    await database.close()
+  }
+}
+
 async function run(life: LifeRig): Promise<void> {
   const { rig, bucket, a, b } = life
   const query: Query = (text, params) => rig.audit.query(text, params)
@@ -668,25 +911,41 @@ async function run(life: LifeRig): Promise<void> {
     `B's objects: ${objectsB1.length} now, ${objectsB0.length} before step 1`,
   )
 
-  // ---- steps 3 and 4: deletion, purge, provision again --------------------------------------
-  pending(
-    '3 deletion',
-    'scheduleDeletion with grace 0 (POD-8496), the purge and the file job (POD-8495): A answers workspace_deleted, then not found; no row of A in any table above, no object under its prefix; the purge hook called once; B equal to the rows and objects checked above',
+  // ---- step 3: delete A, the purge and the file job -----------------------------------------
+  const deletion = await step3(life, query, tables, timings)
+  // B is untouched by A's deletion: its rows and objects as they were before it.
+  const countsB2 = await countsOf(query, tables, B)
+  check(
+    '3 B rows',
+    Object.keys(diff(countsB1, countsB2)).length === 0,
+    `B's rows per table after A's purge against before it: ${JSON.stringify(diff(countsB1, countsB2))}`,
   )
-  pending('4 provision again', 'provision(A) after the purge is refused (POD-8495, POD-8496)')
+  const objectsB2 = objectsOf(bucket, B)
+  check(
+    '3 B objects',
+    JSON.stringify(objectsB2) === JSON.stringify(objectsB0),
+    `B's objects: ${objectsB2.length} after A's purge, ${objectsB0.length} before step 1`,
+  )
+  const bAfter = await b.client
+    .rename()
+    .then(async (renamed) => {
+      await b.client.feedHas(renamed)
+      return 'served'
+    })
+    .catch((error: Error) => error.message)
+  check('3 B works', bAfter === 'served', `B after A's purge: ${bAfter}`)
+
+  // ---- step 4: provision A again ------------------------------------------------------------
+  if (deletion.purged) {
+    const again = await provisionAgain(rig, A)
+    check(
+      '4 provision again',
+      again === 'workspace_deleted',
+      `provision(A) after its purge: ${again}`,
+    )
+  } else check('4 provision again', false, 'not run: A was not purged')
 
   number('timings', Object.fromEntries(Object.entries(timings).map(([k, v]) => [k, round(v)])))
-}
-
-/**
- * A CASE NOT RUN YET, because what it checks is not built: printed `PENDING` and kept in the
- * result, never a pass. Steps 3 and 4 wait on the deletion request (POD-8496) and the purge
- * (POD-8495).
- */
-const pendingCases: { scenario: string; detail: string }[] = []
-function pending(scenario: string, detail: string): void {
-  pendingCases.push({ scenario, detail })
-  console.log(`PENDING ${scenario}: ${detail}`)
 }
 
 // ---- entry ----------------------------------------------------------------------------------
@@ -716,13 +975,12 @@ if (import.meta.main) {
     }
   }
   number('run_ms', Date.now() - started)
-  number('pending', pendingCases)
   const passed = writeResult(out, 'lifecycle')
   const ok = crashed === undefined && passed
   if (ok) rmSync(root, { recursive: true, force: true })
   else console.log(`logs kept in ${root}`)
   console.log(
-    `${ok ? (pendingCases.length > 0 ? 'PASSED, WITH PENDING CASES' : 'ALL PASSED') : 'FAILED'}: workspace lifecycle; result in ${join(out, 'result.json')}`,
+    `${ok ? 'ALL PASSED' : 'FAILED'}: workspace lifecycle; result in ${join(out, 'result.json')}`,
   )
   process.exit(ok ? 0 : 1)
 }

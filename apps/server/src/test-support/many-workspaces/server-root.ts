@@ -149,6 +149,32 @@ function answerHeapClasses(countLiveCompositions: () => number): void {
   })
 }
 
+/**
+ * Set to `1` (POD-8501): the process runs with one harness plugin whose `onWorkspacePurged`
+ * tells the parent each call (`{ type: 'workspace-purged', workspaceId, at }`), as the
+ * platform's purge hook would be called (POD-8495). It does nothing else.
+ */
+export const PURGE_HOOK_ENV = 'MANY_WORKSPACES_PURGE_HOOK'
+
+/** The message the harness plugin sends for each `onWorkspacePurged` call. */
+export interface WorkspacePurgedMessage {
+  readonly type: 'workspace-purged'
+  readonly workspaceId: string
+  readonly at: number
+}
+
+const purgeHookPlugin = {
+  name: 'harness',
+  register: () => undefined,
+  onWorkspacePurged: async (workspaceId: string) => {
+    process.send?.({
+      type: 'workspace-purged',
+      workspaceId,
+      at: Date.now(),
+    } satisfies WorkspacePurgedMessage)
+  },
+}
+
 /** What the process tells its parent once it serves. */
 export interface ServerRootReady {
   readonly type: 'ready'
@@ -183,6 +209,7 @@ if (import.meta.main) {
     ...(probe ? { backgroundWorker: 'off' as const, syncChild: 'off' as const } : {}),
     ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
     ...(seams ? { workspaces: seams } : {}),
+    ...(process.env[PURGE_HOOK_ENV] === '1' ? { plugins: [purgeHookPlugin] } : {}),
   })
   if (process.env[HEAP_CLASSES_ENV] === '1')
     answerHeapClasses(() => ('hosts' in handle ? (handle.hosts.live?.counts().loaded ?? 0) : 0))
