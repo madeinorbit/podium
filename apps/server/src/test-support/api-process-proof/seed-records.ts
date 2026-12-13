@@ -1,6 +1,5 @@
 /** Stored targets made before the reference copy; no API process holds these objects live. */
 import { actorUser, asMachineId, asSessionId, asUserId } from '@podium/model'
-import { fixtureWriteScope } from '@podium/sync/testing'
 import type { ApiServices } from '../../api-services'
 import { senderFromPrincipal } from '../../modules/messages/service'
 import type { SessionStore } from '../../store'
@@ -28,18 +27,21 @@ export async function seedStoredSurfaceRecords(
   const owner = (await store.sessions.getSession(sessionId))?.ownerUserId
   if (!owner) throw new Error('the stored surface session has no owner')
   const user = asUserId(owner)
-  const scope = fixtureWriteScope()
+  const writer = services.issues.reports.store.serverWriter
   const conversationId = 'api-proof-conversation-8169'
-  await store.conversations.index.upsert(scope, [
-    {
-      id: conversationId,
-      agentKind: 'claude-code',
-      providerId: 'claude-code-jsonl',
-      machineId,
-      projectPath: '/srv/repo',
-      title: 'Surface indexed conversation',
-    },
-  ])
+  await writer.commit({
+    write: async (scope) =>
+      await store.conversations.index.upsert(scope, [
+        {
+          id: conversationId,
+          agentKind: 'claude-code',
+          providerId: 'claude-code-jsonl',
+          machineId,
+          projectPath: '/srv/repo',
+          title: 'Surface indexed conversation',
+        },
+      ]),
+  })
   const ask = await services.interactions.ask({
     interaction: {
       id: 'api-proof-question-8169',
@@ -84,7 +86,6 @@ export async function seedStoredSurfaceRecords(
     'concertmaster.ask',
     { title: 'Surface response target' },
   )
-  const writer = services.issues.reports.store.serverWriter
   const capability = await services.sessionPrincipals.capabilityForSession(sessionId)
   const agent = await services.sessionPrincipals.principalFor(capability)
   const personMail = await services.messages.send(writer, senderFromPrincipal(agent), {
@@ -93,8 +94,12 @@ export async function seedStoredSurfaceRecords(
   })
   const noticeSessionId = asSessionId('sess-api-proof-notice-8169')
   const removeSessionId = asSessionId('sess-api-proof-remove-8169')
-  await seedAgentSessions(store, [noticeSessionId, removeSessionId], user, { machineId })
-  await store.sessions.updateColumns(scope, noticeSessionId, { archived: true })
+  await writer.commit({
+    write: async (scope) => {
+      await seedAgentSessions(store, [noticeSessionId, removeSessionId], user, { machineId })
+      await store.sessions.updateColumns(scope, noticeSessionId, { archived: true })
+    },
+  })
   const failedMail = await services.messages.send(
     writer,
     { kind: 'operator', attribution: { actor: actorUser(user), onBehalfOf: user } },
