@@ -22,6 +22,7 @@ import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-h
 import { FAKE_CLAUDE_SOURCE } from './delivery/fake-claude'
 import { freePort, waitFor } from './delivery/world'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
+import type { HandoffTerminalBrowser } from './handoff-terminal-browser'
 
 const ISOLATION_PORT = 9938
 process.env.PODIUM_DEVELOPMENT = '1'
@@ -37,7 +38,7 @@ function required<T>(value: T | null | undefined, what: string): T {
 }
 
 it('hands a live worktree session and its transcript to a fresh independent daemon', async () => {
-  saveConfig({ mode: 'all-in-one' })
+  saveConfig({ mode: 'all-in-one', features: { 'session-handoff': true } })
   const server = await startServer()
   const { sessionStore: store, live, issues, services } = server.registry
   const sourceId = asMachineId(readOrCreateLocalMachineId())
@@ -49,6 +50,7 @@ it('hands a live worktree session and its transcript to a fresh independent daem
   let moveId: string | undefined
   let targetUp = false
   let supervisor: ReturnType<typeof createMachineSupervisorConnection> | undefined
+  let browser: HandoffTerminalBrowser | undefined
   const records = (
     home: string,
   ): Array<{ t: string; pid: number; nativeId: string; prompt?: string }> => {
@@ -234,12 +236,18 @@ it('hands a live worktree session and its transcript to a fresh independent daem
       'source agent live',
       () => processes[0]?.output(6000) ?? '',
     )
-    const sent = await live.sessions.receiptSend('now', {
-      writer: live.sessions.serverWriter,
-      sessionId,
-      text: 'Remember the shared transfer marker',
-    })
-    expect(sent.ok, JSON.stringify(sent)).toBe(true)
+    if (process.env.PODIUM_E2E_HANDOFF_BROWSER === '1') {
+      const { HandoffTerminalBrowser } = await import('./handoff-terminal-browser')
+      browser = await HandoffTerminalBrowser.open(`http://127.0.0.1:${server.port}`, sessionId)
+      await browser.type('Remember the shared transfer marker')
+    } else {
+      const sent = await live.sessions.receiptSend('now', {
+        writer: live.sessions.serverWriter,
+        sessionId,
+        text: 'Remember the shared transfer marker',
+      })
+      expect(sent.ok, JSON.stringify(sent)).toBe(true)
+    }
     await waitFor(
       async () => {
         const current = (await live.sessions.listSessions(undefined, 'rpc')).find(
@@ -289,14 +297,19 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     expect(existsSync(join(targetHome, '.podium', 'handoff'))).toBe(false)
     expect(existsSync(join(targetRepo, '.worktrees', worktreeName))).toBe(false)
 
-    const moving = handoffThroughEffect(
+    const sourceTerminal = live.sessions.sessions.get(sessionId)?.terminal
+    await browser?.snapshot('source-native', {
+      clients: sourceTerminal?.clientCount,
+      controller: sourceTerminal?.controllerId,
+    })
+    const moving = (browser ? browser.handoff('handoff-target').then(() => ({ ok: true })) : handoffThroughEffect(
       services,
       userCommandPrincipal(store.workspaceId, owner, 'admin'),
       {
         sessionId,
         machineId: targetId,
       },
-    ).then(
+    )).then(
       (result) => ({ result }),
       (error: unknown) => ({ error }),
     )
@@ -311,6 +324,11 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     )
     const openedMoveId = required(moveId, 'handoff move')
     const outcome = await moving
+    await waitFor(
+      async () => (await store.machineMoves.get(openedMoveId))?.outcome === 'done',
+      60_000,
+      'handoff commits complete',
+    )
     const commands = await Promise.all(
       [
         { leg: 'prepare' as const, round: 1 as const },
@@ -379,7 +397,40 @@ it('hands a live worktree session and its transcript to a fresh independent daem
       worktreePath: targetWorktree,
     })
     expect((await store.machineMoves.get(openedMoveId))?.outcome).toBe('done')
+    if (browser) {
+      const terminalState = () => {
+        const terminal = live.sessions.sessions.get(movingSessionId)?.terminal
+        return {
+          replaced: terminal !== sourceTerminal,
+          clients: terminal?.clientCount,
+          controller: terminal?.controllerId,
+          attachedClients: [...live.sessions.clients.values()].filter((client) =>
+            client.attached.has(movingSessionId),
+          ).map((client) => client.id),
+          submits: records(targetHome).filter((entry) => entry.t === 'submit'),
+        }
+      }
+      await browser.snapshot('target-before-input', terminalState())
+      await browser.type('Native prompt after handoff')
+      const received = await waitFor(
+        () => records(targetHome).some((entry) => entry.t === 'submit' && entry.prompt === 'Native prompt after handoff'),
+        8_000,
+        'original browser submits to target PTY',
+      ).then(() => true, () => false)
+      await browser.snapshot('target-after-input', terminalState())
+      if (!received) {
+        await browser.freshPrompt('Fresh browser prompt after handoff')
+        await waitFor(
+          () => records(targetHome).some((entry) => entry.t === 'submit' && entry.prompt === 'Fresh browser prompt after handoff'),
+          8_000,
+          'fresh browser submits to target PTY',
+        )
+        await browser.snapshot('fresh-browser-restored-input', terminalState())
+      }
+      expect(received, JSON.stringify(terminalState())).toBe(true)
+    }
   } finally {
+    await browser?.close()
     if (sessionId) {
       for (const home of [sourceHome, targetHome]) {
         for (const entry of records(home)) agentPids.add(entry.pid)

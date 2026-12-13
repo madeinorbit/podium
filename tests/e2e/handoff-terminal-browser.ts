@@ -1,0 +1,110 @@
+/** Opt-in real-keyboard proof used by handoff-transfer.e2e.test.ts.
+ * Build the clients first, then set PODIUM_E2E_HANDOFF_BROWSER=1 on test:file.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type Browser, chromium, type Page } from '@playwright/test'
+import type { SessionId } from '@podium/model'
+
+export class HandoffTerminalBrowser {
+  private readonly events: unknown[] = []
+
+  private constructor(
+    private readonly browser: Browser,
+    readonly page: Page,
+    private readonly origin: string,
+    private readonly sessionId: SessionId,
+  ) {}
+
+  static async open(origin: string, sessionId: SessionId): Promise<HandoffTerminalBrowser> {
+    const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+    try {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+      await context.addInitScript(() => localStorage.setItem('podium.panelModeDefault', 'native'))
+      const page = await context.newPage()
+      const proof = new HandoffTerminalBrowser(browser, page, origin, sessionId)
+      page.on('websocket', (socket) => {
+        socket.on('framesent', ({ payload }) => {
+          if (typeof payload !== 'string') return
+          const frame = JSON.parse(payload)
+          if (['attach', 'detach', 'requestControl', 'viewportRequest'].includes(frame.type))
+            proof.events.push({ at: Date.now(), direction: 'sent', frame })
+        })
+        socket.on('framereceived', ({ payload }) => {
+          if (typeof payload !== 'string') return
+          try {
+            const frame = JSON.parse(payload)
+            if (['attached', 'terminalOutcome', 'controllerChanged'].includes(frame.type))
+              proof.events.push({ at: Date.now(), direction: 'received', frame })
+          } catch {}
+        })
+      })
+      page.on('pageerror', (error) => proof.events.push({ error: error.message }))
+      await page.goto(`${origin}/?e2e=1&pane=${sessionId}`)
+      await page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
+        .locator('button.flex-1').first().click({ timeout: 45_000 })
+      await proof.ready(page)
+      return proof
+    } catch (error) {
+      await browser.close()
+      throw error
+    }
+  }
+
+  private async ready(page: Page): Promise<void> {
+    await page.waitForFunction(
+      (id) => (window as unknown as { __podium?: { state(): { sessionId: string } } })
+        .__podium?.state().sessionId === id,
+      this.sessionId,
+      { timeout: 45_000 },
+    )
+    await page.locator('.xterm-helper-textarea:visible').last().waitFor()
+  }
+
+  async type(prompt: string, page = this.page): Promise<void> {
+    await this.ready(page)
+    await page.locator('.xterm-helper-textarea:visible').last().focus()
+    await page.keyboard.type(prompt, { delay: 4 })
+    await page.keyboard.press('Enter')
+  }
+
+  async handoff(target: string): Promise<void> {
+    const row = this.page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
+    await row.click({ button: 'right' })
+    await this.page.getByRole('menuitem', { name: 'Handoff', exact: true }).hover()
+    await this.page.getByRole('menuitem', { name: target, exact: true }).click()
+  }
+
+  async snapshot(label: string, server: unknown): Promise<void> {
+    const browser = await this.page.evaluate(() => {
+      const api = (window as unknown as { __podium?: {
+        state(): unknown
+        diagnostics(): unknown
+      } }).__podium
+      return { state: api?.state(), diagnostics: api?.diagnostics() }
+    })
+    this.events.push({ label, server, browser })
+    console.log(`[handoff-terminal] ${JSON.stringify({ label, server, browser })}`)
+    const evidence = process.env.PODIUM_E2E_HANDOFF_EVIDENCE
+    if (evidence) {
+      mkdirSync(evidence, { recursive: true })
+      await this.page.screenshot({ path: join(evidence, `${label}.png`) })
+      writeFileSync(join(evidence, 'terminal-events.json'), JSON.stringify(this.events, null, 2))
+    }
+  }
+
+  async freshPrompt(prompt: string): Promise<void> {
+    const context = await this.browser.newContext({ viewport: { width: 1280, height: 900 } })
+    await context.addInitScript(() => localStorage.setItem('podium.panelModeDefault', 'native'))
+    await context.addCookies(await this.page.context().cookies())
+    const page = await context.newPage()
+    await page.goto(`${this.origin}/?e2e=1&pane=${this.sessionId}`)
+    await page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
+      .locator('button.flex-1').first().click({ timeout: 45_000 })
+    await this.type(prompt, page)
+  }
+
+  async close(): Promise<void> {
+    await this.browser.close()
+  }
+}
