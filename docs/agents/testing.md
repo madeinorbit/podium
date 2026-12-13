@@ -626,6 +626,12 @@ evidence, and the deliberately broken boundary fixture, are recorded separately 
    and 5 run on the self-hosted shape on SQLite too. After each scenario every api process is
    checked as in step 1.
 
+   Scenario 1 offers twenty agent-state changes per second for sixty seconds, with the real
+   daemon's sending shape: one batch in flight and only the newest waiting value per session.
+   Every rename must survive, the newest state must be saved within the acknowledgment
+   deadline, and no values may remain pending. The report records offered and coalesced
+   changes, sent and saved values, maximum acknowledgment time and final drain time.
+
    ```bash
    PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
      apps/server/src/test-support/api-process-proof/scenarios.ts all --out=/tmp/api-proof

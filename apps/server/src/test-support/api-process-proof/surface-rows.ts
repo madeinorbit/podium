@@ -711,6 +711,9 @@ function rowOf(
           send: async (to, input) => {
             const sent = input as { path: string; body: unknown }
             const headers: Record<string, string> = { ...to.route.clientHeaders }
+            // The test router supplies this loopback caller for A. Give C the same trusted
+            // proxy fact so failed pairing attempts write the same per-peer budget.
+            headers['x-forwarded-for'] = '127.0.0.1'
             if (request.anonymous) delete headers.cookie
             if (sent.body !== undefined) headers['content-type'] = 'application/json'
             const send = async (base: string) =>

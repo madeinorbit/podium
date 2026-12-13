@@ -667,7 +667,7 @@ const show = (value: unknown): string => {
 }
 
 /** Where two answers first differ, and what each holds there: a long answer is clipped. */
-function firstDifference(a: unknown, c: unknown, path = ''): string {
+export function firstDifference(a: unknown, c: unknown, path = ''): string {
   if (JSON.stringify(a) === JSON.stringify(c)) return ''
   if (Array.isArray(a) && Array.isArray(c)) {
     for (let i = 0; i < Math.min(a.length, c.length); i++) {

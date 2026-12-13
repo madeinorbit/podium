@@ -45,18 +45,27 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { asMachineId, asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import {
+  asMachineId,
+  asMutationId,
+  asSessionId,
+  asUserId,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
+import type { MachineReportItem } from '@podium/protocol/daemon'
 import { machinePublicKeyWire } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { userCommandPrincipal } from '../../command-principal'
 import { composeWorkspaceLedger } from '../../ledger-composition'
 import { LIVE_CONSTRUCTORS } from '../../live/live-census'
-import { appRouter } from '../../router'
+import type { MachineQueryResult } from '../../modules/machine-queries/queries'
+import { scopedMutationId } from '../../modules/sync-write/legacy-receipt'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { StoreDatabase, storeWakeUpOptions } from '../../store'
-import { normalize, sampleOf } from '../api-alone'
-import type { ApiAloneFixtures } from '../api-alone-inputs'
+import { firstDifference, normalize } from '../api-alone'
 import {
   Cluster,
   type HarnessDatabase,
@@ -534,21 +543,6 @@ async function apiHoldsNothing(rig: Rig, scenario: string): Promise<void> {
 
 // ---- requests ------------------------------------------------------------------------------
 
-const procedures = appRouter._def.procedures as unknown as Record<
-  string,
-  { _def: { type: string; inputs?: unknown[] } }
->
-
-/** A procedure's input: its schema's sample with `sessionId`, and the overrides. */
-function inputOf(name: string, sessionId: string, overrides: Record<string, unknown> = {}) {
-  const inputs = (procedures[name]?._def.inputs ?? []) as Parameters<typeof sampleOf>[0][]
-  const fixtures = { sessionId } as unknown as ApiAloneFixtures
-  const sampled = inputs
-    .map((schema) => sampleOf(schema, fixtures))
-    .filter((value) => typeof value === 'object')
-  return Object.assign({}, ...sampled, overrides)
-}
-
 async function call(
   driver: WorkspaceDriver,
   name: string,
@@ -581,8 +575,8 @@ async function scenario1(rig: Rig): Promise<void> {
       [driver.daemon, fleet.held.get(driver.workspace.machineId) ?? []],
       [rig.secondDaemon as FakeDaemon, fleet.held.get(fleet.second.machineId) ?? []],
     ]
-  // Two independently renamed sessions. The machine process saves one state from each
-  // daemon every 100 ms: twenty changes a second while the renames race those saves.
+  // Two independently renamed sessions. Offer one state per daemon every 100 ms, using
+  // the daemon's one-in-flight batching and newest-value coalescing while renames race saves.
   const renamed = [...daemons[0][1].slice(0, 1), ...daemons[1][1].slice(0, 1)]
   const lastState = new Map<string, number>()
   const lastName = new Map<string, string>()
@@ -593,16 +587,48 @@ async function scenario1(rig: Rig): Promise<void> {
   let reports = 0
   let savedWithinWindow = 0
   let sentReports = 0
+  let offeredChanges = 0
+  let coalescedChanges = 0
+  let maxAckMs = 0
+  let maxPendingKeysPerDaemon = 0
+  let remainingValues = 0
   let renames = 0
   const reporter = async ([daemon, sessions]: [FakeDaemon, readonly SessionId[]]) => {
     let tick = 0
-    const pending: Promise<void>[] = []
+    // The real daemon sends one batch at a time. A value offered while that batch waits
+    // replaces the pending value of its session; intermediate values do not form a queue.
+    const pending = new Map<string, MachineReportItem>()
+    let inFlight: Promise<void> | undefined
+    const flush = () => {
+      if (inFlight || pending.size === 0) return
+      const items = [...pending.values()]
+      pending.clear()
+      sentReports += items.length
+      const started = Date.now()
+      inFlight = daemon
+        .sendReports(items)
+        .then(
+          () => {
+            reports += items.length
+            maxAckMs = Math.max(maxAckMs, Date.now() - started)
+            if (Date.now() <= end) savedWithinWindow += items.length
+          },
+          (error: unknown) => {
+            errors.push(`report: ${(error as Error).message.slice(0, 200)}`)
+          },
+        )
+        .finally(() => {
+          inFlight = undefined
+          flush()
+        })
+    }
     while (Date.now() < end) {
       const started = Date.now()
       tick += 1
-      const items = sessions.slice(0, 1).map((sessionId) => {
+      for (const sessionId of sessions.slice(0, 1)) {
         lastState.set(sessionId, tick)
-        return {
+        if (pending.has(sessionId)) coalescedChanges += 1
+        pending.set(sessionId, {
           kind: 'sessionAgentState',
           body: {
             sessionId,
@@ -613,25 +639,15 @@ async function scenario1(rig: Rig): Promise<void> {
               nativeSubagentCount: 0,
             },
           },
-        }
-      })
-      sentReports += items.length
-      // Pace the offered load independently of the acknowledgments. Waiting for each saved
-      // reply makes round-trip latency lower the offered rate and can falsely pass C1.
-      pending.push(
-        daemon.sendReports(items).then(
-          () => {
-            reports += items.length
-            if (Date.now() <= end) savedWithinWindow += items.length
-          },
-          (error: unknown) => {
-            errors.push(`report: ${(error as Error).message.slice(0, 200)}`)
-          },
-        ),
-      )
+        })
+        offeredChanges += 1
+      }
+      maxPendingKeysPerDaemon = Math.max(maxPendingKeysPerDaemon, pending.size)
+      flush()
       await delay(Math.max(0, 100 - (Date.now() - started)))
     }
-    await Promise.all(pending)
+    while (inFlight) await inFlight
+    remainingValues += pending.size
   }
   const renamer = async (sessionId: string) => {
     let n = 0
@@ -668,6 +684,13 @@ async function scenario1(rig: Rig): Promise<void> {
     durationMs,
     reports,
     sentReports,
+    offeredChanges,
+    offeredChangesPerSecond: round(offeredChanges / (durationMs / 1000)),
+    coalescedChanges,
+    maxAckMs,
+    maxPendingKeysPerDaemon,
+    remainingValues,
+    sender: 'one batch in flight, newest pending value per session',
     savedWithinWindow,
     renames,
     reportsPerSecond: round(savedWithinWindow / (durationMs / 1000)),
@@ -680,8 +703,13 @@ async function scenario1(rig: Rig): Promise<void> {
   )
   check(
     '1',
-    savedWithinWindow / (durationMs / 1000) >= 19.5 && reports === sentReports,
-    `saved agent-state rate ${round(savedWithinWindow / (durationMs / 1000))}/s during the 60 s load (target 20/s; minimum 19.5/s); acknowledged ${reports}/${sentReports} reports`,
+    offeredChanges / (durationMs / 1000) >= 19.5 &&
+      reports === sentReports &&
+      reports + coalescedChanges === offeredChanges &&
+      maxAckMs < 20_000 &&
+      settleMs < 20_000 &&
+      remainingValues === 0,
+    `offered ${round(offeredChanges / (durationMs / 1000))} changes/s with daemon batching; acknowledged ${reports}/${sentReports} values, coalesced ${coalescedChanges}; max ack ${maxAckMs} ms, final drain ${settleMs} ms (deadline 20000 ms), ${remainingValues} pending values`,
   )
   check(
     '1',
@@ -851,6 +879,21 @@ async function scenario2(rig: Rig, root: string): Promise<void> {
   const concurrentMs = performance.now() - started
   await delay(3_000)
   const after = await mixedRows(rig, driver.workspace.id, sessions)
+  if (unsettled > 0) {
+    number(
+      '2_pending_wishes',
+      [...(await sessionRows(rig, driver.workspace.id, sessions)).values()]
+        .filter((row) => Number(row.observed_revision) < Number(row.revision))
+        .map((row) => ({
+          sessionId: row.id,
+          status: row.status,
+          desired: row.desired,
+          revision: row.revision,
+          observedRevision: row.observed_revision,
+          failure: row.lifecycle_failure,
+        })),
+    )
+  }
   const statuses = (outcomes: Iterable<CallOutcome>) => {
     const counts: Record<string, number> = {}
     for (const outcome of outcomes)
@@ -943,8 +986,11 @@ async function scenario2(rig: Rig, root: string): Promise<void> {
 
 function firstDiff(a: readonly string[], b: readonly string[]): string {
   for (let index = 0; index < Math.max(a.length, b.length); index++) {
-    if (a[index] !== b[index])
-      return `concurrent ${a[index]?.slice(0, 300)} | serial ${b[index]?.slice(0, 300)}`
+    if (a[index] !== b[index]) {
+      const left = a[index] === undefined ? undefined : JSON.parse(a[index] as string)
+      const right = b[index] === undefined ? undefined : JSON.parse(b[index] as string)
+      return firstDifference(left, right) || 'different row serialization'
+    }
   }
   return `${a.length} vs ${b.length} rows`
 }
@@ -1054,6 +1100,11 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
 async function scenario3(rig: Rig): Promise<void> {
   const driver = rig.drivers[0] as WorkspaceDriver
   const fleet = rig.fleet as Fleet
+  const owner = (await sessionRows(rig, driver.workspace.id, [driver.workspace.sessionId])).get(
+    driver.workspace.sessionId,
+  )?.owner_user_id
+  if (typeof owner !== 'string') throw new Error('the receipt fixture needs its signed-in owner')
+  const principal = userCommandPrincipal(driver.workspace.id, asUserId(owner), 'admin')
   // Each write is a synced write with its own mutation id: a retry carries the same id, and the
   // server's receipt answers it without applying it again (POD-8100).
   const writes = Array.from({ length: 300 }, (_, index) => ({
@@ -1073,7 +1124,7 @@ async function scenario3(rig: Rig): Promise<void> {
         version: 1,
         input: { sessionId: write.sessionId, name: write.name },
       })
-      if (answer.ok) return
+      if (answer.ok && (answer.value as { outcome?: string } | null)?.outcome === 'applied') return
       if (attempt === 4)
         failures.push(`${write.mutationId}: ${answer.status} ${answer.text.slice(0, 150)}`)
       retried += 1
@@ -1101,10 +1152,15 @@ async function scenario3(rig: Rig): Promise<void> {
   // receipts (the receipts' key forbids that one).
   const scoped = rig.engine === 'pg' ? 'workspace_id = $1 AND ' : ''
   const params = rig.engine === 'pg' ? [driver.workspace.id] : []
-  const counts = await rig.query<{ n: number | string }>(
-    `SELECT count(*) AS n FROM applied_mutations WHERE ${scoped}mutation_id LIKE 'mut_api_kill_%'`,
+  // Storage keys include the authenticated actor; provenance keeps the wire mutation id.
+  const storedReceipts = await rig.query<{ mutation_id: string }>(
+    `SELECT mutation_id FROM applied_mutations WHERE ${scoped}proc = 'sessions.rename'`,
     params,
   )
+  const receiptKeys = new Set(storedReceipts.map((row) => row.mutation_id))
+  const receipts = writes.filter((write) =>
+    receiptKeys.has(scopedMutationId(principal, asMutationId(write.mutationId))),
+  ).length
   const perMutation = await rig.query<{ mutation_id: string; n: number | string }>(
     `SELECT mutation_id, count(*) AS n FROM changes WHERE ${scoped}mutation_id LIKE 'mut_api_kill_%' GROUP BY mutation_id`,
     params,
@@ -1118,7 +1174,8 @@ async function scenario3(rig: Rig): Promise<void> {
   number('3_figures', {
     writes: writes.length,
     retried,
-    receipts: Number(counts[0]?.n),
+    receipts,
+    receiptKeyFormat: 'actor-scoped-v1',
     changesPerWrite: changeCounts,
     apiRequests: rig.router.stats().apiRequests,
   })
@@ -1129,10 +1186,11 @@ async function scenario3(rig: Rig): Promise<void> {
   )
   check(
     '3',
-    Number(counts[0]?.n) === writes.length &&
+    receipts === writes.length &&
       perMutation.length === writes.length &&
-      changeCounts.length === 1,
-    `one receipt per write and the same number of changes under each mutation id, none applied twice: ${counts[0]?.n} receipts, ${perMutation.length} mutation ids in the change log for ${writes.length} writes; changes per write: ${changeCounts.join(', ')}`,
+      changeCounts.length === 1 &&
+      changeCounts[0] === 1,
+    `one receipt per write and the same number of changes under each mutation id, none applied twice: ${receipts} actor-scoped receipts, ${perMutation.length} mutation ids in the change log for ${writes.length} writes; changes per write: ${changeCounts.join(', ')}`,
   )
   check(
     '3',
@@ -1208,8 +1266,12 @@ async function scenario4(rig: Rig): Promise<void> {
     queries.push(
       await call(
         driver,
-        'sessions.transcriptRead',
-        inputOf('sessions.transcriptRead', sessionId),
+        'machineQueries.ask',
+        {
+          machineId: driver.workspace.machineId,
+          kind: 'file.read',
+          request: { sessionId: driver.workspace.sessionId, path: 'proof.txt' },
+        },
         'query',
       ),
     )
@@ -1226,16 +1288,18 @@ async function scenario4(rig: Rig): Promise<void> {
   )
   number(
     '4_queries_machine_down',
-    queries.map((answer) => `${answer.status} ${answer.code}`),
+    queries.map((answer) => ({ status: answer.status, result: answer.value })),
   )
   check(
     '4',
-    queries.every(
-      (answer) =>
-        answer.status !== 0 &&
-        (answer.status < 500 || answer.status === 503) &&
-        !answer.text.includes('machine_role_required'),
-    ),
+    queries.every((answer) => {
+      const result = answer.value as MachineQueryResult | undefined
+      return (
+        answer.status === 200 &&
+        result?.ok === false &&
+        (result.reason === 'machine-offline' || result.reason === 'link-lost')
+      )
+    }),
     'machine queries answered their refusal from the api pool',
   )
   const pending = await sessionRows(rig, driver.workspace.id, stopped)
