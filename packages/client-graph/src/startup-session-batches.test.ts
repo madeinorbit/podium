@@ -19,7 +19,7 @@ const session = (at: number): RowRecord => ({
   },
 })
 
-it('keeps scalar session questions correct during bounded bootstrap without persistent activity writes', async () => {
+it.each([false, true])('keeps scalar session questions correct during bounded bootstrap without persistent activity writes (retire: %s)', async (retire) => {
   const rows: RowRecord[] = [
     {
       kind: 'issue',
@@ -64,6 +64,10 @@ it('keeps scalar session questions correct during bounded bootstrap without pers
       issueIds: ['root'],
       async yieldToHost() {
         const held = handle.pool.tables.session.size
+        if (retire && held === 256) {
+          handle.dispose()
+          return
+        }
         if (held)
           expect(
             handle.pool.queries.activity({
@@ -75,8 +79,8 @@ it('keeps scalar session questions correct during bounded bootstrap without pers
     },
   )
   try {
-    expect(await handle.startup!.finish()).toBe(true)
-    expect(handle.pool.tables.session.size).toBe(256)
+    expect(await handle.startup!.finish()).toBe(!retire)
+    expect(handle.pool.tables.session.size).toBe(retire ? 0 : 256)
     expect(writes).toBe(0)
   } finally {
     handle.dispose()
@@ -88,8 +92,13 @@ it('seals pending session builders before a fork, removal or replacement', () =>
   const query = { kind: 'commandRootActivity' as const, roots: ['/synthetic'] }
   const questions = createSessionQuestions(() => false)
   expect(questions.beginBootstrap()).toBe(true)
-  for (let at = 0; at < 32; at++) questions.set(`startup-session-${at}`, session(at).value)
-  const held = questions.fork(() => false, (id) => id)
+  for (let at = 0; at < 32; at++) {
+    questions.set(`startup-session-${at}`, session(at).value as Readonly<Record<string, unknown>>)
+  }
+  const held = questions.fork(
+    () => false,
+    (id) => id,
+  )
   const first = held.activity(query)
   questions.set('startup-session-31', undefined)
   for (const finish of questions.finishBootstrap()) finish()
