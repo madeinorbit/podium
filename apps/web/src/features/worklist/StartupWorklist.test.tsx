@@ -69,6 +69,11 @@ async function open(priority = false) {
     } })
     device.rows.dispose()
     device.pool.dispose()
+    const exit = device.replica.exitKind.bind(device.replica)
+    vi.spyOn(device.replica, 'exitKind').mockImplementation((entity, id) => {
+      try { return exit(entity, id) }
+      catch (error) { console.error('EARLY_EXIT_DIAGNOSTIC', error); throw error }
+    })
   }
   render(
     <StoreProvider
