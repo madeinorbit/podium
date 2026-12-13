@@ -119,6 +119,7 @@ export class ReaderQueries {
   private readonly firstWorktreeAtom = createAtom('history.firstWorktree')
   private effectiveSessions: SessionQuestions | undefined
   private effectiveSource: DeviceQueries | undefined
+  private sessionBootstrapStarted = false
   // side-state: signal: watched questions and their atoms; a question reader observes the atom
   private readonly observed = new Map<string, WatchedQuestion>()
   private readonly queryRoutes = new SideMap<string, Set<string>>('readerQueries.queryRoutes')
@@ -1325,6 +1326,14 @@ export class ReaderQueries {
    * replaced source root. This is publication input, released at publish. */
   beginPublication(event: RowSourceEvent, options?: { readonly bootstrap?: boolean }): void {
     this.publishing = true
+    if (
+      options?.bootstrap &&
+      !this.sessionBootstrapStarted &&
+      event.rows.some((row) => row.kind === 'session' && row.value !== undefined)
+    ) {
+      this.sessionBootstrapStarted = true
+      this.sessionQuestions().beginBootstrap()
+    }
     for (const record of event.rows)
       if (
         (record.kind === 'issue' || record.kind === 'session') &&
@@ -1370,6 +1379,15 @@ export class ReaderQueries {
         )
       }
     this.publicationTopologyBefore = before
+  }
+  /** Seal the same query indexes in slices before the full pool is published. */
+  *finishBootstrap(): Iterable<() => unknown> {
+    const sessions = this.effectiveSessions
+    if (!sessions) return
+    for (const finish of sessions.finishBootstrap()) {
+      if (this.effectiveSessions !== sessions) return
+      yield finish
+    }
   }
   /** Borrow current read-only roots without forking between bounded batches.
    * Forks would force the source to copy its AVL paths again for the next batch. */

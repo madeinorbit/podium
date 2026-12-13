@@ -502,14 +502,16 @@ export function createBucketWriter(): {
   }
 }
 
-/** An unpublished bootstrap accumulator. Ordered reads finish it into the
- * ordinary persistent tree; the temporary map is released at that boundary. */
+/** An unpublished bootstrap accumulator. Scalar first reads keep its minimum;
+ * neighboring reads, snapshots and forks finish it into the persistent tree. */
 export function createKeyedAnswerBuilder<T>(
   compareValues?: (a: T, b: T) => number,
   point?: (value: T) => number,
 ): { answer: KeyedAnswer<T>; finish(): KeyedAnswer<T> } {
   let pending: Map<string, Item<T>> | undefined = new Map()
   let complete: KeyedAnswer<T> | undefined
+  let minimum: Item<T> | undefined
+  const compareItems = valueComparator(compareValues)
   function finish(): KeyedAnswer<T> {
     if (pending) {
       const items = [...pending.values()]
@@ -518,6 +520,7 @@ export function createKeyedAnswerBuilder<T>(
         keys: build(items.map((value) => ({ id: value.id, order: value.id, value }))),
       })
       pending = undefined
+      minimum = undefined
     }
     return complete!
   }
@@ -533,13 +536,22 @@ export function createKeyedAnswerBuilder<T>(
         }
         const before = pending.get(id)
         if (before?.order === order && before.value === value) return
-        pending.set(id, { id, order, value, point: point?.(value) })
+        const next = { id, order, value, point: point?.(value) }
+        // An existing minimum moving back needs the ordinary ordered index.
+        // Appending new bootstrap members never needs to sort prior members.
+        if (before === minimum && compareItems(next, before) > 0) {
+          finish().set(id, order, value)
+          return
+        }
+        pending.set(id, next)
+        if (!minimum || before === minimum || compareItems(next, minimum) < 0) minimum = next
       },
       delete(id) {
-        if (pending) pending.delete(id)
+        if (pending && pending.get(id) === minimum) finish().delete(id)
+        else if (pending) pending.delete(id)
         else finish().delete(id)
       },
-      first: () => finish().first(),
+      first: () => (pending ? minimum?.value : finish().first()),
       after: (value, id) => finish().after(value, id),
       before: (value, id) => finish().before(value, id),
       firstBounded: (bound, side, after, id) => finish().firstBounded(bound, side, after, id),

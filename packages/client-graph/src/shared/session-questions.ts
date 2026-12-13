@@ -113,6 +113,10 @@ export interface SessionQuestions {
   readonly activityVisits: number
   readonly activityPathsBuilt: number
   clear(): void
+  /** Empty warm-start indexes may accumulate across bounded admissions. */
+  beginBootstrap(): boolean
+  /** Finalize remaining unpublished answers between host turns. */
+  finishBootstrap(): Iterable<() => unknown>
   /** Replace unpublished bootstrap facts, then expose ordinary persistent answers. */
   replace(rows: Iterable<readonly [string, Row | undefined]>): void
   fork(collapsed: (id: string) => boolean, order: (id: string) => string): SessionQuestions
@@ -517,6 +521,29 @@ export function createSessionQuestions(
     facts.set(id, id, filed)
     file(id, filed, before)
   }
+  function reset() {
+    builders = []
+    facts = newAnswer<FiledSessionFacts>()
+    triage = newAnswer<TriageSession>(compareTriageSessions)
+    recent = newAnswer<RecentSession>(compareRecent)
+    machines = newAnswer<Bucket<MachineSession>>()
+    activities = newAnswer<Bucket<Activity>>()
+    revisions = newAnswer<number>()
+    future = newAnswer<TimedTriageSession>(compareTriageSessions, (value) => value.deadline)
+    expired = newAnswer<TimedTriageSession>(compareTriageSessions, (value) => value.deadline)
+    closeMembers = newAnswer<CloseMember>()
+    closeCounts = newAnswer<IssueCloseMemberCounts>()
+    references = newAnswer<Bucket<ReferenceSession>>()
+    workspaceMembers = newAnswer<Bucket<ReferenceSession>>()
+    setupAgents = newAnswer<SetupAgent>(compareSetupAgent)
+    setupMembers = newAnswer<boolean>()
+    setupCount = 0
+    replacement = ++version
+  }
+  function finishAll() {
+    building = false
+    while (builders.length) builders.pop()?.()
+  }
   const api: SessionQuestions = {
     updates,
     hasWithin: (path) =>
@@ -548,6 +575,7 @@ export function createSessionQuestions(
       return activityPathsBuilt
     },
     fork: (isCollapsed, orderKey) => {
+      finishAll()
       buckets.share()
       return createSessionQuestions(
         isCollapsed,
@@ -575,32 +603,30 @@ export function createSessionQuestions(
       )
     },
     clear() {
-      facts = newAnswer<FiledSessionFacts>()
-      triage = newAnswer<TriageSession>(compareTriageSessions)
-      recent = newAnswer<RecentSession>(compareRecent)
-      machines = newAnswer<Bucket<MachineSession>>()
-      activities = newAnswer<Bucket<Activity>>()
-      revisions = newAnswer<number>()
-      future = newAnswer<TimedTriageSession>(compareTriageSessions, (value) => value.deadline)
-      expired = newAnswer<TimedTriageSession>(compareTriageSessions, (value) => value.deadline)
-      closeMembers = newAnswer<CloseMember>()
-      closeCounts = newAnswer<IssueCloseMemberCounts>()
-      references = newAnswer<Bucket<ReferenceSession>>()
-      workspaceMembers = newAnswer<Bucket<ReferenceSession>>()
-      setupAgents = newAnswer<SetupAgent>(compareSetupAgent)
-      setupMembers = newAnswer<boolean>()
-      setupCount = 0
-      replacement = ++version
+      building = false
+      reset()
+    },
+    beginBootstrap() {
+      if (building) return true
+      if (facts.first() !== undefined) return false
+      building = true
+      reset()
+      return true
+    },
+    *finishBootstrap() {
+      building = false
+      while (builders.length) {
+        const finish = builders.pop()
+        if (finish) yield finish
+      }
     },
     replace(rows) {
       building = true
+      reset()
       try {
-        api.clear()
         for (const [id, row] of rows) api.set(id, row)
       } finally {
-        building = false
-        for (const finish of builders) finish()
-        builders = []
+        finishAll()
         // No bootstrap writer survives publication, including nested buckets.
         for (const bucket of machines.snapshot()) bucket.answer = bucket.answer.fork()
         for (const bucket of activities.snapshot()) bucket.answer = bucket.answer.fork()

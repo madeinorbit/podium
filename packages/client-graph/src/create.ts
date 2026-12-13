@@ -202,7 +202,12 @@ export function createWorklistPool(
                     iterator = undefined
                     newer.clear()
                     source.releaseBootstrap?.()
-                    return true
+                    for (const finish of pool.queries.finishBootstrap()) {
+                      if (disposed) return false
+                      finish()
+                      await startup!.yieldToHost()
+                    }
+                    return !disposed
                   }
                   await startup!.yieldToHost()
                 }
