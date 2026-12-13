@@ -83,6 +83,9 @@ function renderConnectivity(link: LiveConnectivity, nowMs: number): string[] {
   const lastSeen = c.lastHelloOkAt
     ? ` (last contact ${humanUptime(c.lastHelloOkAt, nowMs)} ago)`
     : ''
+  if (c.state === 'deleted') return [`  ✖ server link${target}: This workspace was deleted.`]
+  if (c.state === 'suspended')
+    return [`  ! server link${target}: This workspace is suspended. Retrying every 10 minutes.`]
   if (c.state === 'blocked') {
     return [
       `  ✖ server link${target}: BLOCKED — ${c.blockedReason ?? 'the server rejected this daemon'}`,

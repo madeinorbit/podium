@@ -34,6 +34,8 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -48,7 +50,7 @@ import {
   MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
 import { loadConfig, resolveConnectBaseUrl, saveConfig, stateDir } from '@podium/runtime/config'
-import { writeConnectivity } from '@podium/runtime/connectivity'
+import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from '@podium/runtime/connectivity'
 import { writeDaemonHealth } from '@podium/runtime/daemon-health'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { requestParentHelloSignature } from '@podium/runtime/parent-control'
@@ -160,6 +162,8 @@ export type DaemonConnectionState =
   | 'awaiting-ack'
   | 'connected'
   | 'backoff'
+  | 'suspended'
+  | 'deleted'
   | 'unauthorized'
   | 'blocked'
   | 'closed'
@@ -175,7 +179,7 @@ interface SocketLike {
   on(event: 'error', listener: (error: unknown) => void): this
   on(
     event: 'unexpected-response',
-    listener: (_req: unknown, res: { statusCode?: number }) => void,
+    listener: (_req: unknown, res: import('node:http').IncomingMessage) => void,
   ): this
 }
 
@@ -326,6 +330,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   /** Retry ticks fired on this link; each send records the tick it went out in. */
   let runtimeEventRetryTick = 0
   const runtimeEventSentAtTick = new Map<string, number>()
+  let workspaceState: 'suspended' | 'deleted' | undefined
   let reconnectBackoffMs = RECONNECT_MIN_MS
   /**
    * Consecutive drops with no successful connect in between (POD-4261).
@@ -681,6 +686,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     if (!resolved || closing) return
     // The UI origin belongs to the new deployment, same as a manual re-point.
     const uiUrl = await fetchTargetAppUrl(resolved).catch(() => undefined)
+    if (closing || workspaceState) return
     let applied: { serverUrl: string }
     try {
       // No identity argument: same installation, new address — preserve it.
@@ -776,6 +782,26 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   const scheduleReconnect = (code?: number): void => {
     if (closing || reconnectTimer !== undefined || state === 'unauthorized' || state === 'blocked')
       return
+    // Keep the link and its outboxes. Even an inconclusive dial after a suspension
+    // stays on this schedule until a handshake succeeds. Never start locator rescue.
+    if (code === WORKSPACE_DELETED_CLOSE.code) {
+      workspaceState = state = 'deleted'
+      log.info('This workspace was deleted.', { code })
+      report({ state })
+      resolveStart()
+      return
+    }
+    if (code === WORKSPACE_SUSPENDED_CLOSE.code || workspaceState === 'suspended') {
+      if (!workspaceState) log.info('This workspace is suspended.', { code, retryBackoffMs: WORKSPACE_LINK_RETRY_MS })
+      workspaceState = state = 'suspended'
+      report({ state, retryBackoffMs: WORKSPACE_LINK_RETRY_MS })
+      reconnectTimer = timers.setTimeout(() => {
+        reconnectTimer = undefined
+        connectSocket()
+      }, WORKSPACE_LINK_RETRY_MS)
+      resolveStart()
+      return
+    }
     const from = state
     state = 'backoff'
     const moved =
@@ -942,6 +968,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       }
     }
     const from = state
+    workspaceState = undefined
     state = 'connected'
     linkEstablished = true
     acceptedCaps = new Set(caps)
@@ -1221,7 +1248,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   }
 
   function connectSocket(): void {
-    if (closing) return
+    if (closing || workspaceState === 'deleted' || reconnectTimer !== undefined) return
     acceptedCaps.clear()
     state = 'connecting'
     report({ state: 'connecting' })
@@ -1292,11 +1319,35 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       receiveReply(dialer, raw, active, isBinary === true)
       if (state !== 'awaiting-ack') clearAcknowledgementDeadline(generation)
     })
+    // Bun receives the authenticated close after machine proof. Node ws can
+    // also expose the HTTP body of a refused upgrade.
+    let refusalCode: number | undefined
     if (!process.versions.bun) {
       active.on('unexpected-response', (_req, response) => {
         if (!isCurrent()) return
         if (invalidSockets.has(active)) return
         if (response.statusCode === 426) handleProtocolMismatch(active, 'http-426')
+        else if (response.statusCode === 403 || response.statusCode === 410) {
+          let body = ''
+          response.setEncoding('utf8')
+          response.on('data', (chunk: string) => {
+            if (body.length < 65536) body += chunk
+          })
+          response.on('error', () => { if (isCurrent()) active.terminate() })
+          response.on('end', () => {
+            if (!isCurrent()) return
+            try {
+              const error = JSON.parse(body)?.error
+              if (response.statusCode === 403 && error === WORKSPACE_SUSPENDED_CLOSE.reason)
+                refusalCode = WORKSPACE_SUSPENDED_CLOSE.code
+              if (response.statusCode === 410 && error === WORKSPACE_DELETED_CLOSE.reason)
+                refusalCode = WORKSPACE_DELETED_CLOSE.code
+            } catch {
+              // An unrelated HTTP error keeps normal transport backoff.
+            }
+            active.terminate()
+          })
+        }
       })
     }
     active.on('error', (error) => {
@@ -1317,7 +1368,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         reconnectBackoffMs = RECONNECT_MIN_MS
         connectSocket()
       } else {
-        scheduleReconnect(code)
+        scheduleReconnect(refusalCode ?? code)
       }
     })
   }

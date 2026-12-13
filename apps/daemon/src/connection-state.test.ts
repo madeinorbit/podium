@@ -19,6 +19,8 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -713,15 +715,19 @@ function remoteConnection(
   const onTerminal = vi.fn()
   const onLinkLost = vi.fn()
   const onTranscriptGaps = vi.fn()
+  const store = testReportStore(temp())
+  const queueDrainOutbox = createQueueDrainOutbox(store)
+  const runtimeEventOutbox = createRuntimeEventOutbox(store)
+  const sendApplicationFrame = vi.fn(() => true)
   const state = createDaemonConnection({
     options: { serverUrl: 'ws://server', identityDir, reconnectTimers: timers },
     build: buildReport(process.env, undefined),
     machineId: MACHINE_ID,
     identity: { token: 'token' },
     receiveApplicationFrame: vi.fn(),
-    sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
-    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
+    sendApplicationFrame,
+    queueDrainOutbox,
+    runtimeEventOutbox,
     onConnected,
     onTerminal,
     onLinkLost,
@@ -733,7 +739,7 @@ function remoteConnection(
       return active
     },
   })
-  return { state, onConnected, onTerminal, onLinkLost, onTranscriptGaps }
+  return { state, onConnected, onTerminal, onLinkLost, onTranscriptGaps, sendApplicationFrame, queueDrainOutbox, runtimeEventOutbox }
 }
 
 it.each([
@@ -761,6 +767,76 @@ it.each([
   } finally {
     await state.close()
     removeSink()
+  }
+})
+
+it('waits ten minutes per suspended dial and drains both outboxes after admission', async () => {
+  const harness = timerHarness()
+  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
+  const dir = temp()
+  const { state, onTerminal, sendApplicationFrame, queueDrainOutbox, runtimeEventOutbox } =
+    remoteConnection(sockets, harness.timers, dir)
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  try {
+    void state.start()
+    sockets[0]!.emit('open')
+    sockets[0]!.message(ok)
+    sockets[0]!.emit('close', WORKSPACE_SUSPENDED_CLOSE.code)
+    const report: DaemonMessage = {
+      type: 'runtimeQueueDrainAbandoned',
+      reportId: 'report-1',
+      sessionId: asSessionId('session-1'),
+      turnIds: ['message-1'],
+      reason: 'never-live',
+    }
+    const event = retainedEvent('during-suspension')
+    state.send(report)
+    state.send(event)
+    expect(queueDrainOutbox.pending()).toEqual([report])
+    expect(runtimeEventOutbox.pending()).toEqual([event])
+    expect(sendApplicationFrame).not.toHaveBeenCalled()
+    for (const index of [1, 2]) {
+      expect(state.state).toBe('suspended')
+      expect(readConnectivityForTest(dir)?.state).toBe('suspended')
+      expect(harness.pending().map((t) => t.ms)).toEqual([600_000])
+      harness.runNext(600_000)
+      sockets[index]!.emit('open')
+      if (index === 1) sockets[index]!.emit('close', WORKSPACE_SUSPENDED_CLOSE.code)
+    }
+    expect(sink.snapshot().filter((r) => r.code === WORKSPACE_SUSPENDED_CLOSE.code)).toHaveLength(1)
+    sockets[2]!.message(ok)
+    expect(state.state).toBe('connected')
+    expect(sendApplicationFrame).toHaveBeenCalledWith(sockets[2], report)
+    expect(sendApplicationFrame).toHaveBeenCalledWith(sockets[2], event)
+    state.acknowledgeQueueDrainReport('report-1')
+    state.acknowledgeRuntimeEvent('during-suspension')
+    expect(queueDrainOutbox.pending()).toEqual([])
+    expect(runtimeEventOutbox.pending()).toEqual([])
+    expect(onTerminal).not.toHaveBeenCalled()
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
+
+it('records deletion without redial, terminal shutdown or removing queued events', async () => {
+  const harness = timerHarness()
+  const socket = new FakeSocket()
+  const dir = temp()
+  const { state, onTerminal, runtimeEventOutbox } = remoteConnection([socket], harness.timers, dir)
+  try {
+    void state.start()
+    socket.emit('close', WORKSPACE_DELETED_CLOSE.code)
+    state.send(retainedEvent('kept'))
+    expect(runtimeEventOutbox.pending()).toHaveLength(1)
+    expect(state.state).toBe('deleted')
+    expect(readConnectivityForTest(dir)?.state).toBe('deleted')
+    expect(readDaemonHealth(dir)?.state).toBe('deleted')
+    expect(onTerminal).not.toHaveBeenCalled()
+    expect(harness.pending()).toEqual([])
+  } finally {
+    await state.close()
   }
 })
 
