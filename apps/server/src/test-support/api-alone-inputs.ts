@@ -70,6 +70,8 @@ export interface ApiAloneFixtures {
   readonly granteeSessionId: string
   /** An issue the session's agent created on that machine (POD-8162). */
   readonly issueId: string
+  /** Required inputs from the composed sync registry; only the full surface proof asks for them. */
+  readonly surfaceInputs?: Readonly<Record<string, unknown>>
   /** Additional existing records for the complete surface proof, seeded before the copy. */
   readonly surface?: {
     readonly credentialId: string

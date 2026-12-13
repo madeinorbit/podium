@@ -193,6 +193,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   if (name === 'credentials.useOnMyMachines') {
     return { harness: 'claude-code', fingerprint: 'api-proof-unused-account', enabled: false }
   }
+  if (fixtures.surfaceInputs && name in fixtures.surfaceInputs) return fixtures.surfaceInputs[name]
   const procedure = procedures[name]
   // Plain write adapters deliberately expose an opaque parser so authorization runs before
   // validation. Read their declared schema from the registry; sampling the adapter sends {}.
@@ -596,20 +597,24 @@ function rowOf(
           },
         }
       }
-      // The mount of the synced writes: a submit of a command no registration holds.
+      // The mount itself receives a valid command as well as the per-registration rows below.
       if (name === 'sync.submit') {
         return {
           source: 'sampled',
           row: {
             entry: surface.entry,
-            cases: [{ name: 'a command no registration holds', input: () => undefined }],
-            send: (to) =>
-              sendProcedure(to, 'sync.submit', 'mutation', {
-                mutationId: 'mut_api_process_proof_no_command',
-                command: 'apiProcessProof.noSuchCommand',
-                version: 1,
-                input: {},
-              }),
+            cases: [
+              {
+                name: 'an existing session rename through the sync mount',
+                input: (fixtures) => ({
+                  mutationId: 'mut_api_surface_submit_mount',
+                  command: 'sessions.rename',
+                  version: 1,
+                  input: { sessionId: fixtures.columnSessionId, name: 'Surface sync mount' },
+                }),
+              },
+            ],
+            send: (to, input) => sendProcedure(to, 'sync.submit', 'mutation', input),
           },
         }
       }
@@ -671,9 +676,11 @@ function rowOf(
           entry: surface.entry,
           cases: [
             {
-              name: procedures[name] ? 'input sampled from the procedure of its name' : 'input {}',
-              input: (fixtures) =>
-                procedures[name] ? (sampledInput(name, fixtures) ?? {}) : ({} as unknown),
+              name: 'declared command input in a complete sync envelope',
+              input: (fixtures) => ({
+                mutationId: `mut_api_surface_sync_${name.replaceAll('.', '_')}`,
+                input: sampledInput(name, fixtures) ?? {},
+              }),
             },
           ],
           send: async (to, input) => {

@@ -102,12 +102,17 @@ function recorded(
         result.statuses.push(answer.status)
         const data =
           (answer.body as { result?: { data?: unknown } } | null)?.result?.data ?? answer.body
-        const outcome = data as { ok?: boolean; outcome?: string } | null
+        const outcome = data as {
+          ok?: boolean
+          outcome?: string
+          result?: { ok?: boolean } | null
+        } | null
         if (
           answer.status >= 200 &&
           answer.status < 300 &&
           outcome?.ok !== false &&
-          outcome?.outcome !== 'rejected'
+          outcome?.outcome !== 'rejected' &&
+          !(outcome?.outcome === 'applied' && outcome.result?.ok === false)
         )
           result.successes += 1
         else if (result.how === 'sampled')
