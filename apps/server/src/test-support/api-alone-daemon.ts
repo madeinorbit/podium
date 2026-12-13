@@ -5,11 +5,13 @@ import {
   type ControlMessage,
   FileWriteCommandBody,
   FolderCreateCommandBody,
+  IssueRebaseCommandBody,
   type MachineCommandMessage,
   RepoCloneCommandBody,
   SessionAnswerCommandBody,
   SessionConfigureCommandBody,
   type SessionRunCommandBody,
+  WorktreeRemoveCommandBody,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { daemonReportHistory, inventoryValueItems, type ReportLink } from './machine-reports'
@@ -183,6 +185,18 @@ export function apiAloneDaemon(options: { simulateUtilities?: true | undefined }
   const utilityResult = (command: MachineCommandMessage): unknown => {
     if (!options.simulateUtilities) return undefined
     switch (command.kind) {
+      case 'issue.rebase':
+        IssueRebaseCommandBody.parse(command.body)
+        return { output: 'Simulated surface rebase', head: 'b'.repeat(40), rebased: true }
+      case 'issue.cleanup': {
+        const body = WorktreeRemoveCommandBody.parse(command.body)
+        return {
+          outcome: 'removed',
+          worktreeRemoved: body.worktreePath !== undefined,
+          branchDeleted: body.branch !== undefined,
+          ...(body.branch ? { branch: body.branch } : {}),
+        }
+      }
       case 'session.answer':
         SessionAnswerCommandBody.parse(command.body)
         return {}

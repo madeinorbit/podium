@@ -89,7 +89,12 @@ export function recordSurfaceInput(name: string, fixtures: ApiAloneFixtures): un
           }
         : undefined
     case 'records.session.remove':
-      return fixtures.surface ? { id: fixtures.surface.records.removeSessionId } : undefined
+      return fixtures.surface
+        ? {
+            id: fixtures.surface.records.removeSessionId,
+            expectedRevision: fixtures.surface.records.removeSessionRevision,
+          }
+        : undefined
     case 'layout.set':
       return { values: { panelMode: 'native' } }
     case 'layout.clear':

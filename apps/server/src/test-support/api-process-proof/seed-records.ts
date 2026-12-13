@@ -2,6 +2,7 @@
 import { actorUser, asMachineId, asSessionId, asUserId } from '@podium/model'
 import type { ApiServices } from '../../api-services'
 import { senderFromPrincipal } from '../../modules/messages/service'
+import { snapshotOf } from '../../modules/sessions/lifecycle-wish'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../agent-session-rows'
 import type { AgentCall } from '../core-test-api-alone'
@@ -14,6 +15,8 @@ export interface StoredSurfaceRecords {
   readonly dismissMessageId: string
   readonly noticeMessageId: string
   readonly removeSessionId: string
+  readonly removeSessionRevision: number
+  readonly gitIssueIds: Readonly<Record<'action' | 'cleanup', string>>
 }
 
 export async function seedStoredSurfaceRecords(
@@ -58,8 +61,8 @@ export async function seedStoredSurfaceRecords(
           },
         ],
       },
-      source: 'screen-classifier',
-      answerable: 'keystroke-emulated',
+      source: 'protocol',
+      answerable: 'structured',
     },
   })
   if (!ask) throw new Error('the surface question was not stored')
@@ -94,12 +97,23 @@ export async function seedStoredSurfaceRecords(
   })
   const noticeSessionId = asSessionId('sess-api-proof-notice-8169')
   const removeSessionId = asSessionId('sess-api-proof-remove-8169')
+  const conversationSessionId = asSessionId('sess-api-proof-conversation-8169')
   await writer.commit({
     write: async (scope) => {
-      await seedAgentSessions(store, [noticeSessionId, removeSessionId], user, { machineId })
+      await seedAgentSessions(
+        store,
+        [noticeSessionId, removeSessionId, conversationSessionId],
+        user,
+        {
+          machineId,
+        },
+      )
       await store.sessions.updateColumns(scope, noticeSessionId, { archived: true })
+      await store.sessions.updateColumns(scope, conversationSessionId, { conversationId })
     },
   })
+  const removal = snapshotOf(await store.sessions.getSession(removeSessionId))
+  if (!removal) throw new Error('the surface session removal target is absent')
   const failedMail = await services.messages.send(
     writer,
     { kind: 'operator', attribution: { actor: actorUser(user), onBehalfOf: user } },
@@ -107,6 +121,32 @@ export async function seedStoredSurfaceRecords(
   )
   if (failedMail.message.deliveryStatus !== 'failed')
     throw new Error('the archived surface target did not produce a failed message')
+  const gitIssueIds = {} as Record<'action' | 'cleanup', string>
+  for (const kind of ['action', 'cleanup'] as const) {
+    const created = await services.issues.crud.create(writer, {
+      repoPath: '/srv/repo',
+      machineId,
+      title: `Surface git ${kind} target`,
+      startNow: false,
+      ownerUserId: user,
+    })
+    const row = await store.issues.getIssue(created.id)
+    if (!row) throw new Error(`the surface git ${kind} target was not stored`)
+    // Represent a started worktree and a closed clean-up target. The opt-in daemon
+    // utility below simulates the git/filesystem result; no real checkout is claimed.
+    await writer.commit({
+      write: async (scope) =>
+        await store.issues.upsertIssue(scope, {
+          ...row,
+          branch: `issue/api-proof-${kind}`,
+          worktreePath: `/srv/repo/.worktrees/api-proof-${kind}`,
+          worktreePendingSince: null,
+          stage: kind === 'cleanup' ? 'done' : 'in_progress',
+          ...(kind === 'cleanup' ? { closedAt: new Date().toISOString() } : {}),
+        }),
+    })
+    gitIssueIds[kind] = created.id
+  }
   return {
     conversationId,
     interactionId: ask.row.id,
@@ -115,5 +155,7 @@ export async function seedStoredSurfaceRecords(
     dismissMessageId: personMail.message.id,
     noticeMessageId: failedMail.message.id,
     removeSessionId,
+    removeSessionRevision: removal.lifecycle.revision,
+    gitIssueIds,
   }
 }

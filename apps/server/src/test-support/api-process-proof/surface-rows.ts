@@ -2,17 +2,17 @@
  * EVERY ENTRY POINT OF THE SERVER, AS A REQUEST THE SURFACE RUN SENDS (POD-8169; design "API
  * without session objects", POD-8105, task 18, A).
  *
- * The surface run (`api-process-proof.core-process.bun.test.ts`) sends at least one real request
- * per row of `API_SURFACE` through the test router to the api processes, and the same request
- * to a combined reference process on a copy of the database (the api-alone harness,
- * `api-alone.ts`, compares the answers, the rows written and the change-log entries). This file
- * says, for every row, what it sends:
+ * The surface run (`api-process-proof.core-process.bun.test.ts`) sends served HTTP requests
+ * through the test router to the api processes and a combined reference on a database copy.
+ * Relay-only sync registrations use the existing private fixture-agent control and explicitly
+ * report agent-control transport. The harness compares answers, written rows and the change
+ * log. This file says, for every row, what it sends:
  *
  * - a row of the api-alone harness's driven set: its hand-written cases (`drivenRows`);
  * - any other tRPC procedure: one request whose input is sampled from the procedure's schema,
- *   with the harness's fixtures for the keys that name one (a query and a write alike; a write
- *   that its sampled input does not reach is refused the same way in both worlds, and the
- *   report says which rows answered 2xx);
+ *   with stored fixtures for the keys that name one (a query and a write alike). A generated
+ *   refusal cannot claim coverage: a case needs application success or an exact declared
+ *   negative expectation, regardless of its HTTP status;
  * - any other `sync.submit` registration: a complete envelope containing an input sampled
  *   from the actual composed command registry;
  * - an HTTP route: the request {@link EDGE_REQUESTS} names;
@@ -189,10 +189,21 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
     return { sessionId: fixtures.mailAgentId, question: 'Surface question', timeoutSeconds: 0 }
   }
   if (name === 'mail.send') return { to: fixtures.mailAgentId, body: 'Surface sync message' }
+  if (name === 'mail.spawnAgent') {
+    return {
+      newTitle: 'Surface sync spawned task',
+      repo: '/srv/repo',
+      harness: 'claude-code',
+      prompt: 'Run the isolated API process proof fixture.',
+    }
+  }
   if (extra && name === 'mail.cancel') return { id: extra.cancelMessageId }
   if (extra && name === 'mail.dismiss') return { id: extra.records.dismissMessageId }
   if (extra && name === 'mail.dismissNotice') return { id: extra.records.noticeMessageId }
   if (name === 'mail.pendingReminders') return {}
+  if (extra && name === 'issues.action')
+    return { id: extra.records.gitIssueIds.action, kind: 'rebase' }
+  if (extra && name === 'issues.cleanup') return { id: extra.records.gitIssueIds.cleanup }
   if (extra && name === 'concertmaster.respond') {
     return {
       sessionId: fixtures.concertmasterId,
@@ -739,6 +750,34 @@ function rowOf(
       const procedure = procedures[name]
       if (!procedure) throw new Error(`${surface.entry}: no such procedure`)
       const type = procedure._def.type === 'query' ? 'query' : 'mutation'
+      if (name === 'connect.check') {
+        return {
+          source: 'refusal',
+          row: {
+            entry: surface.entry,
+            cases: [
+              {
+                ...fromSchema(name),
+                name: 'Connect refuses the fixture without a registered installation',
+                expect: ({ answer }) => {
+                  const data = (
+                    answer.body as {
+                      result?: { data?: { ok?: boolean; error?: string; detail?: string } }
+                    }
+                  )?.result?.data
+                  return answer.status === 200 &&
+                    data?.ok === false &&
+                    data.error === 'CONNECT_UNAVAILABLE' &&
+                    data.detail === 'UNKNOWN_INSTALLATION'
+                    ? []
+                    : [`the unknown installation was not refused: ${JSON.stringify(answer)}`]
+                },
+              },
+            ],
+            send: (to, input) => sendProcedure(to, name, type, input),
+          },
+        }
+      }
       const refusal = DECLARED_REFUSALS[surface.entry]
       if (refusal) {
         return {
@@ -879,6 +918,7 @@ function rowOf(
             {
               name: 'declared command input (the harness adds its sync envelope)',
               input: (fixtures) => sampledInput(name, fixtures, true) ?? {},
+              ...(name === 'mail.spawnAgent' ? { starts: 1 } : {}),
               ...(agent
                 ? {
                     agent,
