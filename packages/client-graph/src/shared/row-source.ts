@@ -1081,9 +1081,7 @@ export function createRowSource(
       : value
   }
 
-  /** Every row of one kind, once: server truth folded with pending overlays,
-   *  plus pending inserts no server row covers yet. */
-  function* enumerate(kind: 'session' | 'issue', pending: PendingByRow): Generator<RowRecord> {
+  function enumerateIds(kind: 'session' | 'issue', pending: PendingByRow): string[] {
     const ids: string[] = []
     const seen = new Set<string>()
     const add = (id: string | null): void => {
@@ -1100,6 +1098,40 @@ export function createRowSource(
       for (const id of pending.issueUserStates.keys()) add(id)
       for (const id of pending.issueProjections.keys()) add(id)
     }
+    return ids
+  }
+
+  // IDs and source positions for this one bootstrap, never row values.
+  const bootstrapOrders = new SideMap<'session' | 'issue', Map<string, number>>(
+    'rowSource.bootstrapOrders',
+  )
+  function bootstrapOrder(kind: 'session' | 'issue', pending: PendingByRow): Map<string, number> {
+    let order = bootstrapOrders.get(kind)
+    if (!order) {
+      order = new Map(enumerateIds(kind, pending).map((id, at) => [id, at + 1]))
+      bootstrapOrders.set(kind, order)
+    }
+    return order
+  }
+  function bootstrapPosition(kind: 'session' | 'issue', id: string): number {
+    const order = bootstrapOrder(kind, readPending())
+    let position = order.get(id)
+    if (position === undefined) {
+      position = order.size + 1
+      order.set(id, position)
+    }
+    return position
+  }
+
+  /** Every row of one kind, once: server truth folded with pending overlays,
+   *  plus pending inserts no server row covers yet. */
+  function* enumerate(
+    kind: 'session' | 'issue',
+    pending: PendingByRow,
+    bootstrapping = false,
+  ): Generator<RowRecord> {
+    const order = bootstrapping ? bootstrapOrder(kind, pending) : undefined
+    const ids = order ? [...order.keys()] : enumerateIds(kind, pending)
     for (const id of ids) {
       stats.rowsVisited += 1
       const value = retain(`${kind}:${id}`, resolve(kind, id, pending))
@@ -1109,7 +1141,8 @@ export function createRowSource(
       }
       // An insert a server row already covers, or a patch on a row that is
       // gone, resolves to nothing: not a row.
-      if (value !== undefined) yield { kind, id, value }
+      if (value !== undefined)
+        yield { kind, id, value, ...(order ? { sourcePosition: order.get(id) } : {}) }
     }
   }
 
@@ -1142,6 +1175,7 @@ export function createRowSource(
 
     stats.flushes += 1
     if (hadReplace) {
+      bootstrapOrders.clear()
       diagnostics.resyncPending = false
       if (recovering) diagnostics.replaceResyncs += 1
       seedIssueJoins()
@@ -1387,7 +1421,7 @@ export function createRowSource(
           : kind === 'worktree'
             ? allLanes()
             : kind === 'issue' || kind === 'session'
-              ? enumerate(kind, readPending())
+              ? enumerate(kind, readPending(), bootstrapping)
               : []
     for (const record of rows) {
       const key = `${record.kind}:${record.id}`
@@ -1446,6 +1480,8 @@ export function createRowSource(
     issueSessionFact: issueSessionFacts.read,
     snapshot,
     bootstrapRows,
+    bootstrapPosition,
+    releaseBootstrap: () => bootstrapOrders.clear(),
     // The per-user records (POD-6673, POD-6675) are companions too: a pool
     // attached over a replica that already holds them (a warm start, a seeded
     // fixture) paints them from its first publication, not only after the next
@@ -1657,6 +1693,7 @@ export function createRowSource(
       pendingAddresses.clear()
       published.clear()
       seededKinds.clear()
+      bootstrapOrders.clear()
       held = null
       repoIndex = null
     },

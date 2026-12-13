@@ -1293,6 +1293,15 @@ export class ReaderQueries {
    * replaced source root. This is publication input, released at publish. */
   beginPublication(event: RowSourceEvent, options?: { readonly bootstrap?: boolean }): void {
     this.publishing = true
+    for (const record of event.rows)
+      if (
+        (record.kind === 'issue' || record.kind === 'session') &&
+        record.sourcePosition !== undefined &&
+        record.value !== undefined
+      ) {
+        this.residentOrder[record.kind].set(record.id, record.sourcePosition)
+        this.residentSequence = Math.max(this.residentSequence, record.sourcePosition)
+      }
     this.initialReplacement = this.sourceSeen === undefined && event.type === 'replace'
     this.bootstrapIssues =
       options?.bootstrap === true &&

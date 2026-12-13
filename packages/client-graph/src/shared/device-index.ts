@@ -319,9 +319,13 @@ export function createDeviceIndex(schema: ModelSchema): DeviceIndex {
         if (record.kind !== 'session') continue
         if (record.value === undefined) {
           if (positions.delete(record.id)) positionVersion += 1
-        } else if (!positions.has(record.id)) {
-          positions.set(record.id, ++positionSeq)
-          positionVersion += 1
+        } else {
+          const position = record.sourcePosition ?? positions.get(record.id) ?? positionSeq + 1
+          if (positions.get(record.id) !== position) {
+            positions.set(record.id, position)
+            positionVersion += 1
+          }
+          positionSeq = Math.max(positionSeq, position)
         }
       }
       relations.begin()

@@ -8,7 +8,11 @@ import { worklistView } from './worklist/view-model'
 export interface WorklistPoolHandle {
   readonly pool: MobxPool
   /** Present only while a bounded warm viewport is published before the full graph. */
-  readonly startup?: { finish(): Promise<boolean>; release?(): void }
+  readonly startup?: {
+    finish(): Promise<boolean>
+    load?(rows: readonly { readonly kind: 'issue' | 'session'; readonly id: string }[]): Promise<boolean>
+    release?(): void
+  }
   dispose(): void
 }
 
@@ -31,6 +35,11 @@ export function createWorklistPool(
       '[pool] the feed has no per-row read (RowSource.row): a lazy pool cannot answer an absent row',
     )
   }
+  const positioned = (record: RowRecord): RowRecord =>
+    record.sourcePosition === undefined &&
+    source.bootstrapPosition && (record.kind === 'issue' || record.kind === 'session')
+      ? { ...record, sourcePosition: source.bootstrapPosition(record.kind, record.id) }
+      : record
   const pool = new MobxPool(locals.get(), undefined, {
     ...loader,
     diagnostics: source.diagnostics,
@@ -45,7 +54,7 @@ export function createWorklistPool(
       ? startup.issueIds.flatMap((id) => {
           const value = row('issue', id)
           return value && !isExcluded(value as SliceIssue)
-            ? [{ kind: 'issue' as const, id, value }]
+            ? [positioned({ kind: 'issue', id, value })]
             : []
         })
       : []
@@ -74,12 +83,13 @@ export function createWorklistPool(
         // A scope replacement invalidates the queued seed. Keep only the
         // current viewport until its replacement has been ingested too.
         iterator?.return?.()
-        iterator = event.rows[Symbol.iterator]()
+        const records = event.rows.map(positioned)
+        iterator = records[Symbol.iterator]()
         newer.clear()
         sessions.clear()
         pool.apply({
           type: 'replace',
-          rows: event.rows.filter(
+          rows: records.filter(
             (record) =>
               record.kind === 'repo' ||
               record.kind === 'machine' ||
@@ -89,8 +99,10 @@ export function createWorklistPool(
         return
       }
       const immediate: RowRecord[] = []
-      for (const record of event.rows) {
-        if (record.kind === 'session') sessions.set(record.id, record)
+      for (const update of event.rows) {
+        const record = positioned(update)
+        if (record.kind === 'session' && !pool.tables.session.has(record.id))
+          sessions.set(record.id, record)
         else {
           newer.add(`${record.kind}:${record.id}`)
           immediate.push(record)
@@ -109,6 +121,27 @@ export function createWorklistPool(
     ...(bootstrapping
       ? {
           startup: {
+            async load(requested): Promise<boolean> {
+              if (disposed) return false
+              if (!bootstrapping) return true
+              const loadingGeneration = generation
+              for (let at = 0; at < requested.length; at += 16) {
+                if (disposed || generation !== loadingGeneration) return false
+                if (!bootstrapping) return true
+                const batch: RowRecord[] = []
+                for (const { kind, id } of requested.slice(at, at + 16)) {
+                  const value = row(kind, id)
+                  if (value === undefined) continue
+                  const record = positioned({ kind, id, value })
+                  if (kind === 'session') sessions.delete(id)
+                  newer.add(`${kind}:${id}`)
+                  batch.push(record)
+                }
+                if (batch.length) pool.apply({ type: 'update', rows: batch }, { bootstrap: true })
+                if (at + 16 < requested.length) await startup!.yieldToHost()
+              }
+              return !disposed && generation === loadingGeneration
+            },
             finish(): Promise<boolean> {
               if (completion) return completion
               completion = Promise.resolve().then(async () => {
@@ -128,9 +161,9 @@ export function createWorklistPool(
                       next.value.kind === 'session' ? sessions.get(next.value.id) : undefined
                     if (current) {
                       sessions.delete(next.value.id)
-                      batch.push(current)
+                      batch.push(positioned(current))
                     } else if (!newer.has(`${next.value.kind}:${next.value.id}`))
-                      batch.push(next.value)
+                      batch.push(positioned(next.value))
                   }
                   if (batch.length) pool.apply({ type: 'update', rows: batch }, { bootstrap: true })
                   if (ended) {
@@ -151,6 +184,7 @@ export function createWorklistPool(
                     bootstrapping = false
                     iterator = undefined
                     newer.clear()
+                    source.releaseBootstrap?.()
                     return true
                   }
                   await startup!.yieldToHost()
@@ -168,6 +202,7 @@ export function createWorklistPool(
       iterator = undefined
       newer.clear()
       sessions.clear()
+      source.releaseBootstrap?.()
       offRows()
       offLocals()
       pool.dispose()

@@ -18,6 +18,10 @@ export interface RowSource {
   snapshot(kind: RowRecord['kind']): RowRecord[]
   /** Initial records can be consumed between tasks without composing the whole graph first. */
   bootstrapRows?(): Iterable<RowRecord>
+  /** Original per-kind order while addressed rows are admitted ahead of the
+   * background iterator. Transient IDs only; released when startup ends. */
+  bootstrapPosition?(kind: 'issue' | 'session', id: string): number
+  releaseBootstrap?(): void
   /** Always-resident companion records, when this source owns that channel. */
   companions?(): RowRecord[]
   /** One callback per publication, coalesced: never a transient half-applied list. */
@@ -130,6 +134,8 @@ export interface LocalsSource<T extends SliceLocals = SliceLocals> {
 export interface RowRecord {
   kind: EntityName
   id: string
+  /** Bootstrap admission order may differ from the source's stable order. */
+  sourcePosition?: number
   /**
    * The row value, or `undefined` when the row left the replica's scope.
    * Evict carries no tombstone: arms delete the row and every index bucket
