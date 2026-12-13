@@ -875,7 +875,8 @@ export function answerMachineQueries(socket: WebSocket, simulateUtilities = fals
     // Explicit surface-only simulation of a stopped desktop; no real desktop work is claimed.
     const asset = frame.request as { path?: string; offset?: number; length?: number }
     const answer =
-      simulateUtilities && frame.kind === 'file.asset' && asset.path === 'README.md'
+      // The server resolves the seeded session's relative path before sending it to the daemon.
+      simulateUtilities && frame.kind === 'file.asset' && asset.path === '/core-test/README.md'
         ? {
             size: Buffer.byteLength(API_ALONE_ASSET_TEXT),
             contentType: 'text/plain',
