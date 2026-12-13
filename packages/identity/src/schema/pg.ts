@@ -195,10 +195,10 @@ export const identityMembership = pgTable(
      * admin, `operator:<id>` for break-glass), the operator's reason (break-glass), and when it
      * was ended early. Null on every other membership.
      */
-    expiresAt: timestamp('expires_at'),
-    grantedBy: text('granted_by'),
-    reason: text('reason'),
-    endedAt: timestamp('ended_at'),
+    expiresAt: timestamp('support_expires_at'),
+    grantedBy: text('support_granted_by'),
+    reason: text('support_reason'),
+    endedAt: timestamp('support_ended_at'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.memberId] }),

@@ -176,10 +176,10 @@ export const identityMembership = sqliteTable(
      * admin, `operator:<id>` for break-glass), the operator's reason (break-glass), and when it
      * was ended early. Null on every other membership.
      */
-    expiresAt: time('expires_at'),
-    grantedBy: text('granted_by'),
-    reason: text('reason'),
-    endedAt: time('ended_at'),
+    expiresAt: time('support_expires_at'),
+    grantedBy: text('support_granted_by'),
+    reason: text('support_reason'),
+    endedAt: time('support_ended_at'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.memberId] }),
