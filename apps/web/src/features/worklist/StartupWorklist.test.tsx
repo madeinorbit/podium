@@ -1,4 +1,5 @@
 import { asClientPrincipal } from '@podium/client-core/principal'
+import { NAVIGATION_LOADING } from '@podium/client-core/navigation-provider'
 import { StoreProvider, useClientRuntime, useUiValue } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
@@ -188,11 +189,15 @@ it('opens an addressed agent pane before background hydration and keeps it mount
   await waitFor(() =>
     expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-0'),
   )
+  const providers = vi.spyOn(runtime, 'setNavigationProvider')
   await act(async () => {
     await start!()
   })
   await waitFor(() => expect(full).not.toBeNull())
   expect(screen.getByTestId('startup-agent-pane')).toBe(pane)
   expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-0')
+  expect(
+    providers.mock.calls.map(([provider]) => provider.missionRoot('synthetic-0')),
+  ).not.toContain(NAVIGATION_LOADING)
   expect(errors).toEqual([])
 })
