@@ -1320,10 +1320,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       receiveReply(dialer, raw, active, isBinary === true)
       if (state !== 'awaiting-ack') clearAcknowledgementDeadline(generation)
     })
-    // Bun receives the authenticated close after machine proof. Node ws can
-    // also expose the HTTP body of a refused upgrade.
+    // Bun's built-in socket receives the authenticated close after machine
+    // proof. Node ws and injected SocketLike transports also expose HTTP refusals.
     let refusalCode: number | undefined
-    if (!process.versions.bun) {
+    if (deps.openSocket || !process.versions.bun) {
       active.on('unexpected-response', (_req, response) => {
         if (!isCurrent()) return
         if (invalidSockets.has(active)) return
