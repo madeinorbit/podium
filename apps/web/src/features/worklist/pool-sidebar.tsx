@@ -171,7 +171,11 @@ export function PoolSidebarUnified(): JSX.Element {
 
 /** Follow the opening intent reactively, then run the ordinary imperative
  * gesture. Retry a waiting gesture at the pool's coherent publication boundary. */
-export function StartupSelectionReplay({ pool, issueId, rootId }: {
+export function StartupSelectionReplay({
+  pool,
+  issueId,
+  rootId,
+}: {
   pool: MobxPool
   issueId?: string
   rootId?: string
