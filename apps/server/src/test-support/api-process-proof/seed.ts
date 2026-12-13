@@ -45,8 +45,14 @@ export async function seedSurfaceFixtures(options: {
     id: options.issueId,
     body: 'surface issue mail to claim',
   })
-  await call('issues.update', { id: options.issueId, description: 'First surface description' })
-  await call('issues.update', { id: options.issueId, description: 'Second surface description' })
+  await call('issues.update', {
+    id: options.issueId,
+    patch: { description: 'First surface description' },
+  })
+  await call('issues.update', {
+    id: options.issueId,
+    patch: { description: 'Second surface description' },
+  })
   const revisions = await call<{ id: number }[]>(
     'issues.textRevisions',
     { id: options.issueId, field: 'description' },

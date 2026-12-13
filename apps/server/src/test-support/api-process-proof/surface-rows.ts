@@ -544,9 +544,9 @@ function rowOf(
   apiRoutes: () => Readonly<Record<string, CoreTestRoute>>,
   liveDials: LiveDials,
 ): { row: DrivenRow; source: RowSource } | undefined {
-  if (surface.entry in SURFACE_EXCEPTIONS) return undefined
   const named = driven.get(surface.entry)
   if (named !== undefined) return { row: named, source: 'driven' }
+  if (surface.entry in SURFACE_EXCEPTIONS) return undefined
   const name = surface.entry.slice(surface.entry.indexOf(':') + 1)
   switch (surface.kind) {
     case 'trpc': {
