@@ -1,4 +1,5 @@
 import { LOADING } from '@podium/client-graph/loading'
+import { here } from '@podium/client-graph/lookup'
 import type { FullDeck, FullDeckTask } from '@podium/client-graph/mission-full-deck'
 import { settled } from '@podium/client-graph/mission-view'
 import { observer } from '@podium/client-graph/react'
@@ -156,7 +157,7 @@ const PhaseGroup = observer(function PhaseGroup({
   const dependencies = useFullDependencyInteraction()
   const ready = settled(
     () =>
-      task.entity.exists &&
+      Boolean(here(task.entity.row)) &&
       (void task.counter,
       void task.workComplete,
       void task.matches,
