@@ -1092,6 +1092,43 @@ interface TranscriptSlice {
     };
 }
 
+/**
+ * Tiered repo discovery for a (newly paired or reconnecting) machine —
+ * POD-787. Answers "what repos does this machine have?" without ever walking blindly:
+ *
+ *   T1 probe    — exact-path probes derived from repos registered on OTHER machines
+ *                 (raw path + home-translated `~/…` form). maxDepth 0: a handful of
+ *                 stats on the daemon, no walk. The common "same layout on my laptop"
+ *                 case completes here in milliseconds.
+ *   T2 adjacent — a shallow walk (depth 2) of the PARENT directories of everything
+ *                 known on that machine (registered + T1 hits): repos cluster, so
+ *                 siblings of known repos are where the rest usually live.
+ *   T3 sweep    — a bounded $HOME walk (depth 4, standard ignore list). Only when
+ *                 `deep: true` (the explicit "scan this machine" action) — never on
+ *                 the automatic connect trigger, so reconnects stay cheap.
+ *
+ * All walking happens ON THE DAEMON (the target machine); the hub only awaits RPC
+ * replies, so nothing here contends with the hub main loop or session reattach.
+ *
+ * Registration policy: a discovered repo whose origin URL matches a repo already
+ * registered on another machine is auto-registered (identity converges to the same
+ * repo_id via deriveRepoId, so it is unambiguously "the same repo, here too");
+ * anything else is returned as a candidate for the user to confirm — never a
+ * silent add.
+ *
+ * A person's scan runs as a `machine.scan` effect. For a connect scan the
+ * background worker writes the succeeded record with the run key. Both paths
+ * read the newest saved result, so this service holds no state.
+ */
+type DiscoveredRepo = {
+    path: string;
+    originUrl?: string;
+    branch?: string;
+    status: 'registered' | 'auto-registered' | 'candidate';
+    /** Names of other machines that carry the same repo (origin match). */
+    alsoOn: string[];
+};
+
 /** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
 interface DepReportRef {
     seq: number;
@@ -1326,44 +1363,6 @@ type UpdateStartability = {
 } | {
     startable: false;
     reason: string;
-};
-
-/**
- * Tiered repo discovery for a (newly paired or reconnecting) machine —
- * POD-787. Answers "what repos does this machine have?" without ever walking blindly:
- *
- *   T1 probe    — exact-path probes derived from repos registered on OTHER machines
- *                 (raw path + home-translated `~/…` form). maxDepth 0: a handful of
- *                 stats on the daemon, no walk. The common "same layout on my laptop"
- *                 case completes here in milliseconds.
- *   T2 adjacent — a shallow walk (depth 2) of the PARENT directories of everything
- *                 known on that machine (registered + T1 hits): repos cluster, so
- *                 siblings of known repos are where the rest usually live.
- *   T3 sweep    — a bounded $HOME walk (depth 4, standard ignore list). Only when
- *                 `deep: true` (the explicit "scan this machine" action) — never on
- *                 the automatic connect trigger, so reconnects stay cheap.
- *
- * All walking happens ON THE DAEMON (the target machine); the hub only awaits RPC
- * replies, so nothing here contends with the hub main loop or session reattach.
- *
- * Registration policy: a discovered repo whose origin URL matches a repo already
- * registered on another machine is auto-registered (identity converges to the same
- * repo_id via deriveRepoId, so it is unambiguously "the same repo, here too");
- * anything else is returned as a candidate for the user to confirm — never a
- * silent add.
- *
- * A scan runs as a `machine.scan` effect record (POD-6396,
- * `modules/fleet/discovery-effects.ts`): the record says that it runs and what
- * it found, so this service holds no state of its own — no map of running
- * scans, no last results.
- */
-type DiscoveredRepo = {
-    path: string;
-    originUrl?: string;
-    branch?: string;
-    status: 'registered' | 'auto-registered' | 'candidate';
-    /** Names of other machines that carry the same repo (origin match). */
-    alsoOn: string[];
 };
 
 type Input_automations_create = {

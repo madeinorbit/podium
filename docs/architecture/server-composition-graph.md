@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/live/relay.ts`
 
-Runtime modules: 835. Runtime edges: 2560. Cycles: 0.
+Runtime modules: 835. Runtime edges: 2561. Cycles: 0.
 
 ## Verified topological order
 
@@ -1675,7 +1675,7 @@ Runtime modules: 835. Runtime edges: 2560. Cycles: 0.
 | `apps/server/src/trpc.ts` | `apps/server/src/client-error-diagnostics.ts`<br>`apps/server/src/client-refusal.ts`<br>`apps/server/src/command-principal.ts`<br>`apps/server/src/machine-child-procedures.ts`<br>`apps/server/src/modules/credentials/refusal-error.ts`<br>`apps/server/src/modules/front-door.ts`<br>`apps/server/src/modules/issues/conflict.ts`<br>`apps/server/src/modules/perf/registry.ts`<br>`apps/server/src/plan-limits.ts`<br>`apps/server/src/store/executor/errors.ts`<br>`apps/server/src/store/executor/operation-scope.ts`<br>`apps/server/src/store/executor/query-tags.ts`<br>`apps/server/src/workspace-log-context.ts` |
 | `apps/server/src/workspace-activity.ts` | — |
 | `apps/server/src/workspace-composition.ts` | `apps/server/src/api-services.ts`<br>`apps/server/src/data-events.ts`<br>`apps/server/src/gateway/feed-position.ts`<br>`apps/server/src/gateway/relay-facts.ts`<br>`apps/server/src/identity/member-credentials.ts`<br>`apps/server/src/identity/member-of-request.ts`<br>`apps/server/src/identity/server-identity.ts`<br>`apps/server/src/ledger-composition.ts`<br>`apps/server/src/modules/issues/service/creation.ts`<br>`apps/server/src/plan-limits.ts`<br>`apps/server/src/plugin-workspace-hooks.ts`<br>`apps/server/src/workspace-log-context.ts` |
-| `apps/server/src/workspace-edge.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/identity/member-of-request.ts`<br>`apps/server/src/self-hosted-workspace.ts`<br>`apps/server/src/store/executor/query-tags.ts`<br>`apps/server/src/workspace-activity.ts`<br>`apps/server/src/workspace-log-context.ts` |
+| `apps/server/src/workspace-edge.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/identity/member-of-request.ts`<br>`apps/server/src/self-hosted-workspace.ts`<br>`apps/server/src/store/executor/query-tags.ts`<br>`apps/server/src/workspace-activity.ts`<br>`apps/server/src/workspace-host.ts`<br>`apps/server/src/workspace-log-context.ts` |
 | `apps/server/src/workspace-fetch.ts` | — |
 | `apps/server/src/workspace-host.ts` | — |
 | `apps/server/src/workspace-lifecycle.ts` | `apps/server/src/modules/housekeeping/schedule.ts`<br>`apps/server/src/modules/jobs/schedule.ts`<br>`apps/server/src/store/database.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/executor/transaction-context.ts`<br>`apps/server/src/store/machines.ts`<br>`apps/server/src/store/workspace-lifecycle.ts`<br>`apps/server/src/store/workspace-usage.ts` |
