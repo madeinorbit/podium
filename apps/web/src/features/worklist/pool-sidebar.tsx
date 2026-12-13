@@ -231,7 +231,7 @@ const FullPoolSidebarUnified = observer(function FullPoolSidebarUnified(): JSX.E
       <div
         ref={scrollRef}
         data-testid="work-scroll"
-        data-worklist-ready="true"
+        data-worklist-ready={pool ? 'true' : undefined}
         style={{ overflowAnchor: 'none' }}
         className="work-scroll scroll-none flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto border-t border-hairline-bar pb-2.5"
       >

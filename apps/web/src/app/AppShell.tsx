@@ -42,6 +42,7 @@ import { TipHost } from '@/features/tips/TipHost'
 import { UpdatesProvider } from '@/features/updates/updates-context'
 import { useNewTaskOverlayOpen } from '@/features/worklist/new-task-overlay'
 import { SidebarUnified } from '@/features/worklist/SidebarUnified'
+import { StartupWorklist } from '@/features/worklist/StartupWorklist'
 import {
   COLUMN_FOLD_EASE,
   COLUMN_FOLD_MS,
@@ -81,6 +82,7 @@ import { MainViewOutlet } from './routes'
 import { StatusStrip } from './StatusStrip'
 import { SyncLoader } from './SyncLoader'
 import { useShellActions, useShellChrome } from './shell-data'
+import { useStartupWorklistPool } from './store-worklist-pool'
 import {
   CLOSE_RIGHT_PANEL,
   FLIGHT_DECK_COLUMN_MODE_KEY,
@@ -519,6 +521,7 @@ function SetupRecoveryReporter(): JSX.Element {
 const writeRightPanel = (panel: RightPanelTab | null): string => panel ?? ''
 
 function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX.Element {
+  const startup = useStartupWorklistPool()
   const { setSelectedIssueId, setPaletteOpen, setView, uiState, trpc } = useShellActions()
   const {
     paletteOpen,
@@ -954,6 +957,22 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // repositories are records in that bootstrap (POD-6644), so there is no
   // separate repository read to wait for.
   if (!reposLoaded || awaitingSetupViewer) {
+    if (startup && sync.hasInstalled && !awaitingSetupViewer) {
+      return (
+        <>
+          {menuHost}
+          <div className="desktop-shell">
+            <TopBar />
+            <div className="desktop-shell-row">
+              <ResizableAside><StartupWorklist {...startup} /></ResizableAside>
+              <div className="flex min-w-0 flex-1 items-center justify-center text-text-faint" role="status">
+                Opening workspace…
+              </div>
+            </div>
+          </div>
+        </>
+      )
+    }
     return (
       <>
         {menuHost}
