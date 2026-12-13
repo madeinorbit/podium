@@ -183,6 +183,8 @@ export function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
       if (ui.selectedIssueId !== id || actions.selectIssue(id))
         ui.setDevicePref(UI_STATE_KEYS.worklistOpenIntent, null)
     }
+    // untracked-read: worklist-startup-open
+    const replay = () => untracked(attempt)
     const stop = autorun(() => {
       const id = ui.getDevicePref(UI_STATE_KEYS.worklistOpenIntent)
       void ui.selectedIssueId
@@ -191,8 +193,8 @@ export function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
         stopRows = undefined
         return
       }
-      stopRows ??= pool.queries.onChange(() => untracked(attempt))
-      untracked(attempt)
+      stopRows ??= pool.queries.onChange(replay)
+      replay()
     })
     return () => {
       stop()

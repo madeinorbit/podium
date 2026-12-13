@@ -29,6 +29,7 @@ export const UNTRACKED_READS: Readonly<Record<string, string>> = {
   'collections-retry': "Upkeep: forgets a refusal on a view's retry; the loader's markers notification wakes the readers, which ask again.",
   'row-exit-kind': "A found exit observes its row's exit signal, moved by every publication naming the row; a new exit also deletes the table slot the reader observes.",
   'issue-page-exit': "The issue exit's per-ID demand atom is moved by every addressed issue publication and replacement.",
+  'worklist-startup-open': 'The observed opening intent and coherent pool publications trigger retries; navigation itself is an imperative gesture.',
   'collections-keyed-read': "Keyed marker/stub reads observe the key's demand atom; loader notifications reread each observed key and report only changed ones.",
   'collections-loader-read': 'PoolCollections TRACKED answers observe the marker, stub, connection or attachment atom they depend on; loader notifications report those atoms.',
   'collections-unloaded': 'Whether a record is on disk only changes with its table slot: an unload deletes the row the reader observes, a load adds it.',

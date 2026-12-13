@@ -48,10 +48,12 @@ it('adopts issue query roots in bootstrap batches without replaying resident fac
     if (change.name === 'child-0') during = pool.queries.issueChildCounts('root')
   })
   try {
+    const forksBefore = borrow.mock.calls.length
     pool.apply({ type: 'update', rows: batch }, { bootstrap: true })
     expect(during).toEqual({ childCount: 128, childDoneCount: 0 })
     expect(children).toEqual({ childCount: 128, childDoneCount: 0 })
     expect(replay).not.toHaveBeenCalled()
+    expect(borrow).toHaveBeenCalledTimes(forksBefore)
     pool.apply({ type: 'update', rows: [issue('child-0', { parentId: 'root', stage: 'done' })] })
     expect(children).toEqual({ childCount: 128, childDoneCount: 1 })
   } finally {
