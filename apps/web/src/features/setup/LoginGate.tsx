@@ -2,6 +2,7 @@ import {
   type AuthCapabilities,
   type AuthStatus,
   accountPageUrl,
+  eraseGoneWorkspace,
   type SignInPrompt,
 } from '@podium/client-core/accounts'
 import {
@@ -599,6 +600,32 @@ export function LoginGate({
         check: () => webAuth.checkLiveAuth(httpOrigin, null, workspaceId),
         settings: () =>
           webAuth.workspaceSettingsUrl(httpOrigin, null, { workspaceId, workspaceSlug }),
+        erase: async (reason, isCurrent) => {
+          const accounts = webAccounts(httpOrigin)
+          const mounted = mountedAuth.current
+          const saved =
+            mounted?.kind === 'principal'
+              ? undefined
+              : (await accounts.profiles.loadServerProfiles()).profiles[0]
+          const principal =
+            mounted?.kind === 'principal'
+              ? mounted.principal
+              : saved?.syncBoundaryId && saved.memberId
+                ? JSON.stringify([saved.syncBoundaryId, saved.memberId])
+                : undefined
+          return eraseGoneWorkspace({
+            reason,
+            principal,
+            workspaces: () => webAuth.accountWorkspaces(httpOrigin, null),
+            isCurrent,
+            erase: async (refused) => {
+              clientRegistration.invalidateLogin()
+              authGeneration.current += 1
+              setAuth(undefined)
+              await accounts.removePrincipal(refused)
+            },
+          })
+        },
         resume: () => {
           setPhase('loading')
           setNotice(undefined)

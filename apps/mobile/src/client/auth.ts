@@ -10,12 +10,18 @@ function client() {
   return createAuthClient({
     credentials: mobileAccountCredentials,
     platform: Platform.OS,
-    fetch: (input, init) => mobileWorkspace.observe(fetch(input, init)),
+    fetch: (input, init) =>
+      String(input).includes('/platform/')
+        ? fetch(input, init)
+        : mobileWorkspace.observe(fetch(input, init)),
   })
 }
 export const workspaceSettingsUrl: ReturnType<typeof createAuthClient>['workspaceSettingsUrl'] = (
   ...args
 ) => client().workspaceSettingsUrl(...args)
+export const accountWorkspaces: ReturnType<typeof createAuthClient>['accountWorkspaces'] = (
+  ...args
+) => client().accountWorkspaces(...args)
 export const fetchAuthStatus: ReturnType<typeof createAuthClient>['fetchAuthStatus'] = (...args) =>
   client().fetchAuthStatus(...args)
 export const probeAuth: ReturnType<typeof createAuthClient>['probeAuth'] = (...args) =>

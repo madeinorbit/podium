@@ -81,6 +81,35 @@ it('ignores a plan refusal and an answer from a previous profile', async () => {
   next()
 })
 
+it('cleans up on 410 or 4410 and confirms a missing workspace before leaving it', async () => {
+  const access = new WorkspaceAccess()
+  const erase = vi.fn(async () => false)
+  const show = vi.fn()
+  const options = { erase, show, check: vi.fn(), resume: vi.fn(), settings: vi.fn() }
+  let stop = access.watch(options)
+  await access.observe(
+    Promise.resolve(Response.json({ error: 'workspace_not_found' }, { status: 404 })),
+  )
+  expect(erase).toHaveBeenCalledWith('not-found', expect.any(Function))
+  expect(show).not.toHaveBeenCalled()
+  erase.mockResolvedValue(true)
+  await access.observe(
+    Promise.resolve(Response.json({ error: 'workspace_not_found' }, { status: 404 })),
+  )
+  expect(show).toHaveBeenLastCalledWith({ refusal: { kind: 'deleted' } })
+  stop()
+  stop = access.watch(options)
+  await access.observe(
+    Promise.resolve(Response.json({ error: 'workspace_deleted' }, { status: 410 })),
+  )
+  expect(erase).toHaveBeenLastCalledWith('deleted', expect.any(Function))
+  stop()
+  stop = access.watch(options)
+  access.closed('deleted')
+  expect(erase).toHaveBeenLastCalledWith('deleted', expect.any(Function))
+  stop()
+})
+
 it.each([
   [403, 'workspace_suspended'],
   [410, 'workspace_deleted'],

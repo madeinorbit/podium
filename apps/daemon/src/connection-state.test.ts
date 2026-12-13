@@ -1,6 +1,6 @@
 import { createPrivateKey, sign } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addSink, createRingBufferSink } from '@podium/logger'
@@ -709,18 +709,24 @@ function remoteConnection(
   timers: ReconnectTimers,
   identityDir = temp(),
   random = Math.random,
+  extra: { workspaceId?: string; now?: () => number; reportDir?: string } = {},
 ) {
   let socketIndex = 0
   const onConnected = vi.fn()
   const onTerminal = vi.fn()
   const onLinkLost = vi.fn()
   const onTranscriptGaps = vi.fn()
-  const store = testReportStore(temp())
+  const store = testReportStore(extra.reportDir ?? temp())
   const queueDrainOutbox = createQueueDrainOutbox(store)
   const runtimeEventOutbox = createRuntimeEventOutbox(store)
   const sendApplicationFrame = vi.fn(() => true)
   const state = createDaemonConnection({
-    options: { serverUrl: 'ws://server', identityDir, reconnectTimers: timers },
+    options: {
+      serverUrl: 'ws://server',
+      identityDir,
+      reconnectTimers: timers,
+      workspaceId: extra.workspaceId,
+    },
     build: buildReport(process.env, undefined),
     machineId: MACHINE_ID,
     identity: { token: 'token' },
@@ -733,6 +739,7 @@ function remoteConnection(
     onLinkLost,
     onTranscriptGaps,
     random,
+    now: extra.now,
     openSocket: () => {
       const active = sockets[socketIndex++]
       if (!active) throw new Error('test exhausted its fake sockets')
@@ -853,23 +860,138 @@ it('waits ten minutes per suspended dial and drains both outboxes after admissio
   }
 })
 
-it('records deletion without redial, terminal shutdown or removing queued events', async () => {
+it.each([
+  'close',
+  'http',
+] as const)('drops both outboxes on deletion via %s without stopping sessions or touching worktrees', async (signal) => {
   const harness = timerHarness()
   const socket = new FakeSocket()
   const dir = temp()
-  const { state, onTerminal, runtimeEventOutbox } = remoteConnection([socket], harness.timers, dir)
+  const { state, onTerminal, queueDrainOutbox, runtimeEventOutbox } = remoteConnection(
+    [socket],
+    harness.timers,
+    dir,
+  )
+  const worktree = temp()
+  writeFileSync(join(worktree, 'running-agent.txt'), 'unsaved work')
   try {
     void state.start()
-    socket.emit('close', WORKSPACE_DELETED_CLOSE.code)
-    state.send(retainedEvent('kept'))
-    expect(runtimeEventOutbox.pending()).toHaveLength(1)
+    state.send(retainedEvent('drop'))
+    state.send(drainReport('drop'))
+    const journal = runtimeEventOutbox.deliveryJournal(asSessionId('running-agent'))
+    journal.store('active-row')
+    journal.start('active-row')
+    if (signal === 'close') socket.emit('close', WORKSPACE_DELETED_CLOSE.code)
+    else httpAnswer(socket, 410, 'workspace_deleted')
+    state.send(retainedEvent('later'))
+    // The host can enqueue just before connection.send; the outbox itself is sealed.
+    runtimeEventOutbox.enqueue(retainedEvent('late-host-event'))
+    queueDrainOutbox.enqueue(drainReport('late-host-report'))
+    expect(runtimeEventOutbox.pending()).toEqual([])
+    expect(queueDrainOutbox.pending()).toEqual([])
+    expect(journal.read('active-row')).toMatchObject({ typingStarted: true })
     expect(state.state).toBe('deleted')
     expect(readConnectivityForTest(dir)?.state).toBe('deleted')
     expect(readDaemonHealth(dir)?.state).toBe('deleted')
     expect(onTerminal).not.toHaveBeenCalled()
     expect(harness.pending()).toEqual([])
+    expect(readdirSync(worktree)).toEqual(['running-agent.txt'])
+    expect(readFileSync(join(worktree, 'running-agent.txt'), 'utf8')).toBe('unsaved work')
   } finally {
     await state.close()
+  }
+})
+
+function drainReport(reportId: string) {
+  return {
+    type: 'runtimeQueueDrainAbandoned' as const,
+    reportId,
+    sessionId: asSessionId('running-agent'),
+    turnIds: ['turn-1'],
+    reason: 'never-live' as const,
+  }
+}
+
+function httpAnswer(socket: FakeSocket, statusCode = 404, error = 'workspace_not_found') {
+  const response = Object.assign(new EventEmitter(), { statusCode, setEncoding: vi.fn() })
+  socket.emit('unexpected-response', {}, response)
+  response.emit('data', JSON.stringify({ error }))
+  response.emit('end')
+}
+
+it("a gone link's outboxes are dropped after 24 hours and other links keep theirs", async () => {
+  let now = 1_000
+  const harness = timerHarness()
+  const sockets = Array.from({ length: 4 }, () => new FakeSocket())
+  const dir = temp()
+  const reportDir = temp()
+  const a = remoteConnection(sockets, harness.timers, dir, Math.random, {
+    workspaceId: 'ws-a',
+    now: () => now,
+    reportDir,
+  })
+  const otherTimers = timerHarness()
+  const otherSocket = new FakeSocket()
+  const b = remoteConnection([otherSocket], otherTimers.timers, temp(), Math.random, {
+    workspaceId: 'ws-b',
+  })
+  const worktree = temp()
+  writeFileSync(join(worktree, 'running-agent.txt'), 'keep my work')
+  try {
+    for (const [link, socket] of [
+      [a, sockets[0]!],
+      [b, otherSocket],
+    ] as const) {
+      void link.state.start()
+      socket.emit('open')
+      socket.message(ok)
+      link.state.send(retainedEvent(link === a ? 'event-a' : 'event-b'))
+      link.state.send(drainReport(link === a ? 'report-a' : 'report-b'))
+    }
+    const journal = a.runtimeEventOutbox.deliveryJournal(asSessionId('running-agent'))
+    journal.store('active-row')
+    journal.start('active-row')
+    sockets[0]!.emit('close', 1006)
+    for (const [index, hours] of [
+      [1, 0],
+      [2, 23],
+      [3, 24],
+    ] as const) {
+      now = 1_000 + hours * 60 * 60_000
+      harness.runNext(harness.pending()[0]!.ms)
+      httpAnswer(sockets[index]!)
+      if (hours < 24) {
+        expect(a.state.state).toBe('backoff')
+        expect(a.runtimeEventOutbox.pending()).toHaveLength(1)
+        expect(a.queueDrainOutbox.pending()).toHaveLength(1)
+      }
+    }
+    expect(a.state.state).toBe('deleted')
+    expect(readConnectivityForTest(dir)?.state).toBe('deleted')
+    expect(readDaemonHealth(dir)?.state).toBe('deleted')
+    expect(a.runtimeEventOutbox.pending()).toEqual([])
+    expect(a.queueDrainOutbox.pending()).toEqual([])
+    expect(harness.pending()).toEqual([])
+    expect(b.state.state).toBe('connected')
+    expect(b.runtimeEventOutbox.pending().map((event) => event.deliveryId)).toEqual(['event-b'])
+    expect(b.queueDrainOutbox.pending().map((report) => report.reportId)).toEqual(['report-b'])
+    expect(a.onTerminal).not.toHaveBeenCalled()
+    expect(b.onTerminal).not.toHaveBeenCalled()
+    expect(journal.read('active-row')).toMatchObject({ typingStarted: true })
+    expect(readdirSync(worktree)).toEqual(['running-agent.txt'])
+    expect(readFileSync(join(worktree, 'running-agent.txt'), 'utf8')).toBe('keep my work')
+    await a.state.close()
+    // Restarting the process cannot revive a durably deleted link.
+    const restarted = remoteConnection([], timerHarness().timers, dir, Math.random, {
+      workspaceId: 'ws-a',
+      reportDir,
+    })
+    await restarted.state.start()
+    expect(restarted.state.state).toBe('deleted')
+    await restarted.state.close()
+  } finally {
+    await a.state.close()
+    await b.state.close()
   }
 })
 

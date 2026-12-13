@@ -36,6 +36,8 @@ export interface RuntimeEventOutbox {
   settled(): Promise<void>
   /** Nothing to release: the database belongs to the daemon and closes after the last store. */
   close(): void
+  /** Drop this link's reports, preserving the delivery journal of running sessions. */
+  discard(): void
 }
 
 /** Prepare at the host boundary, including the window before transport exists.
@@ -160,6 +162,7 @@ export function createRuntimeEventOutbox(
     readonly journalId?: string
   } = {},
 ): RuntimeEventOutbox {
+  let discarded = false
   const load = (sessionId: SessionId, rowId: string): TypingRecord | undefined => {
     const row = store.readDeliveryRecord(sessionId, rowId)
     if (!row) return undefined
@@ -189,6 +192,7 @@ export function createRuntimeEventOutbox(
     retainOutcome(event.sessionId, deliveryBody(event.event))
   }
   const storeEvent = (event: DurableRuntimeEvent, valueKey?: string): void => {
+    if (discarded) return
     store.transaction(() => {
       const { stored } = store.insert({
         deliveryId: event.deliveryId,
@@ -284,5 +288,12 @@ export function createRuntimeEventOutbox(
         .map((report) => JSON.parse(report.body) as DurableRuntimeEvent),
     settled: () => Promise.resolve(),
     close() {},
+    discard() {
+      discarded = true
+      store.transaction(() => {
+        for (const report of store.list(RUNTIME_EVENT_TYPE))
+          store.remove(report.deliveryId, RUNTIME_EVENT_TYPE)
+      })
+    },
   }
 }

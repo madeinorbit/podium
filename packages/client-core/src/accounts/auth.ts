@@ -362,6 +362,10 @@ export function createAuthClient(options: {
     if (!response.ok) {
       const body = await readAuthRefusal(response)
       if (response.status === 404 && body?.error === 'workspace_not_found') {
+        // A live 404 must first be confirmed against the hosted account list.
+        // It must not enter ordinary sign-in expiry, which erases immediately.
+        if (!includeOptions)
+          throw new ReplicaGateError('workspace not found', { kind: 'auth-refused', status: 404 })
         return {
           needsAuth: true,
           authed: false,
@@ -511,6 +515,15 @@ export function createAuthClient(options: {
     if (!response.ok) throw new Error(`logout failed: ${response.status}`)
   }
 
+  async function accountWorkspaces(origin: string, bearer: string | null): Promise<unknown> {
+    const path = '/platform/workspaces'
+    const response = await request(
+      origin + path,
+      init(origin, path, bearer, {}, { cache: 'no-store' }),
+    )
+    return response.ok ? response.json() : undefined
+  }
+
   /** Workspace membership and organisation ownership are separate. A suspended
    * workspace cannot serve its own settings, so use the hosted account endpoints. */
   async function workspaceSettingsUrl(
@@ -543,7 +556,15 @@ export function createAuthClient(options: {
     return capabilities && accountPageUrl(capabilities, 'workspaces')
   }
 
-  return { fetchAuthStatus, probeAuth, checkLiveAuth, login, logout, workspaceSettingsUrl }
+  return {
+    fetchAuthStatus,
+    probeAuth,
+    checkLiveAuth,
+    login,
+    logout,
+    workspaceSettingsUrl,
+    accountWorkspaces,
+  }
 }
 
 async function readAuthRefusal(response: Response): Promise<{ error?: unknown } | null> {

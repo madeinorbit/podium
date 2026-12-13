@@ -14,16 +14,25 @@ export type WorkspaceNoticeState = { refusal: WorkspaceRefusal; settingsUrl?: st
  */
 export class WorkspaceAccess {
   private receive?: (refusal: WorkspaceRefusal, fromClose?: boolean) => void
+  private missing?: () => Promise<void>
 
   closed = (kind: 'suspended' | 'deleted') => this.receive?.({ kind }, true)
 
   /** Capture the current gate before awaiting. A late reply cannot reach a new profile. */
   async observe(request: Promise<Response>): Promise<Response> {
     const receive = this.receive
+    const missing = this.missing
     const response = await request
     if (receive && (response.status === 403 || response.status === 410)) {
       const refusal = await workspaceRefusalFromResponse(response)
       if (refusal) receive(refusal)
+    }
+    if (missing && response.status === 404) {
+      const body = await response
+        .clone()
+        .json()
+        .catch(() => undefined)
+      if (body?.error === 'workspace_not_found') await missing()
     }
     return response
   }
@@ -33,10 +42,15 @@ export class WorkspaceAccess {
     check(): Promise<LiveAuthCheck>
     settings(): Promise<string | undefined>
     resume(): void
+    /** Reuses the refused-member eraser; a 404 also confirms hosted membership ended. */
+    erase?(reason: 'deleted' | 'not-found', isCurrent: () => boolean): Promise<boolean>
   }): () => void {
     let notice: WorkspaceNoticeState | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
+    let erasing: Promise<boolean> | undefined
+    const erase = (reason: 'deleted' | 'not-found') =>
+      options.erase?.(reason, () => !stopped) ?? Promise.resolve(false)
     const check = () => {
       if (stopped || notice?.refusal.kind !== 'suspended') return
       timer = setTimeout(check, WORKSPACE_SUSPENDED_RETRY_MS)
@@ -63,6 +77,7 @@ export class WorkspaceAccess {
       if (refusal.kind === 'deleted') {
         clearTimeout(timer)
         options.show({ refusal })
+        void erase('deleted').catch(() => {})
         return
       }
       options.show(notice)
@@ -78,10 +93,23 @@ export class WorkspaceAccess {
       if (fromClose) check()
       else timer = setTimeout(check, WORKSPACE_SUSPENDED_RETRY_MS)
     }
+    this.missing = async () => {
+      if (stopped || notice?.refusal.kind === 'deleted') return
+      erasing ??= erase('not-found')
+      try {
+        if (!(await erasing) || stopped || notice?.refusal.kind === 'deleted') return
+        clearTimeout(timer)
+        notice = { refusal: { kind: 'deleted' } }
+        options.show(notice)
+      } finally {
+        erasing = undefined
+      }
+    }
     return () => {
       stopped = true
       clearTimeout(timer)
       this.receive = undefined
+      this.missing = undefined
     }
   }
 }
