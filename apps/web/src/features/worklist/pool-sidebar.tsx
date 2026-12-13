@@ -1,4 +1,5 @@
 import { useUiValue } from '@podium/client-core/react'
+import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import { type IssueNavigationModel, planReorderKeys } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { saveWorklistViewport } from '@podium/client-graph/host'
@@ -17,6 +18,7 @@ import type { SidebarRowValues } from '@podium/client-graph/worklist/sidebar-row
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { machinePathKey, type SessionId } from '@podium/model/browser'
 import * as m from 'motion/react-m'
+import { autorun } from 'mobx'
 import {
   type AnimationEvent,
   type JSX,
@@ -167,6 +169,23 @@ export function PoolSidebarUnified(): JSX.Element {
   return startup ? <StartupWorklist {...startup} /> : <FullPoolSidebarUnified />
 }
 
+/** A startup click is a task-opening intent, including its session/layout.
+ * Keep it until the canonical gesture can resolve it from the complete pool. */
+function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
+  const actions = usePoolUnifiedWork(pool)
+  useEffect(() => {
+    const ui = pool.ui
+    if (!ui) return
+    return autorun(() => {
+      const id = ui.getDevicePref(UI_STATE_KEYS.worklistOpenIntent)
+      if (!id) return
+      if (ui.selectedIssueId !== id || actions.selectIssue(id))
+        ui.setDevicePref(UI_STATE_KEYS.worklistOpenIntent, null)
+    })
+  }, [pool, actions])
+  return null
+}
+
 const FullPoolSidebarUnified = observer(function FullPoolSidebarUnified(): JSX.Element {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const pool = useWorklistPool({ releaseStartup: true })
@@ -222,6 +241,7 @@ const FullPoolSidebarUnified = observer(function FullPoolSidebarUnified(): JSX.E
   ).get()
   return (
     <WorklistProvider model={model}>
+      {pool && <StartupSelectionReplay pool={pool} />}
       <NewTaskRow />
       <WorkSearchField
         filter={{ ...input, total: count.total, hits: count.hits }}

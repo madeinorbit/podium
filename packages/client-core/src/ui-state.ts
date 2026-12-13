@@ -68,6 +68,7 @@ export const UI_STATE_KEYS = {
   issuesDisplay: 'podium.issues.display',
   /** Ordered first-viewport identities; current records supply every displayed fact. */
   worklistViewport: 'podium.worklist.viewport.v1',
+  worklistOpenIntent: 'podium.worklist.openIntent.v1',
   /** Tasks filters that follow the member: Assigned to and Show agent tasks (POD-6294). */
   issuesFilters: 'podium.issues.filters',
   /** Guided VPS onboarding lane; replicated so it survives the server-origin transfer. */
@@ -118,6 +119,7 @@ export interface UiStateRoute {
  * screen geometry, or a cursor describing what this screen displayed. */
 export const CLIENT_DEVICE_LOCAL_UI_KEYS = [
   UI_STATE_KEYS.worklistViewport,
+  UI_STATE_KEYS.worklistOpenIntent,
   // Unsent quoted passages stay with this member and workspace on this device.
   'podium.quotes.v1',
   UI_STATE_KEYS.fileScroll,

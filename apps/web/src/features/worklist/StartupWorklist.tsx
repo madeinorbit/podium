@@ -1,5 +1,6 @@
 import type { MobxPool } from '@podium/client-graph'
 import type { StartupPool } from '@podium/client-graph/host'
+import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import { here } from '@podium/client-graph/lookup'
 import { observer } from '@podium/client-graph/react'
 import { asIssueId, machinePathBasename } from '@podium/model/browser'
@@ -67,7 +68,10 @@ const StartupRow = observer(function StartupRow({ pool, id }: { pool: MobxPool; 
       tone="idle"
       phase="queued"
       active={pool.ui?.selectedIssueId === id}
-      onSelect={() => pool.ui?.setSelectedIssueId(asIssueId(id))}
+      onSelect={() => {
+        pool.ui?.setSelectedIssueId(asIssueId(id))
+        pool.ui?.setDevicePref(UI_STATE_KEYS.worklistOpenIntent, id)
+      }}
       testId="unified-issue-row"
       domMark={id}
     />

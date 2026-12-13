@@ -198,14 +198,14 @@ export function createPoolWorkActions(
     if (target && target !== runtime.ui.paneA && !target.startsWith('file:'))
       beginSwitch({ sessionId: asSessionId(target), issueId })
   }
-  const selectIssue = (id: string, paneSession?: SessionId): void => {
+  const selectIssue = (id: string, paneSession?: SessionId): boolean => {
     const clicked = sidebarView(pool).row(id)
-    if (clicked === undefined || clicked === LOADING) return
+    if (clicked === undefined || clicked === LOADING) return false
     const mission = missions(pool)
     const rootId = mission.rootFor(id)
-    if (rootId === undefined || rootId === LOADING) return
+    if (rootId === undefined || rootId === LOADING) return false
     const issueIds = mission.members(rootId)
-    if (issueIds === LOADING) return
+    if (issueIds === LOADING) return false
     const members = new Map<string, SessionView>()
     // R2 already applies resume collapse. Headless provenance remains raw;
     // it never participates in collapse or supplies a workspace pane.
@@ -268,6 +268,7 @@ export function createPoolWorkActions(
       if (paneSession) void commands.sessions.markRead(paneSession)
     })
     focus(id)
+    return true
   }
   return {
     selectIssue: (id: string, paneSession?: SessionId) =>
