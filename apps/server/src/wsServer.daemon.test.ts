@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
+import { DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { CAP_MACHINE_REPORTS_V1 } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { PairingManager } from './hub/pairing'
 import { wireDaemonSocket } from './live/gateway/daemon-socket'
@@ -298,6 +300,90 @@ describe('daemon socket auth', () => {
     )
     await ws.emit('close')
     expect(detach).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * THE FIRST FRAMES AFTER THE HANDSHAKE REPLY (POD-8655). The reply goes out before the attach,
+ * and an attach with frames queued for the machine judges them first (POD-6293), with the
+ * machine not yet linked here. A daemon answers the reply at once with its report handshake;
+ * handled in that gap, the server's answer (`machineReportsResume`) was dropped for want of a
+ * link, and the machine's reports never started.
+ */
+describe('a daemon frame that arrives while the attach judges queued frames', () => {
+  it('is handled once the machine is linked, so the report handshake is answered', async () => {
+    const store = await openTestStore(':memory:')
+    await store.machines.upsertMachine({
+      id: 'm-fenced',
+      name: 'box',
+      hostname: 'box',
+      tokenHash: sha256('tok'),
+      ownerUserId: firstAdminMemberId(),
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const machineId = asMachineId('m-fenced')
+    const machines = reg.live.machines
+    // A priority queued while the machine was away: the attach must judge it.
+    await machines.toMachine(machineId, {
+      type: 'sessionPriority',
+      sessionId: asSessionId('s-queued'),
+      priority: 0,
+      nativeView: false,
+      attached: false,
+    })
+    // The judgement is held until the test lets it go, so the gap is not a matter of timing.
+    let releaseFence!: () => void
+    const fenceHeld = new Promise<void>((resolve) => {
+      releaseFence = resolve
+    })
+    const judge = machines.fenceQueued.bind(machines)
+    const fence = vi.spyOn(machines, 'fenceQueued').mockImplementation(async (id) => {
+      await fenceHeld
+      return await judge(id)
+    })
+    // Whether the machine was linked here when each frame reached the gateway.
+    const linkedAtRoute: Array<{ type: string; linked: boolean }> = []
+    const route = reg.gateway.routeDaemonFrame.bind(reg.gateway)
+    vi.spyOn(reg.gateway, 'routeDaemonFrame').mockImplementation((peer, message, workspace) => {
+      linkedAtRoute.push({ type: message.type, linked: machines.linkedHere(machineId) })
+      return route(peer, message, workspace)
+    })
+    const ws = fakeWs()
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+
+    const hello = ws.emit(
+      'message',
+      frame({
+        type: 'peerHello',
+        v: DAEMON_WIRE_VERSION,
+        peerRole: 'machine',
+        caps: [CAP_MACHINE_REPORTS_V1],
+        credential: { kind: 'machineToken', token: 'tok', machineHint: 'm-fenced' },
+        claims: { machineId: 'm-fenced', hostname: 'box' },
+      }),
+    )
+    await vi.waitFor(() => expect(fence).toHaveBeenCalled())
+    expect(ws.sent[0]).toContain('peerHelloOk')
+    expect(machines.linkedHere(machineId)).toBe(false)
+
+    const state = ws.emit(
+      'message',
+      frame({
+        type: 'machineReportsState',
+        databaseId: 'fenced-daemon-database',
+        epoch: 0,
+        issued: 0,
+        confirmed: 0,
+        waiting: 0,
+      }),
+    )
+    releaseFence()
+    await Promise.all([hello, state])
+
+    expect(linkedAtRoute).toEqual([{ type: 'machineReportsState', linked: true }])
+    await vi.waitFor(() =>
+      expect(ws.sent.filter((sent) => sent.includes('machineReportsResume'))).toHaveLength(1),
+    )
   })
 })
 
