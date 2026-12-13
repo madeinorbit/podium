@@ -38,6 +38,7 @@ import { Session } from './modules/sessions/session'
 import { appRouter } from './router'
 import { memberFacts } from './store/fixtures/test-support'
 import { issueRowFixture } from './test-support/issue-row'
+import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import { seedSessionRow } from './test-support/session-row-seed'
 
@@ -360,7 +361,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
           })
           const principal = userCommandPrincipal(data.id, memberId, 'member')
           const caller = appRouter.createCaller({
-            registry,
+            // The edge binds a request to its data composition (POD-8186): this workspace's.
+            ...requestPartsOf(registry),
             repos,
             capability: principal.capability,
             principal,
