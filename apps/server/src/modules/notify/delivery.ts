@@ -19,24 +19,24 @@ export class NotificationDelivery {
     private readonly pushers: NotificationPushers,
   ) {}
 
-static emailEnabled(routes: PodiumSettings['notifications'], kind: MailKind) {
-  if (!routes.email || routes.emailMuted?.includes(kind)) return false
-  switch (kind) {
-    case 'mention':
-      return routes.notices.mention
-    case 'concertmaster-ask':
-      return routes.notices.concertmasterAsk
-    case 'credential-attention':
-      return routes.notices.credentialAttention
-    case 'agent-attention':
-      return true
+  static emailEnabled(routes: PodiumSettings['notifications'], kind: MailKind) {
+    if (!routes.email || routes.emailMuted?.includes(kind)) return false
+    switch (kind) {
+      case 'mention':
+        return routes.notices.mention
+      case 'concertmaster-ask':
+        return routes.notices.concertmasterAsk
+      case 'credential-attention':
+        return routes.notices.credentialAttention
+      case 'agent-attention':
+        return true
+    }
   }
-}
 
-  async notifyEmail(user: UserId, kind:MailKind,address: string, notice: AttentionNotice) {
+  async notifyEmail(user: UserId, kind: MailKind, address: string, notice: AttentionNotice) {
     if (!this.pushers.email) return
     const routes = (await this.deps.getSettings(user)).notifications
-    if (NotificationDelivery.emailEnabled(routes,kind)) await this.pushers.email(address, notice)
+    if (NotificationDelivery.emailEnabled(routes, kind)) await this.pushers.email(address, notice)
   }
 
   async notifyExternal(

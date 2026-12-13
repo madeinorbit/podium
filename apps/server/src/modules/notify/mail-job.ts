@@ -22,7 +22,8 @@ export async function queueNoticeMail(
   event: string,
   routes: Routes,
 ) {
-  if (!ctx.mail || !NotificationDelivery.emailEnabled(routes, kind) || ctx.signal.aborted) return 'done' as const
+  if (!ctx.mail || !NotificationDelivery.emailEnabled(routes, kind) || ctx.signal.aborted)
+    return 'done' as const
   return await ctx.commit(async () => {
     if (await store.database.memberWindowPresence.isVisible(store.workspaceId, user)) return
     const { state } = await store.settings.noticeMailState(user, kind)
