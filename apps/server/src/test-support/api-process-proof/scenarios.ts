@@ -591,9 +591,12 @@ async function scenario1(rig: Rig): Promise<void> {
   const durationMs = 60_000
   const end = Date.now() + durationMs
   let reports = 0
+  let savedWithinWindow = 0
+  let sentReports = 0
   let renames = 0
   const reporter = async ([daemon, sessions]: [FakeDaemon, readonly SessionId[]]) => {
     let tick = 0
+    const pending: Promise<void>[] = []
     while (Date.now() < end) {
       const started = Date.now()
       tick += 1
@@ -612,14 +615,23 @@ async function scenario1(rig: Rig): Promise<void> {
           },
         }
       })
-      try {
-        await daemon.sendReports(items)
-        reports += items.length
-      } catch (error) {
-        errors.push(`report: ${(error as Error).message.slice(0, 200)}`)
-      }
+      sentReports += items.length
+      // Pace the offered load independently of the acknowledgments. Waiting for each saved
+      // reply makes round-trip latency lower the offered rate and can falsely pass C1.
+      pending.push(
+        daemon.sendReports(items).then(
+          () => {
+            reports += items.length
+            if (Date.now() <= end) savedWithinWindow += items.length
+          },
+          (error: unknown) => {
+            errors.push(`report: ${(error as Error).message.slice(0, 200)}`)
+          },
+        ),
+      )
       await delay(Math.max(0, 100 - (Date.now() - started)))
     }
+    await Promise.all(pending)
   }
   const renamer = async (sessionId: string) => {
     let n = 0
@@ -639,6 +651,7 @@ async function scenario1(rig: Rig): Promise<void> {
     }
   }
   await Promise.all([...daemons.map(reporter), ...renamed.map(renamer)])
+  const settleMs = Math.max(0, Date.now() - end)
   await delay(2_000)
   const rows = await sessionRows(rig, driver.workspace.id, renamed)
   const finalLost = renamed.filter((id) => rows.get(id)?.name !== lastName.get(id))
@@ -654,8 +667,11 @@ async function scenario1(rig: Rig): Promise<void> {
     engine: rig.engine,
     durationMs,
     reports,
+    sentReports,
+    savedWithinWindow,
     renames,
-    reportsPerSecond: round(reports / (durationMs / 1000)),
+    reportsPerSecond: round(savedWithinWindow / (durationMs / 1000)),
+    settleMs,
   })
   check(
     '1',
@@ -664,8 +680,8 @@ async function scenario1(rig: Rig): Promise<void> {
   )
   check(
     '1',
-    reports / (durationMs / 1000) >= 19.5,
-    `saved agent-state rate ${round(reports / (durationMs / 1000))}/s (target 20/s; minimum 19.5/s)`,
+    savedWithinWindow / (durationMs / 1000) >= 19.5 && reports === sentReports,
+    `saved agent-state rate ${round(savedWithinWindow / (durationMs / 1000))}/s during the 60 s load (target 20/s; minimum 19.5/s); all ${sentReports} reports acknowledged`,
   )
   check(
     '1',

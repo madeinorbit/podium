@@ -29,6 +29,8 @@
  */
 import WebSocket from 'ws'
 import { API_SURFACE, type SurfaceRow } from '../../api-surface'
+import { plainCommands } from '../../modules/plain-command/commands'
+import { isWorkflowCommand, WORKFLOW_COMMANDS } from '../../modules/workflows/registry'
 import { appRouter } from '../../router'
 import {
   type ApiAloneAnswer,
@@ -57,6 +59,7 @@ export const LAST_ENTRIES: readonly string[] = [
   'http:POST /auth/members/revoke',
   'http:POST /auth/members/sign-out-everywhere',
   'trpc:vault.reset',
+  'trpc:auth.setEmail',
   'trpc:auth.setPassword',
   'http:POST /auth/logout',
 ]
@@ -69,6 +72,7 @@ const procedures = appRouter._def.procedures as unknown as Record<string, Proced
 
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
 function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
+  if (name === 'sessions.configure') return { sessionId: fixtures.mailAgentId, effort: 'high' }
   if (name === 'issues.mailInbox') return { id: fixtures.issueId }
   if (name === 'issues.depAdd' || name === 'issues.depRemove') {
     return { fromId: fixtures.issueId, toId: fixtures.issues.record, type: 'related' }
@@ -79,13 +83,47 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     return { id: fixtures.issueId, grantee: fixtures.granteeId, verb: 'read' }
   }
   if (name === 'auth.setDisplayName') return { displayName: 'API proof person' }
+  if (name === 'auth.setEmail') {
+    return { email: 'api-proof-person@example.com', current: 'core-test-password' }
+  }
+  if (name === 'auth.setPassword') {
+    return { current: 'core-test-password', next: 'api-proof-password' }
+  }
+  if (name === 'telemetry.recordGithubStar') return { event: 'shown', surface: 'finished_task' }
+  if (name === 'credentials.allowMachine') {
+    return {
+      credentialId: fixtures.sharedCredentialId,
+      machineId: fixtures.machineId,
+      acknowledgeDisclosure: true,
+    }
+  }
+  if (name === 'credentials.useOnMyMachines') {
+    return { harness: 'claude-code', fingerprint: 'api-proof-unused-account', enabled: false }
+  }
   const procedure = procedures[name]
-  const inputs = (procedure?._def.inputs ?? []) as readonly Parameters<typeof sampleOf>[0][]
+  // Plain write adapters deliberately expose an opaque parser so authorization runs before
+  // validation. Read their declared schema from the registry; sampling the adapter sends {}.
+  const plain = plainCommands().lookup(name)?.registration
+  const workflow = name.startsWith('workflows.') ? name.slice('workflows.'.length) : ''
+  const declared = plain
+    ? 'contract' in plain
+      ? plain.contract.input
+      : plain.def.input
+    : isWorkflowCommand(workflow)
+      ? WORKFLOW_COMMANDS[workflow].contract.input
+      : undefined
+  const inputs = (declared ? [declared] : (procedure?._def.inputs ?? [])) as readonly Parameters<
+    typeof sampleOf
+  >[0][]
   if (inputs.length === 0) return undefined
   // A schema the sampler cannot read (no `_def`) adds nothing: the procedure answers its refusal.
   // Issue contracts call their target `id`; the session and machine contracts call theirs
   // `sessionId` and `machineId`. Resolve that family-specific key to the same seeded record.
-  const known = name.startsWith('issues.') ? { ...fixtures, id: fixtures.issueId } : fixtures
+  const known = {
+    ...fixtures,
+    ...(name.startsWith('issues.') ? { id: fixtures.issueId } : {}),
+    credentialId: fixtures.sharedCredentialId,
+  }
   const samples = inputs.map((schema) =>
     (schema as { _def?: unknown })?._def === undefined ? {} : sampleOf(schema, known),
   )
@@ -126,6 +164,8 @@ interface EdgeRequest {
   readonly body?: (fixtures: ApiAloneFixtures) => unknown
   /** Sent without the person's sign-in. */
   readonly anonymous?: true
+  /** Check that the generated link carries this invitation's token, then compare its path/token. */
+  readonly invitationLink?: true
   /**
    * The answer is the answering process's own (`/version`, the operator's routes): its status
    * is compared, its body is not, and the reason is printed with the row.
@@ -178,29 +218,36 @@ export const EDGE_REQUESTS: Readonly<Record<string, EdgeRequest>> = {
   })),
   'http:GET /auth/members/list': get('/auth/members/list'),
   'http:GET /auth/members/directory': get('/auth/members/directory'),
-  'http:POST /auth/members/invite': post('/auth/members/invite', () => ({
-    email: 'invitee@example.com',
-    role: 'member',
-  })),
+  'http:POST /auth/members/invite': {
+    ...post('/auth/members/invite', () => ({ email: 'invitee@example.com', role: 'member' })),
+    invitationLink: true,
+  },
   'http:POST /auth/members/role': post('/auth/members/role', (fixtures) => ({
-    memberId: fixtures.granteeId,
+    id: fixtures.granteeId,
+    current: 'core-test-password',
     role: 'member',
   })),
-  'http:POST /auth/members/recovery': post('/auth/members/recovery', (fixtures) => ({
-    memberId: fixtures.granteeId,
-  })),
+  'http:POST /auth/members/recovery': {
+    ...post('/auth/members/recovery', (fixtures) => ({
+      id: fixtures.granteeId,
+      current: 'core-test-password',
+    })),
+    invitationLink: true,
+  },
   'http:POST /auth/members/revoke': post('/auth/members/revoke', (fixtures) => ({
-    memberId: fixtures.granteeId,
+    id: fixtures.granteeId,
   })),
   'http:POST /auth/members/disable': post('/auth/members/disable', (fixtures) => ({
-    memberId: fixtures.granteeId,
+    id: fixtures.granteeId,
+    current: 'core-test-password',
   })),
   'http:POST /auth/members/enable': post('/auth/members/enable', (fixtures) => ({
-    memberId: fixtures.granteeId,
+    id: fixtures.granteeId,
+    current: 'core-test-password',
   })),
   'http:POST /auth/members/sign-out-everywhere': post(
     '/auth/members/sign-out-everywhere',
-    (fixtures) => ({ memberId: fixtures.granteeId }),
+    (fixtures) => ({ id: fixtures.granteeId }),
   ),
   'http:GET /auth/admin/viewer': get('/auth/admin/viewer'),
   'http:POST /auth/admin/setup/finish': post('/auth/admin/setup/finish', () => ({})),
@@ -429,8 +476,35 @@ function rowOf(
         source: 'sampled',
         row: {
           entry: surface.entry,
-          cases: [fromSchema(name)],
-          send: (to, input) => sendProcedure(to, name, type, input),
+          cases: [
+            {
+              ...fromSchema(name),
+              ...(name === 'vault.status'
+                ? { name: 'vault state (the key file path belongs to each copied state folder)' }
+                : {}),
+            },
+          ],
+          send: async (to, input) => {
+            const answer = await sendProcedure(to, name, type, input)
+            if (name !== 'vault.status' || answer.status !== 200) return answer
+            const body = answer.body as { result: { data: { keyPath: string | null } } }
+            const data = body.result.data
+            if (data.keyPath !== null && !data.keyPath.endsWith('/vault.key'))
+              throw new Error(`unexpected vault key path: ${data.keyPath}`)
+            return {
+              ...answer,
+              body: {
+                ...body,
+                result: {
+                  ...body.result,
+                  data: {
+                    ...data,
+                    keyPath: data.keyPath === null ? null : '<state folder>/vault.key',
+                  },
+                },
+              },
+            }
+          },
         },
       }
     }
@@ -469,7 +543,9 @@ function rowOf(
             {
               name: request.perProcess
                 ? `${request.method} (its body is per process: ${request.perProcess})`
-                : request.method,
+                : request.invitationLink
+                  ? `${request.method} (link origin belongs to the answering server; token must match)`
+                  : request.method,
               input: (fixtures) => ({
                 path: request.path(fixtures),
                 body: request.body?.(fixtures),
@@ -499,6 +575,16 @@ function rowOf(
               liveDials.set(surface.entry, direct)
             }
             const answer = await send(to.route.httpUrl)
+            if (request.invitationLink && answer.status === 200) {
+              const body = answer.body as { url: string; invite: { token: string } }
+              const url = new URL(body.url)
+              if (!body.invite.token || url.hash !== `#invite=${body.invite.token}`)
+                throw new Error('the invitation link does not carry its invitation token')
+              return {
+                ...answer,
+                body: { ...body, url: { pathname: url.pathname, token: body.invite.token } },
+              }
+            }
             return request.perProcess ? { status: answer.status, body: '<per-process>' } : answer
           },
         },

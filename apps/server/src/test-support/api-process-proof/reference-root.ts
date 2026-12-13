@@ -19,6 +19,7 @@ if (import.meta.main) {
   const handle = await startServer({
     port: 0,
     mode: 'hosted',
+    identityWithoutSeamForTests: true,
     trustedProxyHops: 1,
     apiAndMachineInOneProcessForTests: true,
   })
