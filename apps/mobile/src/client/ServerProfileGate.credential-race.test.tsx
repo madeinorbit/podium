@@ -16,6 +16,7 @@ const seams = vi.hoisted(() => ({
   credentials: new Map<string, string>(),
   deleteCredential: vi.fn<(profileId: string) => Promise<void>>(),
   erase: vi.fn(async () => {}),
+  erasePrincipal: vi.fn(async (_principal: string) => {}),
   durableProfiles: null as ServerProfileState | null,
   getCredential: vi.fn<(profileId: string) => Promise<string | null>>(),
   getInitialUrl: vi.fn<() => Promise<string | null>>(),
@@ -162,7 +163,9 @@ vi.mock('./auth', () => ({
   fetchAuthStatus: seams.authStatus,
   probeAuth: seams.probeAuth,
   workspaceSettingsUrl: async () => undefined,
+  accountWorkspaces: async () => undefined,
 }))
+vi.mock('./account-data', () => ({ mobileAccountEraser: { erase: seams.erasePrincipal } }))
 vi.mock('./shell', () => ({ useMobileShell: () => ({ eraseLocalData: seams.erase }) }))
 vi.mock('./hooks', () => ({
   useHttpOrigin: () => 'https://a.example',
@@ -371,6 +374,7 @@ beforeEach(() => {
   seams.logout.mockReset()
   seams.logout.mockResolvedValue(undefined)
   seams.erase.mockClear()
+  seams.erasePrincipal.mockClear()
   seams.saveProfiles.mockReset()
   seams.saveProfiles.mockImplementation(async (state) => {
     seams.durableProfiles = state
@@ -442,20 +446,30 @@ it.each([
       </AuthGate>
     </ServerProfileGate>,
   )
-  await screen.findByText(
-    state === 'active'
-      ? 'APP-READY'
-      : state === 'suspended'
-        ? 'This workspace is suspended.'
-        : 'This workspace was deleted.',
-  )
-  expect(requests).toEqual([
+  if (state === 'deleted') {
+    await waitFor(() =>
+      expect(seams.erasePrincipal).toHaveBeenCalledExactlyOnceWith(
+        JSON.stringify([profile.syncBoundaryId, profile.memberId]),
+      ),
+    )
+    await waitFor(() => expect(seams.deleteCredential).toHaveBeenCalledExactlyOnceWith('profile-a'))
+    expect(seams.durableProfiles?.profiles.find((row) => row.id === 'profile-a')).toMatchObject({
+      httpOrigin: profile.httpOrigin,
+      signedOut: true,
+    })
+    expect(seams.credentials.get('profile-b')).toBe('token-b')
+    expect(screen.queryByText('APP-READY')).toBeNull()
+  } else {
+    await screen.findByText(state === 'active' ? 'APP-READY' : 'This workspace is suspended.')
+    expect(seams.erasePrincipal).not.toHaveBeenCalled()
+    expect(seams.deleteCredential).not.toHaveBeenCalled()
+  }
+  expect(requests.slice(0, 3)).toEqual([
     ['/version', 'workspace', null],
     ['/auth/status', 'workspace', null],
     ['/auth/status', 'workspace', 'Bearer token-a'],
   ])
   expect(seams.erase).not.toHaveBeenCalled()
-  expect(seams.deleteCredential).not.toHaveBeenCalled()
 })
 
 it('keeps the manual server address labelled before and after editing', async () => {

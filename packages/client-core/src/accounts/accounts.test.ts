@@ -238,7 +238,7 @@ describe('one sign-in decision for both credential deliveries', () => {
   it.each([
     'browser',
     'native',
-  ] as const)('maps a workspace 404 to lost access on boot and reconnect with %s credentials', async (delivery) => {
+  ] as const)('denies a workspace 404 on boot and awaits confirmation on reconnect with %s credentials', async (delivery) => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (url) => {
       if (String(url).endsWith('/platform/sign-in-options')) {
         return new Response(null, { status: 503 })
@@ -252,8 +252,8 @@ describe('one sign-in decision for both credential deliveries', () => {
       status: denied,
     })
     expect(await client.checkLiveAuth('https://a.example', 'token', 'ws_a')).toMatchObject({
-      kind: 'expired',
-      status: denied,
+      kind: 'unreachable',
+      cause: { failure: { kind: 'auth-refused', status: 404 } },
     })
     expect(fetch).toHaveBeenCalledTimes(3)
     const [url, init] = fetch.mock.calls[1] ?? []
