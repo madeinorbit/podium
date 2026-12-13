@@ -46,7 +46,7 @@ export interface PoolHost {
     onError: (error: Error) => void,
   ): () => void
   /** null while the graph loads; a rebuild wakes existing readers. */
-  usePool(): MobxPool | null
+  usePool(options?: { readonly releaseStartup?: boolean }): MobxPool | null
   useStartupPool(): StartupPool | null
   /** The pool when called, for an action: subscribes the caller to nothing. */
   usePoolNow(): () => MobxPool | null
@@ -246,15 +246,16 @@ export function createPoolHost({
     return current.pool !== null && deferred.startup?.pool === current.pool ? deferred : current
   }
 
-  function usePool(): MobxPool | null {
+  function usePool(options?: { readonly releaseStartup?: boolean }): MobxPool | null {
     const runtime = useClientRuntime()
     const slot = slotFor(runtime)
     const pool = usePublication().pool
+    const releaseStartup = options?.releaseStartup ?? false
     useEffect(() => {
       // The completed tree has committed: its observers now own the fields
       // that startup retained while the old viewport accepted input.
-      if (pool && slot.handle?.pool === pool) slot.handle.startup?.release?.()
-    }, [pool, slot])
+      if (releaseStartup && pool && slot.handle?.pool === pool) slot.handle.startup?.release?.()
+    }, [pool, slot, releaseStartup])
     return pool
   }
 

@@ -169,7 +169,7 @@ export function PoolSidebarUnified(): JSX.Element {
 
 const FullPoolSidebarUnified = observer(function FullPoolSidebarUnified(): JSX.Element {
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const pool = useWorklistPool()
+  const pool = useWorklistPool({ releaseStartup: true })
   const state = usePoolLayoutState()
   const model = pool ? worklistView(pool) : null
   // The sidebar is personal on a shared instance (POD-6294): the always-on

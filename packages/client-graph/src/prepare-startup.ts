@@ -9,14 +9,24 @@ export function prepareStartup(
   pool: MobxPool,
   yieldToHost: () => Promise<void>,
   options: { readonly header?: boolean; readonly issueIds: readonly string[] },
-): { ready: Promise<void>; dispose(): void } {
+): { ready: Promise<void>; release(): Promise<void>; dispose(): void } {
   const stops: (() => void)[] = []
   let disposed = false
+  let releasing: Promise<void> | undefined
   const dispose = () => {
-    if (disposed) return
     disposed = true
-    for (const stop of stops.reverse()) stop()
-    stops.length = 0
+    while (stops.length) stops.pop()?.()
+  }
+  const release = (): Promise<void> => {
+    if (releasing) return releasing
+    disposed = true
+    releasing = Promise.resolve().then(async () => {
+      while (stops.length) {
+        for (let at = 0; at < 32 && stops.length; at++) stops.pop()?.()
+        if (stops.length) await yieldToHost()
+      }
+    }).catch((error) => { dispose(); throw error })
+    return releasing
   }
   const retain = (stop: () => void) => {
     if (disposed) stop()
@@ -86,5 +96,5 @@ export function prepareStartup(
       dispose()
       throw error
     })
-  return { ready, dispose }
+  return { ready, release, dispose }
 }

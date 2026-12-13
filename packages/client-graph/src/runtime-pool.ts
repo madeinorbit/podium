@@ -546,8 +546,7 @@ export function createRuntimeWorklistPool(
               return startupCompletion
             },
             release(): void {
-              warmFields?.dispose()
-              warmFields = undefined
+              void warmFields?.release().catch(() => warmFields?.dispose())
               stopWarmList?.()
               stopWarmList = undefined
             },
