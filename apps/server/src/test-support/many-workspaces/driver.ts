@@ -371,7 +371,14 @@ export class FakeDaemon {
         timeoutMs?: number,
       ) => this.log.waitFor(matches, timeoutMs, from),
     }
-    await this.reports.attach(link)
+    await this.reports.attach(link).catch((error: unknown) => {
+      throw new Error(
+        `machine ${this.workspace.machineId} report handshake: ${String(error)}; frames: ${this.log.frames
+          .slice(from)
+          .map((frame) => frame.type)
+          .join(',')}; closes: ${JSON.stringify(this.closes)}`,
+      )
+    })
     const saved = await this.reports.send(inventoryValueItems(fixtureInventory()))
     this.confirmedReport = Math.max(this.confirmedReport, saved.through)
     link.send({

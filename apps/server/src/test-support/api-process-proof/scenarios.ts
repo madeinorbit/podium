@@ -51,7 +51,7 @@ import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { composeWorkspaceLedger } from '../../ledger-composition'
-import { LIVE_CONSTRUCTORS, type LiveCensus } from '../../live/live-census'
+import { LIVE_CONSTRUCTORS } from '../../live/live-census'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { StoreDatabase, storeWakeUpOptions } from '../../store'
@@ -244,7 +244,7 @@ async function seedCorpus(
         return typeof value === 'function' ? value.bind(target) : value
       },
     })
-    const seeded = await seedCorpusSessions(withMachine)
+    const seeded = await store.transact(async () => await seedCorpusSessions(withMachine))
     if (!selfHosted) await database.releaseWorkspace(workspace.id)
     return { sessions: seeded.corpus.sessions.length, planted: seeded.planted }
   } finally {
@@ -379,6 +379,13 @@ async function startRig(options: RigOptions): Promise<Rig> {
           fleet.held.get(fleet.second.machineId),
         )
       : undefined
+    if (selfHosted) {
+      for (const driver of drivers) {
+        driver.client.caller = '127.0.0.1'
+        driver.daemon.caller = '127.0.0.1'
+      }
+      if (secondDaemon) secondDaemon.caller = '127.0.0.1'
+    }
     const sqlite = selfHosted ? openDatabase(location, { readOnly: true }) : undefined
     const pg = database ? connectPgTest(database.url, 2) : undefined
     const rig: Rig = {
@@ -422,13 +429,17 @@ async function startRig(options: RigOptions): Promise<Rig> {
         return `${driver.workspace.id}: ${(error as Error).message.slice(0, 300)}`
       }
     })
-    if (secondDaemon) await secondDaemon.connect()
     const failed = visits.filter(Boolean)
     check(
       'setup',
       failed.length === 0,
       `${drivers.length - failed.length}/${drivers.length} first visits through the router${failed.length ? `: ${failed.slice(0, 3).join('; ')}` : ''}`,
     )
+    if (failed.length > 0) throw new Error(`first visit failed: ${failed.join('; ')}`)
+    if (secondDaemon)
+      await secondDaemon.connect().catch((error: unknown) => {
+        throw new Error(`the second machine did not link: ${String(error)}`)
+      })
     return rig
   } catch (error) {
     if (failedStartCleanup) await failedStartCleanup().catch(() => undefined)
@@ -470,11 +481,9 @@ async function apiHoldsNothing(rig: Rig, scenario: string): Promise<void> {
   const heaps: Record<string, unknown> = {}
   for (const api of rig.apis()) {
     // The self-hosted server's parent process is the api process; its machine child is not it.
-    const census = (await (await fetch(`${api.url}/version`)).json()) as {
-      process?: { liveCensus?: LiveCensus; liveHost?: { loaded: number } | null }
-    }
-    const live = census.process?.liveCensus
-    if (census.process?.liveHost === undefined || (census.process.liveHost?.loaded ?? 0) !== 0)
+    const heap = await api.heapClasses(LIVE_CLASSES)
+    const live = heap.liveCensus
+    if (heap.loadedLiveCompositions !== 0)
       problems.push(`${api.name}: loaded live compositions were not reported as zero`)
     if (!live) problems.push(`${api.name}: no live census`)
     else {
@@ -484,7 +493,6 @@ async function apiHoldsNothing(rig: Rig, scenario: string): Promise<void> {
       }
       for (const timer of live.armedTimers) problems.push(`${api.name} holds ${timer} armed`)
     }
-    const heap = await api.heapClasses(LIVE_CLASSES)
     heaps[api.name] = heap.instances
     for (const [name, count] of Object.entries(heap.instances)) {
       if (count !== 0) problems.push(`${api.name}'s heap holds ${count} ${name} (${heap.format})`)
@@ -624,12 +632,12 @@ async function scenario1(rig: Rig): Promise<void> {
   })
   check(
     '1',
-    errors.length === 0,
+    errors.length === 0 && renames > 0 && reports > 0,
     `no error: ${errors.length ? errors.slice(0, 3).join('; ') : `${renames} renames, ${reports} agent-state reports in 60 s`}`,
   )
   check(
     '1',
-    lostReads.length === 0,
+    lostReads.length === 0 && renames > 0,
     `every rename read back from its row: ${lostReads.length ? lostReads.slice(0, 3).join('; ') : `${renames}/${renames}`}`,
   )
   check(
@@ -937,6 +945,11 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
     new FakeDaemon(fleet.second, url, driver.isolation),
     fleet.held.get(fleet.second.machineId),
   )
+  if (selfHosted) {
+    driver.client.caller = '127.0.0.1'
+    driver.daemon.caller = '127.0.0.1'
+    second.caller = '127.0.0.1'
+  }
   await driver.daemon.connect()
   await second.connect()
   await driver.client.signIn()
@@ -1491,6 +1504,8 @@ async function runScenario(name: string, engine: Engine, out: string): Promise<v
   } finally {
     if (rig) await stopRig(rig).catch((error: unknown) => check('end', false, String(error)))
     number(`${name}_${engine}_ms`, round(performance.now() - started))
+    if (existsSync(join(root, 'logs')))
+      cpSync(join(root, 'logs'), join(out, `${engine}-${name}-logs`), { recursive: true })
     rmSync(root, { recursive: true, force: true })
     writeResult(out, `api-process-proof ${engine} ${name}`)
     enginePrefix = ''
