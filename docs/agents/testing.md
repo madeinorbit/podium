@@ -577,15 +577,20 @@ called once) and the refusal to provision A again, and B's rows in every table t
 The proof that an `api` process holds no session, terminal or machine connection (POD-8169).
 **Run it for release validation and for any change to what `apps/server/src/live/` may be
 reached from** (the boundary in `scripts/api-boundary.ts`, the roots it walks, a request
-handler that starts to need a live object). Run it only on an agent VM, one part at a time.
+handler that starts to need a live object). Run it only on an agent VM, one command at a time.
 
 ```bash
 bun run test:api-process-proof -- --out=/tmp/api-proof
 ```
 
-This command runs the surface and scenarios on Postgres, then on SQLite, then C0's slow
-reader, sequentially. `run.json` records every exit code and elapsed time, and the command
-fails if a part fails or the total exceeds 30 minutes. `--engine=pg` or `--engine=sqlite`
+The surface and scenarios run on Postgres, then SQLite. C0's isolated TCP fixture and
+100 KiB/s reader run alongside the correctness checks; they use no database or workspace
+server. C0 must pass and finish before C6/C7's timing probes: the command asserts that
+barrier and fails if it misses. Every C0 byte, rate and disconnect check is retained.
+`run.json` records the overlap, barrier, each part's start/finish and its own duration.
+The command fails if a part fails or the total exceeds 30 minutes. PostgreSQL C1–5 results are in
+`scenarios-pg/result.json`, C6/C7 in `scenarios-pg-latency/result.json`.
+`--engine=pg` or `--engine=sqlite`
 runs a diagnostic subset and marks the report incomplete. Real-daemon and fresh-installer
 evidence, and the deliberately broken boundary fixture, are recorded separately on the issue.
 

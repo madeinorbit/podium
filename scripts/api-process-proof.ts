@@ -1,4 +1,4 @@
-/** The api process proof, sequentially on an agent VM. Results survive failing parts. */
+/** One VM call: isolated C0 overlaps correctness work, then finishes before C6/C7. */
 import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,16 +18,42 @@ const engines = engine === undefined ? ['pg', 'sqlite'] : [engine]
 const out = resolve(option('out') ?? join(tmpdir(), `api-process-proof-${Date.now()}`))
 mkdirSync(out, { recursive: true })
 const started = performance.now()
-const parts: { name: string; code: number; ms: number }[] = []
+interface Part {
+  name: string
+  code: number
+  ms: number
+  startedMs: number
+  finishedMs: number
+}
+const parts: Part[] = []
+let slowReaderPart: Part | undefined
+let slowReaderBeforeLatency:
+  | { pass: boolean; reachedMs: number; readerFinishedMs: number }
+  | undefined
 const summary = () => {
   const ms = Math.round(performance.now() - started)
-  const complete = engine === undefined
-  const expectedParts = engines.length * 2 + (engines.includes('pg') ? 1 : 0)
-  const passed = parts.length === expectedParts && parts.every((part) => part.code === 0)
+  const expectedParts = engines.length * 2 + (engines.includes('pg') ? 2 : 0)
+  const complete = engine === undefined && parts.length === expectedParts
+  const passed =
+    parts.length === expectedParts &&
+    parts.every((part) => part.code === 0) &&
+    (!engines.includes('pg') || slowReaderBeforeLatency?.pass === true)
   const withinBudget = ms < 30 * 60_000
   writeFileSync(
     join(out, 'run.json'),
-    JSON.stringify({ complete, passed, withinBudget, ms, parts }, null, 2),
+    JSON.stringify(
+      {
+        complete,
+        passed,
+        withinBudget,
+        ms,
+        overlap: 'isolated C0 alongside correctness work only',
+        slowReaderBeforeLatency,
+        parts,
+      },
+      null,
+      2,
+    ),
   )
   return { complete, passed, withinBudget, ms }
 }
@@ -52,10 +78,36 @@ async function run(name: string, command: string[], env: Record<string, string>)
   process.removeListener('SIGINT', forward)
   process.removeListener('SIGTERM', forward)
   const ms = Math.round(performance.now() - before)
-  parts.push({ name, code, ms })
+  const part = {
+    name,
+    code,
+    ms,
+    startedMs: Math.round(before - started),
+    finishedMs: Math.round(performance.now() - started),
+  }
+  parts.push(part)
   summary()
   console.log(`PROOF END ${name} exit=${code} ms=${ms}`)
+  return part
 }
+
+// C0 has its own TCP fixture, router and throttled reader: no database or workspace server.
+// Keep its full byte/rate/check workload, and prove it is finished before latency probes.
+const slowReader = engines.includes('pg')
+  ? run(
+      'slow-reader',
+      [
+        '--no-env-file',
+        '--conditions=@podium/source',
+        'apps/server/src/test-support/api-process-proof/slow-reader.ts',
+        `--out=${out}`,
+      ],
+      {},
+    ).then((part) => {
+      slowReaderPart = part
+      return part
+    })
+  : undefined
 
 for (const selected of engines) {
   await run(
@@ -75,24 +127,38 @@ for (const selected of engines) {
       '--no-env-file',
       '--conditions=@podium/source',
       'apps/server/src/test-support/api-process-proof/scenarios.ts',
-      'all',
+      selected === 'pg' ? '1,2,3,4,5' : 'all',
       `--engine=${selected}`,
       `--out=${join(out, `scenarios-${selected}`)}`,
     ],
     {},
   )
-}
-if (engines.includes('pg')) {
-  await run(
-    'slow-reader',
-    [
-      '--no-env-file',
-      '--conditions=@podium/source',
-      'apps/server/src/test-support/api-process-proof/slow-reader.ts',
-      `--out=${out}`,
-    ],
-    {},
-  )
+  if (selected === 'pg' && slowReader) {
+    const reachedMs = Math.round(performance.now() - started)
+    const alreadyFinished = slowReaderPart !== undefined
+    const reader = await slowReader
+    slowReaderBeforeLatency = {
+      pass: alreadyFinished && reader.code === 0 && reader.finishedMs <= reachedMs,
+      reachedMs,
+      readerFinishedMs: reader.finishedMs,
+    }
+    if (!slowReaderBeforeLatency.pass)
+      console.error('PROOF FAIL C0 did not pass and finish before the C6/C7 barrier')
+    summary()
+    // Even a failed barrier cannot leave the reader running beside a latency measurement.
+    await run(
+      'scenarios-pg-latency',
+      [
+        '--no-env-file',
+        '--conditions=@podium/source',
+        'apps/server/src/test-support/api-process-proof/scenarios.ts',
+        '6,7',
+        '--engine=pg',
+        `--out=${join(out, 'scenarios-pg-latency')}`,
+      ],
+      {},
+    )
+  }
 }
 const result = summary()
 console.log(
