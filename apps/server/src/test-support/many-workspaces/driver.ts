@@ -53,8 +53,9 @@ import WebSocket from 'ws'
 import type { AppRouter } from '../../router'
 import { WORKSPACE_ID_HEADER, WORKSPACE_QUERY } from '../../workspace-edge'
 import { fixtureInventory } from '../daemon-inventory'
-import { daemonReportHistory, inventoryValueItems } from '../machine-reports'
+import { inventoryValueItems } from '../machine-reports'
 import { markersIn, type ProvisionedWorkspace } from './provision'
+import { HarnessReportSender } from './report-sender'
 
 const DAEMON_CAPS = [
   CAP_MACHINE_COMMANDS_V1,
@@ -230,7 +231,7 @@ export class FakeDaemon {
     private readonly routerUrl: () => string,
     private readonly isolation: Isolation,
   ) {
-    this.reports = daemonReportHistory(`mw-database-${workspace.marker}`)
+    this.reports = new HarnessReportSender(`mw-database-${workspace.marker}`)
     this.caller = callerAddressOf(workspace.index)
   }
 
@@ -364,7 +365,10 @@ export class FakeDaemon {
     socket.once('close', (code, reason) => {
       this.closes.push({ code, reason: reason.toString(), at: Date.now() })
       this.log.wake()
-      if (this.socket === socket) this.socket = undefined
+      if (this.socket === socket) {
+        this.socket = undefined
+        this.reports.linkDown()
+      }
       if (this.keepLinked) this.scheduleRedial()
     })
     const link = {
@@ -428,6 +432,7 @@ export class FakeDaemon {
   }
 
   private onFrame(frame: ControlMessage): void {
+    this.reports.receive(frame)
     if (frame.type === 'machineSessionsHeldRequest') {
       const { sessionId } = this.workspace
       const held = [...new Set([...(this.heldSessions ?? [sessionId]), ...this.startedSessions])]
