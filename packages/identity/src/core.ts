@@ -11,6 +11,7 @@ import { deviceSignInOperations } from './device-sign-ins'
 import { createMembershipEngine } from './membership/engine'
 import { deleteExpiredInvitations, liveMembershipsOfAccount } from './membership/statements'
 import { workspaceIdentity } from './membership/workspace'
+import { retireSessionCookie } from './retired-cookies'
 import { CLIENT_ADDRESS_HEADER, createRuntime, type Runtime } from './runtime'
 import { signInOperations } from './sign-in'
 import { accountForAuthentication, deleteExpiredCodes } from './statements'
@@ -77,6 +78,15 @@ export async function buildIdentity(
       const configuration = runtime.configurationFor(facts)
       if (!configuration) {
         return Response.json({ error: 'https_required' }, { status: 400 })
+      }
+      const origin = request.headers.get('origin')
+      if (
+        config.hosts.kind === 'fixed' &&
+        origin !== null &&
+        origin !== configuration.origin &&
+        origin !== config.hosts.appOrigin
+      ) {
+        return new Response(null, { status: 403 })
       }
       // The library learns the client address from the facts alone.
       const headers = new Headers(request.headers)
@@ -152,7 +162,7 @@ export async function buildIdentity(
         headers,
         ...(hasBody ? { body: await request.arrayBuffer() } : {}),
       })
-      return await runtime.transaction(async () => {
+      const response = await runtime.transaction(async () => {
         if (path === '/reset-password' && request.method === 'POST') {
           const body: unknown = await forwarded
             .clone()
@@ -178,6 +188,8 @@ export async function buildIdentity(
         }
         return await configuration.auth.handler(forwarded)
       })
+      retireSessionCookie(config.hosts, response.headers)
+      return response
     }
   }
   return { core, runtime }

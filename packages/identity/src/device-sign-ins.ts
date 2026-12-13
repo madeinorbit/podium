@@ -1,4 +1,5 @@
 /** Device sign-ins: list, end, create (specification, section 2.7). No token and no hash leaves here. */
+import { retireSessionCookie } from './retired-cookies'
 import type { Runtime } from './runtime'
 import { signToken } from './secrets'
 import {
@@ -88,6 +89,7 @@ export function deviceSignInOperations(runtime: Runtime): DeviceSignInOperations
           'set-cookie',
           runtime.sessionCookie(configuration, session.token, session.expiresAt),
         )
+        retireSessionCookie(runtime.config.hosts, headers)
       }
       return {
         deviceSignInId: session.id,

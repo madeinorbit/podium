@@ -264,8 +264,8 @@ export interface IdentityConfig {
 export type HostPolicy =
   /** Any host over HTTPS, and plain HTTP only on a same-machine connection. Cookies are host-only. */
   | { kind: 'self-hosted' }
-  /** One sign-in origin and a cookie shared by its subdomains. */
-  | { kind: 'fixed'; authUrl: string; appOrigin: string; cookieDomain: string }
+  /** One sign-in origin. Cookies are host-only on its API host. */
+  | { kind: 'fixed'; authUrl: string; appOrigin: string }
 ```
 
 The two editions:
@@ -380,7 +380,7 @@ Because the library no longer sees the caller's origin, the server checks it fir
 
 Plain HTTP on a same-machine connection is the all-in-one app talking to its embedded server. A browser or the `podium` command on the same machine reaches the same listener and is treated the same: the server cannot tell them apart and none of them crosses a network. This is listed for the coordinator (section 17, question 2).
 
-For `hosts.kind = 'fixed'` there is one configuration, as the cloud has today: base address `authUrl`, trusted origin `appOrigin`, a secure cookie shared across `cookieDomain`.
+For `hosts.kind = 'fixed'` there is one configuration: base address `authUrl`, trusted origin `appOrigin`, and a secure, host-only cookie on the API host. The app uses credentialed requests to the API; it does not need the cookie on its own host. Hosted environments use separate API hosts, signing secrets and databases. No parent-domain cookie is issued.
 
 Direct library calls that pass a request set `asResponse: false` (spike, P6).
 

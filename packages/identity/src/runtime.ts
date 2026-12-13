@@ -15,6 +15,7 @@ import { bearer } from 'better-auth/plugins/bearer'
 import { type AnnouncedChange, announceChange } from './change-notices'
 import { hashedSessionTokens, type LibraryAdapter } from './hashed-session-tokens'
 import { accountMailLink } from './mail-links'
+import { retireSessionCookie } from './retired-cookies'
 import { pgIdentityTables } from './schema/pg'
 import { sqliteIdentityTables } from './schema/sqlite'
 import { signToken } from './secrets'
@@ -64,7 +65,6 @@ export interface Configuration {
   readonly cookie: {
     readonly name: string
     readonly secure: boolean
-    readonly domain: string | undefined
   }
 }
 
@@ -235,7 +235,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
     baseURL: string
     trustedOrigins: string[]
     secure: boolean
-    cookieDomain?: string
   }): BetterAuthOptions {
     return {
       baseURL: variant.baseURL,
@@ -354,9 +353,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
                 generateId: ({ model }: { model: string }) => config.generateId?.(model) ?? false,
               },
             }
-          : {}),
-        ...(variant.cookieDomain
-          ? { crossSubDomainCookies: { enabled: true, domain: variant.cookieDomain } }
           : {}),
         defaultCookieAttributes: { secure: variant.secure, httpOnly: true, sameSite: 'lax' },
       },
@@ -528,7 +524,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       cookie: {
         name: context.authCookies.sessionToken.name,
         secure: variant.secure,
-        domain: variant.cookieDomain,
       },
     }
   }
@@ -554,7 +549,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
             baseURL: config.hosts.authUrl,
             trustedOrigins: [config.hosts.appOrigin],
             secure: true,
-            cookieDomain: config.hosts.cookieDomain,
           }),
         ]
 
@@ -583,9 +577,11 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
         headers: input.headers,
         body: JSON.stringify({ token: input.token }),
       })
-      return await verificationScope.run(input, () =>
+      const response = await verificationScope.run(input, () =>
         transaction(() => configuration.auth.handler(request)),
       )
+      retireSessionCookie(config.hosts, response.headers)
+      return response
     },
     async callLibrary(configuration, call) {
       const headers = new Headers()
@@ -605,6 +601,7 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       const response = await deviceScope.run(store, () =>
         transaction(() => configuration.auth.handler(request)),
       )
+      retireSessionCookie(config.hosts, response.headers)
       return { response, created: store.created }
     },
     sessionCookie(configuration, token, expiresAt) {
@@ -612,7 +609,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       return [
         `${configuration.cookie.name}=${encodeURIComponent(signToken(token, config.secret))}`,
         `Max-Age=${maxAge}`,
-        ...(configuration.cookie.domain ? [`Domain=${configuration.cookie.domain}`] : []),
         'Path=/',
         'HttpOnly',
         ...(configuration.cookie.secure ? ['Secure'] : []),

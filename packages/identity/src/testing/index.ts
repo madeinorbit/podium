@@ -229,7 +229,6 @@ function editionConfig(
       kind: 'fixed',
       authUrl: 'https://api.podium.test',
       appOrigin: 'https://app.podium.test',
-      cookieDomain: 'podium.test',
     },
     sameMachine: null,
     rateLimit: { storage: 'database' },
@@ -500,6 +499,9 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const out = await core.signIn.signOut(requestOf(bobSignIn), https())
         expect(out.deviceSignInId).toBe(bobSignIn.deviceSignInId)
         expect(out.headers.getSetCookie().some((cookie) => /max-age=0/i.test(cookie))).toBe(true)
+        expect(out.headers.getSetCookie().every((cookie) => !/;\s*domain=/i.test(cookie))).toBe(
+          true,
+        )
         expect(await resolved(bobSignIn)).toBe('unauthenticated')
         expect(await resolved(aliceSignIn)).toBe(alice.id)
 
@@ -644,6 +646,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const renewed = await core.credentials.renew(requestOf(sliding), https())
         const cookie = renewed.getSetCookie().find((c) => c.includes('session_token'))
         expect(cookie === undefined).toBe(false)
+        expect(/;\s*domain=/i.test(cookie as string)).toBe(false)
         const value = decodeURIComponent(
           ((cookie as string).split(';')[0] as string).split('=')[1] as string,
         )
@@ -1366,11 +1369,11 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const made = await core.deviceSignIns.create(bob.id, { kind: 'browser' }, 'cookie', https())
         const madeCookie = made.headers.getSetCookie()[0] as string
         expect(madeCookie.startsWith('__Secure-podium.session_token=')).toBe(true)
+        // App pages call the API with credentials; no sign-in cookie belongs on a parent domain.
+        expect(/;\s*domain=/i.test(secure)).toBe(false)
+        expect(/;\s*domain=/i.test(madeCookie)).toBe(false)
 
         if (edition === 'self-hosted') {
-          // Host-only cookies: no Domain.
-          expect(/domain=/i.test(secure)).toBe(false)
-          expect(/domain=/i.test(madeCookie)).toBe(false)
           // Plain HTTP on the same machine signs in, with the loopback cookie.
           const local = issued(
             await core.signIn.password(
@@ -1412,11 +1415,58 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
             'unauthenticated',
           )
         } else {
-          // One cookie shared by the subdomains of the fixed domain; no plain HTTP at all.
-          expect(/domain=podium\.test/i.test(secure)).toBe(true)
-          expect(/domain=podium\.test/i.test(madeCookie)).toBe(true)
+          // A fixed hosted origin refuses plain HTTP even on the same machine.
           expect((await core.credentials.resolve(requestOf(overHttps), loopback())).kind).toBe(
             'https_required',
+          )
+          const denied = await core.libraryHandler!(
+            new Request('https://api.podium.test/platform/auth/sign-out', {
+              method: 'POST',
+              headers: {
+                origin: 'https://app.staging.podium.test',
+                cookie: cookiePair(overHttps),
+                'content-type': 'application/json',
+              },
+              body: '{}',
+            }),
+            https(),
+          )
+          expect(denied.status).toBe(403)
+          expect(await resolved(overHttps)).toBe(alice.id)
+
+          // Even a manually forwarded production credential fails under staging's own secret.
+          const staging = await buildIdentity({
+            ...runtime.config,
+            secret: 'a-separate-staging-signing-secret-for-this-test',
+            hosts: {
+              kind: 'fixed',
+              authUrl: 'https://api.staging.podium.test',
+              appOrigin: 'https://app.staging.podium.test',
+            },
+          })
+          expect((await staging.core.credentials.resolve(requestOf(overHttps), https())).kind).toBe(
+            'unauthenticated',
+          )
+
+          const cleanup = await buildIdentity({
+            ...runtime.config,
+            hosts: {
+              kind: 'fixed',
+              authUrl: 'https://api.podium.test',
+              appOrigin: 'https://app.podium.test',
+              retiredCookieDomain: 'podium.test',
+            },
+          })
+          const replaced = await cleanup.core.deviceSignIns.create(
+            alice.id,
+            { kind: 'browser' },
+            'cookie',
+            https(),
+          )
+          const [current, retired] = replaced.headers.getSetCookie()
+          expect(/;\s*domain=/i.test(current!)).toBe(false)
+          expect(retired).toBe(
+            '__Secure-podium.session_token=; Max-Age=0; Domain=podium.test; Path=/; HttpOnly; Secure; SameSite=Lax',
           )
         }
       })

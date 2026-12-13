@@ -147,8 +147,14 @@ export interface IdentityChangeFollower {
 export type HostPolicy =
   /** Any host over HTTPS, and plain HTTP only on a same-machine connection. Cookies are host-only. */
   | { kind: 'self-hosted' }
-  /** One sign-in origin and a cookie shared by its subdomains. */
-  | { kind: 'fixed'; authUrl: string; appOrigin: string; cookieDomain: string }
+  /** One sign-in origin. Cookies are host-only on its API host; the app uses credentialed requests. */
+  | {
+      kind: 'fixed'
+      authUrl: string
+      appOrigin: string
+      /** Only expires an earlier parent-domain session cookie; never scopes new cookies. */
+      retiredCookieDomain?: string
+    }
 
 export interface IdentityMailer {
   send(message: { to: string; subject: string; text: string }): Promise<void>
