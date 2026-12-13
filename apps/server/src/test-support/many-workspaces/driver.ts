@@ -193,6 +193,7 @@ export class FakeDaemon {
   private readonly parkedSessions = new Set<string>()
   /** Shells started by a command after the daemon's initial held-session fixture. */
   private readonly startedSessions = new Set<SessionId>()
+  private readonly startedSessionCwds = new Map<string, string>()
   private redial: Promise<void> | undefined
   /** Redial after a close this daemon did not ask for. */
   keepLinked = false
@@ -417,9 +418,18 @@ export class FakeDaemon {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
   }
 
+  private heldCwd(sessionId: string): string {
+    return (
+      this.startedSessionCwds.get(sessionId) ??
+      (sessionId === this.workspace.sessionId
+        ? this.workspace.cwd
+        : `${this.workspace.cwd}-${sessionId.slice(-3)}`)
+    )
+  }
+
   private onFrame(frame: ControlMessage): void {
     if (frame.type === 'machineSessionsHeldRequest') {
-      const { sessionId, cwd } = this.workspace
+      const { sessionId } = this.workspace
       const held = [...new Set([...(this.heldSessions ?? [sessionId]), ...this.startedSessions])]
       this.send({
         type: 'machineSessionsHeld',
@@ -433,7 +443,7 @@ export class FakeDaemon {
             bind: {
               cmd: 'shell',
               // A session of the many (`heldSessions`) works in a folder named by its id's end.
-              cwd: id === sessionId ? cwd : `${cwd}-${id.slice(-3)}`,
+              cwd: this.heldCwd(id),
               agentKind: 'shell',
               geometry: { cols: 80, rows: 24 },
             },
@@ -527,7 +537,22 @@ export class FakeDaemon {
         !this.parkedSessions.has(body.sessionId) &&
         ((this.heldSessions ?? [this.workspace.sessionId]).includes(body.sessionId) ||
           this.startedSessions.has(body.sessionId))
-      if (setup.attachOnly && !held)
+      // The real daemon first joins a held process and restates its bind, regardless of
+      // attachOnly. A replace wish starts afresh; attachOnly on an absent process fails.
+      const replacing = body.wish.replace === true && !setup.attachOnly
+      if (held && !replacing) {
+        const cwd = this.heldCwd(body.sessionId)
+        this.send({
+          type: 'bind',
+          sessionId: body.sessionId,
+          cmd: 'shell',
+          agentKind: 'shell',
+          cwd,
+          geometry: setup.spawn.geometry ?? { cols: 80, rows: 24 },
+        })
+        return { state: 'succeeded', result: { cwd, already: true } }
+      }
+      if (setup.attachOnly)
         return { state: 'failed', reason: 'this machine does not run the session' }
       const cwd = setup.workFolder?.path ?? setup.spawn.cwd
       const requestId = `material:${command.id}`
@@ -546,6 +571,7 @@ export class FakeDaemon {
         return { state: 'failed', reason: material.reason ?? 'start material refused' }
       this.parkedSessions.delete(body.sessionId)
       this.startedSessions.add(body.sessionId)
+      this.startedSessionCwds.set(body.sessionId, cwd)
       this.send({
         type: 'bind',
         sessionId: body.sessionId,
