@@ -269,7 +269,7 @@ export function registerMobilePairingRoutes(
     const caller = await signedInDevice(c)
     if (caller instanceof Response) return caller
     const parsed = MobilePairingIdRequest.safeParse(await c.req.json().catch(() => undefined))
-    if (!parsed.success || !(await codes.decide(parsed.data.pairingId, caller.accountId, value))) {
+    if (!parsed.success || !(await codes.decide(parsed.data.pairingId, caller, value))) {
       return c.json(PAIRING_UNAVAILABLE, 400)
     }
     return c.json({ ok: true })

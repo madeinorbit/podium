@@ -711,7 +711,15 @@ export interface OneTimeCodeOperations {
     phrase?: (claimId: string, challenge: string) => [string, string, string]
   }): Promise<{ claimId: string; phrase: [string, string, string]; expiresAt: Date } | undefined>
   status(id: string, accountId: string): Promise<CodeStatus>
-  decide(id: string, accountId: string, decision: 'approved' | 'denied'): Promise<boolean>
+  /**
+   * The signed-in device's answer to a claimed pairing. An approval records the
+   * approving sign-in: the phone's sign-in is no fresher than it and ends with it.
+   */
+  decide(
+    id: string,
+    approver: { accountId: string; signInId: string },
+    decision: 'approved' | 'denied',
+  ): Promise<boolean>
   /** Invalidate an unredeemed claim when a move is cancelled. */
   discardTransferClaim(id: string): Promise<void>
 

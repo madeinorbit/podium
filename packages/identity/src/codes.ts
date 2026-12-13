@@ -171,15 +171,25 @@ export function oneTimeCodeOperations(
       }
     },
 
-    async decide(id, accountId, decision) {
+    async decide(id, approver, decision) {
+      const { accountId } = approver
+      const now = runtime.now()
       return await runtime.transaction(async () => {
         const [row] = await codeById(runtime.db()).run({ id })
         if (!row || row.purpose !== 'pair-device' || !inWorkspace(row)) return false
+        // An approval names the live sign-in of the account that gave it (POD-8686).
+        let sourceSignInId: string | null = null
+        if (decision === 'approved') {
+          const [source] = await signInById(runtime.db()).run({ id: approver.signInId, now })
+          if (!source || source.accountId !== accountId) return false
+          sourceSignInId = source.id
+        }
         const decided = await decideCode(runtime.db()).run({
           id,
           accountId,
           decision,
-          now: runtime.now(),
+          now,
+          sourceSignInId,
         })
         return decided.length > 0
       })
@@ -307,6 +317,15 @@ export function oneTimeCodeOperations(
               expiresAt: new Date(now.getTime() + stored.life.ttlMs),
               fixed: stored.life.fixed,
             }
+          }
+          if (row.purpose === 'pair-device') {
+            // Step 3: so must the sign-in that approved the pairing. The phone's
+            // sign-in is no fresher than it and ends with it (POD-8686).
+            const [source] = row.sourceSignInId
+              ? await signInById(runtime.db()).run({ id: row.sourceSignInId, now })
+              : []
+            if (!source || source.accountId !== row.accountId) throw new Refused()
+            origin = { authenticatedAt: source.authenticatedAt, sourceSignInId: source.id }
           }
           // Step 4: the account must still exist and, with local accounts, may sign in.
           const accountId = row.accountId as string

@@ -344,9 +344,14 @@ describe('memberOfRequest', () => {
     })
     expect(claimed).toBeDefined()
     expect(
-      await workspace.core.codes
-        .forWorkspace(workspace.workspaceId)
-        .decide(pairing.id, bobAccount as string, 'approved'),
+      await workspace.core.codes.forWorkspace(workspace.workspaceId).decide(
+        pairing.id,
+        {
+          accountId: bobAccount as string,
+          signInId: (await signIn('bob@example.test', 'bob pw 22')).deviceSignInId,
+        },
+        'approved',
+      ),
     ).toBe(true)
     const reset = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'password-reset',

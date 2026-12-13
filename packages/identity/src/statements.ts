@@ -581,12 +581,15 @@ export const pairingCodeByHash = prepared<{ codeHash: string }, CodeRow>((db, t)
 )
 
 export const decideCode = prepared<
-  { id: string; accountId: string; decision: string; now: Date },
+  { id: string; accountId: string; decision: string; now: Date; sourceSignInId: string | null },
   { id: string }
 >((db, t) =>
   db
     .update(t.oneTimeCode)
-    .set({ approval: sql.placeholder('decision') })
+    .set({
+      approval: sql.placeholder('decision'),
+      sourceSignInId: sql.placeholder('sourceSignInId'),
+    })
     .where(
       and(
         eq(t.oneTimeCode.id, p(t.oneTimeCode.id, 'id')),
