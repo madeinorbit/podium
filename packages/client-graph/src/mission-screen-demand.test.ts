@@ -89,43 +89,40 @@ const flush = async () => {
   for (let turn = 0; turn < 5; turn++) await new Promise<void>((resolve) => setTimeout(resolve, 0))
 }
 
-it.each([0, 205])(
-  'Full-only openings derive their displayed counts without legacy rollups (%i extra tasks)',
-  async (extra) => {
-    const { pool } = fixture(extra)
-    try {
-      for (let opening = 0; opening < 2; opening++) {
-        const screen = new MissionScreen(pool, 'root', { fullOnly: true })
-        const rollup = vi.fn()
-        screen.reader.stats.onRollup = rollup
-        let ready = false
-        let total = 0
-        let ids: readonly string[] = []
-        const stop = autorun(() => {
-          ready = screen.ready
-          if (!ready) return
-          total = screen.full.counts.all
-          ids = screen.full.rowIds
-        })
-        try {
-          await vi.waitFor(() => expect(ready).toBe(true), { timeout: 5000 })
-          expect(total).toBe(3 + extra)
-          expect(ids).toHaveLength(4 + extra)
-          expect(ids).toContain('hidden-a')
-          expect(rollup).not.toHaveBeenCalled()
-          // Armed: a consumer of the older counter still derives it on demand.
-          void screen.liveCount
-          expect(rollup).toHaveBeenCalled()
-        } finally {
-          stop()
-          screen.close()
-        }
+it.each([0, 205])('opens Full counts without legacy rollups (%i extra tasks)', async (extra) => {
+  const { pool } = fixture(extra)
+  try {
+    for (let opening = 0; opening < 2; opening++) {
+      const screen = new MissionScreen(pool, 'root', { fullOnly: true })
+      const rollup = vi.fn()
+      screen.reader.stats.onRollup = rollup
+      let ready = false
+      let total = 0
+      let ids: readonly string[] = []
+      const stop = autorun(() => {
+        ready = screen.ready
+        if (!ready) return
+        total = screen.full.counts.all
+        ids = screen.full.rowIds
+      })
+      try {
+        await vi.waitFor(() => expect(ready).toBe(true), { timeout: 5000 })
+        expect(total).toBe(3 + extra)
+        expect(ids).toHaveLength(4 + extra)
+        expect(ids).toContain('hidden-a')
+        expect(rollup).not.toHaveBeenCalled()
+        // Armed: a consumer of the older counter still derives it on demand.
+        void screen.liveCount
+        expect(rollup).toHaveBeenCalled()
+      } finally {
+        stop()
+        screen.close()
       }
-    } finally {
-      pool.dispose()
     }
-  },
-)
+  } finally {
+    pool.dispose()
+  }
+})
 
 it('folded branches and archived crew get no display fields prepared before they are drawn', async () => {
   const { pool, ui } = fixture()
