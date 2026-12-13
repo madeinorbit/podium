@@ -568,11 +568,22 @@ it('hands a live worktree session back and forth between independent daemons', a
           { leg: 'commit-target' as const },
         ].map((leg) => store.machineCommands.get(moveLegId(returnedMoveId, leg))),
       )
-      const bindingPath = join(destination.home, 'state', 'runtime', 'session-bindings',
-        'bindings', `${Buffer.from(movingSessionId).toString('base64url')}.json`)
-      expect(legs.map((command) => [command?.kind, command?.machineId, command?.state]),
-        JSON.stringify({ legs, binding: existsSync(bindingPath) ? readFileSync(bindingPath, 'utf8') : null,
-          daemons: processes.map((child) => child.output(4000)) })).toEqual([
+      const bindingPath = join(
+        destination.home,
+        'state',
+        'runtime',
+        'session-bindings',
+        'bindings',
+        `${Buffer.from(movingSessionId).toString('base64url')}.json`,
+      )
+      expect(
+        legs.map((command) => [command?.kind, command?.machineId, command?.state]),
+        JSON.stringify({
+          legs,
+          binding: existsSync(bindingPath) ? readFileSync(bindingPath, 'utf8') : null,
+          daemons: processes.map((child) => child.output(4000)),
+        }),
+      ).toEqual([
         ['handoff.prepare', destination.machineId, 'succeeded'],
         ['handoff.export', previousMachineId, 'succeeded'],
         ['handoff.import', destination.machineId, 'succeeded'],
@@ -584,8 +595,11 @@ it('hands a live worktree session back and forth between independent daemons', a
       await waitFor(
         async () => {
           const current = await store.sessions.getSession(movingSessionId)
-          return current?.machineId === destination.machineId && current.status === 'live' &&
+          return (
+            current?.machineId === destination.machineId &&
+            current.status === 'live' &&
             records(destination.home).filter((entry) => entry.t === 'boot').length > previousBoots
+          )
         },
         30_000,
         `same session live after transfer ${index + 2}`,
@@ -593,8 +607,13 @@ it('hands a live worktree session back and forth between independent daemons', a
       )
       expect(readFileSync(join(destinationWorktree, 'round-trip.txt'), 'utf8')).toBe(`${marker}\n`)
       expect(readFileSync(join(destinationWorktree, 'branch.txt'), 'utf8')).toBe('source commit\n')
-      const transcript = join(destination.home, '.claude', 'projects',
-        claudeProjectSlug(destinationWorktree), `${source.resumeValue}.jsonl`)
+      const transcript = join(
+        destination.home,
+        '.claude',
+        'projects',
+        claudeProjectSlug(destinationWorktree),
+        `${source.resumeValue}.jsonl`,
+      )
       expect(readFileSync(transcript, 'utf8')).toBe(transcriptBeforeMove)
       expect(() => process.kill(previousBoot.pid, 0)).toThrow()
       expect(await store.issues.getIssue(issue.id)).toMatchObject({
