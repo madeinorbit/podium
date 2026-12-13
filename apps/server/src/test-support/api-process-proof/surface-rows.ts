@@ -229,6 +229,24 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
 const fromSchema = (name: string): ApiAloneCase => ({
   name: 'from the input schema',
   input: (fixtures) => sampledInput(name, fixtures),
+  ...(name === 'quota.refresh'
+    ? {
+        name: 'the custodian receives the machine quota refresh answer',
+        expect: ({ answer }) => {
+          const value = (
+            answer.body as {
+              result?: { data?: { machineId?: string; changed?: boolean }[] }
+            }
+          )?.result?.data
+          return answer.status === 200 &&
+            value?.length === 1 &&
+            typeof value[0]?.machineId === 'string' &&
+            value[0]?.changed === true
+            ? []
+            : [`the machine did not answer the quota refresh: ${JSON.stringify(answer)}`]
+        },
+      }
+    : {}),
   ...(name === 'sessions.configure'
     ? {
         expect: ({ answer }) => {

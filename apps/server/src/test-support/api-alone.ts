@@ -911,6 +911,8 @@ function machineAnswer(kind: string, request: unknown): unknown {
     }
     case 'usage.read':
       return { hostname: 'api-alone-machine', buckets: [] }
+    case 'machine.refresh':
+      return { changed: true }
     case 'checkout.scan':
       return checkoutScanAnswer(request as { roots: string[]; maxDepth?: number })
     default:

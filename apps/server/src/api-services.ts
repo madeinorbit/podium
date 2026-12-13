@@ -142,8 +142,10 @@ import { LinkProbe } from './modules/machine-queries/link-probe'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import { isMachineQueryRefused } from './modules/machine-queries/refusal'
 import type { MachineQueryService } from './modules/machine-queries/service'
-import { memberMayUseMachine } from './modules/machine-queries/stored-access'
-import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import {
+  memberMachineQueriesFromStore,
+  memberMayUseMachine,
+} from './modules/machine-queries/stored-access'
 import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
 import {
   adoptMachine,
@@ -770,7 +772,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   const machineOwnership = async () => await ownershipSnapshotFromMachines(machines)
 
   // ---- machine queries: this process's link when it holds one, else its link holder ----
-  const relayedQueries = machineQueriesWithoutLinks(store, parts.machineQueryPipe)
+  // API requests ask for members too: check their stored access before relaying.
+  const relayedQueries = memberMachineQueriesFromStore(store, parts.machineQueryPipe)
   let liveQueries: Pick<MachineQueryService, 'ask' | 'act' | 'readHolder'> | undefined
   const machineQueries: ApiMachineQueries = {
     ask: ((...args: Parameters<MachineQueryService['ask']>) =>

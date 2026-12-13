@@ -285,6 +285,19 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
               `with M stopped: ${answer.status} ${JSON.stringify(answer.body).slice(0, 300)}`,
             )
           }
+          if (row.entry === 'trpc:quota.refresh') {
+            const message = (answer.body as { error?: { message?: string } } | null)?.error?.message
+            if (
+              answer.status !== 412 ||
+              codeOf(answer) !== 'PRECONDITION_FAILED' ||
+              message !== 'The machine is offline. Start Podium on it and try again.'
+            ) {
+              fail(
+                row.entry,
+                `with M stopped: expected the offline refusal; received ${JSON.stringify(answer)}`,
+              )
+            }
+          }
           if (JSON.stringify(answer.body ?? null).includes('machine_role_required')) {
             fail(
               row.entry,
