@@ -208,7 +208,11 @@ function inputsOf(daemon: FakeDaemon, sessionId: SessionId, from: number): strin
  * and the same pairing codes, expired in one workspace and live in the other (the job case).
  * Written as a deploy step would, before any server process starts.
  */
-async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspace[]) {
+async function seedSameIds(
+  url: string,
+  workspaces: readonly ProvisionedWorkspace[],
+  vaultKeyFile: string,
+) {
   const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
     try {
       return await run()
@@ -216,7 +220,10 @@ async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspac
       throw new Error(`seed step '${name}' failed: ${(error as Error).message}`, { cause: error })
     }
   }
-  const database = await StoreDatabase.open(url, null, { wakeUp: storeWakeUpOptions() })
+  const database = await StoreDatabase.open(url, null, {
+    wakeUp: storeWakeUpOptions(),
+    vaultKeyFile,
+  })
   const scope = fixtureWriteScope()
   const owner = asUserId(SAME_IDS.memberId)
   try {
@@ -335,8 +342,15 @@ async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspac
  * A SUPPORT GRANT IN B (POD-8549): a staff account, made the way the platform makes one, and
  * B's admin lets it in for four hours. A grants it nothing. Written before any process starts.
  */
-async function grantSupportInB(url: string, b: ProvisionedWorkspace): Promise<SupportOfB> {
-  const database = await StoreDatabase.open(url, null, { wakeUp: storeWakeUpOptions() })
+async function grantSupportInB(
+  url: string,
+  b: ProvisionedWorkspace,
+  vaultKeyFile: string,
+): Promise<SupportOfB> {
+  const database = await StoreDatabase.open(url, null, {
+    wakeUp: storeWakeUpOptions(),
+    vaultKeyFile,
+  })
   try {
     const store = await database.workspace(b.id)
     await store.attachChangeLog()
@@ -367,11 +381,18 @@ async function startRig(): Promise<Rig> {
   )
   const router = new TestRouter({ callerHeader: CALLER_HEADER })
   const run = Date.now().toString(36)
+  // Every opener of the database shares the processes' vault key file (POD-8454).
+  const vaultKeyFile = cluster.vaultKeyFile
   const workspaces = await provisionWorkspaces(database.url, [`xw_${run}_a`, `xw_${run}_b`], {
     sameIds: true,
+    vaultKeyFile,
   })
-  await seedSameIds(database.url, workspaces)
-  const support = await grantSupportInB(database.url, workspaces[1] as ProvisionedWorkspace)
+  await seedSameIds(database.url, workspaces, vaultKeyFile)
+  const support = await grantSupportInB(
+    database.url,
+    workspaces[1] as ProvisionedWorkspace,
+    vaultKeyFile,
+  )
   const machine = await cluster.start('machine')
   const api = await cluster.start('api')
   const sync = await cluster.start('sync')
