@@ -27,6 +27,9 @@ import { createLogger } from '@podium/logger'
 import { newMemberId } from '@podium/model'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import type { SessionStore } from '../store'
+import { WorkspaceSuspendedError } from '../store/executor/errors'
+import { systemWriteQueries } from '../store/executor/sync-drizzle'
+import { systemWrite } from '../workspace-lifecycle'
 import { ensureLocalIdentity } from './ensure-local-identity'
 
 const log = createLogger('server:identity')
@@ -92,7 +95,20 @@ export function identitySeamDeps(
       },
     },
     appliedCursor: {
-      transaction: (run) => store.transact(run),
+      // Only the ordered membership apply and cursor step may pass suspension.
+      transaction: (run) =>
+        systemWriteQueries(
+          store.database.queries,
+          store.workspaceId,
+          systemWrite,
+        ).createOrJoinTransaction(async () => {
+          // A purge owns this workspace once it starts. Check under its lock
+          // so a late apply cannot recreate a row in a table already emptied.
+          const state = await store.database.workspaceLifecycle.stateOf(store.workspaceId)
+          if (state.level === 'deleting' || state.deletedAt !== null)
+            throw new WorkspaceSuspendedError(store.workspaceId, 'deleting')
+          return await run()
+        }),
       read: () => store.settings.appliedMembershipVersion(),
       write: (version) => store.settings.recordAppliedMembershipVersion(version),
     },

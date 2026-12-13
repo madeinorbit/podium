@@ -7,11 +7,15 @@
  * trail says comes from the change's own event row.
  */
 import { createIdentityCore, type IdentityDatabase } from '@podium/identity'
-import { newMemberId } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { asUserId, newMemberId } from '@podium/model'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { projectSecurityEvent } from '../admin-routes'
+import { scheduleJob } from '../modules/jobs/schedule'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { openWorkspaceStores } from '../test-support/workspace-stores'
+import { IDENTITY_MEMBERSHIP_CATCH_UP } from './change-notice-refs'
+import { identityJobRunner } from './identity-changes'
 import { identitySeamDeps } from './server-identity'
 
 describe('platform membership changes on the audit trail', () => {
@@ -33,6 +37,199 @@ describe('platform membership changes on the audit trail', () => {
       rateLimit: { storage: 'memory' },
       newMemberId,
     })
+
+  async function deletionFixture() {
+    const identityStore = await openTestStore(':memory:')
+    const workspaces = await openWorkspaceStores(['ws_first', 'ws_second'], { path: ':memory:' })
+    stores.push(identityStore, workspaces[0])
+    // A separate identity database has no single workspace's local expiry jobs.
+    const database = identityStore.identityDatabase()
+    delete database.expiryCreated
+    const platform = await core(database)
+    const worker = await core(database)
+    const bind = (app: SessionStore) => {
+      const deps = identitySeamDeps(app)
+      return worker.workspace(app.workspaceId, {
+        sameDatabase: false,
+        rows: deps.memberRows,
+        cursor: deps.appliedCursor,
+      })
+    }
+    const people = []
+    let accountId = ''
+    for (const app of workspaces) {
+      const ops = platform.workspace(app.workspaceId).memberships
+      const admin = await ops.adopt({
+        by: 'setup',
+        role: 'admin',
+        status: 'active',
+        account: { kind: 'new', name: 'Ada' },
+      })
+      const invitation = await ops.invite({ actor: { memberId: admin.memberId }, role: 'member' })
+      const accepted = await ops.accept({
+        token: invitation.invitation.token,
+        account: accountId
+          ? { kind: 'existing', accountId }
+          : { kind: 'new', name: 'Bob', email: 'bob@example.com' },
+      })
+      if (!accountId)
+        await platform.accounts.updateProfile(accepted.accountId, {
+          image: 'https://example.com/avatar',
+        })
+      accountId = accepted.accountId
+      const binding = bind(app)
+      await binding.catchUp()
+      binding.release()
+      const bob = asUserId(accepted.memberId)
+      const ada = asUserId(admin.memberId)
+      await app.users.writeProfile(bob, 'Bob at work', 'https://example.com/avatar')
+      const row = async () => (await app.users.listIncludingDisabled()).find((r) => r.id === bob)
+      expect(await row()).toMatchObject({
+        accountId,
+        email: 'bob@example.com',
+        avatar: 'https://example.com/avatar',
+      })
+      people.push({ app, ada, bob, row })
+    }
+    const end = async (by: 'organisation' | 'account-deleted' = 'account-deleted') =>
+      platform
+        .workspace(workspaces[0].workspaceId)
+        .memberships.endForAccount({ accountId, workspaceIds: 'all', by })
+    const apply = async () => {
+      for (const app of workspaces) {
+        const binding = bind(app)
+        await binding.catchUp()
+        binding.release()
+      }
+    }
+    return { people, end, apply, bind }
+  }
+
+  const scrubbed = { displayName: 'Bob at work', email: null, accountId: null, avatar: null }
+
+  it('account deletion scrubs the member row in every workspace', async () => {
+    const { people, end, apply } = await deletionFixture()
+    await end()
+    await apply()
+    for (const { row } of people) expect(await row()).toMatchObject(scrubbed)
+  })
+
+  it('account deletion also scrubs former memberships', async () => {
+    const { people, end, apply } = await deletionFixture()
+    await end('organisation')
+    await apply()
+    for (const { row } of people) expect((await row())?.avatar).toBeTruthy()
+    await end()
+    await apply()
+    for (const { row } of people) expect((await row())?.avatar).toBeNull()
+  })
+
+  it("private rows of the deleted member are gone, a colleague's remain", async () => {
+    const { people, end, apply } = await deletionFixture()
+    const at = new Date().toISOString()
+    for (const { app, ada, bob } of people) {
+      for (const id of [ada, bob]) {
+        await app.database.memberWindowPresence.update(app.workspaceId, id, 'window', true)
+        await app.notices.open({
+          id,
+          recipientUserId: id,
+          kind: 'mention',
+          subjectKind: 'issue',
+          subjectId: 'issue',
+          title: 'notice',
+          dedupeKey: 'key',
+          createdAt: at,
+        })
+        await app.personMemory.write(async () => {
+          for (const scope of ['user', 'agent', 'shared']) {
+            const factId = id + scope
+            await app.personMemory.insertFact({
+              id: factId,
+              ownerUserId: id,
+              scope,
+              botId: scope === 'agent' ? 'bot' : '',
+              tier: 'profile',
+              text: scope,
+              normalized: scope,
+              saidByPerson: true,
+              learnedBySessionId: null,
+              learnedByName: null,
+              createdAt: at,
+              halfLifeMs: null,
+              reinforcedAtMs: Date.now(),
+              fadesAtMs: null,
+              pinned: false,
+            })
+            await app.personMemory.addEvidence({
+              id: factId,
+              factId,
+              kind: 'write',
+              at,
+              atMs: Date.now(),
+              sessionId: null,
+              messageId: null,
+              saidByPerson: true,
+            })
+          }
+        })
+      }
+    }
+    await end()
+    await apply()
+    for (const { app, ada, bob } of people) {
+      for (const id of [ada, bob]) {
+        expect(await app.database.memberWindowPresence.isVisible(app.workspaceId, id)).toBe(
+          id === ada,
+        )
+        expect(await app.notices.countUnread(id)).toBe(id === ada ? 1 : 0)
+        const ids = ['agent', 'shared', 'user'].map((scope) => id + scope)
+        const expected = id === ada ? ids : [`${id}shared`]
+        expect((await app.personMemory.factsByIds(ids)).map((r) => r.id).sort()).toEqual(expected)
+        expect((await app.personMemory.evidenceOf(id)).map((r) => r.factId).sort()).toEqual(
+          expected,
+        )
+      }
+    }
+  })
+
+  it('account deletion scrubs the member row in a suspended workspace at once', async () => {
+    const { people, end, bind } = await deletionFixture()
+    const person = people[0]
+    if (!person) throw new Error('Missing workspace member')
+    const { app, row } = person
+    const { database, workspaceId } = app
+    await database.workspaceLifecycle.provision(workspaceId)
+    await database.workspaceLifecycle.suspend(workspaceId, {
+      kind: 'billing',
+      level: 'suspended',
+      reason: 'test',
+      by: 'test',
+    })
+    await end()
+    const runs: number[] = []
+    const runner = identityJobRunner({
+      onRun: (result) => {
+        if (result.kind === IDENTITY_MEMBERSHIP_CATCH_UP.kind) runs.push(result.attempt)
+      },
+      database,
+      workspaceStore: async () => {
+        throw new Error('ordinary workspace load during suspension')
+      },
+      identityOf: async (_, store) => {
+        const identity = bind(store)
+        return { identity, release: () => identity.release() }
+      },
+    })
+    try {
+      await scheduleJob(database, IDENTITY_MEMBERSHIP_CATCH_UP, { workspaceId, payload: undefined })
+      runner.start()
+      await vi.waitFor(() => expect(runs).toEqual([1]), { timeout: 5000 })
+      expect(await row()).toMatchObject(scrubbed)
+      expect((await database.workspaceLifecycle.stateOf(workspaceId)).level).toBe('suspended')
+    } finally {
+      await runner.close(5000)
+    }
+  }, 15000)
 
   let store: SessionStore
 

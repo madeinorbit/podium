@@ -19,6 +19,8 @@ const MINT_MODULE = `${SERVER_SRC}/store/executor/transaction-context`
 
 /** The files that may import the pass, each with why. */
 const SYSTEM_WRITE_IMPORTERS: Record<string, string> = {
+  'apps/server/src/identity/server-identity.ts':
+    'Membership catch-up must revoke access and erase personal data during suspension (POD-8499)',
   'apps/server/src/modules/usage/measure-job.ts':
     'usage.measure must commit install-owned accounting while its workspace is suspended; blob listing and row estimation stay outside the transaction (POD-8505)',
   'apps/server/src/modules/workspace-purge/purge-job.ts':

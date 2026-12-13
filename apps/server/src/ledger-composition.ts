@@ -343,8 +343,8 @@ function installStoreWriteHooks(
   // publishes the fact (or its removal) to its owner's devices inside its own transaction. A
   // removed member's memory goes in the removal's.
   store.personMemory.setFeedCapture(makePersonMemoryFeedCapture(writes.system('feed.personMemory')))
-  store.users.setMemberRemoved(async (userId) => {
-    await asSystemWrite(async () => await store.personMemory.deleteOwner(userId))
+  store.users.setMemberRemoved(async (userId, deleted) => {
+    await asSystemWrite(async () => await store.removeMemberData(userId, deleted))
   })
   // ONE HOOK ON THE SETTINGS BLOB WRITE (POD-6677): every write of `meta['settings']`
   // publishes the instance settings record to every member inside its own transaction.

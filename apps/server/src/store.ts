@@ -4,7 +4,7 @@ import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
 import { type CountedLimits, createCountedLimits } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import { runOutsideLogContext } from '@podium/logger/node'
-import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
+import { asMachineId, type MachineId, type UserId, type WorkspaceId } from '@podium/model'
 import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/config'
 import type { InstallationIdentity } from '@podium/runtime/installation-identity'
@@ -1649,7 +1649,13 @@ export class SessionStore {
     return await database.workspace(workspace)
   }
 
-  /** Made by {@link StoreDatabase.workspace} only. */
+  /** For the identity worker during suspension only. No host admission, live
+   * services, vault open or repair writes. The caller attaches the ledger. */
+  static forMembershipCatchUp(database: StoreDatabase, id: WorkspaceId): SessionStore {
+    return new SessionStore(database, id)
+  }
+
+  /** Made by the database or for a suspended workspace's membership catch-up. */
   constructor(database: StoreDatabase, workspaceId: WorkspaceId) {
     this.database = database
     this.workspaceId = workspaceId
@@ -1750,9 +1756,7 @@ export class SessionStore {
     this.users.onAccessChange((change) =>
       database.wakeUps.publishMemberAccess(workspaceId, change.memberId),
     )
-    this.users.setMemberRemoved(async (userId) => {
-      await this.personMemory.deleteOwner(userId)
-    })
+    this.users.setMemberRemoved((id, deleted) => this.removeMemberData(id, deleted))
     this.events = new EventsRepository(this.queries)
     this.notificationFacts = new NotificationFactsRepository(this.queries)
     this.notices = new NoticesRepository(this.queries)
@@ -1844,6 +1848,14 @@ export class SessionStore {
         payload: undefined,
       })
     })
+  }
+
+  async removeMemberData(id: UserId, accountDeleted: boolean): Promise<void> {
+    await this.personMemory.deleteOwner(id)
+    if (accountDeleted) {
+      await this.notices.deleteRecipient(id)
+      await this.database.memberWindowPresence.remove(this.workspaceId, id)
+    }
   }
 
   /**

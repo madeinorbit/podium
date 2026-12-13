@@ -37,6 +37,7 @@ import {
   consumeInvitation,
   deleteAccount,
   deleteCodesOfAccount,
+  deleteInvitationsOfMember,
   deleteLoginMethodsOfAccount,
   type InvitationRow,
   invitationByHash,
@@ -47,10 +48,12 @@ import {
   type MembershipRow,
   type MembershipStatus,
   membershipOf,
+  membershipsOfAccount,
   membershipsOfWorkspace,
   otherActiveAdmin,
   passwordMembersOfWorkspace,
   pendingInvitationsOfWorkspace,
+  redactMembershipEvents,
   revokeInvitationById,
   revokeInvitationsOfMember,
   seatsOfWorkspace,
@@ -611,26 +614,33 @@ export function membershipOperations(
     },
 
     async endForAccount(input) {
-      const live = await liveMembershipsOfAccount(db()).run({ accountId: input.accountId })
-      const ids = [...new Set(live.map((row) => row.workspaceId))]
-        .filter((id) => input.workspaceIds === 'all' || input.workspaceIds.includes(id))
-        .sort()
-      for (const id of ids) {
+      const deleting = input.by === 'account-deleted'
+      const find = deleting ? membershipsOfAccount : liveMembershipsOfAccount
+      const rows = await find(db()).run({ accountId: input.accountId })
+      // Take workspace revision locks in stable order. Recheck each binding
+      // under the lock: a removed seat can have been assigned to someone else.
+      for (const { workspaceId: id, memberId } of rows.sort((a, b) =>
+        a.workspaceId.localeCompare(b.workspaceId),
+      )) {
+        if (input.workspaceIds !== 'all' && !input.workspaceIds.includes(id)) continue
         await engine.change(id, async () => {
-          // Read again inside the transaction: it may have ended meanwhile.
-          const [row] = await liveMembershipOfAccount(db()).run({
-            workspaceId: id,
-            accountId: input.accountId,
-          })
-          if (!row) return
-          await revokeInvitationsOfMember(db()).run({
-            workspaceId: id,
-            memberId: row.memberId,
-            now: runtime.now(),
-          })
-          await engine.write({ ...row, status: 'removed' }, 'update', {
-            system: input.by === 'account-deleted' ? 'account-deleted' : 'organisation',
-          })
+          const [row] = await membershipOf(db()).run({ workspaceId: id, memberId })
+          if (!row || row.accountId !== input.accountId || (!deleting && row.status === 'removed'))
+            return
+          const key = { workspaceId: id, memberId }
+          if (deleting) {
+            await deleteInvitationsOfMember(db()).run(key)
+            await redactMembershipEvents(db()).run(key)
+          } else {
+            await revokeInvitationsOfMember(db()).run({ ...key, now: runtime.now() })
+          }
+          // The account FK clears on deletion. The event keeps the historical
+          // id for attribution, but no address, even one used before an e-mail change.
+          await engine.write(
+            { ...row, status: 'removed', invitedEmail: deleting ? null : row.invitedEmail },
+            'update',
+            { system: input.by },
+          )
         })
       }
     },

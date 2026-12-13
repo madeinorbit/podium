@@ -818,10 +818,10 @@ export class JobRunner {
           ? undefined
           : // A stored workspace id: the row was scheduled by that workspace's own store.
             (hold.workspaceId as WorkspaceId)
-      // A kind that runs while its workspace is suspended holds no store (POD-8491): a host
-      // loads no suspended workspace, so the kind works through `ctx.database` by its id.
+      // Identity catch-up needs a store to bind the member rows. Other system jobs
+      // use the database directly and never ask a host to serve a suspended workspace.
       storeHold =
-        workspaceId === undefined || kind.runsWhileSuspended
+        workspaceId === undefined || (kind.runsWhileSuspended && !kind.needsIdentity)
           ? undefined
           : this.options.workspaceStore
             ? await this.options.workspaceStore(workspaceId)

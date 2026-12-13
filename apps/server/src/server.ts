@@ -2787,6 +2787,7 @@ async function bootServer(
         if (opts.workspaces) {
           const { identityJobRunner } = await import('./identity/identity-changes')
           if (jobsClosing) return
+          const seams = opts.workspaces
           const identityRunner = identityJobRunner({
             reportError,
             onSummary: () => {
@@ -2794,12 +2795,14 @@ async function bootServer(
             },
             database,
             workspaceStore,
-            identityOf: async (workspaceId) => {
-              // The job's data hold owns this load's binding until the run ends; teardown
-              // releases it with the store. A worker process builds no live composition.
+            identityOf: async (workspaceId, store) => {
               const data = dataHost.loaded(workspaceId)
-              if (!data) throw new Error(`identity job has no data composition for ${workspaceId}`)
-              return { identity: data.identity.workspace, release: () => undefined }
+              if (data?.store === store)
+                return { identity: data.identity.workspace, release: () => undefined }
+              // A suspended workspace has only the identity worker's temporary store.
+              const { identitySeamDeps } = await import('./identity/server-identity')
+              const identity = await seams.identity(workspaceId)(identitySeamDeps(store))
+              return { identity, release: () => identity.release() }
             },
           })
           jobRunners.push(identityRunner)

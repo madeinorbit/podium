@@ -400,7 +400,7 @@ export class UsersRepository {
 
   private readonly accessListeners = new Set<MemberAccessListener>()
   private memberCreated: ((userId: UserId) => Promise<void>) | undefined
-  private memberRemoved: ((userId: UserId) => Promise<void>) | undefined
+  private memberRemoved: ((userId: UserId, accountDeleted: boolean) => Promise<void>) | undefined
 
   /** Create member defaults in the account's source transaction. */
   setMemberCreated(capture: (userId: UserId) => Promise<void>): void {
@@ -412,7 +412,7 @@ export class UsersRepository {
    * person memory (POD-7745, person memory design §11), so nothing of it
    * outlives the removal even if the work after the commit never runs.
    */
-  setMemberRemoved(remove: (userId: UserId) => Promise<void>): void {
+  setMemberRemoved(remove: (userId: UserId, accountDeleted: boolean) => Promise<void>): void {
     this.memberRemoved = remove
   }
 
@@ -791,6 +791,7 @@ export class UsersRepository {
       const at = new Date().toISOString()
       const actor = change.actor
       const removed = change.state === 'removed'
+      const accountDeleted = removed && 'system' in actor && actor.system === 'account-deleted'
 
       // The address and the account id are unique among member rows. A removed
       // member keeps neither, so the person can come back as a new member. A
@@ -860,8 +861,10 @@ export class UsersRepository {
           role: change.role,
           disabledAt: disabled ? (existing.disabledAt ?? at) : null,
           removedAt: removed ? (existing.removedAt ?? at) : null,
-          displayName: change.profile?.name ?? existing.displayName,
-          avatar: change.profile ? change.profile.image : existing.avatar,
+          displayName: accountDeleted
+            ? existing.displayName
+            : (change.profile?.name ?? existing.displayName),
+          avatar: accountDeleted ? null : change.profile ? change.profile.image : existing.avatar,
           email,
           accountId,
           membershipVersion: change.version,
@@ -927,7 +930,7 @@ export class UsersRepository {
         })
         await this.grantsRepository.removeAllForGrantee(memberId)
         await this.grantsRepository.removeCredentialGrantsOfOwner(memberId)
-        await this.memberRemoved?.(memberId)
+        await this.memberRemoved?.(memberId, accountDeleted)
       }
     })
   }

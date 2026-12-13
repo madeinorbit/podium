@@ -40,7 +40,8 @@ import type { WorkspaceId } from '@podium/model'
 import { type JobKinds, jobKinds } from '../modules/jobs/kinds'
 import { JobRunner, type JobRunnerOptions } from '../modules/jobs/runner'
 import { type JobDue, scheduleJob } from '../modules/jobs/schedule'
-import type { StoreDatabase } from '../store'
+import { SessionStore, type StoreDatabase } from '../store'
+import { workspaceSuspendedIn } from '../store/executor/errors'
 import {
   IDENTITY_MEMBERSHIP_CATCH_UP,
   IDENTITY_SEPARATE_CODE_EXPIRY,
@@ -115,13 +116,18 @@ export function defineIdentityChangeJobs(registry: JobKinds, now = Date.now) {
   return [
     registry.define({
       ...IDENTITY_MEMBERSHIP_CATCH_UP,
+      runsWhileSuspended: true,
       needsIdentity: true,
       // One run applies every version above the cursor, each in its own transaction.
       maxItems: 1,
       // Never longer than a minute between tries while the identity database is away.
       retry: { limit: 30, baseMs: 1_000, maxMs: 60_000 },
       run: async (ctx) => {
-        await seamOf(ctx).catchUp()
+        try {
+          await seamOf(ctx).catchUp()
+        } catch (error) {
+          if (workspaceSuspendedIn(error)?.level !== 'deleting') throw error
+        }
         return 'done'
       },
     }),
@@ -145,6 +151,21 @@ export function identityJobRunner(
   const { sleepCapMs, ...runner } = options
   return new JobRunner({
     ...runner,
+    // A suspended workspace has no data host. Give the identity seam only the
+    // repositories and ledger needed for this run, without admitting requests.
+    workspaceStore: async (id) => {
+      const state = await runner.database.workspaceLifecycle.stateOf(id)
+      if (state.level === 'suspended' || state.level === 'deleting') {
+        const { composeWorkspaceLedger } = await import('../ledger-composition')
+        const store = SessionStore.forMembershipCatchUp(runner.database, id)
+        await store.attachChangeLog()
+        composeWorkspaceLedger(store, { now: Date.now })
+        return { store, release: () => undefined }
+      }
+      return runner.workspaceStore
+        ? await runner.workspaceStore(id)
+        : { store: await runner.database.workspace(id), release: () => undefined }
+    },
     lane: 'identity',
     sleepUntilDue: true,
     pollMs: sleepCapMs ?? options.pollMs ?? IDENTITY_JOB_SLEEP_CAP_MS,

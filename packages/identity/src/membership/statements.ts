@@ -115,6 +115,14 @@ export const liveMembershipOfAccount = prepared<
     ),
 )
 
+/** Deletion reaches former memberships too, including earlier seats in the same workspace. */
+export const membershipsOfAccount = prepared<{ accountId: string }, MembershipRow>((db, t) =>
+  db
+    .select(membershipColumns(t))
+    .from(t.membership)
+    .where(eq(t.membership.accountId, p(t.membership.accountId, 'accountId'))),
+)
+
 /** Every live membership of an account, in any workspace, through the account index. */
 export const liveMembershipsOfAccount = prepared<{ accountId: string }, MembershipRow>((db, t) =>
   db
@@ -393,6 +401,32 @@ export const revokeInvitationById = prepared<{ id: string; now: Date }, { id: st
       ),
     )
     .returning({ id: t.invitation.id }),
+)
+
+/** An account deletion erases invitation addresses for this seat only. */
+export const deleteInvitationsOfMember = prepared<{ workspaceId: string; memberId: string }>(
+  (db, t) =>
+    db
+      .delete(t.invitation)
+      .where(
+        and(
+          eq(t.invitation.workspaceId, p(t.invitation.workspaceId, 'workspaceId')),
+          eq(t.invitation.memberId, p(t.invitation.memberId, 'memberId')),
+        ),
+      ),
+)
+
+export const redactMembershipEvents = prepared<{ workspaceId: string; memberId: string }>((db, t) =>
+  db
+    .update(t.membershipEvent)
+    .set({ invitedEmail: null })
+    .where(
+      and(
+        eq(t.membershipEvent.workspaceId, p(t.membershipEvent.workspaceId, 'workspaceId')),
+        eq(t.membershipEvent.memberId, p(t.membershipEvent.memberId, 'memberId')),
+        isNotNull(t.membershipEvent.invitedEmail),
+      ),
+    ),
 )
 
 /** Issuing a new invitation for a membership, or ending the membership, revokes its earlier ones. */

@@ -177,7 +177,8 @@ export interface JobKindDefinition<Payload = unknown> {
    * other kind's rows of a workspace suspended at level `suspended` or `deleting` until the
    * suspension is lifted. Such a kind's writes must pass the suspension: it opens them as system
    * writes (`systemWriteQueries` with the pass of `workspace-lifecycle.ts`, as `usage.measure`
-   * does), its file listed in `workspace-lifecycle-system-write.test.ts`. It holds no store:
+   * does), its file listed in `workspace-lifecycle-system-write.test.ts`. Except for the identity
+   * seam, which needs a store to apply membership events, it holds no store:
    * `ctx.store` is undefined, since no host loads a suspended workspace; it works through
    * `ctx.database` by the workspace's id, and `ctx.commit` runs in that workspace's context.
    */

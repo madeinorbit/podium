@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/live/relay.ts`
 
-Runtime modules: 836. Runtime edges: 2568. Cycles: 0.
+Runtime modules: 836. Runtime edges: 2571. Cycles: 0.
 
 ## Verified topological order
 
@@ -899,7 +899,7 @@ Runtime modules: 836. Runtime edges: 2568. Cycles: 0.
 | `apps/server/src/identity/expiry-refs.ts` | `apps/server/src/modules/jobs/kinds.ts` |
 | `apps/server/src/identity/member-credentials.ts` | `apps/server/src/client-refusal.ts` |
 | `apps/server/src/identity/member-of-request.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/readiness-boundary.ts`<br>`apps/server/src/request-scheme.ts` |
-| `apps/server/src/identity/server-identity.ts` | `apps/server/src/identity/ensure-local-identity.ts` |
+| `apps/server/src/identity/server-identity.ts` | `apps/server/src/identity/ensure-local-identity.ts`<br>`apps/server/src/store/executor/errors.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/workspace-lifecycle.ts` |
 | `apps/server/src/installation-identity-import.ts` | — |
 | `apps/server/src/installation-services.ts` | `apps/server/src/client-relocation.ts`<br>`apps/server/src/modules/operations/lifecycle.ts`<br>`apps/server/src/modules/server-transfer/lifecycle.ts`<br>`apps/server/src/modules/server-transfer/operation.ts`<br>`apps/server/src/modules/server-transfer/service.ts`<br>`apps/server/src/modules/server-transfer/source-fence.ts`<br>`apps/server/src/modules/server-transfer/target-status.ts`<br>`apps/server/src/modules/updates/operation.ts`<br>`apps/server/src/modules/updates/reconciler.ts` |
 | `apps/server/src/issue-authz.ts` | — |
