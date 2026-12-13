@@ -8,7 +8,11 @@ import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
 import { NativeGatewaySocket, type NativeServerWebSocket } from './gateway/native-socket'
-import { CLIENT_MESSAGE_BYTES, REPORT_MESSAGE_BYTES } from './gateway/socket-limits'
+import {
+  CLIENT_MESSAGE_BYTES,
+  DAEMON_MESSAGE_BYTES,
+  REPORT_MESSAGE_BYTES,
+} from './gateway/socket-limits'
 import { attachWebSockets } from './live/gateway/ws-server'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { noUpgradeExpected } from './test-support/ws-binding'
@@ -140,7 +144,7 @@ describe('socket limits', () => {
     }
   })
 
-  it('limits inflated transcript text before parsing, excluding report overhead', () => {
+  it('passes daemon text of any type up to the ceiling, and refuses past it before parsing', () => {
     const ws = gateway()
     const close = vi.fn()
     const emit = vi.fn()
@@ -153,24 +157,20 @@ describe('socket limits', () => {
       },
     }
     const delta = JSON.stringify({ type: 'transcriptDelta', sessionId: 's', items: [] })
-    const full = delta.padEnd(MIB)
-    ws.message(native as never, full)
-    expect(emit).toHaveBeenCalledWith('message', full)
+    // A real machine sent transcript and terminal frames past 1 MiB after a restart; refusing
+    // them closed a link that resent them first on every connect.
+    const large = delta.padEnd(2 * MIB)
+    ws.message(native as never, large)
+    expect(emit).toHaveBeenLastCalledWith('message', large)
+    expect(close).not.toHaveBeenCalled()
     const parse = vi.spyOn(JSON, 'parse')
     try {
-      ws.message(native as never, full + ' ')
+      ws.message(native as never, delta.padEnd(DAEMON_MESSAGE_BYTES + 1))
       expect(parse).not.toHaveBeenCalled()
     } finally {
       parse.mockRestore()
     }
-    // Led by a report batch's type and within its bound, it is passed on unparsed: the one parse
-    // finds `transcriptDelta`, the second key's, and closes the link there (POD-8714,
-    // wsServer.daemon.test.ts).
-    const twoTypes = '{"type":"machineReports",' + full.slice(1)
-    ws.message(native as never, twoTypes)
-    expect(close).toHaveBeenCalledTimes(1)
     expect(close).toHaveBeenCalledWith(1009, 'message too large')
-    expect(emit).toHaveBeenLastCalledWith('message', twoTypes)
   })
 
   it('admits a full sender batch including its item and envelope overhead', () => {
@@ -222,11 +222,11 @@ describe('socket limits', () => {
     ws.message(native as never, answer)
     expect(emit).toHaveBeenCalledWith('message', answer)
     expect(close).not.toHaveBeenCalled()
-    ws.message(native as never, message + ' ')
+    ws.message(native as never, message.padEnd(DAEMON_MESSAGE_BYTES + 1))
     expect(close).toHaveBeenCalledWith(1009, 'message too large')
   })
 
-  it('holds ordinary daemon text to 1 MiB, and reads a large frame by its leading type without a parse (POD-8714)', () => {
+  it('holds daemon text and binary frames to the ceiling, whatever their type', () => {
     const ws = gateway()
     const emit = vi.fn()
     const close = vi.fn()
@@ -240,36 +240,17 @@ describe('socket limits', () => {
     })
     const pad = (head: string, bytes: number) =>
       `${head}"pad":"${'x'.repeat(bytes - head.length - 9)}"}`
-    const parse = vi.spyOn(JSON, 'parse')
-    try {
-      // An ordinary message just past 1 MiB, the size its sender stays within.
-      const delta = pad('{"type":"transcriptDelta",', MIB + 1)
-      expect(Buffer.byteLength(delta)).toBe(MIB + 1)
-      ws.message(native() as never, delta)
-      expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
-      // A large type that does not lead: refused too.
-      close.mockClear()
-      ws.message(native() as never, pad('{"id":"q","type":"machineQueryAnswer",', 2 * MIB))
-      expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
-      // Led by its type, within its bound: passed on.
-      close.mockClear()
-      const answer = pad('{"type":"machineQueryAnswer",', 3 * MIB)
-      ws.message(native() as never, answer)
-      expect(close).not.toHaveBeenCalled()
-      expect(emit).toHaveBeenLastCalledWith('message', answer)
-      // A runtime event carries a whole transcript on reset: a real machine queued them at
-      // 3.3 MB, and each one refused closed its link for good (it is sent first on reconnect).
-      const reset = pad('{"type":"runtimeEvent",', 3.3 * MIB)
-      ws.message(native() as never, reset)
-      expect(close).not.toHaveBeenCalled()
-      expect(emit).toHaveBeenLastCalledWith('message', reset)
-      // And a report batch led by its type may not be a query answer's size.
-      ws.message(native() as never, pad('{"type":"machineReports",', 2 * MIB))
-      expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
-      expect(parse).not.toHaveBeenCalled()
-    } finally {
-      parse.mockRestore()
-    }
+    // A runtime event carries a whole transcript on reset: a real machine queued them at 3.3 MB.
+    const reset = pad('{"type":"runtimeEvent",', 3.3 * MIB)
+    ws.message(native() as never, reset)
+    expect(emit).toHaveBeenLastCalledWith('message', reset)
+    // Terminal output is binary and has no batch byte cap.
+    const output = Buffer.alloc(2 * MIB)
+    ws.message(native() as never, output)
+    expect(close).not.toHaveBeenCalled()
+    // Past the ceiling, text or binary: refused.
+    ws.message(native() as never, Buffer.alloc(DAEMON_MESSAGE_BYTES + 1))
+    expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
   })
 
   it.each([

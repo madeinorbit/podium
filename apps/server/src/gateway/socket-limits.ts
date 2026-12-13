@@ -50,14 +50,6 @@ export const DAEMON_MESSAGE_BYTES = Math.max(
   RUNTIME_EVENT_MESSAGE_BYTES,
 )
 
-/** The daemon messages that may be larger than {@link CLIENT_MESSAGE_BYTES}, and their bound. */
-const OVERSIZED_DAEMON_TYPES: ReadonlyMap<string, number> = new Map([
-  ['machineReports', REPORT_MESSAGE_BYTES],
-  ['machineQueryAnswer', QUERY_MESSAGE_BYTES],
-  ['machineCommandFileWrite', FILE_MESSAGE_BYTES],
-  ['runtimeEvent', RUNTIME_EVENT_MESSAGE_BYTES],
-])
-
 /**
  * The type a large daemon text frame says it is, read from its first bytes without a parse
  * (POD-8714): every sender of these messages writes `type` first (`JSON.stringify` of an object
@@ -66,14 +58,15 @@ const OVERSIZED_DAEMON_TYPES: ReadonlyMap<string, number> = new Map([
 const LEADING_TYPE = /^\s*\{\s*"type"\s*:\s*"([A-Za-z]{1,64})"/
 
 /**
- * Whether a daemon text frame of `bytes`, its parsed `type` known, may be that large. The check
- * after the one parse (daemon-socket.ts), for a frame admitted here by its leading type: JSON
- * takes the last of two `type` keys, so the parsed type is the one that counts.
+ * Whether a daemon frame of `bytes` may be that large: any daemon frame up to
+ * {@link DAEMON_MESSAGE_BYTES}. POD-8714 let only three types past 1 MiB; on a real machine a
+ * restart's transcript resets, terminal output and others went past it, each refusal closed the
+ * link, and the daemon resent the same frame first on every connect, so its link never held.
+ * The per-link and per-workspace byte budgets (daemon-frame-meter.ts) still bound what a link
+ * may make the process do. `type` is kept for the caller's log line.
  */
-export function daemonFrameSizeFits(type: string | undefined, bytes: number): boolean {
-  if (bytes <= CLIENT_MESSAGE_BYTES) return true
-  const bound = type === undefined ? undefined : OVERSIZED_DAEMON_TYPES.get(type)
-  return bound !== undefined && bytes <= bound
+export function daemonFrameSizeFits(_type: string | undefined, bytes: number): boolean {
+  return bytes <= DAEMON_MESSAGE_BYTES
 }
 
 /**
@@ -90,16 +83,9 @@ export function refuseOversizedMessage(
 ): boolean {
   const size = typeof frame === 'string' ? Buffer.byteLength(frame) : frame.byteLength
   if (size <= CLIENT_MESSAGE_BYTES) return false
-  // A binary daemon frame (terminal output) and the machine plane keep the report allowance.
-  if (
-    (plane === 'machine' || (plane === 'daemon' && typeof frame !== 'string')) &&
-    size <= REPORT_MESSAGE_BYTES
-  )
+  // The machine planes (a daemon, a supervisor) take any frame up to their ceiling.
+  if ((plane === 'daemon' || plane === 'machine') && daemonFrameSizeFits(undefined, size))
     return false
-  if (plane === 'daemon' && typeof frame === 'string') {
-    const type = LEADING_TYPE.exec(frame.slice(0, 128))?.[1]
-    if (daemonFrameSizeFits(type, size)) return false
-  }
   // Never silent: a refused frame ends the link, and a sender that queues it again first
   // (a daemon's outbox) can never hold a link. The type names what needs a bound.
   log.warn('closed a socket for a frame over its size bound', {

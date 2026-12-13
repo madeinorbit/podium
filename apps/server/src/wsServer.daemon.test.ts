@@ -630,14 +630,13 @@ describe('an established daemon link (POD-8714)', () => {
     await ws.emit('close')
   })
 
-  it('closes a link whose large frame led with one type and parsed as another', async () => {
-    const { reg, ws } = await established('m-two-types')
-    const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
-    // JSON takes the last of two keys: this parses as a `transcriptDelta` of 2 MiB.
-    const twoTypes = `{"type":"machineQueryAnswer","type":"transcriptDelta","pad":"${'x'.repeat(2 * 1024 * 1024)}"}`
+  it('routes a large frame of any type under the ceiling', async () => {
+    const { reg, ws } = await established('m-large-frame')
+    vi.spyOn(reg.gateway, 'routeDaemonFrame').mockResolvedValue(undefined)
+    // JSON takes the last of two keys: this parses as a 2 MiB `transcriptDelta`, which passes.
+    const twoTypes = `{"type":"machineQueryAnswer","type":"transcriptDelta","sessionId":"s","items":[],"pad":"${'x'.repeat(2 * 1024 * 1024)}"}`
     await ws.emit('message', twoTypes)
-    expect(ws.terminate).toHaveBeenCalledOnce()
-    expect(route).not.toHaveBeenCalled()
+    expect(ws.terminate).not.toHaveBeenCalled()
     await ws.emit('close')
   })
 
