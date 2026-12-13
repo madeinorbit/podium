@@ -43,7 +43,7 @@ export interface IdbObjectStoreLike {
   put(value: unknown, key?: unknown): IdbRequestLike<unknown>
   delete(key: unknown): IdbRequestLike<unknown>
   get(key: unknown): IdbRequestLike<unknown>
-  getAll(): IdbRequestLike<unknown[]>
+  getAll(query?: unknown, count?: number): IdbRequestLike<unknown[]>
   clear(): IdbRequestLike<unknown>
 }
 

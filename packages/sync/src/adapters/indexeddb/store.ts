@@ -151,6 +151,7 @@ import {
   isQuotaError,
   requestAsPromise,
 } from './idb'
+import { readStoredEntities } from './read-rows'
 import {
   ALL_STORES,
   ENTITY_STORE,
@@ -1979,14 +1980,7 @@ export class IndexedDbSyncStore {
     if (this.durability() === 'unavailable') return []
     const tx = await this.transaction([ENTITY_STORE], 'readonly')
     const store = tx.objectStore(ENTITY_STORE)
-    const found = await Promise.all(
-      keys.map((key) => {
-        const { entity, entityId } = splitRowKey(key)
-        return requestAsPromise(store.get([principal, entity, entityId])) as Promise<
-          StoredEntity | undefined
-        >
-      }),
-    )
+    const found = await readStoredEntities(store, principal, keys, this.options.keyRange)
     const rows: EntityRecord[] = []
     for (const row of found) if (row !== undefined) rows.push(entityRecordOf(row))
     const scrub = planSecretScrub(

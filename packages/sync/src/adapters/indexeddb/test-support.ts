@@ -304,9 +304,9 @@ function wrapObjectStore(
       return request
     },
     get: (key) => store.get(key) as IdbRequestLike<unknown>,
-    getAll: () => {
+    getAll: (query, count) => {
       factory.getAlls.push(name)
-      return store.getAll()
+      return store.getAll(query, count)
     },
     clear: () => store.clear(),
   }
