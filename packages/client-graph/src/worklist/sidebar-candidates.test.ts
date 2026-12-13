@@ -83,8 +83,12 @@ const session = (id: string, issueId: string | null, patch: object = {}): Row =>
   },
 })
 
-function poolWith(rows: Row[]): MobxPool {
-  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+function poolWith(rows: Row[], demand = false): MobxPool {
+  const pool = new MobxPool(
+    { selectedIssueId: null, coarseNow: Date.parse(stamp) },
+    undefined,
+    demand ? { worklist: 'demand', load: () => undefined, schedule: () => () => {} } : undefined,
+  )
   pools.push(pool)
   runInAction(() => pool.apply({ type: 'replace', rows: [root, ...rows] as never }))
   return pool
@@ -174,7 +178,7 @@ describe('the pool files only candidates', () => {
         gitState: { shared: false, ahead: 1, merged: true },
       }),
     )
-    const pool = poolWith([issue('open-1'), ...history])
+    const pool = poolWith([issue('open-1'), ...history], true)
     const row = vi.spyOn(worklistView(pool), 'row')
     const release = pool.worklist.retain()
     try {
