@@ -1283,7 +1283,9 @@ export function membershipCases(context: MembershipCasesContext): void {
       const consent = await grant({ hours: 4 })
       expect(consent.grantedBy).toBe(`member:${alice.memberId}`)
       expect(consent.reason).toBe(null)
-      expect(consent.expiresAt.getTime()).toBe(consent.createdAt.getTime() + 4 * HOUR)
+      // Its creation and its expiry are stamped by two writes of one transaction.
+      const length = consent.expiresAt.getTime() - consent.createdAt.getTime()
+      expect(Math.abs(length - 4 * HOUR) < 1_000).toBe(true)
       expect(consent.accountId).toBe(staff.id)
       expect((await workspace.memberships.supportGrants()).map((g) => g.memberId)).toEqual([
         consent.memberId,
