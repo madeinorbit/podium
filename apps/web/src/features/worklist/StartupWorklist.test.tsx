@@ -4,6 +4,8 @@ import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import type { MobxPool } from '@podium/client-graph'
 import type { StartupPool } from '@podium/client-graph/host'
+import { LOADING } from '@podium/client-graph/loading'
+import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { asSessionId, asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -168,10 +170,15 @@ it('opens the agent pane for a task clicked during warm startup (POD-8782)', asy
 it('opens an addressed agent pane before background hydration and keeps it mounted at handoff', async () => {
   await open(true)
   expect(full).toBeNull()
+  const presentation = vi
+    .spyOn(worklistView(startup!.pool).knownRow('synthetic-1')!, 'ready', 'get')
+    .mockReturnValue(LOADING)
   fireEvent.click(screen.getByText('Synthetic task 1'))
   await waitFor(() =>
     expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-1'),
   )
+  expect(presentation).not.toHaveBeenCalled()
+  presentation.mockRestore()
   expect(full).toBeNull()
   expect(startup!.pool.tables.session.size).toBeLessThan(97)
   expect(screen.getByTestId('worklist-startup')).toBeTruthy()
