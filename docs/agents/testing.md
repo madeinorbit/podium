@@ -564,6 +564,13 @@ The scenarios:
 Jobs are counted by a run ledger in the database: a `harness.job_events` trigger and one mark row
 per finished run (`ledger-jobs.ts`). Each run takes one to five minutes on an agent VM.
 
+`lifecycle.ts` (POD-8501) runs the life of one workspace beside another on one `machine`, one
+`api`, one Sync and one worker-only process with S3 storage (the in-process fake): suspend, lift,
+then delete and purge. It checks the closes, the answers, the jobs, the daemon's saved reports
+and a stale command, and B's rows in every table that carries `workspace_id` (the list comes from
+the table manifest). Run it on an agent VM with `bun run test:workspace-lifecycle`; a run takes
+about 20 seconds. Cases whose behaviour is not built yet print `PENDING`; they never pass.
+
 ### The api process proof
 
 The proof that an `api` process holds no session, terminal or machine connection (POD-8169).

@@ -379,6 +379,9 @@ export class FakeDaemon {
           .join(',')}; closes: ${JSON.stringify(this.closes)}`,
       )
     })
+    // What it saved while unlinked goes first, as a daemon's outbox does (POD-8501).
+    const flushed = await this.reports.flush()
+    if (flushed) this.confirmedReport = Math.max(this.confirmedReport, flushed.through)
     const saved = await this.reports.send(inventoryValueItems(fixtureInventory()))
     this.confirmedReport = Math.max(this.confirmedReport, saved.through)
     link.send({
@@ -563,6 +566,22 @@ export class FakeDaemon {
       throw new Error(`machine reports refused: ${JSON.stringify(saved.refused)}`)
     this.confirmedReport = Math.max(this.confirmedReport, saved.through)
     return { through: saved.through }
+  }
+
+  /**
+   * Reports a daemon makes whether or not it is linked (POD-8501): sent now when linked, else
+   * saved and sent after the next link's handshake. Answers the highest number they took.
+   */
+  async saveReports(
+    items: ReadonlyArray<{ kind: string; body?: unknown }>,
+  ): Promise<{ through: number; sent: boolean }> {
+    if (this.linked) return { ...(await this.sendReports(items)), sent: true }
+    return { ...this.reports.save(items), sent: false }
+  }
+
+  /** Reports saved while unlinked that wait for the next link. */
+  get reportsWaiting(): number {
+    return this.reports.waiting
   }
 
   /**

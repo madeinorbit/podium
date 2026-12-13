@@ -170,6 +170,8 @@ export function daemonReportHistory(databaseId: string) {
   let confirmed = 0
   let link: ReportLink | undefined
   let handshakes = 0
+  /** Reports saved while no link was up (`save`), numbered, sent after the next handshake. */
+  let waiting: { seq: number; kind: string; body?: unknown }[] = []
   const linkOf = (): ReportLink => {
     if (!link) throw new Error('no report link: call attach first')
     return link
@@ -191,7 +193,7 @@ export function daemonReportHistory(databaseId: string) {
         epoch,
         issued,
         confirmed,
-        waiting: 0,
+        waiting: waiting.length,
       })
       const resume = await next.waitFor(
         (frame): frame is Extract<ControlMessage, { type: 'machineReportsResume' }> =>
@@ -202,6 +204,28 @@ export function daemonReportHistory(databaseId: string) {
       epoch = resume.epoch
       confirmed = resume.through
       return resume
+    },
+    /**
+     * Save reports while no link is up, as a daemon stores them on its own disk: numbered now,
+     * sent by {@link flush} after the next handshake.
+     */
+    save(items: ReadonlyArray<{ kind: string; body?: unknown }>): { through: number } {
+      for (const item of items) waiting.push({ seq: ++issued, ...item })
+      return { through: issued }
+    },
+    /** How many saved reports wait for a link. */
+    get waiting() {
+      return waiting.length
+    },
+    /**
+     * Send what {@link save} kept, in one batch, after the handshake; the server's answer, or
+     * undefined when nothing waited above what it already saved.
+     */
+    async flush(): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }> | undefined> {
+      const due = waiting.filter((item) => item.seq > confirmed)
+      waiting = []
+      if (due.length === 0) return undefined
+      return await this.sendNumbered(due)
     },
     /** Send reports in one batch with the next numbers, and wait until the server saved them. */
     async send(
