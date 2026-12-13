@@ -45,6 +45,13 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     syncChild: process.env.PODIUM_E2E_HANDOFF_BROWSER === '1' ? 'child' : 'off',
   })
   const { sessionStore: store, live, issues, services } = server.registry
+  if (process.env.PODIUM_E2E_HANDOFF_BROWSER === '1') {
+    const settings = await store.settings.getSettings()
+    await store.settings.setSettings({
+      ...settings,
+      experimental: { ...settings.experimental, 'session-handoff': true },
+    })
+  }
   const sourceId = asMachineId(readOrCreateLocalMachineId())
   const owner = await firstAdminMemberId(store)
   const serverUrl = `ws://127.0.0.1:${server.port}`
@@ -322,6 +329,12 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     await waitFor(
       async () => {
         moveId ??= (await store.machineMoves.openOf(movingSessionId))?.id
+        if (browser && moveId === undefined) {
+          const record =
+            (await store.effects.newestOnTarget('session.handoff', { kind: 'session', id: movingSessionId }, 'active')) ??
+            (await store.effects.newestOnTarget('session.handoff', { kind: 'session', id: movingSessionId }, 'succeeded'))
+          moveId = (record?.result as { moveId?: string } | undefined)?.moveId
+        }
         return moveId !== undefined
       },
       10_000,

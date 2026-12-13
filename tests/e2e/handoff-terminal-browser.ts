@@ -63,8 +63,12 @@ export class HandoffTerminalBrowser {
 
   private async ready(page: Page): Promise<void> {
     await page.waitForFunction(
-      (id) => (window as unknown as { __podium?: { state(): { sessionId: string } } })
-        .__podium?.state().sessionId === id,
+      (id) => {
+        const state = (window as unknown as { __podium?: {
+          state(): { sessionId: string; connected: boolean; cols?: number }
+        } }).__podium?.state()
+        return state?.sessionId === id && state.connected && state.cols !== undefined
+      },
       this.sessionId,
       { timeout: 45_000 },
     )
@@ -81,6 +85,10 @@ export class HandoffTerminalBrowser {
   async handoff(target: string): Promise<void> {
     const row = this.page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
     await row.locator('button.flex-1').first().click({ button: 'right' })
+    const menu = this.page.getByRole('menu', { name: 'Task actions', exact: true })
+    await menu.waitFor()
+    console.log(`[handoff-terminal] issue menu: ${await menu.innerText()}`)
+    await this.snapshot('handoff-menu', undefined)
     await this.page.getByRole('menuitem', { name: 'Handoff', exact: true }).hover()
     await this.page.getByRole('menuitem', { name: target, exact: true }).click()
     await this.snapshot('handoff-clicked', undefined)
