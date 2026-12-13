@@ -532,7 +532,8 @@ export function createRuntimeWorklistPool(
                   }
                   finishAttach()
                   warmFields = prepareStartup(attached.pool, options.startup!.yieldToHost, {
-                    header: options.header, issueIds: options.startup!.issueIds,
+                    header: options.header,
+                    issueIds: options.startup!.issueIds,
                   })
                   await warmFields.ready
                   if (disposed) return false

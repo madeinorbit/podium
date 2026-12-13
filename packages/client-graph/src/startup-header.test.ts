@@ -7,14 +7,28 @@ import { MobxPool } from './pool'
 
 it('prepares header session fields in bounded turns and keeps current machine contributions', async () => {
   const now = Date.parse('2026-10-05T12:00:00Z')
-  const pool = new MobxPool({ selectedIssueId: null, coarseNow: now }, undefined, { schedule: () => () => {} })
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: now }, undefined, {
+    schedule: () => () => {},
+  })
   const rows = Array.from({ length: 97 }, (_, at) => ({
-    sessionId: `session-${at}`, agentKind: 'codex', status: 'live', machineId: 'host-a',
-    cwd: '/synthetic', resumable: true, lastActiveAt: new Date(now).toISOString(),
+    sessionId: `session-${at}`,
+    agentKind: 'codex',
+    status: 'live',
+    machineId: 'host-a',
+    cwd: '/synthetic',
+    resumable: true,
+    lastActiveAt: new Date(now).toISOString(),
     agentState: { phase: 'idle', since: new Date(now).toISOString(), nativeSubagentCount: 0 },
   }))
   runInAction(() => {
-    pool.apply({ type: 'replace', rows: rows.map(value => ({ kind: 'session' as const, id: value.sessionId, value: value as never })) })
+    pool.apply({
+      type: 'replace',
+      rows: rows.map((value) => ({
+        kind: 'session' as const,
+        id: value.sessionId,
+        value: value as never,
+      })),
+    })
     for (const value of rows) headerEntities(pool).change('session', value.sessionId, value)
   })
   const read = vi.spyOn(HeaderSession.prototype, 'working', 'get')
@@ -23,7 +37,13 @@ it('prepares header session fields in bounded turns and keeps current machine co
   let count = 0
   let stop = () => {}
   try {
-    await headerView(pool).prepareStartup(async () => { turns.push(read.mock.calls.length) }, disposer => stops.push(disposer), () => false)
+    await headerView(pool).prepareStartup(
+      async () => {
+        turns.push(read.mock.calls.length)
+      },
+      (disposer) => stops.push(disposer),
+      () => false,
+    )
     expect(turns).toEqual([32, 64, 96])
     expect(read).toHaveBeenCalledTimes(97)
     stop = autorun(() => {
@@ -35,7 +55,10 @@ it('prepares header session fields in bounded turns and keeps current machine co
     expect(read).toHaveBeenCalledTimes(97)
     runInAction(() => {
       const value = { ...rows[0]!, machineId: 'host-b' }
-      pool.apply({ type: 'update', rows: [{ kind: 'session', id: value.sessionId, value: value as never }] })
+      pool.apply({
+        type: 'update',
+        rows: [{ kind: 'session', id: value.sessionId, value: value as never }],
+      })
       headerEntities(pool).change('session', value.sessionId, value)
     })
     expect(headerView(pool).aggregate('host-a' as never).count).toBe(96)

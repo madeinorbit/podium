@@ -1,11 +1,11 @@
-import { expect, it, vi } from 'vitest'
 import { lazyKeptCount } from '@podium/mobx-helpers'
+import { expect, it, vi } from 'vitest'
 import { createWorklistPool } from './create'
 import { prepareStartup } from './prepare-startup'
-import { WorklistIssue } from './worklist/issue'
 import { fixedLocals } from './shared/locals-source'
 import type { RowRecord, RowSource, RowSourceEvent } from './shared/source'
 import { worklistGroups } from './worklist/groups'
+import { WorklistIssue } from './worklist/issue'
 import { worklistView } from './worklist/view-model'
 
 const stamp = '2026-10-05T12:00:00Z'
@@ -261,20 +261,33 @@ it('prepares project activity in bounded turns and retains the same model fields
   const release = await handle.pool.worklist.retainInBatches(async () => {})
   const touched = new Set<string>()
   const getter = Object.getOwnPropertyDescriptor(WorklistIssue.prototype, 'ownActivityAt')!.get!
-  const read = vi.spyOn(WorklistIssue.prototype, 'ownActivityAt', 'get').mockImplementation(function (this: WorklistIssue) {
-    touched.add(this.id)
-    return getter.call(this)
-  })
+  const read = vi
+    .spyOn(WorklistIssue.prototype, 'ownActivityAt', 'get')
+    .mockImplementation(function (this: WorklistIssue) {
+      touched.add(this.id)
+      return getter.call(this)
+    })
   const turns: number[] = []
-  const preparation = prepareStartup(handle.pool, async () => { turns.push(touched.size) }, { issueIds: ['task-0'] })
+  const preparation = prepareStartup(
+    handle.pool,
+    async () => {
+      turns.push(touched.size)
+    },
+    { issueIds: ['task-0'] },
+  )
   try {
     await preparation.ready
     expect(turns).toEqual(Array.from({ length: 12 }, (_, at) => (at + 1) * 8))
     expect(touched.size).toBe(97)
     const calls = read.mock.calls.length
-    worklistView(handle.pool).sections()
+    worklistView(handle.pool).sections({ projectSort: 'lastUsed' })
     expect(read.mock.calls.length).toBe(calls)
-  } finally { preparation.dispose(); read.mockRestore(); release(); handle.dispose() }
+  } finally {
+    preparation.dispose()
+    read.mockRestore()
+    release()
+    handle.dispose()
+  }
 })
 
 it('releases the prepared fields when startup is cancelled between batches', async () => {
@@ -285,14 +298,22 @@ it('releases the prepared fields when startup is cancelled between batches', asy
   const row = worklistView(handle.pool).knownRow('task-0')!
   let whileWarming = 0
   let turns = 0
-  const preparation = prepareStartup(handle.pool, async () => {
-    turns++
-    whileWarming = lazyKeptCount(row)
-    preparation.dispose()
-  }, { issueIds: ['task-0'] })
+  const preparation = prepareStartup(
+    handle.pool,
+    async () => {
+      turns++
+      whileWarming = lazyKeptCount(row)
+      preparation.dispose()
+    },
+    { issueIds: ['task-0'] },
+  )
   try {
     await preparation.ready
     expect(turns).toBe(1)
     expect(lazyKeptCount(row)).toBeLessThan(whileWarming)
-  } finally { preparation.dispose(); release(); handle.dispose() }
+  } finally {
+    preparation.dispose()
+    release()
+    handle.dispose()
+  }
 })

@@ -22,62 +22,69 @@ export function prepareStartup(
     if (disposed) stop()
     else stops.push(stop)
   }
-  const ready = Promise.resolve().then(async () => {
-    const model = worklistView(pool)
-    const viewport = new Set(options.issueIds)
-    // Prime children before their ancestors so a single root does not hide a
-    // whole-tree roll-up inside one batch. These are maintained visible edges.
-    const seen = new Set<string>()
-    const stack: { id: string; expanded: boolean }[] = []
-    let batch = 0
-    for (const root of pool.worklist.ids()) {
-      stack.push({ id: root, expanded: false })
-      while (stack.length) {
-        if (disposed) return
-        const next = stack.pop()!
-        if (!next.expanded) {
-          if (seen.has(next.id)) continue
-          seen.add(next.id)
-          stack.push({ id: next.id, expanded: true })
-          for (const id of pool.worklist.children(next.id)) stack.push({ id, expanded: false })
-          continue
-        }
-        const row = model.knownRow(next.id)
-        if (!row) continue
-        retain(autorun(() => {
-          void row.sortActivityAt
-          if (row.ready !== 'ready') return
-          void row.progress
-          if (!viewport.has(next.id)) return
-          void row.title
-          void row.timing
-          void row.visibleWorking
-          void row.visibleAsking
-          void row.origin
-          void row.decision
-          void row.mergeCommits
-          void row.hasChildProgress
-          void row.showsChildProgress
-          void row.visibleUnread
-          void row.errorClass
-          void row.returnedFromDefer
-          void row.canTuck
-          void row.canBringBack
-          void row.sessionOnlyDraft
-          void row.firstSessionId
-          void row.continuation
-          void row.visibleFleet
-          void row.visibleSessionIds
-          void row.awaitingFirstPrompt
-        }))
-        if (++batch === 8) {
-          batch = 0
-          await yieldToHost()
+  const ready = Promise.resolve()
+    .then(async () => {
+      const model = worklistView(pool)
+      const viewport = new Set(options.issueIds)
+      // Prime children before their ancestors so a single root does not hide a
+      // whole-tree roll-up inside one batch. These are maintained visible edges.
+      const seen = new Set<string>()
+      const stack: { id: string; expanded: boolean }[] = []
+      let batch = 0
+      for (const root of pool.worklist.ids()) {
+        stack.push({ id: root, expanded: false })
+        while (stack.length) {
+          if (disposed) return
+          const next = stack.pop()!
+          if (!next.expanded) {
+            if (seen.has(next.id)) continue
+            seen.add(next.id)
+            stack.push({ id: next.id, expanded: true })
+            for (const id of pool.worklist.children(next.id)) stack.push({ id, expanded: false })
+            continue
+          }
+          const row = model.knownRow(next.id)
+          if (!row) continue
+          retain(
+            autorun(() => {
+              void row.sortActivityAt
+              if (row.ready !== 'ready') return
+              void row.progress
+              if (!viewport.has(next.id)) return
+              void row.title
+              void row.timing
+              void row.visibleWorking
+              void row.visibleAsking
+              void row.origin
+              void row.decision
+              void row.mergeCommits
+              void row.hasChildProgress
+              void row.showsChildProgress
+              void row.visibleUnread
+              void row.errorClass
+              void row.returnedFromDefer
+              void row.canTuck
+              void row.canBringBack
+              void row.sessionOnlyDraft
+              void row.firstSessionId
+              void row.continuation
+              void row.visibleFleet
+              void row.visibleSessionIds
+              void row.awaitingFirstPrompt
+            }),
+          )
+          if (++batch === 8) {
+            batch = 0
+            await yieldToHost()
+          }
         }
       }
-    }
-    if (!disposed && options.header)
-      await headerView(pool).prepareStartup(yieldToHost, retain, () => disposed)
-  }).catch((error) => { dispose(); throw error })
+      if (!disposed && options.header)
+        await headerView(pool).prepareStartup(yieldToHost, retain, () => disposed)
+    })
+    .catch((error) => {
+      dispose()
+      throw error
+    })
   return { ready, dispose }
 }
