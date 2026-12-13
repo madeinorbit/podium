@@ -20,6 +20,7 @@ export interface StoredSurfaceRecords {
   readonly gitIssueIds: Readonly<Record<'action' | 'cleanup', string>>
   readonly attachSessionId: string
   readonly handoffSessionId: string
+  readonly askSessionIds: Readonly<Record<'trpc' | 'sync', string>>
 }
 
 export async function seedStoredSurfaceRecords(
@@ -69,11 +70,16 @@ export async function seedStoredSurfaceRecords(
   // the existing running-mail fixture whose rows assert immediate delivery commands.
   const interactionSessionId = asSessionId('sess-api-proof-interaction-8169')
   const attachSessionId = asSessionId('sess-api-proof-attach-8169')
+  const askSessionIds = {
+    trpc: asSessionId('sess-api-proof-ask-8169'),
+    sync: asSessionId('sess-api-proof-sync-ask-8169'),
+  }
   await writer.commit({
     write: async (scope) => {
-      await seedAgentSessions(store, [interactionSessionId, attachSessionId], user, { machineId })
-      await store.sessions.updateColumns(scope, interactionSessionId, { status: 'live' })
-      await store.sessions.updateColumns(scope, attachSessionId, { status: 'live' })
+      const liveSessions = [interactionSessionId, attachSessionId, ...Object.values(askSessionIds)]
+      await seedAgentSessions(store, liveSessions, user, { machineId })
+      for (const id of liveSessions)
+        await store.sessions.updateColumns(scope, id, { status: 'live' })
     },
   })
   const conversationId = 'api-proof-conversation-8169'
@@ -205,5 +211,6 @@ export async function seedStoredSurfaceRecords(
     gitIssueIds,
     attachSessionId,
     handoffSessionId,
+    askSessionIds,
   }
 }

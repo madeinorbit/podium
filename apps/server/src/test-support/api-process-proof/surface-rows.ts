@@ -200,7 +200,14 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
   }
   if (name === 'issues.mailInbox') return { id: fixtures.issueId }
   if (name === 'sessions.ask' || name === 'mail.ask') {
-    return { sessionId: fixtures.mailAgentId, question: 'Surface question', timeoutSeconds: 0 }
+    // An ask leaves an outstanding delivery. Do not let it consume the later
+    // messages.send case's independently running-mail target.
+    return {
+      sessionId:
+        extra?.records.askSessionIds[name === 'mail.ask' ? 'sync' : 'trpc'] ?? fixtures.mailAgentId,
+      question: 'Surface question',
+      timeoutSeconds: 0,
+    }
   }
   if (name === 'mail.send') return { to: fixtures.mailAgentId, body: 'Surface sync message' }
   if (name === 'mail.spawnAgent') {
