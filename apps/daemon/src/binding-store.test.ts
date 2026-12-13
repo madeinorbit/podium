@@ -1755,8 +1755,9 @@ describe('return handoff over handoff history (POD-7534)', () => {
     transferId: string,
     from: typeof machine,
     to: typeof machine,
+    settlement: 'commit' | 'abort' = 'commit',
   ) {
-    for (const phase of ['claim', 'commit'] as const) {
+    for (const phase of ['claim', settlement] as const) {
       expect(
         await store.transition({
           event: 'adopt',
@@ -1812,6 +1813,147 @@ describe('return handoff over handoff history (POD-7534)', () => {
       toMachineId: machine,
       at: soon,
     }) as Parameters<BindingStore['transition']>[0]
+
+  it.each([
+    'commit',
+    'abort',
+  ] as const)('settles only committed source receipts (%s)', async (settlement) => {
+    const store = await BindingStore.open({ dir: await tempRoot() })
+    await store.ensureBinding({
+      sessionId: moved,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'original-attempt',
+      delegation: serverDelegation(moved, alice),
+    })
+    await store.recordPendingCodexReceipt(moved, 'source-thread', 'process')
+    await store.recordPendingCodexReceipt(moved, 'source-thread', 'native-hook')
+    const observed = requiredBinding(await store.read(moved))
+    const latest = requiredBinding(observed.observations.at(-1) ?? null)
+    expect(
+      await store.acknowledgePendingReceipt(
+        alice,
+        moved,
+        { kind: 'codex-thread', value: 'source-thread' },
+        latest.receipt,
+      ),
+    ).toBe(true)
+    // The newest evidence was acknowledged. The older marker is intentionally
+    // never replayed, so waiting for transport ACKs cannot drain this history.
+    expect(await store.pendingReceiptsForOwner(alice, moved)).toEqual([])
+    const before = requiredBinding(await store.read(moved)).observations
+    expect(before.map((entry) => !!entry.pendingServerAck)).toEqual([true, false])
+    await sourceTransfer(store, 'outbound', machine, destination, settlement)
+    expect((await store.read(moved))?.observations).toEqual(
+      settlement === 'commit'
+        ? before.map(({ pendingServerAck: _pending, ...evidence }) => evidence)
+        : before,
+    )
+    if (settlement === 'abort') return
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    expect(await store.transition(targetStep('commit'))).toMatchObject({ status: 'applied' })
+    await store.recordPendingCodexReceipt(moved, 'returned-thread', 'native-hook')
+    const returned = await readFile(store.pathFor(moved), 'utf8')
+    // Replaying the previous source commit cannot settle a new incarnation's
+    // receipt, even though its session and machine identities are the same.
+    expect(
+      await store.transition({
+        event: 'adopt',
+        transitionId: 'outbound:source-commit',
+        sessionId: moved,
+        machineAccess: 'allowed',
+        transferId: 'outbound',
+        role: 'source',
+        phase: 'commit',
+        fromMachineId: machine,
+        toMachineId: destination,
+        at: soon,
+      }),
+    ).toMatchObject({ status: 'unchanged' })
+    expect(await readFile(store.pathFor(moved), 'utf8')).toBe(returned)
+  })
+
+  async function legacyExport(receiptChanges: Record<string, unknown> = {}) {
+    const ctx = await exportedStore()
+    const binding = requiredBinding(await ctx.store.read(moved))
+    const pending = {
+      observationId: 'old-native-receipt',
+      channel: 'resume-ref' as const,
+      value: 'source-thread',
+      nativeKind: 'codex-thread',
+      confidence: 'exact' as const,
+      source: 'native-hook' as const,
+      observedAt: settledAt,
+      recordedAt: settledAt,
+      supersedes: null,
+      pendingServerAck: { nativeKind: 'codex-thread', value: 'source-thread' },
+      receipt: {
+        id: 'old-receipt',
+        ownerId: alice,
+        machineId: machine,
+        attemptId: 'original-attempt',
+        observerGeneration: binding.observationGeneration,
+        ...receiptChanges,
+      },
+    }
+    const before = { ...binding, observations: [...binding.observations, pending] }
+    await writeFile(ctx.store.pathFor(moved), JSON.stringify(before))
+    return { ...ctx, before, pending }
+  }
+
+  it('admits a return over old committed receipts without replaying them or erasing evidence', async () => {
+    const { store, before, pending } = await legacyExport()
+    expect(
+      await store.acknowledgePendingReceipt(
+        alice,
+        moved,
+        { kind: 'codex-thread', value: 'source-thread' },
+        pending.receipt,
+      ),
+    ).toBe(false)
+    expect(await store.pendingReceiptsForOwner(alice, moved)).toEqual([])
+    const bytes = await readFile(store.pathFor(moved), 'utf8')
+    expect(await store.admitsTargetClaim(returnClaim())).toBe(true)
+    expect(await readFile(store.pathFor(moved), 'utf8')).toBe(bytes)
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    const { pendingServerAck: _pending, ...evidence } = pending
+    expect((await store.read(moved))?.observations).toContainEqual(evidence)
+    expect((await store.read(moved))?.observations.some((entry) => entry.pendingServerAck)).toBe(
+      false,
+    )
+    // Aborting a return restores the exact old source history, pending markers
+    // included. A subsequent fresh return is still admitted over that history.
+    expect(await store.transition(targetStep('abort'))).toMatchObject({ status: 'applied' })
+    expect((await store.read(moved))?.observations).toEqual(before.observations)
+    expect(
+      await store.admitsTargetClaim(
+        returnClaim({
+          transitionId: 'second-return:target-claim',
+          transferId: 'second-return',
+        }),
+      ),
+    ).toBe(true)
+  })
+
+  it.each([
+    ['another machine', { machineId: elsewhere }],
+    ['another owner', { ownerId: bob }],
+    ['a future generation', { observerGeneration: 100 }],
+    ['an unstamped machine', { machineId: undefined }],
+  ])('keeps the return evidence fence for a receipt from %s', async (_name, changes) => {
+    const { store } = await legacyExport(changes as Record<string, unknown>)
+    expect(await store.admitsTargetClaim(returnClaim())).toBe(false)
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'rejected' })
+  })
+
+  it('retires old exported receipt delivery when authorized history retention ends', async () => {
+    const { store, receipts } = await legacyExport()
+    store.confirmInventory(machine, { [moved]: { ...placement, retireHandoffHistory: true } })
+    expect(await store.retireHandoffHistory(async () => false, receipts, 0)).toMatchObject({
+      retired: 1,
+    })
+    expect(await store.read(moved)).toBeNull()
+  })
 
   it('hands a session back A to B to A, and out again, without a reconnect or retention wait', async () => {
     const { store } = await exportedStore()
