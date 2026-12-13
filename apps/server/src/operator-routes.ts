@@ -22,6 +22,8 @@
  *   task. The change is recorded as made `by` `operator`. These are the database's, so any
  *   process answers them for any workspace.
  * - POST and DELETE /operator/workspaces/<id>/deletion schedule (explicit graceMs) and cancel deletion.
+ * - `GET /operator/lifecycle`: database-wide suspension counts, parked/overdue purge jobs,
+ *   overdue file removals and a bounded job diagnostic sample (POD-8533).
  *
  * - `POST /operator/workspaces/<id>/support-grants` (body `{ staffAccountId, hours, reason,
  *   operatorId? }`): BREAK-GLASS SUPPORT ACCESS (POD-8549). Opens a support grant for a Podium
@@ -46,6 +48,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createLogger } from '@podium/logger'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { Hono } from 'hono'
+import type { StoreDatabase } from './store'
 import {
   type EntryFigures,
   processLoopDelay,
@@ -130,6 +133,10 @@ export interface OperatorRouteDeps {
   readonly hosts: OperatorHosts
   /** The process's holder id, as `/version` reports it. */
   readonly holderId: string
+  readonly lifecycleHealth?: {
+    figures(): ReturnType<StoreDatabase['lifecycleHealthFigures']>
+    diagnostics(): ReturnType<StoreDatabase['lifecycleHealthDiagnostics']>
+  }
   /** The workspace lifecycle over this process's database (POD-8490). */
   readonly lifecycle: Pick<
     WorkspaceLifecycle,
@@ -260,6 +267,18 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
         ...entry,
         level: states?.get(entry.workspaceId)?.level ?? null,
       })),
+    })
+  })
+  app.get('/operator/lifecycle', async (c) => {
+    if (!deps.lifecycleHealth) return c.json({ error: 'unavailable' }, 503)
+    const [figures, jobs] = await Promise.all([
+      deps.lifecycleHealth.figures(),
+      deps.lifecycleHealth.diagnostics(),
+    ])
+    return c.json({
+      ...figures,
+      jobs,
+      jobsTruncated: figures.purgeJobs.reduce((total, row) => total + row.count, 0) > jobs.length,
     })
   })
   app.post('/operator/workspaces/:id/drain', async (c) => {

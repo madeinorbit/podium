@@ -150,6 +150,7 @@ import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
+import { blobDeleteDelayDays } from './modules/files/blob-delete-delay'
 import { blobDeletionsFor } from './modules/files/delete-blobs-later'
 import { bindFileJobStorage } from './modules/files/job-storage'
 import { assertFileDelayCoversSignedUrls } from './modules/files/signed-url-lifetime'
@@ -1669,6 +1670,10 @@ async function bootServer(
       lifecycle: database.workspaceLifecycle,
       // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
       supportGrants: operatorSupportGrants(process.env, dataHost, supportStaff),
+      lifecycleHealth: {
+        figures: () => database.lifecycleHealthFigures(blobDeleteDelayDays() * 86_400_000),
+        diagnostics: () => database.lifecycleHealthDiagnostics(),
+      },
       hosts: {
         data: dataHost,
         ...(machineQueryPipe ? { pipeInFlight: machineQueryPipe.pipe.inFlight } : {}),
@@ -2606,6 +2611,14 @@ async function bootServer(
     try {
       scrape = metrics.listen({
         health: runtimeHealth,
+        lifecycle: () => database.lifecycleHealthFigures(blobDeleteDelayDays() * 86_400_000),
+        pluginGauges: async () =>
+          Object.assign(
+            {},
+            ...(await Promise.all(
+              (opts.plugins ?? []).map(async (plugin) => (await plugin.metricGauges?.()) ?? {}),
+            )),
+          ),
         ready: () => processReadiness.status().ready,
         probe: () => database.jobs.nextDue('worker'),
         data: () => dataHost.counts().loaded,

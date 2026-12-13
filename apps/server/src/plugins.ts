@@ -137,6 +137,9 @@ export interface PluginJobs {
 export interface PodiumPlugin {
   /** Diagnostic name (logs/errors); e.g. 'podium-cloud'. */
   name: string
+  /** Fixed-name numeric gauges, read on each private metrics scrape. No labels or content.
+   * Never called by public routes, summaries or a new timer (POD-8533). */
+  metricGauges?(): Promise<Readonly<Record<`podium_${string}`, number>>>
   /** Best-effort diagnostics only: no error message or user content is included. Never awaited. */
   onServerError?(report: ServerErrorReport): void
   /**

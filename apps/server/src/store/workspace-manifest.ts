@@ -698,6 +698,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     },
   ],
   [
+    'apps/server/src/store/lifecycle-health-reads.ts',
+    {
+      reason:
+        'on-request operator aggregates over the install lifecycle and job tables (POD-8533); no workspace content is read',
+    },
+  ],
+  [
     'apps/server/src/store/workspace-lifecycle.ts',
     {
       reason:

@@ -2,6 +2,8 @@ import type { Hono } from 'hono'
 import { type NativeServeOptions, serveNative } from './gateway/native-socket'
 import type { JobRunnerDiagnostics } from './modules/jobs/runner'
 import { boundsMs, DurationHistogram, type ProcessRuntimeHealth } from './runtime-health'
+import type { LifecycleHealthFigures } from './store/lifecycle-health-reads'
+import { SUSPENSION_KINDS, SUSPENSION_LEVELS } from './store/workspace-lifecycle'
 
 interface Sources {
   ready(): boolean
@@ -10,6 +12,8 @@ interface Sources {
   health: ProcessRuntimeHealth
   runners: readonly { diagnostics(): Pick<JobRunnerDiagnostics, 'kinds' | 'lag'> }[]
   probe(): Promise<unknown>
+  lifecycle?(): Promise<LifecycleHealthFigures>
+  pluginGauges?(): Promise<Readonly<Record<string, number>>>
 }
 
 const nativePaths = new Set([
@@ -111,6 +115,47 @@ export function processMetrics(enabled: boolean, app?: Hono) {
       }
     }
     gauge('podium_jobs_queue_depth', depth)
+    if (sources.lifecycle) {
+      try {
+        const figures = await sources.lifecycle()
+        gauge('podium_lifecycle_figures_readable', 1)
+        lines.push('# TYPE podium_workspaces_suspended gauge')
+        for (const kind of SUSPENSION_KINDS) {
+          for (const level of SUSPENSION_LEVELS) {
+            const count =
+              figures.suspensions.find((row) => row.kind === kind && row.level === level)?.count ??
+              0
+            lines.push(`podium_workspaces_suspended{kind="${kind}",level="${level}"} ${count}`)
+          }
+        }
+        lines.push('# TYPE podium_workspace_purge_jobs gauge')
+        for (const kind of ['workspace.purge', 'workspace.purge-blobs']) {
+          for (const status of ['parked', 'overdue']) {
+            const count =
+              figures.purgeJobs.find((row) => row.kind === kind && row.status === status)?.count ??
+              0
+            lines.push(`podium_workspace_purge_jobs{kind="${kind}",status="${status}"} ${count}`)
+          }
+        }
+        gauge('podium_workspace_blob_removals_overdue', figures.overdueBlobRemovals)
+      } catch {
+        // A failed read is unavailable, never a healthy zero or the last scrape's rows.
+        gauge('podium_lifecycle_figures_readable', 0)
+      }
+    }
+    if (sources.pluginGauges) {
+      try {
+        const gauges = await sources.pluginGauges()
+        for (const [name, value] of Object.entries(gauges)) {
+          if (!/^podium_[a-z][a-z0-9_]*$/.test(name) || !Number.isFinite(value))
+            throw new Error('Invalid plugin gauge')
+        }
+        for (const [name, value] of Object.entries(gauges)) gauge(name, value)
+        gauge('podium_plugin_metrics_readable', 1)
+      } catch {
+        gauge('podium_plugin_metrics_readable', 0)
+      }
+    }
     return `${lines.join('\n')}\n`
   }
 

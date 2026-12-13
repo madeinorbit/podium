@@ -4806,6 +4806,10 @@ export const jobs = sqliteTable(
     index('idx_jobs_due_workspace').on(table.lane, table.workspaceId, table.dueAt),
     // The parked rows, for the diagnostics: few, so only they are indexed.
     index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
+    // Operator lifecycle lag: only runnable purge rows are visited, by kind and deadline.
+    index('idx_jobs_lifecycle_due')
+      .on(table.kind, table.dueAt)
+      .where(sql`parked_at IS NULL AND due_at IS NOT NULL`),
   ],
 )
 
@@ -4937,7 +4941,13 @@ export const workspaceState = sqliteTable(
      */
     blobsRemovedAt: integer('blobs_removed_at'),
   },
-  (table) => [primaryKey({ columns: [table.workspaceId], name: 'workspace_state_pk' })],
+  (table) => [
+    primaryKey({ columns: [table.workspaceId], name: 'workspace_state_pk' }),
+    // Tombstones still waiting for their files, excluding every live/completed workspace.
+    index('idx_workspace_state_blobs_due')
+      .on(table.deletedAt)
+      .where(sql`deleted_at IS NOT NULL AND blobs_removed_at IS NULL`),
+  ],
 )
 
 /**
@@ -4963,6 +4973,7 @@ export const workspaceSuspensions = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.kind], name: 'workspace_suspensions_pk' }),
+    index('idx_workspace_suspensions_figures').on(table.kind, table.level),
     check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
     check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
   ],

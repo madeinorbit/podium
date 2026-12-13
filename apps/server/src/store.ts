@@ -114,6 +114,7 @@ import {
   type LegacyPlaintextJobRunner,
   withProgressHeartbeat,
 } from './store/legacy-plaintext-jobs'
+import { lifecycleHealthDiagnostics, lifecycleHealthFigures } from './store/lifecycle-health-reads'
 import { LiveHolderRepository, liveHoldersOf } from './store/live-holder'
 import { LocksRepository } from './store/locks'
 import { MachineCommandFilesRepository } from './store/machine-command-files'
@@ -881,6 +882,15 @@ export class StoreDatabase {
   }
 
   /** Queue totals for the workspaces this process already holds; does not open stores. */
+  /** Install lifecycle counts and bounded diagnostics, read afresh for the operator. */
+  async lifecycleHealthFigures(delayMs: number) {
+    return await lifecycleHealthFigures(this.queries, delayMs)
+  }
+
+  async lifecycleHealthDiagnostics() {
+    return await lifecycleHealthDiagnostics(this.queries)
+  }
+
   async runtimeCommandAge(workspaceIds: readonly WorkspaceId[]) {
     return await runtimeCommandAge(fleetDb(this.queries), workspaceIds)
   }

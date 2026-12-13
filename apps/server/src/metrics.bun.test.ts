@@ -25,6 +25,15 @@ test('all metric labels are bounded, including job outcomes and matched route pa
     sockets: () => ({ client: 2, daemon: 1, feed: 0 }),
     data: () => 4,
     health,
+    lifecycle: async () => ({
+      suspensions: [{ kind: 'billing', level: 'read_only', count: 2 }],
+      purgeJobs: [{ status: 'parked' as const, kind: 'workspace.purge', count: 1 }],
+      overdueBlobRemovals: 3,
+    }),
+    pluginGauges: async () => ({
+      podium_cloud_provisioning_stuck: 1,
+      podium_cloud_provisioning_oldest_age_seconds: 3700,
+    }),
     runners: [
       {
         diagnostics: () => ({
@@ -70,9 +79,32 @@ test('all metric labels are bounded, including job outcomes and matched route pa
     expect(body).toContain('podium_db_reachable 0')
     expect(body).toContain('podium_jobs_queue_depth 3')
     expect(body).toContain('podium_jobs_run_total{kind="task",outcome="failed"} 1')
+    expect(body).toContain('podium_workspaces_suspended{kind="billing",level="read_only"} 2')
+    expect(body).toContain('podium_workspace_purge_jobs{kind="workspace.purge",status="parked"} 1')
+    expect(body).toContain(
+      'podium_workspace_purge_jobs{kind="workspace.purge-blobs",status="parked"} 0',
+    )
+    expect(body).toContain('podium_workspace_blob_removals_overdue 3')
+    expect(body).toContain('podium_cloud_provisioning_stuck 1')
+    expect(body).toContain('podium_cloud_provisioning_oldest_age_seconds 3700')
+    sources.lifecycle = async () => {
+      throw new Error('test database unavailable')
+    }
+    const failed = await (await fetch(`http://127.0.0.1:${scrape?.port}/metrics`)).text()
+    expect(failed).toContain('podium_lifecycle_figures_readable 0')
+    expect(failed).not.toContain('podium_workspace_blob_removals_overdue')
     expect(body).not.toContain('ws_')
     const labels = new Set([...body.matchAll(/[{,](\w+)="/g)].map((match) => match[1]))
-    expect([...labels].sort()).toEqual(['kind', 'layer', 'le', 'outcome', 'route', 'status_class'])
+    expect([...labels].sort()).toEqual([
+      'kind',
+      'layer',
+      'le',
+      'level',
+      'outcome',
+      'route',
+      'status',
+      'status_class',
+    ])
   } finally {
     if (previous === undefined) delete process.env.PODIUM_METRICS_PORT
     else process.env.PODIUM_METRICS_PORT = previous

@@ -1632,6 +1632,9 @@ export const jobs = pgTable(
       table.dueAt.asc().nullsFirst(),
     ),
     index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
+    index('idx_jobs_lifecycle_due')
+      .on(table.kind, table.dueAt)
+      .where(sql`parked_at IS NULL AND due_at IS NOT NULL`),
   ],
 )
 
@@ -4103,7 +4106,12 @@ export const workspaceState = pgTable(
     purgeStartedAt: int8('purge_started_at').$type<SqliteRow<'workspaceState'>['purgeStartedAt']>(),
     blobsRemovedAt: int8('blobs_removed_at').$type<SqliteRow<'workspaceState'>['blobsRemovedAt']>(),
   },
-  (table) => [primaryKey({ name: 'workspace_state_pk', columns: [table.workspaceId] })],
+  (table) => [
+    primaryKey({ name: 'workspace_state_pk', columns: [table.workspaceId] }),
+    index('idx_workspace_state_blobs_due')
+      .on(table.deletedAt)
+      .where(sql`deleted_at IS NOT NULL AND blobs_removed_at IS NULL`),
+  ],
 )
 
 export const workspaceSuspensions = pgTable(
@@ -4120,6 +4128,7 @@ export const workspaceSuspensions = pgTable(
   },
   (table) => [
     primaryKey({ name: 'workspace_suspensions_pk', columns: [table.workspaceId, table.kind] }),
+    index('idx_workspace_suspensions_figures').on(table.kind, table.level),
     check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
     check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
   ],
