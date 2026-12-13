@@ -69,6 +69,8 @@ const NO_LIFECYCLE: OperatorRouteDeps['lifecycle'] = {
   usageOf: () => Promise.reject(new Error('no lifecycle in this test')),
   stateOf: () => Promise.reject(new Error('no lifecycle in this test')),
   suspend: () => Promise.reject(new Error('no lifecycle in this test')),
+  scheduleDeletion: () => Promise.reject(new Error('no lifecycle in this test')),
+  cancelDeletion: () => Promise.reject(new Error('no lifecycle in this test')),
   lift: () => Promise.reject(new Error('no lifecycle in this test')),
 }
 
@@ -359,6 +361,32 @@ describe('the operator suspension routes (POD-8490)', () => {
   })
 
   const auth = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
+
+  it('requires explicit operator grace, allows zero and cancels until purge starts', async () => {
+    store = await openTestStore(':memory:', undefined, undefined, {
+      workspace: asWorkspaceId('ws_operator_delete'),
+    })
+    const id = store.workspaceId
+    const lifecycle = store.database.workspaceLifecycle
+    await lifecycle.provision(id)
+    const routes = app([], lifecycle)
+    const path = `/operator/workspaces/${id}/deletion`
+    const post = (graceMs?: number) =>
+      routes.request(path, { method: 'POST', headers: auth, body: JSON.stringify({ graceMs }) })
+    const cancel = () => routes.request(path, { method: 'DELETE', headers: auth })
+    expect((await routes.request(path, { method: 'DELETE' })).status).toBe(401)
+    expect((await post()).status).toBe(400)
+    expect((await post(-1)).status).toBe(400)
+    expect(await (await post(0)).json()).toMatchObject({
+      changed: true,
+      suspensions: [{ kind: 'deletion', setBy: 'operator' }],
+    })
+    expect(await (await cancel()).json()).toMatchObject({ changed: true, level: 'none' })
+    await post(0)
+    const [job] = await store.database.jobs.ofKind(id, 'workspace.purge')
+    await lifecycle.startPurge(id, job!.key)
+    expect((await cancel()).status).toBe(409)
+  })
 
   it('set and lift an abuse suspension, and refuse kind deletion', async () => {
     store = await openTestStore(':memory:', undefined, undefined, {

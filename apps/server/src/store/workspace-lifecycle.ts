@@ -31,9 +31,10 @@ const P = (name: string) => sql.placeholder(name)
 /** Who suspends a workspace, each setting and lifting only its own kind. */
 export type SuspensionKind = 'billing' | 'abuse' | 'deletion'
 export const SUSPENSION_KINDS: readonly SuspensionKind[] = Object.freeze([
+  // Tell members the deletion deadline even when another suspension also applies.
+  'deletion',
   'billing',
   'abuse',
-  'deletion',
 ])
 
 /** How strongly, weakest first. Only `suspended` and `deleting` refuse writes. */
@@ -117,6 +118,14 @@ const insertState = preparedGlobal((db, t) =>
     .values({ workspaceId: P('workspace'), createdAt: P('at') })
     .onConflictDoNothing()
     .returning({ workspaceId: t.workspaceState.workspaceId })
+    .prepare(),
+)
+
+const markPurgeStarted = preparedGlobal((db, t) =>
+  db
+    .update(t.workspaceState)
+    .set({ purgeStartedAt: P('at') })
+    .where(eq(t.workspaceState.workspaceId, P('workspace')))
     .prepare(),
 )
 
@@ -282,6 +291,10 @@ export class WorkspaceLifecycleStatements {
   async insertState(workspace: WorkspaceId, at: number): Promise<boolean> {
     const rows = await insertState(this.db).all({ workspace, at })
     return rows.length > 0
+  }
+
+  async markPurgeStarted(workspace: WorkspaceId, at: number): Promise<void> {
+    await markPurgeStarted(this.db).run({ workspace, at })
   }
 
   async insertEvent(

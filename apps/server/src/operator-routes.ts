@@ -21,6 +21,7 @@
  *   suspensions, kinds `abuse` and `billing` only; `deletion` has its own routes in the deletion
  *   task. The change is recorded as made `by` `operator`. These are the database's, so any
  *   process answers them for any workspace.
+ * - POST and DELETE /operator/workspaces/<id>/deletion schedule (explicit graceMs) and cancel deletion.
  *
  * THE CREDENTIAL IS THE OPERATOR'S OWN: `PODIUM_OPERATOR_TOKEN` from the process's environment,
  * sent as `Authorization: Bearer <token>` and compared in constant time. It is separate from
@@ -87,7 +88,10 @@ export interface OperatorRouteDeps {
   /** The process's holder id, as `/version` reports it. */
   readonly holderId: string
   /** The workspace lifecycle over this process's database (POD-8490). */
-  readonly lifecycle: Pick<WorkspaceLifecycle, 'stateOf' | 'suspend' | 'lift' | 'usageOf'> &
+  readonly lifecycle: Pick<
+    WorkspaceLifecycle,
+    'stateOf' | 'suspend' | 'lift' | 'usageOf' | 'scheduleDeletion' | 'cancelDeletion'
+  > &
     Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob' | 'statesOf'>>
 }
 
@@ -230,6 +234,23 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
   app.get('/operator/workspaces/:id/usage', async (c) => {
     return c.json(await deps.lifecycle.usageOf(asWorkspaceId(c.req.param('id'))))
   })
+  app.post('/operator/workspaces/:id/deletion', async (c) => {
+    const id = asWorkspaceId(c.req.param('id'))
+    const body = await c.req.json<{ graceMs?: unknown }>().catch(() => undefined)
+    const graceMs = body?.graceMs
+    if (typeof graceMs !== 'number' || !Number.isSafeInteger(graceMs) || graceMs < 0)
+      return c.json(
+        { error: 'suspension_invalid', message: 'Provide a non-negative integer graceMs.' },
+        400,
+      )
+    return answered(id, 'deletion', () =>
+      deps.lifecycle.scheduleDeletion(id, { by: 'operator', graceMs }),
+    )
+  })
+  app.delete('/operator/workspaces/:id/deletion', async (c) => {
+    const id = asWorkspaceId(c.req.param('id'))
+    return answered(id, 'deletion', () => deps.lifecycle.cancelDeletion(id, 'operator'))
+  })
   app.put('/operator/workspaces/:id/suspensions/:kind', async (c) => {
     const id = asWorkspaceId(c.req.param('id'))
     const kind = operatorKind(c.req.param('kind'))
@@ -266,7 +287,7 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
   /** The answer of a suspension change: the workspace's state after it, or the refusal. */
   async function answered(
     id: WorkspaceId,
-    kind: OperatorSuspensionKind,
+    kind: OperatorSuspensionKind | 'deletion',
     change: () => Promise<boolean>,
   ): Promise<Response> {
     try {

@@ -22,6 +22,7 @@ import { systemWriteQueries } from './store/executor/sync-drizzle'
 import { WorkspaceUsageStatements } from './store/workspace-usage'
 import { openTestStore } from './test-support/open-test-store'
 import { connectPgTest, testStoreEngine } from './test-support/pg-test-database'
+import { countStatements } from './test-support/statement-count'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 import { LifecycleRefusal, systemWrite, type WorkspaceLifecycle } from './workspace-lifecycle'
 
@@ -303,6 +304,115 @@ describe(`the workspace lifecycle (${engine})`, () => {
       level: 'none',
     })
   })
+})
+
+describe(`workspace deletion (${engine})`, () => {
+  const request = { by: 'owner', graceMs: 0 }
+  it('schedule is idempotent and cancellation lifts only deletion', async () => {
+    const store = await storeOf('ws_delete')
+    const { workspaceId: id, database } = store
+    const lifecycle = database.workspaceLifecycle
+    const notices: (number | null)[] = []
+    lifecycle.onDeletionChange(async ({ dueAt }) => {
+      notices.push(dueAt)
+    })
+    await suspend(lifecycle, id, 'billing')
+    const scheduled = await countStatements(store, () =>
+      lifecycle.scheduleDeletion(id, { ...request, graceMs: 86400000 }),
+    )
+    expect(scheduled.result).toBe(true)
+    const [job] = await database.jobs.ofKind(id, 'workspace.purge')
+    expect(job!.dueAt).toBeGreaterThan(Date.now())
+    expect(await lifecycle.scheduleDeletion(id, request)).toBe(false)
+    expect(await database.jobs.ofKind(id, 'workspace.purge')).toEqual([job])
+    expect(await lifecycle.admission(id)).toEqual({
+      refused: 'workspace_suspended',
+      suspension: {
+        kind: 'deletion',
+        message: `Scheduled for deletion on ${new Date(job!.dueAt!).toISOString()}`,
+      },
+    })
+    await expect(lifecycle.startPurge(id, job!.key)).rejects.toThrow('grace period')
+    await expect(lifecycle.lift(id, 'deletion', 'operator')).rejects.toMatchObject({
+      code: 'suspension_invalid',
+    })
+    const cancelled = await countStatements(store, () => lifecycle.cancelDeletion(id, 'operator'))
+    expect(cancelled.result).toBe(true)
+    expect(await lifecycle.cancelDeletion(id, 'operator')).toBe(false)
+    expect(await database.jobs.ofKind(id, 'workspace.purge')).toEqual([])
+    expect(await lifecycle.admission(id)).toMatchObject({ suspension: { kind: 'billing' } })
+    expect(notices).toEqual([job!.dueAt, null])
+    expect(
+      await rowsOf(
+        store,
+        `SELECT event FROM workspace_lifecycle_events WHERE workspace_id = '${id}' AND event LIKE 'deletion %' ORDER BY event`,
+      ),
+    ).toEqual([{ event: 'deletion cancelled' }, { event: 'deletion scheduled' }])
+    expect(scheduled.statements).toBe(6)
+    expect(cancelled.statements).toBe(7)
+  })
+
+  it('a stale claim cannot start the next deletion and a started purge cannot be cancelled', async () => {
+    const store = await storeOf('ws_reschedule')
+    const { workspaceId: id, database } = store
+    const lifecycle = database.workspaceLifecycle
+    await lifecycle.scheduleDeletion(id, request)
+    const [old] = await database.jobs.ofKind(id, 'workspace.purge')
+    await lifecycle.cancelDeletion(id, 'owner')
+    await lifecycle.scheduleDeletion(id, request)
+    const [job] = await database.jobs.ofKind(id, 'workspace.purge')
+    expect(await lifecycle.startPurge(id, old!.key)).toBe('cancelled')
+    const started = await countStatements(store, () => lifecycle.startPurge(id, job!.key))
+    expect(started.result).toBe('started')
+    expect(await lifecycle.startPurge(id, job!.key)).toBe('resuming')
+    await expect(lifecycle.cancelDeletion(id, 'owner')).rejects.toMatchObject({
+      code: 'suspension_deleting',
+    })
+    await expect(lifecycle.scheduleDeletion(id, request)).rejects.toMatchObject({
+      code: 'suspension_deleting',
+    })
+    expect(await lifecycle.admission(id)).toEqual({ refused: 'workspace_deleted' })
+    expect(
+      await rowsOf(
+        store,
+        `SELECT event FROM workspace_lifecycle_events WHERE workspace_id = '${id}' AND event = 'purge started'`,
+      ),
+    ).toHaveLength(1)
+    expect(
+      await rowsOf(
+        store,
+        `SELECT workspace_id FROM workspace_state WHERE workspace_id = '${id}' AND purge_started_at IS NOT NULL`,
+      ),
+    ).toHaveLength(1)
+    expect(started.statements).toBe(7)
+  })
+
+  it('cancel and purge start never both succeed', async () => {
+    const [store, worker] = await processesOf('ws_delete_race')
+    const owner = store.database.workspaceLifecycle
+    const purge = worker.database.workspaceLifecycle
+    for (let i = 0; i < 50; i++) {
+      const id = asWorkspaceId(`ws_delete_race_${i}`)
+      await owner.provision(id)
+      await owner.scheduleDeletion(id, request)
+      const [job] = await store.database.jobs.ofKind(id, 'workspace.purge')
+      const cancel = () =>
+        owner.cancelDeletion(id, 'owner').catch((error: unknown) => {
+          if (error instanceof LifecycleRefusal && error.code === 'suspension_deleting')
+            return false
+          throw error
+        })
+      const start = () => purge.startPurge(id, job!.key)
+      const [cancelled, result] = await Promise.all(
+        i % 2 ? [cancel(), start()] : [start(), cancel()].reverse(),
+      )
+      expect([cancelled, result]).toEqual(cancelled ? [true, 'cancelled'] : [false, 'started'])
+      expect((await owner.stateOf(id)).level).toBe(cancelled ? 'none' : 'deleting')
+      expect(await store.database.jobs.ofKind(id, 'workspace.purge')).toHaveLength(
+        cancelled ? 0 : 1,
+      )
+    }
+  }, 60000)
 })
 
 describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engine})`, () => {

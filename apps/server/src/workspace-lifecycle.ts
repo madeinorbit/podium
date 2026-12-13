@@ -27,6 +27,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@podium/model'
+import { z } from 'zod'
 import { seedHousekeepingJobs } from './modules/housekeeping/schedule'
 import type { JobKindRef } from './modules/jobs/kinds'
 import { scheduleJob } from './modules/jobs/schedule'
@@ -42,6 +43,7 @@ import { mintSystemWrite, type SystemWrite } from './store/executor/transaction-
 import { MachinesRepository } from './store/machines'
 import {
   type LifecycleEvent,
+  type StoredWorkspaceState,
   SUSPENSION_KINDS,
   type SuspensionKind,
   type SuspensionLevel,
@@ -103,6 +105,21 @@ export type UploadReservation =
 function byteCount(value: number): void {
   if (!Number.isSafeInteger(value) || value < 0)
     throw new RangeError('upload bytes and limits must be non-negative safe integers')
+}
+
+// One row per scheduled workspace. The key is unique per request so even a worker
+// already holding a cancelled job can never start or finish a replacement job.
+// Claim and renewal move jobs.due_at, so preserve the original deadline in the payload.
+export const WORKSPACE_PURGE = {
+  kind: 'workspace.purge',
+  lane: 'worker',
+  payload: z.object({ dueAt: z.number().int() }),
+} as const
+
+export interface DeletionNotice {
+  readonly workspaceId: WorkspaceId
+  /** Null on cancellation. */
+  readonly dueAt: number | null
 }
 
 /** The levels {@link WorkspaceLifecycle.suspend} sets: `deleting` is the purge's own. */
@@ -190,6 +207,7 @@ const notProvisioned = (id: WorkspaceId) =>
 export class WorkspaceLifecycle {
   private readonly statements: WorkspaceLifecycleStatements
   private readonly suspensionJobs = new Map<SuspensionKind, JobKindRef<SuspensionChange>>()
+  private deletionNotice?: (notice: DeletionNotice) => Promise<void>
   private readonly usage: WorkspaceUsageStatements
 
   constructor(
@@ -247,8 +265,11 @@ export class WorkspaceLifecycle {
    * that waits for the workspace's lock behind this is refused once it commits.
    */
   async suspend(id: WorkspaceId, request: SuspendRequest): Promise<boolean> {
-    if (!SUSPENSION_KINDS.includes(request.kind)) {
-      throw new LifecycleRefusal('suspension_invalid', `unknown suspension kind '${request.kind}'`)
+    if (request.kind === 'deletion' || !SUSPENSION_KINDS.includes(request.kind)) {
+      throw new LifecycleRefusal(
+        'suspension_invalid',
+        `cannot set suspension kind '${request.kind}' here`,
+      )
     }
     if (!SETTABLE_LEVELS.includes(request.level)) {
       throw new LifecycleRefusal(
@@ -298,6 +319,12 @@ export class WorkspaceLifecycle {
           `workspace ${id} is being deleted; that cannot be lifted.`,
         )
       }
+      if (kind === 'deletion') {
+        throw new LifecycleRefusal(
+          'suspension_invalid',
+          'Use cancelDeletion to lift a scheduled deletion.',
+        )
+      }
       await this.statements.deleteSuspension(id, kind)
       await this.writeDerivedLevel(id, queries)
       // THE ROWS THE DUE SCAN PASSED OVER run now (POD-8491): every runner hears the
@@ -313,6 +340,113 @@ export class WorkspaceLifecycle {
       })
       return true
     })
+  }
+
+  /** The hosted API sends owner mail after commit, for operator and account requests alike. */
+  onDeletionChange(notify: (notice: DeletionNotice) => Promise<void>): void {
+    this.deletionNotice = notify
+  }
+
+  async scheduleDeletion(
+    id: WorkspaceId,
+    request: { by: string; graceMs: number },
+  ): Promise<boolean> {
+    const { by, graceMs } = request
+    return this.inSystemWrite(id, async (queries, state) => {
+      if (this.cancellableDeletion(id, state)) return false
+      const at = this.clock()
+      const dueAt = at + graceMs
+      if (
+        !Number.isSafeInteger(graceMs) ||
+        graceMs < 0 ||
+        !Number.isFinite(new Date(dueAt).getTime())
+      ) {
+        throw new LifecycleRefusal(
+          'suspension_invalid',
+          'Provide a non-negative graceMs within the date range.',
+        )
+      }
+      const reason = `Scheduled for deletion on ${new Date(dueAt).toISOString()}`
+      const row = { kind: 'deletion', level: 'suspended', reason, by, at } as const
+      await this.statements.upsertSuspension(id, row)
+      await this.writeDerivedLevel(id, queries)
+      await scheduleJob(this.database, WORKSPACE_PURGE, {
+        workspaceId: id,
+        key: randomUUID(),
+        payload: { dueAt },
+        due: { at: dueAt },
+      })
+      await this.event(id, { ...row, event: 'deletion scheduled', detail: reason })
+      this.notifyDeletion({ workspaceId: id, dueAt })
+      return true
+    })
+  }
+
+  async cancelDeletion(id: WorkspaceId, by: string): Promise<boolean> {
+    return this.inSystemWrite(id, async (queries, state) => {
+      const row = this.cancellableDeletion(id, state)
+      if (!row) return false
+      const [job] = await this.database.jobs.ofKind(id, WORKSPACE_PURGE.kind, 1)
+      if (job) await this.database.jobs.cancel(id, WORKSPACE_PURGE.kind, job.key)
+      await this.statements.deleteSuspension(id, 'deletion')
+      await this.writeDerivedLevel(id, queries)
+      afterCommit(
+        () => this.database.wakeUps.publishJob(id),
+        'job wake-up after deletion cancellation',
+      )
+      await this.event(id, {
+        event: 'deletion cancelled',
+        at: this.clock(),
+        by,
+        kind: 'deletion',
+        level: row.level,
+        detail: row.reason,
+      })
+      this.notifyDeletion({ workspaceId: id, dueAt: null })
+      return true
+    })
+  }
+
+  /** First step of workspace.purge. Call with the claimed key before any destructive work.
+   * The same workspace lock serializes this decision with cancel and reschedule. */
+  async startPurge(id: WorkspaceId, key: string): Promise<'started' | 'resuming' | 'cancelled'> {
+    let result: 'started' | 'resuming' | 'cancelled' = 'cancelled'
+    await this.inSystemWrite(id, async (queries, state) => {
+      const row = state.suspensions.find((s) => s.kind === 'deletion')
+      if (!row || state.deletedAt !== null) return false
+      const job = await this.database.jobs.get(id, WORKSPACE_PURGE.kind, key)
+      if (!job) return false
+      if (row.level === 'deleting') {
+        result = 'resuming'
+        return false
+      }
+      const { dueAt } = WORKSPACE_PURGE.payload.parse(JSON.parse(job.payloadJson ?? 'null'))
+      const at = this.clock()
+      if (at < dueAt) throw new Error('The workspace deletion grace period has not ended.')
+      const change = { kind: 'deletion', level: 'deleting', by: 'purge', at } as const
+      await this.statements.upsertSuspension(id, { ...change, reason: row.reason })
+      await this.statements.markPurgeStarted(id, at)
+      await this.writeDerivedLevel(id, queries)
+      await this.event(id, { ...change, event: 'purge started' })
+      result = 'started'
+      return true
+    })
+    return result
+  }
+
+  private cancellableDeletion(id: WorkspaceId, state: StoredWorkspaceState) {
+    const row = state.suspensions.find((s) => s.kind === 'deletion')
+    if (row?.level === 'deleting' || state.deletedAt !== null)
+      throw new LifecycleRefusal(
+        'suspension_deleting',
+        `Deletion of workspace ${id} has already started.`,
+      )
+    return row
+  }
+
+  private notifyDeletion(notice: DeletionNotice): void {
+    const notify = this.deletionNotice
+    if (notify) afterCommit(() => notify(notice), 'workspace deletion owner mail')
   }
 
   /** What the service knows of `id`, in one read. */
@@ -393,14 +527,14 @@ export class WorkspaceLifecycle {
    */
   private async inSystemWrite(
     id: WorkspaceId,
-    change: (queries: WorkspaceQueries) => Promise<boolean>,
+    change: (queries: WorkspaceQueries, state: StoredWorkspaceState) => Promise<boolean>,
   ): Promise<boolean> {
     const queries = systemWriteQueries(this.database.queries, id, systemWrite)
     try {
       return await queries.createOrJoinTransaction(async () => {
         const [state] = (await this.statements.states([id])).values()
         if (state === undefined) throw notProvisioned(id)
-        const changed = await change(queries)
+        const changed = await change(queries, state)
         if (changed) {
           afterCommit(
             () => this.database.wakeUps.publishWorkspaceState(id),
