@@ -1555,13 +1555,15 @@ export interface VisibleHost {
 /** The order's one key. */
 const VISIBLE = 'visible'
 
+type VisibleFiling = Filing & { readonly parent: string | null }
+
 /** What a row files: its placement and rank while visible, else nothing. */
-function filingOf(issue: HeldIssue): Filing | undefined {
+function filingOf(issue: HeldIssue): VisibleFiling | undefined {
   if (!issue.placed) return undefined
-  const { placement, rank } = issue
+  const { placement, rank, nestParent: parent } = issue
   return placement === undefined || rank === undefined
     ? undefined
-    : { placement, rank, root: issue.nestParent === null }
+    : { placement, rank, root: parent === null, parent }
 }
 
 /**
@@ -1584,6 +1586,12 @@ export class VisibleCollection {
   /** The visible ids in rank order, one row moved per filing. */
   private readonly visible = new SortedLanes<string, RowRank>(compareRank, 'pool.visible', () =>
     this.need(),
+  )
+  /** The inverse of the same nesting verdict, in the rule's UTF-16 id order. */
+  private readonly nested = new SortedLanes<string, string>(
+    (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+    'pool.worklist.children',
+    () => this.need(),
   )
   /**
    * Every issue in memory that may file a row, with its filing reaction's
@@ -1615,6 +1623,11 @@ export class VisibleCollection {
   /** TRACKED: report a read of the filed lanes (every lane read calls this). */
   need(): void {
     this.demand.reportObserved()
+  }
+
+  /** Borrow the filed children, without walking hidden historical branches. */
+  children(id: string): readonly string[] {
+    return this.nested.lane(id)
   }
 
   /**
@@ -1666,6 +1679,7 @@ export class VisibleCollection {
     this.stops.clear()
     this.live = false
     this.visible.clear()
+    this.nested.clear()
   }
 
   /** Start every candidate's reaction (they first run when the current batch ends). */
@@ -1707,8 +1721,9 @@ export class VisibleCollection {
   }
 
   /** Move row `id` to where `filing` puts it (inside an action). */
-  private file(id: string, filing: Filing | undefined): void {
+  private file(id: string, filing: VisibleFiling | undefined): void {
     this.visible.file(id, filing === undefined ? undefined : VISIBLE, filing?.rank)
+    this.nested.file(id, filing?.parent ?? undefined, id)
     this.host.fileGroups(id, filing)
   }
 }

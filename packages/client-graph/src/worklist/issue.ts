@@ -81,7 +81,6 @@ import {
   mergeIds,
   nestBelowPartOf,
   nestCandidatePartOf,
-  nestedPartOf,
   nestParentPartOf,
   openOwnPartOf,
   retainedSeatIdsPartOf,
@@ -405,7 +404,7 @@ export class WorklistIssue implements HeldIssue, RowView {
   }
 
   @lazy({ equals: compareShallow }) get nested(): readonly string[] {
-    return nestedPartOf(this.host.visibleInputs, this.id, this)
+    return this.worklist.pool.worklist.children(this.id)
   }
 
   private readTip(): import('./rollup').Tip {
@@ -1458,8 +1457,8 @@ export class WorklistIssue implements HeldIssue, RowView {
     return this.readTip().target!.activeAt
   }
 
-  // Drawn rows use the same companions on desktop and phone. Their demand
-  // follows the resident nesting query, independently of filing the list.
+  // Drawn rows borrow the same filed nesting answer on desktop and phone.
+  // The raw-tree candidate query remains available for compatibility readers.
   @lazy({ equals: compareShallow }) get visibleChildIds(): readonly string[] {
     return sidebarBelowOf(this, this.worklist.pool)
   }
