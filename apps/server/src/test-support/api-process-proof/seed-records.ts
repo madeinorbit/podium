@@ -31,6 +31,15 @@ export async function seedStoredSurfaceRecords(
   if (!owner) throw new Error('the stored surface session has no owner')
   const user = asUserId(owner)
   const writer = services.issues.reports.store.serverWriter
+  // An open question blocks ordinary message delivery. Keep its agent separate from
+  // the existing running-mail fixture whose rows assert immediate delivery commands.
+  const interactionSessionId = asSessionId('sess-api-proof-interaction-8169')
+  await writer.commit({
+    write: async (scope) => {
+      await seedAgentSessions(store, [interactionSessionId], user, { machineId })
+      await store.sessions.updateColumns(scope, interactionSessionId, { status: 'live' })
+    },
+  })
   const conversationId = 'api-proof-conversation-8169'
   await writer.commit({
     write: async (scope) =>
@@ -48,7 +57,7 @@ export async function seedStoredSurfaceRecords(
   const ask = await services.interactions.ask({
     interaction: {
       id: 'api-proof-question-8169',
-      sessionId,
+      sessionId: interactionSessionId,
       kind: 'question',
       payload: {
         v: 1,
