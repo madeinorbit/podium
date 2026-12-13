@@ -418,6 +418,12 @@ export class FakeDaemon {
     })
   }
 
+  /** Resume ordinary daemon redials after a scenario deliberately held it offline. */
+  startRedial(): void {
+    this.keepLinked = true
+    this.scheduleRedial()
+  }
+
   private send(message: DaemonMessage): void {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
   }

@@ -776,8 +776,8 @@ async function run(life: LifeRig): Promise<void> {
   ])
   check(
     '1 reports saved',
-    !savedA.sent && a.daemon.reportsWaiting === 2,
-    `A's daemon saved 2 reports through ${savedA.through} while unlinked`,
+    !savedA.sent && a.daemon.reportsWaiting === 1,
+    `A's daemon retained the newest of 2 same-key values through ${savedA.through} while unlinked`,
   )
 
   // Each workspace's due job: B's runs, A's does not.

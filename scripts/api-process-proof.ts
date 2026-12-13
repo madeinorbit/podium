@@ -32,7 +32,7 @@ let slowReaderBeforeLatency:
   | undefined
 const summary = () => {
   const ms = Math.round(performance.now() - started)
-  const expectedParts = engines.length * 2 + (engines.includes('pg') ? 2 : 0)
+  const expectedParts = 1 + engines.length * 2 + (engines.includes('pg') ? 2 : 0)
   const complete = engine === undefined && parts.length === expectedParts
   const passed =
     parts.length === expectedParts &&
@@ -90,6 +90,12 @@ async function run(name: string, command: string[], env: Record<string, string>)
   console.log(`PROOF END ${name} exit=${code} ms=${ms}`)
   return part
 }
+
+await run(
+  'sender-policy',
+  ['run', 'test:file', '--', 'apps/server/src/api-process-proof-reports.bun.test.ts'],
+  {},
+)
 
 // C0 has its own TCP fixture, router and throttled reader: no database or workspace server.
 // Keep its full byte/rate/check workload, and prove it is finished before latency probes.

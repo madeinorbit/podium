@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asSessionId } from '@podium/model'
 import {
   type ControlMessage,
   type DaemonMessage,
@@ -16,6 +17,7 @@ import type { ReportLink } from './test-support/machine-reports'
 import { HarnessReportSender } from './test-support/many-workspaces/report-sender'
 
 const kind = MACHINE_REPORT_KINDS.machineCommandResult
+const valueKind = MACHINE_REPORT_KINDS.sessionAgentState
 const pause = () => new Promise<void>((resolve) => setImmediate(resolve))
 const body = (n: number) => ({
   epoch: 1,
@@ -30,6 +32,7 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
   const reports = testReportStore(dir)
   const store = openMachineReportStore(reports.db, reports)
   const event = store.event(kind)
+  const value = store.value(valueKind, { key: (item) => item.sessionId })
   let linked = true
   const native = new MachineReportSender({
     store,
@@ -65,7 +68,7 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
       native.linkUp()
       attached = Promise.resolve()
     }
-    receive({ type: 'machineReportsResume', epoch: 1, through, kinds: [kind.kind] })
+    receive({ type: 'machineReportsResume', epoch: 1, through, kinds: [kind.kind, valueKind.kind] })
     await attached
     await pause()
   }
@@ -109,7 +112,44 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
     expect(batches()[2]?.items.map((item) => item.seq)).toEqual([52])
     receive({ type: 'machineReportsSaved', epoch: 1, through: 52, refused: [] })
     expect(usingHarness ? fake.waiting : store.waiting().count).toBe(0)
-    return batches()
+    const eventBatches = batches().slice()
+    linked = false
+    if (usingHarness) fake.linkDown()
+    else native.linkDown()
+    for (const workingMsTotal of [100, 200]) {
+      const state = {
+        sessionId: asSessionId('policy-session'),
+        state: { phase: 'working' as const, since: '2026-12-01T00:00:00.000Z', workingMsTotal },
+      }
+      if (usingHarness) fake.save([{ kind: valueKind.kind, body: state }])
+      else value.set(state)
+    }
+    expect(usingHarness ? fake.waiting : store.waiting().count).toBe(1)
+    await connect(52)
+    expect(batches()).toHaveLength(4)
+    const latest = batches()[3]?.items
+    expect(latest).toHaveLength(1)
+    const item = latest?.[0]
+    if (!item) throw new Error('the newest offline value was not replayed')
+    const payload = item.body as { sessionId: string; state: unknown }
+    expect(payload.state).toEqual({
+      phase: 'working',
+      since: '2026-12-01T00:00:00.000Z',
+      workingMsTotal: 200,
+    })
+    receive({ type: 'machineReportsSaved', epoch: 1, through: item.seq, refused: [] })
+    expect(usingHarness ? fake.waiting : store.waiting().count).toBe(0)
+    // Transport/key/value policy is compared; a real store's independently stamped
+    // observation time is outside this sender-policy probe.
+    return {
+      eventBatches,
+      latest: {
+        seq: item.seq,
+        kind: item.kind,
+        sessionId: payload.sessionId,
+        state: payload.state,
+      },
+    }
   } finally {
     fake.close()
     native.close()

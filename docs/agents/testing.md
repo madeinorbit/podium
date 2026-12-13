@@ -583,6 +583,8 @@ handler that starts to need a live object). Run it only on an agent VM, one comm
 bun run test:api-process-proof -- --out=/tmp/api-proof
 ```
 
+The command first compares the harness sender with the real daemon sender and its SQLite
+outbox: one batch in flight, replay of unconfirmed reports and newest-value coalescing.
 The surface and scenarios run on Postgres, then SQLite. C0's isolated TCP fixture and
 100 KiB/s reader run alongside the correctness checks; they use no database or workspace
 server. C0 must pass and finish before C6/C7's timing probes: the command asserts that

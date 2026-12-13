@@ -1317,9 +1317,9 @@ async function scenario4(rig: Rig): Promise<void> {
     }),
     'every stop wish is saved and still pending while the machine is unreachable',
   )
-  // The daemons redial through the router to the other machine process, which loads the workspace.
-  await Promise.all([driver.daemon.connect(), (rig.secondDaemon as FakeDaemon).connect()])
-  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.keepLinked = true
+  // Loading the replacement holder can outlast one hello. Resume the daemon's ordinary
+  // redial loop only after the offline assertions; the existing deadline still bounds recovery.
+  for (const daemon of [driver.daemon, rig.secondDaemon as FakeDaemon]) daemon.startRedial()
   const reloadMs = await waitUntil(
     async () =>
       (await holderOf(rig, driver.workspace.id)) !== undefined &&
