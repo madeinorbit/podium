@@ -43,7 +43,7 @@ export class HarnessReportSender {
           this.listeners.add(listener)
           return () => this.listeners.delete(listener)
         },
-      } as MachineReportStore['reports'],
+      } as unknown as MachineReportStore['reports'],
       declared: () => this.kinds,
       position: () => ({ epoch: this.epoch, issued: this.issued, confirmed: this.confirmed }),
       pending: (limit: number) =>
@@ -101,7 +101,9 @@ export class HarnessReportSender {
       | 'renumber'
     >
     this.sender = new MachineReportSender({
-      store: store as MachineReportStore,
+      // The sender consumes only the Pick checked above; the real store's declaration
+      // methods and database handle belong to the native-store side of the policy test.
+      store: store as unknown as MachineReportStore,
       databaseId,
       send: (message) => this.link?.send(message),
       linked: () => this.link !== undefined,
