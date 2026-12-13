@@ -520,14 +520,19 @@ export function createAuthClient(options: {
   ): Promise<string | undefined> {
     if (!selector.workspaceId && !selector.workspaceSlug) return
     const platform = async (path: string) => {
-      const response = await request(origin + path, init(origin, path, bearer, {}, { cache: 'no-store' }))
+      const response = await request(
+        origin + path,
+        init(origin, path, bearer, {}, { cache: 'no-store' }),
+      )
       return response.ok ? response.json() : undefined
     }
     const rows = await platform('/platform/workspaces')
     if (!Array.isArray(rows)) return
-    const row = rows.find((workspace) => selector.workspaceId
-      ? workspace?.id === selector.workspaceId
-      : workspace?.slug === selector.workspaceSlug)
+    const row = rows.find((workspace) =>
+      selector.workspaceId
+        ? workspace?.id === selector.workspaceId
+        : workspace?.slug === selector.workspaceSlug,
+    )
     if (typeof row?.organizationId !== 'string' || !row.organizationId) return
     const member = await platform(
       '/platform/auth/organization/get-active-member-role?organizationId=' +

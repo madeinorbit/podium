@@ -156,7 +156,8 @@ export function watchSignIn(hub: SignInWatchHub, options: SignInWatchOptions): (
     }
     const workspace = workspaceCloseOf(cause)
     if (workspace !== undefined) {
-      if (workspace === 'deleted' || workspace === 'suspended') options.onWorkspaceClosed?.(workspace)
+      if (workspace === 'deleted' || workspace === 'suspended')
+        options.onWorkspaceClosed?.(workspace)
       epoch++
       closeHint = undefined
       again = false

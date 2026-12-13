@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { HttpDeltaSource, SyncCancelledError } from '../sync-stream'
 import { WorkspaceAccess } from './workspace-access'
 import { workspaceNotice, workspaceRefusalOf } from './workspace-close'
 
@@ -9,19 +10,33 @@ it('asks for close details, checks once a minute, then resumes after a lift', as
   const access = new WorkspaceAccess()
   const show = vi.fn()
   const resume = vi.fn()
-  const check = vi.fn().mockImplementationOnce(async () => {
-    await access.observe(Promise.resolve(Response.json({
-      error: 'workspace_suspended', reason: 'abuse', message: 'Contact the team.',
-    }, { status: 403 })))
-    return { kind: 'unreachable' }
-  }).mockResolvedValueOnce({ kind: 'unreachable' }).mockResolvedValue({ kind: 'valid' })
+  const check = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      await access.observe(
+        Promise.resolve(
+          Response.json(
+            {
+              error: 'workspace_suspended',
+              reason: 'abuse',
+              message: 'Contact the team.',
+            },
+            { status: 403 },
+          ),
+        ),
+      )
+      return { kind: 'unreachable' }
+    })
+    .mockResolvedValueOnce({ kind: 'unreachable' })
+    .mockResolvedValue({ kind: 'valid' })
   const stop = access.watch({ check, show, resume, settings: async () => undefined })
   access.closed('suspended')
   access.closed('suspended')
   await vi.advanceTimersByTimeAsync(59_999)
   expect(check).toHaveBeenCalledOnce()
   expect(workspaceNotice(show.mock.lastCall?.[0].refusal)).toMatchObject({
-    detail: 'Podium suspended this workspace. Please contact support.', message: 'Contact the team.',
+    detail: 'Podium suspended this workspace. Please contact support.',
+    message: 'Contact the team.',
   })
   await vi.advanceTimersByTimeAsync(60_000)
   expect(check).toHaveBeenCalledTimes(2)
@@ -56,10 +71,23 @@ it('ignores a plan refusal and an answer from a previous profile', async () => {
   const show = vi.fn()
   const options = { show, check: vi.fn(), resume: vi.fn(), settings: vi.fn() }
   const stop = access.watch(options)
-  const late = access.observe(Promise.resolve(Response.json({ error: 'workspace_deleted' }, { status: 410 })))
+  const late = access.observe(
+    Promise.resolve(Response.json({ error: 'workspace_deleted' }, { status: 410 })),
+  )
   stop()
   const next = access.watch(options)
   await late
   expect(show).not.toHaveBeenCalled()
   next()
+})
+
+it.each([
+  [403, 'workspace_suspended'],
+  [410, 'workspace_deleted'],
+] as const)('cancels sync without expiring the account on %s', async (status, error) => {
+  const delta = new HttpDeltaSource({
+    origin: 'https://example.test',
+    streamingFetch: { fetch: async () => Response.json({ error }, { status }), credentials: 'include' },
+  })
+  await expect(delta.changesRange({ feedId: 'feed-1', epoch: 'epoch-1', seq: 5 })).rejects.toBeInstanceOf(SyncCancelledError)
 })

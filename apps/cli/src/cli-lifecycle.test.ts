@@ -154,6 +154,20 @@ describe('renderStatus', () => {
       expect(out).toContain('last contact 1m ago')
     })
 
+    it.each([
+      ['deleted', 'This workspace was deleted.'],
+      ['suspended', 'This workspace is suspended. Retrying every 10 minutes.'],
+    ] as const)('reports a %s workspace without asking to re-pair', (state, message) => {
+      const out = renderStatus({
+        live: [],
+        config: { mode: 'daemon' },
+        nowMs: T0,
+        connectivity: { status: { state, updatedAt: new Date(T0).toISOString() }, identityVerified: true },
+      })
+      expect(out).toContain(message)
+      expect(out).not.toContain('Re-pair')
+    })
+
     it('a blocked daemon explains the rejection and the re-pair recovery path', () => {
       const out = renderStatus({
         live: [],

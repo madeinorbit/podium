@@ -100,6 +100,10 @@ function plan(
   return resolvePlan(config, argv, env, tty)
 }
 
+it('reads the local daemon link for machine status', () => {
+  expect(plan({}, ['machine', 'status'])).toEqual({ kind: 'status' })
+})
+
 describe('podium install-finish (the installer handoff) [POD-3274]', () => {
   it('routes to its own plan, carrying the flags through untouched', () => {
     const argv = ['install-finish', '--dest', '/d', '--bin', '/b', '--command', 'podium']

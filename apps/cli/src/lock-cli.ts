@@ -16,7 +16,7 @@ import {
   parseFlags,
   withUnknownFlagAs,
 } from './argv'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 import { inferRepoPath } from './repo-inference'
 
 /**
@@ -569,7 +569,7 @@ async function cliMain(argv: string[], group: 'lock' | 'merge-lock'): Promise<vo
     } else {
       console.error(`podium ${group}: ${msg}`)
     }
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(err) ?? 1
   } finally {
     interrupts?.dispose()
   }

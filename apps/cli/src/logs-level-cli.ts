@@ -58,7 +58,7 @@
 import { asMachineId, type MachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
 import { clientLogFile, logFileKey } from '@podium/runtime/forwarded-log-files'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 export class LogsLevelCliError extends Error {}
 
@@ -411,10 +411,10 @@ export async function runLogsLevelCli(
 /** The `podium logs clients` / `podium logs level` entry point. */
 export async function logsLevelCliMain(argv: string[]): Promise<void> {
   const json = argv.includes('--json')
-  const fail = (message: string): void => {
+  const fail = (message: string, exitCode = 1): void => {
     if (json) console.log(JSON.stringify({ command: `logs ${argv[0]}`, ok: false, error: message }))
     else console.error(`podium logs ${argv[0]}: ${message}`)
-    process.exitCode = 1
+    process.exitCode = exitCode
   }
   if (isHelp(argv)) {
     console.log(logsLevelHelpText())
@@ -429,6 +429,8 @@ export async function logsLevelCliMain(argv: string[]): Promise<void> {
     if (!result.ok) process.exitCode = 1
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    const code = workspaceExitCode(error)
+    if (code) return fail(message, code)
     fail(
       error instanceof LogsLevelCliError
         ? message

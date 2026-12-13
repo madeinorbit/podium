@@ -1,11 +1,11 @@
 import {
   WORKSPACE_CONNECTION_LIMIT_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
-  WORKSPACE_SUSPENDED_CLOSE,
-  WORKSPACE_DELETED_CLOSE,
   WORKSPACE_RATE_LIMITED_CLOSE,
   WORKSPACE_RATE_LIMITED_RETRY_MS,
+  WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 
 /**
@@ -14,7 +14,12 @@ import {
  * - `rate-limited` (POD-8459): this socket sent faster than its limit; redial after
  *   {@link WORKSPACE_RATE_LIMITED_RETRY_MS}, shown as reconnecting, never as an error.
  */
-export type WorkspaceClose = 'redial-now' | 'connection-limit' | 'rate-limited' | 'suspended' | 'deleted'
+export type WorkspaceClose =
+  | 'redial-now'
+  | 'connection-limit'
+  | 'rate-limited'
+  | 'suspended'
+  | 'deleted'
 
 export { WORKSPACE_RATE_LIMITED_RETRY_MS }
 
@@ -70,11 +75,13 @@ export function workspaceNotice(refusal: WorkspaceRefusal) {
   if (refusal.kind === 'deleted') return { title: 'This workspace was deleted.' }
   return {
     title: 'This workspace is suspended.',
-    detail: refusal.reason && {
-      billing: 'Payment is overdue.',
-      abuse: 'Podium suspended this workspace. Please contact support.',
-      deletion: 'This workspace is scheduled for deletion.',
-    }[refusal.reason],
+    detail:
+      refusal.reason &&
+      {
+        billing: 'Payment is overdue.',
+        abuse: 'Podium suspended this workspace. Please contact support.',
+        deletion: 'This workspace is scheduled for deletion.',
+      }[refusal.reason],
     message: refusal.message,
     retry: 'Podium checks again every minute.',
   }

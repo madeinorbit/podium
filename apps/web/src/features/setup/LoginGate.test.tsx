@@ -61,7 +61,10 @@ describe('LoginGate', () => {
           return Response.json({ role: 'owner' })
         if (url.endsWith('/platform/sign-in-options'))
           return Response.json({ capabilities: accountCapabilities })
-        return Response.json({ error, reason: 'billing', message: 'Check the invoice.' }, { status })
+        return Response.json(
+          { error, reason: 'billing', message: 'Check the invoice.' },
+          { status },
+        )
       })
       vi.stubGlobal('fetch', request)
       render(<LoginGate>{child}</LoginGate>)
@@ -71,7 +74,9 @@ describe('LoginGate', () => {
       if (status === 403) {
         expect(screen.getByText('Payment is overdue.')).toBeTruthy()
         expect(screen.getByText('Check the invoice.')).toBeTruthy()
-        expect((await screen.findByRole('link', { name: 'Workspace settings' })).getAttribute('href')).toBe('https://accounts.example/account/workspaces')
+        expect(
+          (await screen.findByRole('link', { name: 'Workspace settings' })).getAttribute('href'),
+        ).toBe('https://accounts.example/account/workspaces')
       } else {
         expect(request).toHaveBeenCalledOnce()
         expect(screen.queryByRole('link')).toBeNull()

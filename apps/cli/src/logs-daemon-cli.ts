@@ -8,7 +8,7 @@ import { asMachineId, type MachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/m
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
 import { fleetLogFile } from '@podium/runtime/forwarded-log-files'
 import { formatDuration, LogsLevelCliError, parseRaiseDuration } from './logs-level-cli'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 /** The levels, restated for `logs-level-cli.ts`'s reason: this package depends
  *  on neither `@podium/commands` nor `@podium/logger`, the enum has been five
@@ -300,10 +300,10 @@ export async function runLogsDaemonCli(
 /** The `podium logs daemons` / `podium logs daemon-level` entry point. */
 export async function logsDaemonCliMain(argv: string[]): Promise<void> {
   const json = argv.includes('--json')
-  const fail = (message: string): void => {
+  const fail = (message: string, exitCode = 1): void => {
     if (json) console.log(JSON.stringify({ command: `logs ${argv[0]}`, ok: false, error: message }))
     else console.error(`podium logs ${argv[0]}: ${message}`)
-    process.exitCode = 1
+    process.exitCode = exitCode
   }
   if (isHelp(argv)) {
     console.log(logsDaemonHelpText())
@@ -318,6 +318,8 @@ export async function logsDaemonCliMain(argv: string[]): Promise<void> {
     if (!result.ok) process.exitCode = 1
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    const code = workspaceExitCode(error)
+    if (code) return fail(message, code)
     fail(
       error instanceof LogsLevelCliError
         ? message

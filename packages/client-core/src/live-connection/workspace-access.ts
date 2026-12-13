@@ -41,15 +41,23 @@ export class WorkspaceAccess {
       if (stopped || notice?.refusal.kind !== 'suspended') return
       timer = setTimeout(check, WORKSPACE_SUSPENDED_RETRY_MS)
       const current = notice.refusal
-      void options.check().then((answer) => {
-        if (stopped || current !== notice?.refusal || answer.kind === 'unreachable') return
-        clearTimeout(timer)
-        notice = undefined
-        options.resume()
-      }).catch(() => {})
+      void options
+        .check()
+        .then((answer) => {
+          if (stopped || current !== notice?.refusal || answer.kind === 'unreachable') return
+          clearTimeout(timer)
+          notice = undefined
+          options.resume()
+        })
+        .catch(() => {})
     }
     this.receive = (refusal, fromClose) => {
-      if (stopped || notice?.refusal.kind === 'deleted' || (notice && fromClose && refusal.kind === 'suspended')) return
+      if (
+        stopped ||
+        notice?.refusal.kind === 'deleted' ||
+        (notice && fromClose && refusal.kind === 'suspended')
+      )
+        return
       const first = !notice
       notice = { ...notice, refusal }
       if (refusal.kind === 'deleted') {
@@ -59,11 +67,14 @@ export class WorkspaceAccess {
       }
       options.show(notice)
       if (!first) return
-      void options.settings().then((settingsUrl) => {
-        if (stopped || !settingsUrl || notice?.refusal.kind !== 'suspended') return
-        notice = { ...notice, settingsUrl }
-        options.show(notice)
-      }).catch(() => {})
+      void options
+        .settings()
+        .then((settingsUrl) => {
+          if (stopped || !settingsUrl || notice?.refusal.kind !== 'suspended') return
+          notice = { ...notice, settingsUrl }
+          options.show(notice)
+        })
+        .catch(() => {})
       if (fromClose) check()
       else timer = setTimeout(check, WORKSPACE_SUSPENDED_RETRY_MS)
     }

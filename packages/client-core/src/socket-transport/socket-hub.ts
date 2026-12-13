@@ -48,8 +48,8 @@ import {
 } from '@podium/protocol'
 import {
   WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
-  WORKSPACE_SUSPENDED_RETRY_MS,
   WORKSPACE_RATE_LIMITED_RETRY_MS,
+  WORKSPACE_SUSPENDED_RETRY_MS,
   type WorkspaceClose,
   workspaceCloseOf,
 } from '../live-connection/workspace-close'

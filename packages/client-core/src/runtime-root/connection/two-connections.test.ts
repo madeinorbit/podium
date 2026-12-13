@@ -229,13 +229,15 @@ describe('workspace close decisions on both live sockets', () => {
       [4410, 'deleted'],
     ] as const)(`${path} reports %s without expiring the sign-in or redialling on wake`, (code, kind) => {
       vi.useFakeTimers()
-      const h = setup()
+      const h = setup({ heartbeatIntervalMs: 120_000 })
       h.up()
       const onWorkspaceClosed = vi.fn()
       const onSignedOut = vi.fn()
-      const stop = watchSignIn(h.connection.hub, { check: vi.fn(), onSignedOut, onWorkspaceClosed })
+      const check = vi.fn().mockResolvedValue({ kind: 'unreachable' })
+      const stop = watchSignIn(h.connection.hub, { check, onSignedOut, onWorkspaceClosed })
       h.newest(path).closedBy(code)
       expect(onWorkspaceClosed).toHaveBeenCalledWith(kind)
+      expect(check).not.toHaveBeenCalled()
       h.connection.hub.connectNow()
       vi.advanceTimersByTime(59_999)
       expect(h.count(path)).toBe(1)

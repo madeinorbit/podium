@@ -30,7 +30,7 @@ import type { IssueId, SessionId } from '@podium/model'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
 import { flagTable } from './argv'
 import { MailCliError, MESSAGING_GLOBAL_FLAGS, parseMailArgs } from './mail-cli'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 import { renderStatus, type StatusWire } from './session-cli'
 
 type Proc = { mutate(input?: unknown): Promise<unknown> }
@@ -292,6 +292,6 @@ export async function agentCliMain(argv: string[]): Promise<void> {
     const message = error instanceof Error ? error.message : String(error)
     if (argv.includes('--json')) console.log(JSON.stringify({ ok: false, error: message }))
     else console.error(`podium agent: ${message}`)
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(error) ?? 1
   }
 }

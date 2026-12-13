@@ -19,7 +19,7 @@ import { canonicalIssueCloseReason } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 type SessionResult = {
   ok: boolean
@@ -524,6 +524,6 @@ export async function sessionCliMain(argv: string[]): Promise<void> {
     const message = error instanceof Error ? error.message : String(error)
     if (argv.includes('--json')) console.log(JSON.stringify({ ok: false, error: message }))
     else console.error(`podium session: ${message}`)
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(error) ?? 1
   }
 }

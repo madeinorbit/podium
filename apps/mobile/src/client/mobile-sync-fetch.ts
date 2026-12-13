@@ -1,4 +1,3 @@
-import { mobileWorkspace } from './workspace-access'
 import { type StreamingFetchPort, SyncFormatError } from '@podium/client-core/sync-stream'
 import type { WorkspaceSelector } from '@podium/client-core/transport'
 import { MEMBER_FENCE_HEADER } from '@podium/protocol'
@@ -7,6 +6,7 @@ import { Platform } from 'react-native'
 import { startupTiming } from '../lib/startup-timing'
 import { MobileAuthExpiredError } from './auth'
 import { bearerHeaders } from './trpc'
+import { mobileWorkspace } from './workspace-access'
 
 export const MOBILE_SYNC_BUFFER_CAP = 512 * 1024
 
@@ -61,11 +61,13 @@ export function createMobileSyncFetch(
       startupTiming.mark('sync.http.start')
       const headers = bearerHeaders(bearer, init.headers, selector)
       if (member !== undefined) headers.set(MEMBER_FENCE_HEADER, member)
-      const response = await mobileWorkspace.observe(fetchImpl(input, {
-        ...init,
-        credentials: Platform.OS === 'web' ? 'include' : 'omit',
-        headers,
-      }))
+      const response = await mobileWorkspace.observe(
+        fetchImpl(input, {
+          ...init,
+          credentials: Platform.OS === 'web' ? 'include' : 'omit',
+          headers,
+        }),
+      )
       startupTiming.mark('sync.http.headers')
       // Preserve status so the shared source maps the refusal to SyncAuthExpiredError.
       if (response.status === 401) onAuthExpired?.(new MobileAuthExpiredError())

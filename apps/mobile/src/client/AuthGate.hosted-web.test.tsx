@@ -178,11 +178,22 @@ it.each([
   [403, 'workspace_suspended', 'This workspace is suspended.'],
   [410, 'workspace_deleted', 'This workspace was deleted.'],
 ] as const)('shows a full-page phone workspace notice for %s', async (status, error, title) => {
-  const request = vi.fn(async () => Response.json({
-    error, reason: 'deletion', message: 'Scheduled for next Friday.',
-  }, { status }))
+  const request = vi.fn(async () =>
+    Response.json(
+      {
+        error,
+        reason: 'deletion',
+        message: 'Scheduled for next Friday.',
+      },
+      { status },
+    ),
+  )
   vi.stubGlobal('fetch', request)
-  render(<AuthGate><div>APP-READY</div></AuthGate>)
+  render(
+    <AuthGate>
+      <div>APP-READY</div>
+    </AuthGate>,
+  )
   await screen.findByText(title)
   expect(screen.queryByText('APP-READY')).toBeNull()
   expect(mocks.removeProfile).not.toHaveBeenCalled()

@@ -25,7 +25,10 @@ export function HostedWorkspaceSwitcher() {
       .then(async (response) => {
         if (!response.ok) throw new Error('Workspace list unavailable')
         const result: Workspace[] = await response.json()
-        if (!controller.signal.aborted) setRows(result.filter((row) => row.status !== 'deleted' && row.state?.level !== 'deleting'))
+        if (!controller.signal.aborted)
+          setRows(
+            result.filter((row) => row.status !== 'deleted' && row.state?.level !== 'deleting'),
+          )
       })
       .catch(() => {
         if (!controller.signal.aborted) setError(true)

@@ -31,7 +31,9 @@ const log = createLogger('web:trpc')
 
 function cookieFetch(base: typeof fetch): typeof fetch {
   return (input, init) =>
-    webWorkspace.observe(base(input, workspaceRequestInit(input, { ...init, credentials: 'include' })))
+    webWorkspace.observe(
+      base(input, workspaceRequestInit(input, { ...init, credentials: 'include' })),
+    )
 }
 export function reportingFetch(
   base: typeof fetch = fetch,

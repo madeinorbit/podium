@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { HostedWorkspaceSwitcher } from './HostedWorkspaceSwitcher'
+
 vi.mock('./trpc', () => ({ serverConfig: () => ({ httpOrigin: 'https://api.podium.do' }) }))
 afterEach(() => {
   cleanup()
@@ -57,11 +58,16 @@ it('shows a recoverable error for failed list requests', async () => {
 
 it('omits deleted and deleting workspaces on the next account refresh', async () => {
   history.replaceState(null, '', '/w/first')
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json([
-    { id: 'one', slug: 'first', status: 'active' },
-    { id: 'two', slug: 'second', status: 'deleted' },
-    { id: 'three', slug: 'third', state: { level: 'deleting' } },
-  ])))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json([
+        { id: 'one', slug: 'first', status: 'active' },
+        { id: 'two', slug: 'second', status: 'deleted' },
+        { id: 'three', slug: 'third', state: { level: 'deleting' } },
+      ]),
+    ),
+  )
   render(<HostedWorkspaceSwitcher />)
   open()
   await screen.findByRole('link', { name: 'first' })

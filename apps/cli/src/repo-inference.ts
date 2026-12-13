@@ -1,4 +1,5 @@
 import type { IssueTrpc } from '@podium/issue-client'
+import { workspaceExitCode } from './operator-client'
 
 /** Retry a failed lookup once for a server that is briefly unavailable. A
  * successful response with no matching repository is left to the caller. */
@@ -10,6 +11,7 @@ export async function inferRepoPath(client: IssueTrpc, path: string): Promise<st
       }
       return result.repoPath ?? undefined
     } catch (err) {
+      if (workspaceExitCode(err)) throw err
       if (attempt > 0) {
         const cause = err instanceof Error ? err.message : String(err)
         throw new Error(

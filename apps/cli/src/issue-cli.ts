@@ -11,7 +11,7 @@ import {
   withUnknownFlagAs,
 } from './argv'
 import { readArtifactSource } from './artifact-source'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 import { cliPlanLimitMessage } from './plan-limits'
 import { inferRepoPath } from './repo-inference'
 
@@ -265,7 +265,9 @@ export async function runIssueCliOutcome(
     (opts?.discoveryWaitMs ?? 0) > 0
   ) {
     // A read failure must not mask the create endpoint's existing refusal.
-    await reportedRepo(args.repoPath).catch(() => undefined)
+    await reportedRepo(args.repoPath).catch((error) => {
+      if (workspaceExitCode(error)) throw error
+    })
   }
   const resolved = await resolveRepoArg(command, args, () => reportedRepo(process.cwd()))
   const parsed = cmd.args.safeParse(stripGlobalFlags(resolved))
@@ -296,7 +298,7 @@ export async function runIssueCliOutcome(
  *  session id) — its calls ride the daemon, which applies scope. Otherwise the operator CLI
  *  talks to the local server directly. `--outside-scope` rides through to the daemon; the
  *  session id is bound in the relay URL, so there is deliberately no `--session` flag.
- *  Any failure exits 1; with `--json` the error is a JSON object on stdout. */
+ *  Ordinary failures exit 1, workspace suspension exits 51 and deletion exits 41; with `--json` the error is a JSON object on stdout. */
 export async function issueCliMain(argv: string[]): Promise<void> {
   const relay = resolveAgentRelay()
   const outsideScope = argv.includes('--outside-scope')
@@ -332,6 +334,8 @@ export async function issueCliMain(argv: string[]): Promise<void> {
 
 /** A failure's exit code: its own when it carries one (a usage error is 2), else 1. */
 export function exitCodeOf(err: unknown): number {
+  const workspace = workspaceExitCode(err)
+  if (workspace) return workspace
   const code = (err as { exitCode?: unknown } | null)?.exitCode
   return typeof code === 'number' && Number.isInteger(code) && code > 0 ? code : 1
 }

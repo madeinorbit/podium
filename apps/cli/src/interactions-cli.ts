@@ -35,7 +35,7 @@
 import type { IssueTrpc } from '@podium/issue-client'
 import type { PendingInteractionWire } from '@podium/protocol'
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
 
 /** `already-answered` / `expired` — a no-op, distinct from a real failure. */
@@ -244,6 +244,6 @@ export async function interactionsCliMain(argv: string[]): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error(`podium interactions: ${message}`)
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(err) ?? 1
   }
 }

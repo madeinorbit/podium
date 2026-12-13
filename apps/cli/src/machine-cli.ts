@@ -61,7 +61,7 @@ import {
 } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 import { cliPlanLimitMessage } from './plan-limits'
 
 type Proc = { query(input?: unknown): Promise<unknown> }
@@ -582,10 +582,10 @@ export async function runMachineCli(
 
 export async function machineCliMain(argv: string[]): Promise<void> {
   const json = argv.includes('--json')
-  const fail = (message: string): void => {
+  const fail = (message: string, exitCode = 1): void => {
     if (json) console.log(JSON.stringify({ command: 'machine', ok: false, error: message }))
     else console.error(`podium machine: ${message}`)
-    process.exitCode = 1
+    process.exitCode = exitCode
   }
 
   // Help must work without a running server or an agent relay.
@@ -610,6 +610,7 @@ export async function machineCliMain(argv: string[]): Promise<void> {
     fail(
       (await cliPlanLimitMessage(error)) ??
         (error instanceof Error ? error.message : String(error)),
+      workspaceExitCode(error),
     ) // plan_limit_reached on the existing machine command transport.
   }
 }

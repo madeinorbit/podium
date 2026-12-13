@@ -1,4 +1,3 @@
-import { mobileWorkspace } from './workspace-access'
 import {
   createDemoReplica,
   DEMO_PRINCIPAL,
@@ -9,6 +8,7 @@ import {
 import { useSocketHub } from '@podium/client-core/react'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { startupTiming } from '../lib/startup-timing'
+import { mobileWorkspace } from './workspace-access'
 
 /**
  * THE MOBILE COMPOSITION ROOT — bootstrap, and nothing else (POD-332).

@@ -19,6 +19,8 @@
 import {
   WORKSPACE_CONNECTION_LIMIT_COPY,
   WORKSPACE_MOVED_COPY,
+  workspaceNotice,
+  workspaceRefusalOf,
 } from '@podium/client-core/workspace-close'
 import { type IssueTrpc, makeIssueClient } from '@podium/issue-client'
 import {
@@ -27,6 +29,8 @@ import {
   WORKSPACE_CONNECTION_LIMIT_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
 } from '@podium/protocol'
 import { loadConfig, stateDir } from '@podium/runtime/config'
 import {
@@ -45,6 +49,19 @@ export function makeOperatorIssueClient(baseUrl: string): IssueTrpc {
   })
 }
 
+class WorkspaceCliError extends Error {
+  constructor(message: string, readonly exitCode: number) {
+    super(message)
+  }
+}
+
+/** The HTTP link wraps transport errors as the cause of a tRPC client error. */
+export function workspaceExitCode(error: unknown): number | undefined {
+  const cause = error instanceof Error ? error.cause : undefined
+  if (cause instanceof WorkspaceCliError) return cause.exitCode
+  return error instanceof WorkspaceCliError ? error.exitCode : undefined
+}
+
 /** CLI commands use HTTP. Only an explicit workspace refusal gets workspace copy. */
 async function workspaceFetch(
   input: Parameters<typeof fetch>[0],
@@ -58,6 +75,16 @@ async function workspaceFetch(
       .catch(() => undefined)
     const reason =
       typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
+    if (reason === WORKSPACE_SUSPENDED_CLOSE.reason || reason === WORKSPACE_DELETED_CLOSE.reason) {
+      const refusal = workspaceRefusalOf(response.status, body)
+      if (refusal) {
+        const { title, detail, message } = workspaceNotice(refusal)
+        throw new WorkspaceCliError(
+          [title, detail, message].filter(Boolean).join(' '),
+          refusal.kind === 'suspended' ? 51 : 41,
+        )
+      }
+    }
     if (reason === WORKSPACE_CONNECTION_LIMIT_CLOSE.reason)
       throw new Error(WORKSPACE_CONNECTION_LIMIT_COPY)
     if (reason === WORKSPACE_MOVED_CLOSE.reason || reason === WORKSPACE_HELD_ELSEWHERE_CLOSE.reason)

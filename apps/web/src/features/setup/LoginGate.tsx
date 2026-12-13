@@ -4,7 +4,11 @@ import {
   accountPageUrl,
   type SignInPrompt,
 } from '@podium/client-core/accounts'
-import { type WorkspaceNoticeState, SIGNED_OUT_COPY, type SignedOutReason } from '@podium/client-core/live-connection'
+import {
+  SIGNED_OUT_COPY,
+  type SignedOutReason,
+  type WorkspaceNoticeState,
+} from '@podium/client-core/live-connection'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import {
   type CSSProperties,
@@ -30,10 +34,10 @@ import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { ServerAuthStatusContext } from '@/lib/server-auth-status'
 import type { AuthBootstrap } from '@/lib/use-kernel-replica'
 import { webWorkspace } from '@/lib/workspace-request'
-import { WorkspaceNotice } from './WorkspaceNotice'
 import { beginDesktopSignIn } from './DesktopWelcome'
 import { InviteView } from './InviteView'
 import { AsciiWordmark, prefersReducedMotion } from './podium-wordmark'
+import { WorkspaceNotice } from './WorkspaceNotice'
 
 type GatePhase = 'loading' | 'login' | 'success' | 'reveal' | 'ready'
 
@@ -588,16 +592,21 @@ export function LoginGate({
   }, [])
   const { httpOrigin, workspaceId, workspaceSlug } = serverConfig(window.location)
   const [notice, setNotice] = useState<WorkspaceNoticeState>()
-  useEffect(() => webWorkspace.watch({
-    show: setNotice,
-    check: () => webAuth.checkLiveAuth(httpOrigin, null, workspaceId),
-    settings: () => webAuth.workspaceSettingsUrl(httpOrigin, null, { workspaceId, workspaceSlug }),
-    resume: () => {
-      setPhase('loading')
-      setNotice(undefined)
-      setAuthAttempt((n) => n + 1)
-    },
-  }), [httpOrigin, workspaceId, workspaceSlug])
+  useEffect(
+    () =>
+      webWorkspace.watch({
+        show: setNotice,
+        check: () => webAuth.checkLiveAuth(httpOrigin, null, workspaceId),
+        settings: () =>
+          webAuth.workspaceSettingsUrl(httpOrigin, null, { workspaceId, workspaceSlug }),
+        resume: () => {
+          setPhase('loading')
+          setNotice(undefined)
+          setAuthAttempt((n) => n + 1)
+        },
+      }),
+    [httpOrigin, workspaceId, workspaceSlug],
+  )
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: authAttempt explicitly re-probes live credentials after sign-out or expiry.
   useEffect(() => {
