@@ -814,6 +814,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     locatorOutageMs += armedDelayMs
   }
 
+  /** The last close's reason text, for the drop line (who refused, and why). */
+  let lastCloseReason: string | undefined
   const scheduleReconnect = (code?: number): void => {
     if (closing || reconnectTimer !== undefined || state === 'unauthorized' || state === 'blocked')
       return
@@ -909,6 +911,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
           // The close code says who ended the link and why (1009 too large, 4431 rate, 1006 no
           // close frame); without it a server-side refusal reads as a network drop.
           ...(code === undefined ? {} : { code }),
+          ...(lastCloseReason ? { reason: lastCloseReason } : {}),
           retryBackoffMs: delay,
           consecutiveDrops,
           ...(lastSocketError ? { lastError: lastSocketError } : {}),
@@ -1429,8 +1432,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (!isCurrent()) return
       lastSocketError = describeSocketError(error)
     })
-    active.on('close', async (code: number) => {
+    active.on('close', async (code: number, reason?: unknown) => {
       if (socket !== active || socketGeneration !== generation) return
+      lastCloseReason = reason === undefined ? undefined : String(reason).slice(0, 120) || undefined
       socket = undefined
       acceptedCaps.clear()
       clearHandshakeDeadlines(generation)

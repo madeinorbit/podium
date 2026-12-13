@@ -1,3 +1,4 @@
+import { createLogger } from '@podium/logger'
 import { MACHINE_QUERY_MAX_ANSWER_BYTES } from '@podium/protocol'
 import {
   MACHINE_COMMAND_FILE_CHUNK_BYTES,
@@ -5,6 +6,8 @@ import {
   MACHINE_REPORT_BATCH_MAX_ITEMS,
   MACHINE_REPORT_KINDS,
 } from '@podium/protocol/daemon'
+
+const log = createLogger('server:gateway:limits')
 
 export const CLIENT_MESSAGE_BYTES = 1024 * 1024
 export const HELLO_TIMEOUT_MS = 10_000
@@ -97,6 +100,14 @@ export function refuseOversizedMessage(
     const type = LEADING_TYPE.exec(frame.slice(0, 128))?.[1]
     if (daemonFrameSizeFits(type, size)) return false
   }
+  // Never silent: a refused frame ends the link, and a sender that queues it again first
+  // (a daemon's outbox) can never hold a link. The type names what needs a bound.
+  log.warn('closed a socket for a frame over its size bound', {
+    plane,
+    bytes: size,
+    binary: typeof frame !== 'string',
+    type: typeof frame === 'string' ? LEADING_TYPE.exec(frame.slice(0, 128))?.[1] : undefined,
+  })
   socket.close(1009, 'message too large')
   return true
 }
