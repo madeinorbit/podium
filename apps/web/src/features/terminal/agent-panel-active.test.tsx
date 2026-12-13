@@ -2,7 +2,7 @@
 
 import { liveFixture } from '@podium/client-graph/live-fixture'
 import { requireLoaded } from '@podium/client-graph/mission-view'
-import { asSessionId, type SessionMeta, type SessionMetaInput } from '@podium/model'
+import { asMachineId, asSessionId, type SessionMeta, type SessionMetaInput } from '@podium/model'
 import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -640,6 +640,43 @@ describe('AgentPanel active wiring', () => {
     expect(unsubscribeTranscript).not.toHaveBeenCalled()
     expect(subscribeTranscript.mock.calls.length - unsubscribeTranscript.mock.calls.length).toBe(1)
   })
+
+  it.each(['native', 'chat'] as const)(
+    'reattaches a warm %s terminal when the session changes machines without an observed transit',
+    async (mode) => {
+      storeSessions = [meta({ machineId: asMachineId('source') })]
+      await act(async () => {
+        renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
+      })
+      await flush()
+      expect(mountSessionMock).toHaveBeenCalledTimes(1)
+
+      // Chat leaves this terminal warm too. Sync can deliver the final live row
+      // without React ever rendering the intermediate handover/parked state.
+      storePanelMode = { s1: mode }
+      await act(async () => {
+        renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
+      })
+      await flush()
+      storeSessions = [meta({ machineId: asMachineId('target') })]
+      await act(async () => {
+        renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
+      })
+      await flush()
+
+      expect(dispose).toHaveBeenCalledTimes(1)
+      expect(mountSessionMock).toHaveBeenCalledTimes(2)
+      expect(mountSessionMock.mock.calls[1]?.[1]).toMatchObject({ active: mode === 'native' })
+      // Other live record updates must keep the new attachment and its buffer.
+      storeSessions = [meta({ machineId: asMachineId('target'), title: 'Destination title' })]
+      await act(async () => {
+        renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
+      })
+      await flush()
+      expect(dispose).toHaveBeenCalledTimes(1)
+      expect(mountSessionMock).toHaveBeenCalledTimes(2)
+    },
+  )
 
   it('balances terminal and transcript resources through a StrictMode probe cycle', async () => {
     await act(async () => {
