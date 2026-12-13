@@ -539,6 +539,12 @@ describe('hosted edge, two workspaces in one database', () => {
 
     it('the membership test loads no composition: one member row read, nothing written', async () => {
       suspend('billing')
+      // The sign-in's own last-seen stamp (written at most every five minutes by any request it
+      // makes, `touchLastSeen`) is taken first, so that what is counted is the answer alone.
+      for (const cookie of [aliceCookie, beaCookie])
+        await call('/trpc/x', { cookie, 'Podium-Workspace-Id': 'ws_a' })
+      acquires.splice(0)
+      memberReads.splice(0)
       // A member (Alice) and a non-member (Bea): the host is asked and refuses, so neither answer
       // builds a data or live composition; each reads its member row and writes nothing.
       const tally = await countStatements(A, async () => {
