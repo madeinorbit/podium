@@ -16,7 +16,7 @@ export function rawFileUrl(args: {
   scope: FileScope
   path: string
   workspace?: string
-  /** Pin both PDF frames and Open in browser to the server's PDF-only GET. */
+  /** Require the server to return a PDF when opening a PDF path in the browser. */
   pdfOnly?: boolean
 }): string | null {
   const { httpOrigin, scope, path } = args

@@ -31,14 +31,7 @@ export function AssetFilePanel({
 }): JSX.Element {
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
-  const url = rawFileUrl({ httpOrigin: origin, scope, path, pdfOnly: kind === 'pdf' })
-  // Chromium blocks its PDF plugin in a sandbox. Firefox and WebKit can
-  // abort the load even when pdfViewerEnabled is true. This selects only the
-  // fallback UI. Other viewers still get a sandbox and a PDF-only response.
-  const pdfFallback =
-    kind === 'pdf' &&
-    (!globalThis.navigator?.pdfViewerEnabled ||
-      /(?:Chrome|Chromium|Firefox|AppleWebKit)\//.test(navigator.userAgent))
+  const url = rawFileUrl({ httpOrigin: origin, scope, path })
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
   const [fit, setFit] = useState(true)
   const [zoom, setZoom] = useState(100)
@@ -66,7 +59,7 @@ export function AssetFilePanel({
           >
             {path}
           </span>
-          {!pdfFallback && (
+          {kind !== 'pdf' && (
             <>
               <OpenInBrowserButton scope={scope} path={path} dirty={false} />
               <DownloadFileButton scope={scope} path={path} dirty={false} />
@@ -175,24 +168,15 @@ export function AssetFilePanel({
             }
           />
         </div>
-      ) : pdfFallback ? (
+      ) : kind === 'pdf' ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-4 text-center">
           <FileText size={28} className="text-muted-foreground" aria-hidden="true" />
-          <p className="text-sm text-muted-foreground">
-            PDF preview is unavailable in this browser.
-          </p>
+          <p className="max-w-full truncate text-sm font-medium">{machinePathBasename(path)}</p>
           <div className="flex flex-wrap justify-center gap-2">
             <OpenInBrowserButton scope={scope} path={path} dirty={false} showLabel />
             <DownloadFileButton scope={scope} path={path} dirty={false} showLabel />
           </div>
         </div>
-      ) : kind === 'pdf' ? (
-        <iframe
-          sandbox=""
-          src={url}
-          title={`PDF preview: ${machinePathBasename(path)}`}
-          className="min-h-0 flex-1 border-0"
-        />
       ) : kind === 'video' ? (
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/90 p-4">
           {/* biome-ignore lint/a11y/useMediaCaption: Repository media has no guaranteed caption sidecar. */}
