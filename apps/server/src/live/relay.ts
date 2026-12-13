@@ -740,16 +740,22 @@ export class SessionRegistry {
    * owned background work after hydration and drain before disposal.
    */
   private async hydrate(rehearseBoot = false): Promise<void> {
+    let stageStarted = performance.now()
     await this.gitRefWatchRefresh.start()
     await this.accessStopHolds?.start()
+    bootStage('git watches access holds', stageStarted)
     // THE SESSION FOLLOWER REGISTERS BEFORE THE RESIDENT SESSIONS ARE READ (POD-8153): the feed
     // settles on the log head first, so a commit between that head and the row reads below is
     // told to the follower and read again (`live/session-follower.ts`, THE ORDER AT LOAD).
     if (!this.recoveryOnly || rehearseBoot) this.sessionFollower.start()
+    stageStarted = performance.now()
     await localRefreshOf(this.store).settled()
+    bootStage('session follower position', stageStarted)
+    stageStarted = performance.now()
     await this.settingsFollower.load()
     await this.refreshTrustedNetworks()
-    let stageStarted = performance.now()
+    bootStage('settings trusted networks', stageStarted)
+    stageStarted = performance.now()
     // Session rows must be restored before issue and message recovery
     // can inspect their targets. Recovery-only serves operations, history, action
     // and health, so it neither needs nor may run session restoration's writers.
