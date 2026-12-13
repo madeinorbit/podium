@@ -2,6 +2,7 @@ export { DeadlineClock, deadlineClock, nextUp } from '@podium/mobx-helpers'
 
 /** Every production untracked()/peek call site has a unique untracked-read tag.
  * A peek avoids loading; it still tracks the addressed row/residency when read in a derivation. */
+// biome-ignore format: Keep this audit inventory one entry per line.
 export const UNTRACKED_READS: Readonly<Record<string, string>> = {
   // POD-7454: side state read behind a signal the reader observes (`signalledRead`),
   // or bookkeeping a derivation runs that decides no answer (`sideStateUpkeep`).
