@@ -20,6 +20,7 @@
 
 import { type SQL, sql } from 'drizzle-orm'
 import type { SessionStore } from '../store'
+import { withReadBatch } from '../store/executor/read-batch'
 import type { WorkspaceQueries } from '../store/executor/sync-drizzle'
 import { type TestStoreEngine, testStoreEngine } from './pg-test-database'
 
@@ -31,6 +32,8 @@ export interface StoreSql {
   run(statement: SQL): Promise<void>
   /** Every row one statement returns. */
   all<T>(statement: SQL): Promise<T[]>
+  /** Independent SELECTs with the same decoder, in one transaction; PG sends one pipeline. */
+  readBatch<T>(statements: readonly SQL[]): Promise<T[][]>
   /** The first row one statement returns. */
   get<T>(statement: SQL): Promise<T | undefined>
   /** Runs `work` in one transaction: the calls inside it join it, and a throw rolls it back. */
@@ -38,20 +41,33 @@ export interface StoreSql {
 }
 
 /** Raw SQL on `store`'s database, in its workspace's transaction. */
-export function storeSql(store: SessionStore): StoreSql {
+export function storeSql(
+  store: SessionStore,
+  engine: TestStoreEngine = testStoreEngine(),
+): StoreSql {
   const { queries } = store as unknown as { queries: WorkspaceQueries }
   const all = async <T>(statement: SQL): Promise<T[]> =>
     (await queries.createOrJoinTransaction(
       async () => await queries.db.drizzle.all(statement),
     )) as T[]
   return {
-    engine: testStoreEngine(),
+    engine,
     run: async (statement) => {
       await queries.createOrJoinTransaction(async () => {
         await queries.db.drizzle.run(statement)
       })
     },
     all,
+    readBatch: async <T>(statements: readonly SQL[]): Promise<T[][]> =>
+      await queries.createOrJoinTransaction(async () => {
+        // Call the same bound drizzle handle directly: `all` above would open a
+        // nested transaction frame for each statement and keep them from batching.
+        const read = async () =>
+          (await Promise.all(
+            statements.map(async (statement) => await queries.db.drizzle.all(statement)),
+          )) as T[][]
+        return engine === 'pg' ? await withReadBatch(read) : await read()
+      }),
     get: async <T>(statement: SQL) => (await all<T>(statement))[0],
     transaction: async <T>(work: () => Promise<T>) =>
       (await queries.createOrJoinTransaction(work)) as T,

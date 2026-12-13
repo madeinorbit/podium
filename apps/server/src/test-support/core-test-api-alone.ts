@@ -346,8 +346,9 @@ export function coreTestApiAlone(deps: {
     return created.id
   }
 
-  const raw = storeSql(store)
-  const pg = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '') === 'pg'
+  const engine = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '')
+  const raw = storeSql(store, engine)
+  const pg = engine === 'pg'
 
   async function tableNames(): Promise<string[]> {
     const rows = await raw.all<{ name: string }>(
@@ -359,29 +360,28 @@ export function coreTestApiAlone(deps: {
     return rows.map((row) => row.name).sort()
   }
 
-  async function head(): Promise<number> {
-    const row = await raw.get<{ head: number | string | null }>(
-      sql`SELECT MAX(seq) AS head FROM changes`,
-    )
-    return Number(row?.head ?? 0)
-  }
-
   async function snapshot(): Promise<CoreSnapshot> {
-    // StoreSql joins its caller's workspace transaction. Without this outer scope,
-    // every table starts a separate transaction and reacquires the workspace lock;
-    // batching those calls only queues more lock acquisitions. One transaction also
-    // keeps the complete row set and its change-log head behind the same write fence.
-    // Every table, column and original driver value still reaches stableJson.
-    return await raw.transaction(async () => {
-      const tables: Record<string, string[]> = {}
-      for (const name of (await tableNames()).filter((name) => name !== 'changes')) {
-        const rows = await raw.all<Record<string, unknown>>(
-          sql`SELECT * FROM ${sql.identifier(name)}`,
-        )
-        tables[name] = rows.map(stableJson).sort()
-      }
-      return { tables, head: await head() }
-    })
+    // Keep every table, column and original driver value. The existing read batch
+    // sends PG's independent reads together without a nested frame per table, and
+    // the complete row set and change-log head stay behind one workspace write fence.
+    const names = (await tableNames()).filter((name) => name !== 'changes')
+    const rows = await raw.readBatch<Record<string, unknown>>([
+      ...names.map((name) => sql`SELECT * FROM ${sql.identifier(name)}`),
+      sql`SELECT MAX(seq) AS head FROM changes`,
+    ])
+    const headRow = rows[names.length]?.[0]
+    if (rows.length !== names.length + 1 || !headRow || !('head' in headRow))
+      throw new Error('the complete snapshot batch omitted its change-log head')
+    return {
+      tables: Object.fromEntries(
+        names.map((name, index) => {
+          const table = rows[index]
+          if (!table) throw new Error(`the complete snapshot batch omitted ${name}`)
+          return [name, table.map(stableJson).sort()]
+        }),
+      ),
+      head: Number(headRow.head ?? 0),
+    }
   }
 
   async function planted(name: Extract<CoreApiAloneOp, { op: 'planted' }>['name'], id: string) {
