@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { CUE_SOUNDS, play, SOUNDS_ENABLED_KEY } from '@podium/client-core/sound'
 import type { PodiumSettings } from '@podium/runtime'
 import { Info } from 'lucide-react'
@@ -7,6 +8,13 @@ import { Button } from '@/components/ui/button'
 import { useSettingsDraft } from '../readers'
 import { CommitInput, Row, Section, SwitchRow } from './shared'
 
+const emailLabels = {
+  mention: 'Mentions',
+  'credential-attention': 'Credentials that need attention',
+  'concertmaster-ask': 'Concertmaster questions',
+  'agent-attention': 'Agents waiting for you',
+}
+
 export const NotificationsSection = observer(function NotificationsSection({
   settings,
   patch,
@@ -14,12 +22,29 @@ export const NotificationsSection = observer(function NotificationsSection({
   settings: PodiumSettings
   patch: (p: Partial<PodiumSettings>) => void | Promise<void>
 }): JSX.Element {
+  const { noticeEmail } = useServerCapabilities()
   return (
     <>
       <Section title="On this computer">
         <BrowserNotificationsRow settings={settings} patch={patch} />
         <SoundsRow />
       </Section>
+      {noticeEmail && (
+        <Section title="Email">
+          <SwitchRow
+            setting="notifications.email"
+            label="Email me while I’m away"
+            description="Get mentions, Concertmaster questions, credential alerts and requests from waiting agents when no Podium window is visible."
+            value={settings.notifications.email ?? true}
+            onChange={(email) => patch({notifications: {...settings.notifications, email}})}
+          />
+          {settings.notifications.emailMuted?.map(kind => (
+            <Row key={kind} setting="notifications.emailMuted" label={emailLabels[kind]} description="You unsubscribed from these emails.">
+              <Button variant="outline" size="sm" onClick={() => void patch({notifications: {...settings.notifications, emailMuted: settings.notifications.emailMuted?.filter(item => item !== kind)}})}>Resubscribe</Button>
+            </Row>
+          ))}
+        </Section>
+      )}
       <Section title="On your phone" hint="For when you are away from the computer.">
         <Row
           setting="notifications.ntfyTopic"
@@ -134,11 +159,12 @@ const NoticePushSection = observer(function NoticePushSection({
   settings: PodiumSettings
   patch: (p: Partial<PodiumSettings>) => void | Promise<void>
 }): JSX.Element {
+  const {noticeEmail} = useServerCapabilities()
   const pushed = settings.notifications.notices
   return (
     <Section
-      title="Notices on your phone"
-      hint="Every notice shows in the bell at the top. These also send it to your phone."
+      title={noticeEmail ? "Notice types" : "Notices on your phone"}
+      hint={noticeEmail ? "These switches control phone notifications and eligible emails. All notices still appear in the bell." : "Every notice shows in the bell at the top. These also send it to your phone."}
     >
       {NOTICE_PUSH_ROWS.map((row) => (
         <SwitchRow

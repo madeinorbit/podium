@@ -45,6 +45,7 @@ export type BootRelevantConfigField = (typeof BOOT_RELEVANT_CONFIG_FIELDS)[numbe
 // Public presentation flags only. The server still authorizes each operation.
 export interface ClientServerCapabilities {
   readonly hosted: boolean
+  readonly noticeEmail?: true
   readonly serverUpdates: boolean
   readonly serverTransfer: boolean
   readonly setupRoutes: boolean
@@ -57,6 +58,7 @@ function isClientServerCapabilities(value: unknown): value is ClientServerCapabi
   const flags = value as Partial<ClientServerCapabilities>
   return (
     typeof flags.hosted === 'boolean' &&
+    (flags.noticeEmail === undefined || (flags.hosted && flags.noticeEmail === true)) &&
     typeof flags.serverUpdates === 'boolean' &&
     typeof flags.serverTransfer === 'boolean' &&
     typeof flags.setupRoutes === 'boolean' &&

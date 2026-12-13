@@ -23,6 +23,7 @@ export const SERVER_MODES: readonly ServerMode[] = ['self-hosted', 'hosted']
 /** What a server may do, given its mode and whether it has a machine of its own. */
 export interface ServerCapabilities {
   readonly mode: ServerMode
+  readonly noticeEmail?: true
   /**
    * The server belongs to a fleet machine of its own (POD-7225). A hosted
    * server never has one; a self-hosted server has one unless its root says
@@ -88,13 +89,14 @@ export interface ServerCapabilities {
  * without a machine of its own; hosted implies it.
  */
 export function serverCapabilities(
-  input: { mode?: ServerMode | undefined; hostMachine?: false | undefined } = {},
+  input: { noticeEmail?: boolean; mode?: ServerMode | undefined; hostMachine?: false | undefined } = {},
 ): ServerCapabilities {
   const mode = input.mode ?? 'self-hosted'
   if (!SERVER_MODES.includes(mode)) throw new Error(`unknown server mode '${String(mode)}'`)
   if (mode === 'hosted') {
     return {
       mode,
+      ...(input.noticeEmail ? { noticeEmail: true as const } : {}),
       hostMachine: false,
       sameMachineTrust: false,
       controlSocket: false,

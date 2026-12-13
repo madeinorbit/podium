@@ -14,6 +14,7 @@ export { createMemberOfRequest, refusalAnswer } from './identity/member-of-reque
 // The identity seam of a hosted composition root (docs/design/people-and-sign-in.md, section 3).
 export type { ExistingMember, IdentitySeam, IdentitySeamDeps } from './identity/server-identity'
 export * from './live/relay'
+export type { NoticeMailPort } from './modules/notify/mail'
 export type { EventBus, EventMap } from './modules/bus'
 export type { JobKindRef, JobOutcome, JobRunContext } from './modules/jobs/kinds'
 export type {

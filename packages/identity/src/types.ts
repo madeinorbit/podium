@@ -234,6 +234,8 @@ export interface IdentityCore {
 }
 
 export interface WorkspaceIdentity {
+  /** A verified account address for an active member of this workspace only. */
+  noticeAddress(memberId: string): Promise<string | undefined>
   /**
    * End this hold once its work has settled, before its member-row store closes. Idempotent.
    * The last release lets the next load bind anew.

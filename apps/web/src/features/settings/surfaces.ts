@@ -16,6 +16,8 @@ export const TAB_PATHS = {
   memory: ['memory'],
   notifications: [
     'notifications.web',
+    'notifications.email',
+    'notifications.emailMuted',
     'notifications.ntfyTopic',
     // Which notice kinds are pushed (POD-6881).
     'notifications.notices',

@@ -2,6 +2,7 @@ import type { IdentityCore } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import type { IdentitySeam } from './identity/server-identity'
+import type { NoticeMailPort } from './modules/notify/mail'
 import type { PodiumPlugin, ServerErrorReport } from './plugins'
 import type { MachineChildRun } from './private-child'
 import type { ServerRoleConfig } from './roles'
@@ -11,6 +12,7 @@ import type { WorkspaceRates } from './workspace-rates'
 
 /** What a composition root passes to `startServer` (server.ts). */
 export interface StartServerOptions {
+  mail?: NoticeMailPort
   port?: number
   host?: string
   /**

@@ -173,6 +173,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   // Sign-in and the people routes.
   {
     transport: 'http',
+    path: '/notifications/unsubscribe',
+    binding: 'credential',
+    why: 'the signed email link authorizes one member and one notice kind in the bound workspace',
+  },
+  {
+    transport: 'http',
     path: '/auth/status',
     binding: 'signed-in',
     why: 'reports sign-in options to an anonymous caller and status to a member',

@@ -240,6 +240,8 @@ export function managedAccountId(provider: ApiProvider): AccountId {
 /** Personal notification routing, composed from the model's field instances. */
 const NotificationSettings = z.object({
   web: NotificationRouting.shape.web,
+  email: NotificationRouting.shape.email,
+  emailMuted: NotificationRouting.shape.emailMuted,
   ntfyTopic: NotificationRouting.shape.ntfyTopic,
   // Which notice kinds are pushed (POD-6881): a personal preference.
   notices: NotificationRouting.shape.notices,

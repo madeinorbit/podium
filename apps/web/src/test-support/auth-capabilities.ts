@@ -30,6 +30,7 @@ export const accountCapabilities: AuthCapabilities = {
 
 export const cloudServer: ClientServerCapabilities = {
   hosted: true,
+  noticeEmail: true,
   serverUpdates: false,
   serverTransfer: false,
   setupRoutes: false,

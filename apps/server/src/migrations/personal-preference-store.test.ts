@@ -94,6 +94,8 @@ const POST_MIGRATION_PERSONAL_KEYS = [
   'roles.superagent.credentialId',
   'roles.background.credentialId',
   // POD-6881: which notice kinds are pushed; absent means the kind defaults.
+  'notifications.email',
+  'notifications.emailMuted',
   'notifications.notices.mention',
   'notifications.notices.credentialAttention',
   'notifications.notices.credentialShared',

@@ -21,7 +21,7 @@
  * wiped afterwards. The server keeps no plaintext.
  */
 
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import type { CredentialId } from '@podium/model'
 import {
   DATA_KEY_BYTES,
@@ -289,6 +289,14 @@ export class Vault implements VaultKeyCheck {
   async ready(): Promise<void> {
     await this.ensureDataKey()
     if (!this.dataKey) throw this.refusal()
+  }
+
+  /** Only signing may create a key. An API process may predate the worker's first send. */
+  async unsubscribeMac(payload: string, create: boolean): Promise<Buffer | undefined> {
+    if (create) await this.ready()
+    else await this.load()
+    if (!this.dataKey) return undefined
+    return createHmac('sha256', this.dataKey).update('podium-notice-unsubscribe-v1\0').update(payload).digest()
   }
 
   async seal(bound: SecretBinding, plaintext: Buffer): Promise<SealedSecret> {

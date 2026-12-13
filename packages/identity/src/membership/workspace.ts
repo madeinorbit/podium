@@ -23,6 +23,7 @@ import {
   deviceSignInOwnerOfWorkspace,
   heldSignInStillValid,
   invitedMembershipByEmail,
+  noticeRecipient,
   type MembershipRole,
   revokeDeviceSignInsByKind,
   sameMachineFacts,
@@ -152,6 +153,10 @@ export function workspaceIdentity(
       : {}),
     core,
     resolve,
+    async noticeAddress(memberId) {
+      const [row] = await noticeRecipient(db()).run({workspaceId,memberId})
+      return row?.email
+    },
 
     async revalidate(held) {
       if ('sameMachine' in held) {

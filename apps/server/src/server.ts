@@ -904,7 +904,7 @@ async function bootServer(
   // reads the same file in its own process; all-in-one is handed it in memory.
   // WHAT THIS SERVER MAY DO, derived once from its mode (server-mode.ts). Every
   // host-only shortcut below asks this object, never the options it came from.
-  const capabilities = serverCapabilities({ mode: opts.mode, hostMachine: opts.hostMachine })
+  const capabilities = serverCapabilities({ mode: opts.mode, hostMachine: opts.hostMachine, noticeEmail: !!opts.mail })
   // WORKSPACES LOADED ON DEMAND (POD-8102): a hosted process names no workspace at start; its
   // data host loads one on its first request, its live host on its first admitted link. A
   // self-hosted server holds its one workspace for its whole life, through the same hosts.
@@ -1956,6 +1956,10 @@ async function bootServer(
     worker: () => syncWorker,
     principal: async (request) => syncFeedPrincipal(await principalOfRequest(request)),
   })
+  if (capabilities.noticeEmail) {
+    const { registerUnsubscribe } = await import('./modules/notify/mail')
+    registerUnsubscribe(app, request => workspaceOf<DataComposition>(request).store)
+  }
   app.use('/auth/*', cors())
   app.use('/auth/*', authReadinessBoundary(readiness))
   app.use('/auth/*', workspaceEdge.signedInGate)
