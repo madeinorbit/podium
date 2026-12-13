@@ -1,5 +1,6 @@
 import type { Replica } from '@podium/client-core/replica'
 import { createDemandAtoms } from '@podium/mobx-helpers'
+import { signalledRead } from '@podium/sync/side-state'
 import { runInAction } from 'mobx'
 import type { IssuePageSourceRows } from './issue-page-schema'
 import type { MobxPool } from './pool'
@@ -28,7 +29,8 @@ export function attachIssuePageSource(pool: MobxPool, owner: { replica: Pick<Rep
   const source = Object.assign(defineSource({
     readById(_entity: 'issueExit', id: string): Loaded<IssuePageSourceRows['issueExit']> {
       demanded.observe(id)
-      return { kind: owner.replica.exitKind?.('issueProjection', id) }
+      // untracked-read: issue-page-exit
+      return { kind: signalledRead(() => owner.replica.exitKind?.('issueProjection', id)) }
     },
     release() { stop(); demanded.clear() },
   }), { counts })
