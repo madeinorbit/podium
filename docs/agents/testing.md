@@ -591,7 +591,8 @@ evidence, and the deliberately broken boundary fixture, are recorded separately 
    coverage. Each answer is
    compared with C's. A verdict-d row is sent again with M stopped and must answer its refusal.
    A verdict-e path must be served through the router and refused by A and B themselves. After
-   the run, A's and B's live census must show nothing built and their heaps no `Session`,
+   the run, A's and B's private IPC census must show nothing built, zero loaded live
+   compositions, and their heaps no `Session`,
    `SessionRegistry`, `DaemonMux` or `ClientMux`. A row it cannot drive is listed, with its
    reason, in `SURFACE_EXCEPTIONS` (`test-support/api-process-proof/surface-rows.ts`). A row with
    neither a request nor an exception fails the run.

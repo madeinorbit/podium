@@ -1276,6 +1276,7 @@ const apiAlone = coreTestApiAlone({
   live,
   services: server.permanent?.data.services,
   executors: server.permanent?.data.effectExecutors,
+  countLiveCompositions: () => server.hosts.live?.counts().loaded ?? 0,
 })
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'apiAlone') return

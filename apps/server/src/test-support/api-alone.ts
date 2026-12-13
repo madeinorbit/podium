@@ -773,6 +773,10 @@ async function censusOf(route: CoreTestRoute): Promise<LiveCensus> {
 
 export function liveProblems(census: LiveCensus): string[] {
   const problems: string[] = []
+  if ('loadedLiveCompositions' in census && census.loadedLiveCompositions !== 0)
+    problems.push(
+      `the api process holds ${String(census.loadedLiveCompositions)} live compositions`,
+    )
   for (const name of LIVE_CONSTRUCTORS) {
     const count = census.constructed[name] ?? 0
     if (count !== 0) problems.push(`the api process built ${count} ${name}`)
@@ -1344,6 +1348,10 @@ export async function startApiAlone(
     }
 
     const machine = { op: (op: CoreApiAloneOp) => world.apiAlone(M, op) }
+    const apiCensus = async (index: number) =>
+      (await world.apiAlone(index, { op: 'liveCensus' })) as LiveCensus & {
+        loadedLiveCompositions: number
+      }
     const settle = async (to: Pick<ApiAloneProcess, 'op'>, receipts = false) => {
       const op = {
         op: 'settle',
@@ -1399,7 +1407,7 @@ export async function startApiAlone(
       const caseNo = ++cases
       const problems: string[] = []
       for (const index of apiIndexes) {
-        const census0 = await censusOf(world.route(index))
+        const census0 = await apiCensus(index)
         problems.push(
           ...liveProblems(census0).map((problem) => `before (${apiName(index)}): ${problem}`),
         )
@@ -1453,7 +1461,7 @@ export async function startApiAlone(
       // The command result's reactions and the bind have completed before the final snapshot.
       if (hasRuns) await Promise.all([settle(machine, true), settle(c, true)])
       for (const index of apiIndexes) {
-        const census1 = await censusOf(world.route(index))
+        const census1 = await apiCensus(index)
         problems.push(
           ...liveProblems(census1).map((problem) => `after (${apiName(index)}): ${problem}`),
         )
@@ -1549,11 +1557,11 @@ export async function startApiAlone(
         await machineDaemon.inventory(available)
         await referenceDaemon.inventory(available)
       },
-      census: () => censusOf(world.route(A)),
+      census: () => apiCensus(A),
       apiCensuses: async () =>
         Object.fromEntries(
           await Promise.all(
-            apiIndexes.map(async (index) => [apiName(index), await censusOf(world.route(index))]),
+            apiIndexes.map(async (index) => [apiName(index), await apiCensus(index)]),
           ),
         ),
       apiOp: (which, op) => world.apiAlone(which === 'A' ? A : B, op),

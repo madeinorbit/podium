@@ -27,6 +27,7 @@
  */
 import { addSink } from '@podium/logger'
 import { createStdoutSink } from '@podium/logger/node'
+import { type LiveCensus, liveCensus } from '../../live/live-census'
 import { startServerProcess } from '../../server-process'
 import {
   collectPgStatementFigures,
@@ -132,14 +133,18 @@ export const HEAP_CLASSES_ENV = 'MANY_WORKSPACES_HEAP_CLASSES'
 /** The answer to `{ type: 'heap-classes' }`. */
 export interface HeapClassesAnswer extends HeapClasses {
   readonly type: 'heap-classes'
+  readonly liveCensus: LiveCensus
+  readonly loadedLiveCompositions: number
 }
 
-function answerHeapClasses(): void {
+function answerHeapClasses(countLiveCompositions: () => number): void {
   process.on('message', (message: { type?: string; names?: readonly string[] }) => {
     if (message?.type !== 'heap-classes') return
     process.send?.({
       type: 'heap-classes',
       ...heapClasses(message.names ?? []),
+      liveCensus: liveCensus(),
+      loadedLiveCompositions: countLiveCompositions(),
     } satisfies HeapClassesAnswer)
   })
 }
@@ -162,7 +167,6 @@ if (import.meta.main) {
     process.env[IDENTITY_SEAMS_ENV] === '1' && process.env.PODIUM_DATABASE_URL
       ? identitySeams(process.env.PODIUM_DATABASE_URL)
       : undefined
-  if (process.env[HEAP_CLASSES_ENV] === '1') answerHeapClasses()
   const selfHosted = process.env[SELF_HOSTED_ENV] === '1'
   const probe = selfHosted && process.env[START_PROBE_ENV] === '1'
   const idleDropMs = Number(process.env[IDLE_DROP_MS_ENV])
@@ -180,6 +184,8 @@ if (import.meta.main) {
     ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
     ...(seams ? { workspaces: seams } : {}),
   })
+  if (process.env[HEAP_CLASSES_ENV] === '1')
+    answerHeapClasses(() => ('hosts' in handle ? (handle.hosts.live?.counts().loaded ?? 0) : 0))
   if (process.env[FAULTS_ENV] === '1') acceptWakeUpDrops(handle.database.wakeUps)
   const startMs = performance.now() - before
   const stop = () => {

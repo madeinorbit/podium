@@ -36,6 +36,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { ApiServices } from '../api-services'
 import { userCommandPrincipal } from '../command-principal'
+import { type LiveCensus, liveCensus } from '../live/live-census'
 import type { LiveComposition } from '../live/live-composition'
 import type { EffectExecutorRegistry } from '../modules/effects/registry'
 import type { SessionStore } from '../store'
@@ -44,6 +45,7 @@ import { heapClasses } from './heap-classes'
 import { storeSql } from './store-sql'
 
 export type CoreApiAloneOp =
+  | { op: 'liveCensus' }
   | { op: 'settle'; receiptsFor?: string }
   | { op: 'snapshot' }
   | { op: 'changes'; after: number }
@@ -142,6 +144,7 @@ export function coreTestApiAlone(deps: {
   readonly services: ApiServices | undefined
   /** The data composition's effect executors: filled by the live part only (POD-8161). */
   readonly executors: EffectExecutorRegistry | undefined
+  readonly countLiveCompositions: () => number
 }) {
   const { store, live, services, executors } = deps
   const commands = live?.registry.machineCommands
@@ -372,6 +375,11 @@ export function coreTestApiAlone(deps: {
 
   return async (op: CoreApiAloneOp): Promise<unknown> => {
     switch (op.op) {
+      case 'liveCensus':
+        return {
+          ...liveCensus(),
+          loadedLiveCompositions: deps.countLiveCompositions(),
+        } satisfies LiveCensus & { loadedLiveCompositions: number }
       case 'settle': {
         await store.effectsSettled()
         const runner = live?.registry.live.effects?.runner
