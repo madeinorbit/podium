@@ -59,7 +59,7 @@ for every control it cannot find in code.
 | Provider credentials (model API keys, subscription tokens, Git tokens) | Vault-sealed rows; delivered to a daemon over its link | Directly spendable and reusable outside Podium. |
 | Sign-in sessions | Hashed session rows in the platform DB; host-only cookie; bearer tokens on desktop, phone and CLI | Whoever holds one acts as the person. |
 | Workspace data (issues, settings, members, artifacts) | Pools DB rows keyed by workspace; file bucket objects | Confidentiality and integrity per workspace. |
-| The vault outside key | A key file each pool process reads at boot (`PODIUM_CLOUD_VAULT_KEY`) | Unwraps every workspace's data key; with a database copy it opens every sealed secret. |
+| The vault outside key | A key file each pool process reads at boot (`PODIUM_CLOUD_VAULT_KEY`), the Sync pool included; also in the deploy pipeline's and Fly's secrets; no rotation (POD-8743) | Unwraps every workspace's data key; with a database copy it opens every sealed secret. |
 | Process secrets (internal pipe secret, operator token, platform signing secret, bucket keys) | Fly secrets per pool | Each lets its holder cross one boundary. |
 | Availability of a shared process | Every pool process | One workspace must not be able to stop or starve the others it shares a process with. |
 
@@ -73,7 +73,8 @@ for every control it cannot find in code.
 | Member of the same workspace with less access | A member (non-admin) role | Admin actions, other members' credentials, other members' sessions and machines |
 | Hostile daemon | A machine enrolled in a workspace and full control of what it sends; on hosted anyone who signs up can enroll one | Rows of other machines or workspaces, other members' sessions in the same workspace, the shared process's memory or CPU, code execution in clients |
 | Compromised client app | A modified web, desktop or phone client with a member's session | Anything the session's capabilities do not allow; other members' devices |
-| Operator with database access | Read and write on the pools and platform databases, no process secrets | Plaintext secrets, impersonation without trace |
+| Operator with database access | Read and write on the pools and platform databases, no process secrets. With write alone, membership rows suffice to impersonate and audit rows can be deleted (POD-8748); a sealed row can be overridden with plaintext (POD-8745) or moved between workspaces (POD-8746) | Plaintext secrets, impersonation without trace |
+| Deploying operator | Every process secret (`cloud: infra/SECRETS.md`) as well as database access | Everything; modelled apart from the database-only operator |
 | Support person | Whatever the support-access grant gives (POD-8549, not landed at this read) | Customer data beyond the grant, or after it ends |
 
 ## 4. Trust boundaries
@@ -164,7 +165,7 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 
 | Control | File |
 |---|---|
-| Read-only database role | `cloud: infra/pools.ts` (`POOL_SECRETS`, read role for `sync`) |
+| Read-only database role on the pools database only; the Sync pool also gets the platform app (write) role, the vault outside key and the operator token (POD-8742) | `cloud: infra/pools.ts` (`POOL_SECRETS`, read role for `sync`) |
 | Serves `/feed`, `/health`, `/ready`, `/version`; everything else 404 | `server/sync-process.ts:1-42` |
 | Admission as `/client`: origin, edge binding, member | `server/sync-process.ts:794-829` |
 | Member removal follows; heartbeat re-checks sign-in | `server/sync-process.ts:39-42` |
@@ -184,8 +185,8 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 
 | Control | File |
 |---|---|
-| No listener; reaches machines only through the pipe | `server/background-worker.ts:6-41,253` |
-| A job's workspace is the row's `workspace_id`, never the payload; the store is opened for it | `server/modules/jobs/runner.ts:816-828` |
+| No request listener (the metrics listener runs here too, aggregates without workspace or person labels, `server/metrics.ts:15-23,118-138`); reaches machines only through the pipe | `server/background-worker.ts:6-41,253` |
+| A job's workspace is the row's `workspace_id`, never the payload; the store is opened for it. Every handler also receives the whole-database handle (`runner.ts:859`), so the control is per-handler discipline; the handlers using it (purge, purge-blobs, usage.measure, file jobs, presence reads) key by the job's workspace; purge-blobs does not check the purge happened (POD-8749) | `server/modules/jobs/runner.ts:816-828` |
 | Machine-link lane refuses a live composition of another workspace | `server/modules/jobs/runner.ts:788-807` |
 | Payload checked against its kind's schema | `server/modules/jobs/runner.ts:809-815` |
 | Core job kinds load before plugin kinds; a plugin cannot shadow one | `server/server.ts` (`loadPluginJobKinds`, in `bootServer`) |
@@ -198,7 +199,7 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 | Separate listener, not in any Fly service | `cloud: infra/pools.ts:58-59,83-84` |
 | Shared secret of at least 32 characters, previous one for rotation, constant-time compare; 401 otherwise | `server/modules/machine-queries/pipe.ts:220-235,285-287,601-648`, `cloud: infra/pools.ts:458-508` |
 | Header workspace must equal body workspace | `server/modules/machine-queries/pipe.ts:299-308` |
-| Holder dispatches only into its own live composition, else `{held:false}`; service checks again | `server/server.ts:1426-1431`, `server/modules/machine-queries/service.ts:467-473` |
+| Holder dispatches only into its own live composition, else `{held:false}`; service checks again. The holder skips the access check and trusts the asker's `member` claim, so the one pipe secret reaches every customer machine (POD-8747) | `server/server.ts:1426-1431`, `server/modules/machine-queries/service.ts:467-473` |
 | Body limits: answer limit plus 64 KiB; `/holds` 4 KiB; unknown fields stripped | `server/modules/machine-queries/pipe.ts:83-107,292-293,433,459` |
 | In flight: 64 total, 8 per workspace | `server/modules/machine-queries/pipe.ts:237-269` |
 | Secret-bearing kinds only over a private pipe (unix, https, loopback or declared encrypted) | `server/modules/machine-queries/pipe.ts:49-51,561-568`, `server/modules/machine-queries/service.ts:880`, `cloud: infra/pools.ts:251-255` |
@@ -256,13 +257,13 @@ Section 7 lists every input and its check.
 | One random 32-byte data key per workspace; AES-256-GCM with AAD naming credential, type and version | `server/migrations/pg/schema.ts:3760-3774`, `packages/runtime/src/vault-envelope.ts:35-80` |
 | Outside key from a file only; group- or world-readable refused; hosted writes it to a 0600 file and clears the env | `packages/runtime/src/vault-key.ts:43-148`, `cloud: apps/hosted-server/docker/pool-env.sh:28-58` |
 | Hosted refuses to boot without the key file; a locked vault never mints a replacement | `cloud: apps/hosted-server/src/pool.ts:114-119`, `server/store.ts:450-453`, `server/modules/credentials/vault.ts:263-286` |
-| Plaintext opened only inside `withSecret`, wiped after | `server/modules/credentials/vault.ts:397-438` |
+| Plaintext opened only inside `withSecret`; it leaves as a JS string, so "wiped after" does not hold (POD-8750) | `server/modules/credentials/vault.ts:397-438` |
 | Remaining plaintext sealed in place by a job | `server/modules/credentials/secrets-seal.ts`, `server/modules/credentials/secrets-seal-job.ts:14-25` |
 | A secret never in a command row or file: delivered as start material at process start; refused offline, to an old daemon or over a plain link | `server/modules/sessions/session-run.ts:741-829`, `server/modules/credentials/attach-access.ts`; tests `server/modules/credentials/no-secret.test.ts` |
-| Log scrubbing at the sink; hosted replaces content fields with lengths | `packages/logger/src/scrub.ts:5-67`, `packages/logger/src/sinks.ts:136-148`, `server/server-errors.ts:102` |
+| Log scrubbing at the sink; hosted replaces seven content field names with lengths. Error messages and driver errors get pattern scrubbing only: driver errors carry bound values (POD-8741), and several token shapes are missed (POD-8752) | `packages/logger/src/scrub.ts:5-67`, `packages/logger/src/sinks.ts:136-148`, `server/server-errors.ts:102` |
 | Client errors: generic answer with a reference id in production | `server/client-error-diagnostics.ts:17-147` |
 | Workspace log context carries a principal kind, never a name; request id format checked | `server/workspace-log-context.ts:1-99` |
-| Product analytics: ids only, no titles | `cloud: apps/hosted-server/src/analytics.ts:105-187`, `cloud: apps/hosted-server/src/posthog.ts:97-108,205-209` |
+| Server product analytics: ids only, no titles (off at fd07ad9: no `PODIUM_CLOUD_POSTHOG_KEY` on the pools). Not so for client crashes forwarded through the server (POD-8739) or the browser snippet, which is on wherever its key is set: autocapture and exceptions carry customer text (POD-8740), and the account page sends secret-bearing URLs (POD-8736) | `cloud: apps/hosted-server/src/analytics.ts:105-187`, `cloud: apps/hosted-server/src/posthog.ts:97-108,205-209` |
 | Settings audit: actor from the principal; system rows never name a human; detail redacted; 400-day retention | `server/store/settings-audit.ts:1-76,230-322` |
 | Workspace purge deletes the vault key and sealed rows first | `server/modules/workspace-purge/purge-job.ts:13-14` |
 
