@@ -100,6 +100,7 @@
 
 import { currentLogContext, runOutsideLogContext } from '@podium/logger/node'
 import postgres from 'postgres'
+import { runtimeCounters } from '../../runtime-health'
 import type { PgTableSet } from './binding'
 import { currentStoreContext, rootStatementContext } from './context'
 import type {
@@ -1042,6 +1043,7 @@ function createSession(
     async close() {
       if (closed) return
       closed = true
+      runtimeCounters.poolInUse--
       if (lost !== undefined) {
         // A FATAL response arrives just before the socket closes. Wait for
         // postgres.js to put the connection in its closed queue before the next
@@ -1162,13 +1164,16 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
     // THE POOL IS THE PROCESS'S (POD-8104): a reservation may open a connection, whose socket
     // and callbacks outlive the call that asked first, so the pool's queue is entered outside
     // any workspace's log context. The caller's own continuation keeps its context.
+    const started = performance.now()
     const reserving = runOutsideLogContext(() => sql.reserve() as Promise<Reserved>)
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new PgPoolTimeoutError(acquireTimeoutMs)), acquireTimeoutMs)
     })
     try {
-      return await Promise.race([reserving, timeout])
+      const lease = await Promise.race([reserving, timeout])
+      runtimeCounters.poolInUse++
+      return lease
     } catch (error) {
       if (error instanceof PgPoolTimeoutError) {
         // The reservation may still be granted later; hand it straight back.
@@ -1183,6 +1188,7 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
       }
       throw error
     } finally {
+      runtimeCounters.poolWait.record(performance.now() - started)
       clearTimeout(timer)
     }
   }

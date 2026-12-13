@@ -584,6 +584,20 @@ listeners, sockets, timers or loops. Concretely:
 - A `sync` process answers `/feed`, `/health`, `/ready` and `/version`, and every other path
   with 404.
 
+### `PODIUM_METRICS` and `PODIUM_METRICS_PORT`
+
+Set `PODIUM_METRICS=1` to expose Prometheus text at `GET /metrics` on a separate listener.
+The default is off. Each process needs a free port, by default 9091. The application
+listener always returns 404 for this path. The scrape listener binds to loopback except on
+Fly Machines with `FLY_PRIVATE_IP`, where the private scraper requires an IPv4 listener on
+`0.0.0.0`. Keep that port out of public services. It has no authentication.
+
+A scrape reads the database once to check reachability and reports the previous job scan's
+due count, process readiness, workspace totals, open sockets, request and job counters,
+and duration histograms in seconds. Route labels are registered patterns or a fixed fallback.
+No scrape contains workspace IDs. The native event loop histogram is converted to cumulative
+buckets using its percentile ranks, retaining counts across the runtime summary's resets.
+
 ### `PODIUM_INTERNAL_*` — the pipe between server processes
 
 A machine query (a question to a machine, POD-8022) asked in a process that does not hold the

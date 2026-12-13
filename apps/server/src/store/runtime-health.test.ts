@@ -70,8 +70,10 @@ describe('runtime queue health', () => {
     await command(b, 'test.unrelated', 10_000)
     const lag = await database.jobs.lag('worker')
     expect(lag.find((row) => row.kind === 'test.delayed')?.lagMs).toBeGreaterThanOrEqual(5000)
+    expect(lag.find((row) => row.kind === 'test.delayed')?.depth).toBe(1)
     expect(lag.every((row) => row.lane === 'worker')).toBe(true)
     expect(await database.jobs.lag('machine-link', [a.workspaceId])).toEqual([])
+    expect((await database.jobs.lag('machine-link', [b.workspaceId]))[0]?.depth).toBe(1)
     const age = await database.runtimeCommandAge([a.workspaceId])
     expect(age).toEqual([
       {
@@ -238,7 +240,7 @@ describe('runtime process health', () => {
     let now = 0
     const health = new ProcessRuntimeHealth({
       live: () => ({ liveWorkspaces: 2, sessionsInMemory: 3 }),
-      jobLag: async () => [{ kind: 'test.delayed', lane: 'worker', lagMs: 5000 }],
+      jobLag: async () => [{ kind: 'test.delayed', lane: 'worker', lagMs: 5000, depth: 1 }],
       commandAge: async () => [
         {
           kind: 'test.waiting',

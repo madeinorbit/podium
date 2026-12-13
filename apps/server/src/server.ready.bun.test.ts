@@ -31,6 +31,8 @@ const KEYS = [
   'PODIUM_DEV_SOURCE_ROOT',
   'PODIUM_DEVELOPMENT',
   'PODIUM_SERVER_ROLES',
+  'PODIUM_METRICS',
+  'PODIUM_METRICS_PORT',
   'PODIUM_WAKE_UP_POLL_MS',
 ]
 
@@ -235,18 +237,34 @@ test('hosted Postgres: no instance key or transfer reads, release-only daemon he
     }
     server = undefined
     // Every pool has the same unbound readiness endpoint, including non-API listeners.
+    process.env.PODIUM_METRICS = '1'
+    process.env.PODIUM_METRICS_PORT = '0'
     for (const role of ['api', 'machine', 'worker'] as const) {
-      server = await startServer({
-        ...options,
-        mode: 'hosted',
-        identityWithoutSeamForTests: true,
-        roles: [role],
-      })
+      const ports: number[] = []
+      const bound = spyOn(Bun, 'serve').mockImplementation(((
+        opts: Parameters<typeof Bun.serve>[0],
+      ) => {
+        const listener = serve(opts)
+        if (listener.port) ports.push(listener.port)
+        return listener
+      }) as typeof Bun.serve)
+      try {
+        server = await startServer({
+          ...options,
+          mode: 'hosted',
+          identityWithoutSeamForTests: true,
+          roles: [role],
+        })
+      } finally {
+        bound.mockRestore()
+      }
       const poolOrigin = `http://127.0.0.1:${server.port}`
       const poolReady = await fetch(`${poolOrigin}/ready`)
       expect(poolReady.status).toBe(200)
       expect(await poolReady.json()).toEqual({ ready: true })
       expect((await fetch(`${poolOrigin}/health`)).status).toBe(200)
+      expect((await fetch(`${poolOrigin}/metrics`)).status).toBe(404)
+      await checkScrape(ports, server.port, poolOrigin)
       await server.close()
       server = undefined
     }
@@ -338,12 +356,14 @@ test('self-hosted SQLite: ready after migration while health still waits on upda
 test('Sync SQLite: ready after its store opens and stopping from the first moment of stop', async () => {
   const f = fixture()
   const serve = Bun.serve
+  const ports: number[] = []
   let native: { stop(closeActiveConnections?: boolean): void | Promise<void> } | undefined
   const listening = spyOn(Bun, 'serve').mockImplementation(((
     opts: Parameters<typeof Bun.serve>[0],
   ) => {
     const server = serve(opts)
-    native = server
+    if (server.port) ports.push(server.port)
+    if (ports.length === 2) native = server
     return server
   }) as typeof Bun.serve)
   let sync: Awaited<ReturnType<typeof startSyncProcess>> | undefined
@@ -351,11 +371,15 @@ test('Sync SQLite: ready after its store opens and stopping from the first momen
   try {
     process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
     parent = await startServer({ ...options, apiAndMachineInOneProcessForTests: true })
+    process.env.PODIUM_METRICS = '1'
+    process.env.PODIUM_METRICS_PORT = '0'
     sync = await startSyncProcess({ location: join(f.root, 'podium.db'), port: 0 })
     listening.mockRestore()
     const origin = `http://127.0.0.1:${sync.port}`
     expect((await fetch(`${origin}/ready`)).status).toBe(200)
     expect(await (await fetch(`${origin}/ready`)).json()).toEqual({ ready: true })
+    expect((await fetch(`${origin}/metrics`)).status).toBe(404)
+    await checkScrape(ports.slice(-2), sync.port, origin)
     if (!native) throw new Error('Sync listener missing')
     const stop = native.stop.bind(native)
     const gate = deferred()
@@ -381,3 +405,27 @@ test('Sync SQLite: ready after its store opens and stopping from the first momen
     f.close()
   }
 }, 120_000)
+
+async function checkScrape(ports: number[], port: number, publicOrigin: string) {
+  const internal = ports.find((p) => p !== port)
+  expect(internal).toBeDefined()
+  const endpoint = `http://127.0.0.1:${internal}/metrics`
+  expect((await fetch(endpoint, { method: 'POST' })).status).toBe(404)
+  const before = await fetch(endpoint)
+  expect(before.headers.get('content-type')).toContain('text/plain')
+  const count = (text: string) =>
+    Number(
+      text.match(/podium_http_requests_total\{route="\/ready",status_class="2xx"\} (\d+)/)?.[1],
+    )
+  const initial = count(await before.text())
+  await fetch(`${publicOrigin}/ready`)
+  await fetch(`${publicOrigin}/unknown/ws_private_path`)
+  const text = await (await fetch(endpoint)).text()
+  expect(count(text)).toBe(initial + 1)
+  expect(text).toContain('podium_ready 1')
+  expect(text).toContain('podium_db_reachable 1')
+  expect(text).not.toContain('ws_private_path')
+  for (const match of text.matchAll(/[{,](\w+)="/g)) {
+    expect(['le', 'kind', 'status_class', 'layer', 'outcome', 'route']).toContain(match[1])
+  }
+}

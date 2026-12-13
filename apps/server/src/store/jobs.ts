@@ -617,7 +617,11 @@ const dueScanOfSet = preparedGlobal((db, t) => {
 const lagOfLane = preparedGlobal((db, t) => {
   const now = dbNow(db)
   return db
-    .select({ kind: j(t).kind, lagMs: sql<number>`${now} - MIN(${j(t).dueAt})`.mapWith(Number) })
+    .select({
+      kind: j(t).kind,
+      depth: sql<number>`count(*)`.mapWith(Number),
+      lagMs: sql<number>`${now} - MIN(${j(t).dueAt})`.mapWith(Number),
+    })
     .from(j(t))
     .where(
       and(
@@ -638,10 +642,11 @@ const lagOfSet = preparedGlobal((db, t) => {
     return db
       .select({
         kind: sql<string>`due.kind`,
+        depth: sql<number>`SUM(due.depth)`.mapWith(Number),
         lagMs: sql<number>`${now} - MIN(due.oldest_due_at)`.mapWith(Number),
       })
       .from(sql`${SERVED_WORKSPACES(db)} CROSS JOIN LATERAL (
-        SELECT kind, MIN(due_at) AS oldest_due_at FROM ${j(t)}
+        SELECT kind, COUNT(*) AS depth, MIN(due_at) AS oldest_due_at FROM ${j(t)}
         WHERE lane = ${P('lane')} AND workspace_id = served.id COLLATE "C" AND due_at <= ${now}
           AND ${notSuspended(db, t, j(t).workspaceId, j(t).kind)}
         GROUP BY kind
@@ -653,7 +658,11 @@ const lagOfSet = preparedGlobal((db, t) => {
   }
   const c = bareColumns(j(t))
   return db
-    .select({ kind: c.kind, lagMs: sql<number>`${now} - MIN(${c.dueAt})`.mapWith(Number) })
+    .select({
+      kind: c.kind,
+      depth: sql<number>`count(*)`.mapWith(Number),
+      lagMs: sql<number>`${now} - MIN(${c.dueAt})`.mapWith(Number),
+    })
     .from(throughIndex(db, j(t), 'idx_jobs_due_workspace'))
     .where(
       and(
@@ -932,7 +941,7 @@ export class JobsRepository {
             workspaces: JSON.stringify(workspaces),
             whileSuspended: runsWhileSuspended,
           })
-    return rows.map(({ kind, lagMs }) => ({ lane, kind, lagMs: Math.max(0, lagMs) }))
+    return rows.map(({ kind, lagMs, depth }) => ({ lane, kind, depth, lagMs: Math.max(0, lagMs) }))
   }
 
   /**

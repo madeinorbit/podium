@@ -14,17 +14,51 @@ export interface LatencyFigures {
   readonly p99Ms: number
 }
 
-class Latency {
-  private count = 0
-  private totalMs = 0
+export const boundsMs = [5, 10, 25, 50, 100, 200, 500, 1000, 2500, 5000, 10000, 30000]
+
+/** Cumulative Prometheus buckets. Keep the underlying observations in runtime units. */
+export class DurationHistogram {
+  count = 0
+  totalMs = 0
+  readonly buckets = boundsMs.map(() => 0)
+
+  record(ms: number): void {
+    this.count++
+    this.totalMs += ms
+    for (const [i, bound] of boundsMs.entries()) {
+      if (ms <= bound) this.buckets[i] = (this.buckets[i] ?? 0) + 1
+    }
+  }
+
+  /** perf_hooks exposes ranks, not raw samples. Invert ranks at each bucket edge.
+   * Include the current native window without resetting it on a scrape. */
+  withNative(delay: ReturnType<typeof monitorEventLoopDelay>): DurationHistogram {
+    const next = new DurationHistogram()
+    const n = delay.count
+    next.count = this.count + n
+    next.totalMs = this.totalMs + (n ? (n * delay.mean) / 1e6 : 0)
+    for (const [i, bound] of boundsMs.entries()) {
+      let lo = 0
+      let hi = n
+      while (lo < hi) {
+        const rank = Math.ceil((lo + hi) / 2)
+        if (delay.percentile((100 * rank) / n) <= bound * 1e6) lo = rank
+        else hi = rank - 1
+      }
+      next.buckets[i] = (this.buckets[i] ?? 0) + lo
+    }
+    return next
+  }
+}
+
+class Latency extends DurationHistogram {
   private maxMs = 0
   private readonly samples = new Float64Array(LATENCY_SAMPLES)
 
-  record(ms: number): void {
+  override record(ms: number): void {
     const elapsed = Math.max(0, ms)
     this.samples[this.count % LATENCY_SAMPLES] = elapsed
-    this.count += 1
-    this.totalMs += elapsed
+    super.record(elapsed)
     this.maxMs = Math.max(this.maxMs, elapsed)
   }
 
@@ -46,7 +80,9 @@ export type HolderTakeoverReason = 'left-over' | 'gone' | 'not-answering'
 
 /** Fixed-size counters at the delivery, holder and pipe sources; lost on process restart. */
 export class RuntimeCounters {
-  private readonly wakeUpLatency = new Latency()
+  readonly wakeUpLatency = new Latency()
+  readonly poolWait = new DurationHistogram()
+  poolInUse = 0
   private pollHealedDeliveries = 0
   private readonly pipeLatency = new Latency()
   private pipeBusy = 0
@@ -102,6 +138,7 @@ export interface JobLagFigures {
   readonly lane: string
   readonly kind: string
   readonly lagMs: number
+  readonly depth: number
 }
 
 export interface CommandAgeFigures {
@@ -134,6 +171,7 @@ export interface RuntimeHealthSources {
  * no JavaScript timer. Summary calls from multiple runners and reads coalesce per process.
  */
 export class ProcessRuntimeHealth {
+  private elapsed = new DurationHistogram()
   private readonly delay = monitorEventLoopDelay({ resolution: 20 })
   private readonly now: () => number
   private lastSummary: number
@@ -151,6 +189,14 @@ export class ProcessRuntimeHealth {
     this.cpu = this.cpuUsage()
     this.cpuAt = this.lastSummary
     this.delay.enable()
+  }
+
+  metrics() {
+    return {
+      counters: this.sources.counters ?? runtimeCounters,
+      delay: this.elapsed.withNative(this.delay),
+      live: this.sources.live().liveWorkspaces,
+    }
   }
 
   async snapshot() {
@@ -192,6 +238,7 @@ export class ProcessRuntimeHealth {
     try {
       const { load, runtime } = snapshot ?? (await this.snapshot())
       log.info('runtime health', { process: { load }, runtime })
+      if (process.env.PODIUM_METRICS === '1') this.elapsed = this.elapsed.withNative(this.delay)
       this.delay.reset()
     } catch (err) {
       log.warn('runtime health summary failed', { err })

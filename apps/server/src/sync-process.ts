@@ -108,6 +108,7 @@ import {
   refusalAnswer,
 } from './identity/member-of-request'
 import { openServerIdentity } from './identity/server-identity'
+import { processMetrics } from './metrics'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { composeReadLedger } from './read-composition'
 import { createProcessReadiness, processReadinessResponse } from './ready-route'
@@ -900,11 +901,12 @@ async function bootSyncProcess(
         ? { unix: privateListener.unix }
         : { port: 0, hostname: '127.0.0.1' }
   const secret = privateListener && 'secret' in privateListener ? privateListener.secret : undefined
+  const metrics = processMetrics(process.env.PODIUM_METRICS === '1' && !privateListener)
   const server = serveNative<FeedSocketData>({
     ...listenOn,
     maxRequestBodySize: CLIENT_MESSAGE_BYTES,
     websocket,
-    async fetch(request, srv) {
+    fetch: metrics.publicFetch<FeedSocketData>(async (request, srv) => {
       // Windows' private listener is a loopback port: only the main process knows the secret.
       if (secret !== undefined && !relaySecretMatches(request, secret)) {
         return jsonRefusal(403, { error: 'forbidden' })
@@ -948,8 +950,25 @@ async function bootSyncProcess(
         }
       }
       return Response.json({ error: 'not_found' }, { status: 404 })
-    },
+    }),
   })
+  let scrape: ReturnType<typeof metrics.listen>
+  try {
+    scrape = metrics.listen({
+      health: runtimeHealth,
+      ready: () => processReadiness.status().ready,
+      probe: () => database.jobs.nextDue('worker'),
+      data: () => host.counts().loaded,
+      runners: [],
+      sockets: () => ({ client: 0, daemon: 0, feed: sockets.size }),
+    })
+  } catch (error) {
+    await server.stop(true)
+    runtimeHealth.close()
+    await host.close()
+    await database.close()
+    throw error
+  }
   started.add('sync.feed')
 
   const heartbeat = CLIENT_PLANE_LIVENESS.startHeartbeat(
@@ -1013,6 +1032,7 @@ async function bootSyncProcess(
         heartbeat.stop()
         stopFollowingSuspensions?.()
         await closeFeedSocketsOver(stopWindow)
+        await scrape?.stop(true)
         runtimeHealth.close()
         for (const socket of sockets) socket.terminate()
         await server.stop(true)

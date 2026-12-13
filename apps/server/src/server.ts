@@ -146,6 +146,7 @@ import { runsInMachineChild } from './machine-child-procedures'
 import { registerMcpRoute } from './mcp-route'
 import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
+import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
@@ -1597,6 +1598,7 @@ async function bootServer(
   })
   let targetsResolvedOnBoot = recoveryOnly
   const app = new Hono()
+  const metrics = processMetrics(process.env.PODIUM_METRICS === '1' && !asMachineChild, app)
   registerReadyRoute(app, processReadiness.status)
   // The dev resolver pulls this server's own feed. A self-hosted listener must therefore
   // exist before the boot resolve, but it must not report healthy in that narrow
@@ -2437,9 +2439,11 @@ async function bootServer(
 
     let loopMinuteSink: LoopMinuteFileSink | undefined
     let loopProfileCapture: LoopProfileCapture | undefined
+    let scrape: ReturnType<typeof metrics.listen>
     const failListen = async (err: unknown): Promise<void> => {
       if (settled) return
       settled = true
+      await scrape?.stop(true)
       live?.stopPolls()
       // THE SECOND CLOSE PATH (POD-2148). Boot adoption has already run by
       // here, so this server may hold armed deadlines and drives in flight over
@@ -2576,6 +2580,22 @@ async function bootServer(
     const childSecret =
       privateListener && 'secret' in privateListener ? privateListener.secret : undefined
     try {
+      scrape = metrics.listen({
+        health: runtimeHealth,
+        ready: () => processReadiness.status().ready,
+        probe: () => database.jobs.nextDue('worker'),
+        data: () => dataHost.counts().loaded,
+        runners: jobRunners,
+        sockets: () => {
+          const totals = { client: 0, daemon: 0, feed: 0 }
+          for (const id of liveHost?.loadedIds() ?? []) {
+            const counts = liveHost?.loaded(id)?.sockets.counts()
+            totals.client += counts?.clients ?? 0
+            totals.daemon += counts?.daemons ?? 0
+          }
+          return totals
+        },
+      })
       server = serveNative({
         ...(privateListener && 'unix' in privateListener
           ? { unix: privateListener.unix }
@@ -2603,55 +2623,58 @@ async function bootServer(
                 }),
               }
             : {}),
-        async fetch(request, nativeServer) {
-          // A machine child on loopback TCP (Windows) answers its parent alone (POD-8168).
-          if (childSecret !== undefined && !relaySecretMatches(request, childSecret)) {
-            return new Response('Forbidden', { status: 403 })
-          }
-          if (request.method === 'GET' && routedPath(request) === '/ready') {
-            return processReadinessResponse(processReadiness.status())
-          }
-          if (rehearsal && !['/health', '/version'].includes(new URL(request.url).pathname)) {
-            return new Response('Upgrade rehearsal: session and API traffic disabled', {
-              status: 503,
-            })
-          }
-          if (!acceptingRequests) return new Response('Server is shutting down', { status: 503 })
-          // Counted until its answer is ready: a stopping api lets it finish (POD-8483).
-          return await requestsInFlight.track(async () => {
-            for (const plugin of opts.plugins ?? []) {
-              const response = await plugin.onRequest?.(request)
-              if (response) return response
+        fetch: metrics.publicFetch(
+          async (request, nativeServer) => {
+            // A machine child on loopback TCP (Windows) answers its parent alone (POD-8168).
+            if (childSecret !== undefined && !relaySecretMatches(request, childSecret)) {
+              return new Response('Forbidden', { status: 403 })
             }
-            const peerAddress = nativeServer.requestIP?.(request)?.address
-            if (peerAddress) requestPeerAddresses.set(request, peerAddress)
-            // Only this process may tell its children the connection facts (POD-7767). A machine
-            // child reads them: they came from its parent, on its private listener.
-            if (!asMachineChild) stripRelayFactHeaders(request.headers)
-            // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
-            if (children.syncPipe && !dataPlane.deferred && routedPath(request) === '/feed') {
-              return await children.syncPipe.handleRequest(request, nativeServer as never)
+            if (request.method === 'GET' && routedPath(request) === '/ready') {
+              return processReadinessResponse(processReadiness.status())
             }
-            // The live sockets and the desktop stream's pages are the machine child's (POD-8168).
-            if (children.machinePipe && children.relaysToMachine(routedPath(request))) {
-              return await children.machinePipe.handleRequest(request, nativeServer as never)
+            if (rehearsal && !['/health', '/version'].includes(new URL(request.url).pathname)) {
+              return new Response('Upgrade rehearsal: session and API traffic disabled', {
+                status: 503,
+              })
             }
-            const upgrade =
-              !ws || dataPlane.deferred
-                ? null
-                : recoveryOnly && new URL(request.url).pathname !== '/daemon'
+            if (!acceptingRequests) return new Response('Server is shutting down', { status: 503 })
+            // Counted until its answer is ready: a stopping api lets it finish (POD-8483).
+            return await requestsInFlight.track(async () => {
+              for (const plugin of opts.plugins ?? []) {
+                const response = await plugin.onRequest?.(request)
+                if (response) return response
+              }
+              const peerAddress = nativeServer.requestIP?.(request)?.address
+              if (peerAddress) requestPeerAddresses.set(request, peerAddress)
+              // Only this process may tell its children the connection facts (POD-7767). A machine
+              // child reads them: they came from its parent, on its private listener.
+              if (!asMachineChild) stripRelayFactHeaders(request.headers)
+              // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
+              if (children.syncPipe && !dataPlane.deferred && routedPath(request) === '/feed') {
+                return await children.syncPipe.handleRequest(request, nativeServer as never)
+              }
+              // The live sockets and the desktop stream's pages are the machine child's (POD-8168).
+              if (children.machinePipe && children.relaysToMachine(routedPath(request))) {
+                return await children.machinePipe.handleRequest(request, nativeServer as never)
+              }
+              const upgrade =
+                !ws || dataPlane.deferred
                   ? null
-                  : await ws.handleRequest(request, nativeServer as never)
-            if (upgrade !== null) return upgrade
-            if (!servesHttpPath(request)) {
-              return new Response('Not found', { status: 404 })
-            }
-            const response = await app.fetch(observedRequest(request))
-            // Sync owns its streaming content coding, including identity.
-            if (new URL(request.url).pathname.startsWith('/sync/')) return response
-            return await compressHttpResponse(request, response)
-          })
-        },
+                  : recoveryOnly && new URL(request.url).pathname !== '/daemon'
+                    ? null
+                    : await ws.handleRequest(request, nativeServer as never)
+              if (upgrade !== null) return upgrade
+              if (!servesHttpPath(request)) {
+                return new Response('Not found', { status: 404 })
+              }
+              const response = await app.fetch(observedRequest(request))
+              // Sync owns its streaming content coding, including identity.
+              if (new URL(request.url).pathname.startsWith('/sync/')) return response
+              return await compressHttpResponse(request, response)
+            })
+          },
+          (request) => observedRequests.get(request) ?? request,
+        ),
       })
       bootStage('listen', listenStarted)
       started.add(servesNetwork ? 'listener' : 'listener.loopback')
@@ -3183,6 +3206,7 @@ async function bootServer(
               // join it BEFORE the database close marks the scheduler as draining.
               tempSweepAbort.abort()
               await tempSweepWork
+              await scrape?.stop(true)
               await database.close(persist)
             },
             server,
