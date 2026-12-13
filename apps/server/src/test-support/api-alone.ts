@@ -441,6 +441,8 @@ function schemaCase(procedure: ProcedureLike): ApiAloneCase {
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/
 const ID_LIKE = /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9_:.-]{7,}$/
+const ID_FIELD = /(?:^id$|Id$|_id$)/
+const BRANDED_ID = /^[a-z][a-z0-9]{1,15}_[A-Za-z0-9_-]{7,}$/
 /** Person-memory facts use seven readable characters, including all-letter ids. */
 const MEMORY_FACT_ID = /^m[abcdefghjkmnpqrstuvwxyz23456789]{6}$/
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -492,7 +494,6 @@ export class MintedIds {
 
 export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
   if (typeof value === 'string') {
-    if (ISO_TIME.test(value)) return '<time>'
     if (value.startsWith('{') || value.startsWith('[')) {
       try {
         return normalize(JSON.parse(value), ids, key)
@@ -516,13 +517,18 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
       if (parts.length > 1)
         return parts
           .map((part) =>
-            ID_LIKE.test(part) || MEMORY_FACT_ID.test(part) ? (ids(part) ?? part) : part,
+            ID_LIKE.test(part) || BRANDED_ID.test(part) || MEMORY_FACT_ID.test(part)
+              ? (ids(part) ?? part)
+              : part,
           )
           .join('\n')
     }
+    // A real identity can have no digits or start with an underscore. Timestamp-prefixed
+    // Concertmaster entry ids are identities too; existing ones must keep their identity.
+    if (ID_FIELD.test(key)) return ids(value) ?? value
+    if (ISO_TIME.test(value)) return '<time>'
     if (
       ID_LIKE.test(value) ||
-      key === 'id' ||
       (MEMORY_FACT_ID.test(value) &&
         ['factId', 'fact_id', 'replacedBy', 'replaced_by'].includes(key))
     ) {
@@ -640,6 +646,19 @@ const show = (value: unknown): string => {
 /** Where two answers first differ, and what each holds there: a long answer is clipped. */
 export function firstDifference(a: unknown, c: unknown, path = ''): string {
   if (JSON.stringify(a) === JSON.stringify(c)) return ''
+  if (
+    typeof a === 'string' &&
+    typeof c === 'string' &&
+    (a.startsWith('{') || a.startsWith('[')) &&
+    (c.startsWith('{') || c.startsWith('['))
+  ) {
+    try {
+      const found = firstDifference(JSON.parse(a), JSON.parse(c), path)
+      if (found) return found
+    } catch {
+      // A diagnostic string is not necessarily row JSON.
+    }
+  }
   if (Array.isArray(a) && Array.isArray(c)) {
     for (let i = 0; i < Math.min(a.length, c.length); i++) {
       const found = firstDifference(a[i], c[i], `${path}[${i}]`)
@@ -1313,13 +1332,27 @@ export async function startApiAlone(
               throw new Error(`surface memory seed ${name}: ${JSON.stringify(answer)}`)
             return { id: fact.fact.id, receiptEntryId: fact.receiptEntryId ?? null }
           },
-          records: async () =>
-            (await world.apiAlone(M, {
+          records: async () => {
+            // Legacy Concertmaster cases deliberately address asks #1, #2 and #3.
+            // The new response target must not change their numbering or consume them.
+            const responseId = 'sess-api-proof-response-8169'
+            await world.sessionRow(M, {
+              op: 'seed',
+              row: {
+                sessionId: responseId,
+                machineId: daemon.machineId,
+                status: 'live',
+                agentKind: 'claude-code',
+              },
+            })
+            await world.apiAlone(M, { op: 'concertmaster', sessionId: responseId })
+            return (await world.apiAlone(M, {
               op: 'surfaceRecords',
               sessionId: mailAgentId,
-              concertmasterId,
+              concertmasterId: responseId,
               machineId: daemon.machineId,
-            })) as StoredSurfaceRecords,
+            })) as StoredSurfaceRecords
+          },
         })
       : undefined
 
@@ -1622,7 +1655,7 @@ export async function startApiAlone(
       for (const table of new Set([...Object.keys(rowsA), ...Object.keys(rowsC)])) {
         if (JSON.stringify(rowsA[table]) !== JSON.stringify(rowsC[table])) {
           problems.push(
-            `the rows of ${table} differ: A ${show(rowsA[table] ?? 'none')} | C ${show(rowsC[table] ?? 'none')}`,
+            `the rows of ${table} differ: A ${show(rowsA[table] ?? 'none')} | C ${show(rowsC[table] ?? 'none')} (first at ${firstDifference(rowsA[table], rowsC[table])})`,
           )
         }
       }

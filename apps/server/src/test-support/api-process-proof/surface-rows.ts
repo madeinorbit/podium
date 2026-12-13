@@ -74,6 +74,18 @@ export const SURFACE_EXCEPTIONS: Readonly<Record<string, string>> = {
     'native provider login needs its interactive vendor CLI and a real provider account; modules/credentials/native-login.test.ts covers its local protocol with doubles',
 }
 
+/**
+ * Read inventory before repository-creating cases grow it past the relay's ordinary
+ * eight-call workspace cap. The full-corpus busy diagnostics remain in prior evidence;
+ * this equality case uses the initial bounded fixture, without changing production limits.
+ */
+const FIRST_ENTRIES: readonly string[] = [
+  'trpc:hosts.reclaimInventory',
+  // Preserve the wire's raw order. Snapshot reads precede independent per-world minted
+  // workflow ids, whose raw-id ordering is naturally different on the copied worlds.
+  'http:GET /sync/bootstrap',
+]
+
 /** Rows sent after every other, in this order: each ends something a later request needs. */
 export const LAST_ENTRIES: readonly string[] = [
   // The sampled kill consumes the primary session used by later query and command rows.
@@ -206,7 +218,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
   if (extra && name === 'issues.cleanup') return { id: extra.records.gitIssueIds.cleanup }
   if (extra && name === 'concertmaster.respond') {
     return {
-      sessionId: fixtures.concertmasterId,
+      sessionId: extra.records.concertmasterSessionId,
       entryId: extra.records.concertmasterAskEntryId,
       response: 'answered',
       text: 'Use the surface fixture option.',
@@ -696,6 +708,7 @@ export function surfaceRows(
   const how = new Map<string, RowSource>()
   const driven = new Map(drivenRows().map((row) => [row.entry, row]))
   const rows: DrivenRow[] = []
+  const first: DrivenRow[] = []
   const last: DrivenRow[] = []
   const missing: string[] = []
   for (const surface of API_SURFACE) {
@@ -709,7 +722,8 @@ export function surfaceRows(
       throw new Error(`${surface.entry} has a case and an exception: one of them is wrong`)
     }
     how.set(surface.entry, row.source)
-    if (LAST_ENTRIES.includes(surface.entry)) last.push(row.row)
+    if (FIRST_ENTRIES.includes(surface.entry)) first.push(row.row)
+    else if (LAST_ENTRIES.includes(surface.entry)) last.push(row.row)
     else rows.push(row.row)
   }
   if (missing.length > 0) {
@@ -723,7 +737,7 @@ export function surfaceRows(
     }
   }
   last.sort((x, y) => LAST_ENTRIES.indexOf(x.entry) - LAST_ENTRIES.indexOf(y.entry))
-  return { rows: [...rows, ...last], how }
+  return { rows: [...first, ...rows, ...last], how }
 }
 
 export type RowSource =
@@ -837,6 +851,34 @@ function rowOf(
           ],
           send: async (to, input) => {
             const answer = await sendProcedure(to, name, type, input)
+            if (name === 'machines.pairingCode' && answer.status === 200) {
+              const body = answer.body as {
+                result: { data: { code: string; joinCommand: string | null } }
+              }
+              const data = body.result.data
+              const checked = (await to.op({ op: 'pairingCheck', code: data.code })) as {
+                valid: boolean
+                ownerIsFixtureAdmin: boolean
+                podiumManaged: boolean
+              }
+              if (!checked.valid || !checked.ownerIsFixtureAdmin || !checked.podiumManaged)
+                throw new Error('the pairing code did not name the live owned managed grant')
+              const code = '<fresh verified pairing code>'
+              return {
+                ...answer,
+                body: {
+                  ...body,
+                  result: {
+                    ...body.result,
+                    data: {
+                      ...data,
+                      code,
+                      joinCommand: data.joinCommand?.replaceAll(data.code, code) ?? null,
+                    },
+                  },
+                },
+              }
+            }
             if (name === 'hosts.reclaimInventory' && answer.status === 200) {
               const body = answer.body as { result: { data: { diagnostics: unknown[] } } }
               if (!Array.isArray(body.result.data.diagnostics))

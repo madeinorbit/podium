@@ -69,3 +69,18 @@ test('a compound message feed key shares its payload identity and retains its st
   })
   expect(world('abcdef12', otherOwner)).not.toEqual(world('abcdef12'))
 })
+
+test('identity fields recognize all-letter and underscore ids and retain existing entry ids', () => {
+  const entry = '2026-12-01T00:00:00.000Z_abcdef12'
+  const world = (id: string) => {
+    const ids = new MintedIds().namesFor((value) => value === entry, 1)
+    return normalize([{ id }, { inviteId: id }, { entityId: id }, { entryId: entry }], ids)
+  }
+  expect(world('_onlylettersinvitation')).toEqual(world('invitation-12345'))
+  expect(world('_onlylettersinvitation')).toEqual([
+    { id: '<minted 1.1>' },
+    { inviteId: '<minted 1.1>' },
+    { entityId: '<minted 1.1>' },
+    { entryId: entry },
+  ])
+})

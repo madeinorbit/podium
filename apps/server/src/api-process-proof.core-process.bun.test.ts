@@ -60,8 +60,10 @@ interface RowResult {
   verdict: string
   how: string
   result: 'pass' | 'fail' | 'excepted'
-  /** A's answer (through the router) per case. */
+  /** A's status per case; agent-control uses a logical status, recorded by transport. */
   statuses: number[]
+  /** Statuses from routed HTTP requests only, excluding private control replies. */
+  httpStatuses: number[]
   /** Private agent-control replies are explicitly distinguished from routed HTTP. */
   transports: ('router' | 'agent-control')[]
   /** Successful application answers; a 200 carrying an explicit refusal does not count. */
@@ -103,6 +105,7 @@ function recorded(
         const result = results.get(row.entry)
         if (result) {
           result.statuses.push(answer.status)
+          if (!which.agent) result.httpStatuses.push(answer.status)
           const body = answer.body as {
             result?: { data?: unknown }
             ok?: unknown
@@ -195,6 +198,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
             how: how.get(row.entry) ?? 'excepted',
             result: how.get(row.entry) === 'excepted' ? 'excepted' : 'pass',
             statuses: [],
+            httpStatuses: [],
             transports: [],
             successes: 0,
             refusedAnswers: [],
@@ -363,6 +367,8 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
           fail: table.filter((row) => row.result === 'fail').length,
           excepted: table.filter((row) => row.result === 'excepted').length,
           answered2xx: table.filter((row) => row.statuses.some((s) => s >= 200 && s < 300)).length,
+          httpAnswered2xx: table.filter((row) => row.httpStatuses.some((s) => s >= 200 && s < 300))
+            .length,
         }
         console.info(
           `SURFACE ${engine}: ${JSON.stringify(counts)}; driven in ${Math.round(drivenMs / 1000)} s, all in ${Math.round(totalMs / 1000)} s; router ${JSON.stringify(harness.routerCounts())}`,

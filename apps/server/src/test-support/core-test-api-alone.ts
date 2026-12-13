@@ -118,6 +118,8 @@ export type CoreApiAloneOp =
   | { op: 'workflowRun'; sessionId: string; revisionId: string }
   /** Verify synthetic fixture bytes without exposing plaintext from the process. */
   | { op: 'credentialDigest'; credentialId: string }
+  /** Check a fresh pairing code against its stored, unexpired grant without redeeming it. */
+  | { op: 'pairingCheck'; code: string }
   /** Sample declared inputs from this process's actual composed sync registry. */
   | { op: 'surfaceInputs'; fixtures: ApiAloneFixtures }
   /** Existing stored conversation, question, approval and mailbox targets for the proof. */
@@ -418,6 +420,15 @@ export function coreTestApiAlone(deps: {
         return await planted(op.name, op.sessionId)
       case 'agent':
         return await asAgent(op.sessionId, op.call)
+      case 'pairingCheck': {
+        const grant = await services?.machines.pairing?.peek?.(op.code)
+        const owner = await store.users.earliestAdmin()
+        return {
+          valid: grant !== undefined,
+          ownerIsFixtureAdmin: owner !== undefined && grant?.ownerUserId === owner.id,
+          podiumManaged: grant?.podiumManaged === true,
+        }
+      }
       case 'surfaceRecords':
         if (!services) throw new Error('this core holds no data composition')
         return await seedStoredSurfaceRecords(store, services, op, asAgent)

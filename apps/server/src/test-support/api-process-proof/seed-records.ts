@@ -12,6 +12,7 @@ export interface StoredSurfaceRecords {
   readonly interactionId: string
   readonly approval: { readonly id: string; readonly revision: number }
   readonly concertmasterAskEntryId: string
+  readonly concertmasterSessionId: string
   readonly dismissMessageId: string
   readonly noticeMessageId: string
   readonly removeSessionId: string
@@ -161,6 +162,7 @@ export async function seedStoredSurfaceRecords(
     interactionId: ask.row.id,
     approval: { id: approval.id, revision: approval.revision },
     concertmasterAskEntryId: concertmasterAsk.entryId,
+    concertmasterSessionId: options.concertmasterId,
     dismissMessageId: personMail.message.id,
     noticeMessageId: failedMail.message.id,
     removeSessionId,
