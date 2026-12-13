@@ -1243,11 +1243,13 @@ export class MobxPool {
    * table), so they arrive here like any other change.
    */
   private followTable(type: 'add' | 'update' | 'delete', id: string): void {
+    // Candidate maintenance reads stored fields only. Creating the joined
+    // display facade here copied every historical issue before any view read it.
     const row =
-      type === 'delete'
+      type === 'delete' || this.residency?.removed('issue', id)
         ? undefined
-        : (omitGone(this.row('issue', id, 'mark')) as Loaded<SliceIssue>)
-    if (row !== undefined && row !== LOADING && (isSidebarCandidate(row) || this.keepers.has(id))) {
+        : (this.tables.issue.get(id) as SliceIssue | undefined)
+    if (row !== undefined && (isSidebarCandidate(row) || this.keepers.has(id))) {
       this.worklist.track(id)
     } else {
       this.worklist.untrack(id)

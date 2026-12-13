@@ -1501,12 +1501,15 @@ export const SIDEBAR_CANDIDATES = {
 /** Neither rule tests a time or an argument. */
 const NO_CLOCK = { now: 0, args: {} } as const
 
-/** Whether an issue's own row makes it a filing candidate (`SIDEBAR_CANDIDATES.issue`). */
+/** The declared superset, narrowed by the same merge verdict the row's presence reads. */
 export function isSidebarCandidate(row: SliceIssue): boolean {
-  return matchesWhere(
-    SIDEBAR_CANDIDATES.issue,
-    row as unknown as Readonly<Record<string, unknown>>,
-    NO_CLOCK,
+  return (
+    matchesWhere(
+      SIDEBAR_CANDIDATES.issue,
+      row as unknown as Readonly<Record<string, unknown>>,
+      NO_CLOCK,
+    ) &&
+    (row.audience === 'human' || !isFinished(row) || awaitingMergeOf(row))
   )
 }
 
