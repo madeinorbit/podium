@@ -27,7 +27,9 @@ export function StartupWorkspaceGate({ children }: { children: ReactNode }) {
   const mounted = !startup || !!selection
   return (
     <WorklistPoolScope pool={pool}>
-      {pool && available && <StartupSelectionReplay pool={pool} />}
+      {pool && available && (
+        <StartupSelectionReplay pool={pool} issueId={selection.issueId} rootId={selection.rootId} />
+      )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {mounted && (
           <div

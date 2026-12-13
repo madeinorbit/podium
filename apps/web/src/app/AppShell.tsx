@@ -1146,20 +1146,24 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
             <UsageView onClose={closeOverlay} />
           </Suspense>
         )}
-        <Suspense fallback={null}>
-          <AutoContinueDialog />
-          <ApprovalDialog />
-        </Suspense>
-        <SetupAgentsDialogHost />
-        {commandPaletteEnabled && <CommandPaletteBoundary />}
-        {/* Ref linkify (#474): keep the known-prefix set fresh and host the single
-          floating miniview. Both render nothing until there's something to show —
-          which is why both are lazy (POD-2730). `fallback={null}` is the same
-          nothing they render once loaded, so the boundary is invisible. */}
-        <Suspense fallback={null}>
-          <RefPrefixSync />
-          <RefMiniviewHost />
-        </Suspense>
+        {!startup && (
+          <>
+            <Suspense fallback={null}>
+              <AutoContinueDialog />
+              <ApprovalDialog />
+            </Suspense>
+            <SetupAgentsDialogHost />
+            {commandPaletteEnabled && <CommandPaletteBoundary />}
+            {/* Ref linkify (#474): keep the known-prefix set fresh and host the single
+              floating miniview. Both render nothing until there's something to show —
+              which is why both are lazy (POD-2730). `fallback={null}` is the same
+              nothing they render once loaded, so the boundary is invisible. */}
+            <Suspense fallback={null}>
+              <RefPrefixSync />
+              <RefMiniviewHost />
+            </Suspense>
+          </>
+        )}
       </DockIssueProvider>
     </OperatorFocusProvider>
   )

@@ -171,7 +171,11 @@ export function PoolSidebarUnified(): JSX.Element {
 
 /** Follow the opening intent reactively, then run the ordinary imperative
  * gesture. Retry a waiting gesture at the pool's coherent publication boundary. */
-export function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
+export function StartupSelectionReplay({ pool, issueId, rootId }: {
+  pool: MobxPool
+  issueId?: string
+  rootId?: string
+}): null {
   const actions = usePoolUnifiedWork(pool)
   useEffect(() => {
     const ui = pool.ui
@@ -180,6 +184,7 @@ export function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
     const attempt = () => {
       const id = ui.getDevicePref(UI_STATE_KEYS.worklistOpenIntent)
       if (!id) return
+      if (issueId && id !== issueId && id !== rootId) return
       if (ui.selectedIssueId !== id || actions.selectIssue(id))
         ui.setDevicePref(UI_STATE_KEYS.worklistOpenIntent, null)
     }
@@ -200,7 +205,7 @@ export function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
       stop()
       stopRows?.()
     }
-  }, [pool, actions])
+  }, [pool, actions, issueId, rootId])
   return null
 }
 
