@@ -4,6 +4,7 @@ import type { Runtime } from './runtime'
 import { signToken } from './secrets'
 import {
   deleteEarlierSignInsOfDevice,
+  deleteEarlierSignInsOfDeviceBut,
   deleteSignIn,
   deleteSignInOfAccount,
   deleteSignInsOfAccount,
@@ -89,12 +90,15 @@ export function deviceSignInOperations(runtime: Runtime): DeviceSignInOperations
       )
       if (!session) throw new Error('identity: the device sign-in was not created')
       if (device.deviceId) {
-        await deleteEarlierSignInsOfDevice(runtime.db()).run({
-          accountId,
-          deviceId: device.deviceId,
-          except: session.id,
-          source: origin?.sourceSignInId ?? session.id,
-        })
+        const earlier = { accountId, deviceId: device.deviceId, except: session.id }
+        if (origin?.sourceSignInId) {
+          await deleteEarlierSignInsOfDeviceBut(runtime.db()).run({
+            ...earlier,
+            source: origin.sourceSignInId,
+          })
+        } else {
+          await deleteEarlierSignInsOfDevice(runtime.db()).run(earlier)
+        }
       }
       const headers = new Headers()
       if (delivery === 'cookie') {

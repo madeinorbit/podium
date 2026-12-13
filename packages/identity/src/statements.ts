@@ -414,12 +414,28 @@ export const deleteSignInsOfAccountExcept = prepared<
     .returning({ id: t.session.id }),
 )
 
-/**
- * A device that signs in again replaces its earlier sign-in, but never the one
- * the new sign-in was handed over from: that would end the new one with it.
- * `source` is the new sign-in's own id when it has no source.
- */
+/** A device that signs in again replaces its earlier sign-in. */
 export const deleteEarlierSignInsOfDevice = prepared<
+  { accountId: string; deviceId: string; except: string },
+  { id: string }
+>((db, t) =>
+  db
+    .delete(t.session)
+    .where(
+      and(
+        eq(t.session.userId, p(t.session.userId, 'accountId')),
+        eq(t.session.deviceId, p(t.session.deviceId, 'deviceId')),
+        ne(t.session.id, p(t.session.id, 'except')),
+      ),
+    )
+    .returning({ id: t.session.id }),
+)
+
+/**
+ * The same for a sign-in handed over from `source`, which stays: ending it
+ * would end the new sign-in with it.
+ */
+export const deleteEarlierSignInsOfDeviceBut = prepared<
   { accountId: string; deviceId: string; except: string; source: string },
   { id: string }
 >((db, t) =>
