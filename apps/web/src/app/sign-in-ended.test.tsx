@@ -206,7 +206,7 @@ describe("Bob's open client when his sign-in ends (POD-6910)", () => {
     )
     // The device was asleep when Bob was removed: its socket just died.
     act(() => newest('/client')?.closedBy(1006))
-    expect(await screen.findByText('This workspace was deleted.')).toBeTruthy()
+    expect(await screen.findByText('This account is not a member of this workspace.')).toBeTruthy()
     expect(removePrincipal).toHaveBeenCalledExactlyOnceWith(BOB)
   })
 

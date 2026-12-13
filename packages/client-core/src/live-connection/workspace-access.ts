@@ -49,6 +49,7 @@ export class WorkspaceAccess {
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
     let erasing: Promise<boolean> | undefined
+    let missingConfirmed = false
     const isDeleted = () => notice?.refusal.kind === 'deleted'
     const erase = (reason: 'deleted' | 'not-found') =>
       options.erase?.(reason, () => !stopped && (reason === 'deleted' || !isDeleted())) ??
@@ -96,13 +97,16 @@ export class WorkspaceAccess {
       else timer = setTimeout(check, WORKSPACE_SUSPENDED_RETRY_MS)
     }
     this.missing = async () => {
-      if (stopped || isDeleted()) return
+      if (stopped || isDeleted() || missingConfirmed) return
       erasing ??= erase('not-found')
       try {
-        if (!(await erasing) || stopped || isDeleted()) return
+        if (!(await erasing) || stopped || isDeleted() || missingConfirmed) return
+        missingConfirmed = true
         clearTimeout(timer)
-        notice = { refusal: { kind: 'deleted' } }
-        options.show(notice)
+        // The account list proves access ended, not why. Re-probe into the
+        // existing membership-denied gate; only 410/4410 says "deleted".
+        notice = undefined
+        options.resume()
       } finally {
         erasing = undefined
       }

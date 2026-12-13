@@ -85,7 +85,8 @@ it('cleans up on 410 or 4410 and confirms a missing workspace before leaving it'
   const access = new WorkspaceAccess()
   const erase = vi.fn(async () => false)
   const show = vi.fn()
-  const options = { erase, show, check: vi.fn(), resume: vi.fn(), settings: vi.fn() }
+  const resume = vi.fn()
+  const options = { erase, show, check: vi.fn(), resume, settings: vi.fn() }
   let stop = access.watch(options)
   await access.observe(
     Promise.resolve(Response.json({ error: 'workspace_not_found' }, { status: 404 })),
@@ -96,7 +97,13 @@ it('cleans up on 410 or 4410 and confirms a missing workspace before leaving it'
   await access.observe(
     Promise.resolve(Response.json({ error: 'workspace_not_found' }, { status: 404 })),
   )
-  expect(show).toHaveBeenLastCalledWith({ refusal: { kind: 'deleted' } })
+  expect(show).not.toHaveBeenCalled()
+  expect(resume).toHaveBeenCalledOnce()
+  await access.observe(
+    Promise.resolve(Response.json({ error: 'workspace_not_found' }, { status: 404 })),
+  )
+  expect(resume).toHaveBeenCalledOnce()
+  expect(erase).toHaveBeenCalledTimes(2)
   stop()
   stop = access.watch(options)
   await access.observe(

@@ -162,7 +162,7 @@ it.each([
       expect(local.erase).not.toHaveBeenCalled()
       expect(local.updateCredential).not.toHaveBeenCalled()
     } else {
-      await screen.findByText('This workspace was deleted.')
+      await screen.findByText('This account is not a member of this workspace.')
       expect(local.erase).toHaveBeenCalledExactlyOnceWith(JSON.stringify(['ws-a', 'member']))
       expect(local.updateCredential).toHaveBeenCalledWith(null)
     }
