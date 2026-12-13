@@ -7,6 +7,8 @@ type Advance = keyof SurfaceFixtures['workflowRuns']
 
 export async function seedSurfaceFixtures(options: {
   issueId: string
+  machineId: string
+  askingSessionId: string
   send(name: string, input: unknown, type?: 'mutation' | 'query'): Promise<ApiAloneAnswer>
   workflowRun(name: Advance, revisionId: string): Promise<{ id: string }>
   replyMessage(): Promise<string>
@@ -67,6 +69,45 @@ export async function seedSurfaceFixtures(options: {
     'query',
   )
   if (!revisions[0]) throw new Error('the surface issue has no text revision')
+  const uploadId = '81690000-0000-4000-8000-000000000003'
+  const bytes = Buffer.from('API process proof artifact\n')
+  for (const upload of [
+    {
+      action: 'begin',
+      uploadId,
+      path: 'report.md',
+      entry: 'report.md',
+      files: [{ path: 'report.md', size: bytes.length }],
+    },
+    {
+      action: 'chunk',
+      uploadId,
+      file: 'report.md',
+      offset: 0,
+      dataBase64: bytes.toString('base64'),
+    },
+  ]) {
+    await call('issues.panelApply', { id: options.issueId, op: 'artifact-upload', upload })
+  }
+  const published = await call<{ panel?: { artifacts?: { artifactId?: string }[] } }>(
+    'issues.panelApply',
+    { id: options.issueId, op: 'artifact-upload', upload: { action: 'commit', uploadId } },
+  )
+  const artifactId = published.panel?.artifacts?.[0]?.artifactId
+  if (!artifactId) throw new Error('the surface artifact was not published')
+  // clearNeedsHuman has its own target; answering must retain an actual recorded asker.
+  const question = await call<{ id: string }>('issues.create', {
+    repoPath: '/srv/repo',
+    machineId: options.machineId,
+    title: 'Surface question target',
+    startNow: false,
+  })
+  await call('issues.setNeedsHuman', {
+    id: question.id,
+    question: 'Which fixture answer?',
+    options: ['Continue'],
+    askedBy: options.askingSessionId,
+  })
   return {
     credentialId: credential.credentialId,
     workflowId: workflow.workflow.id,
@@ -77,5 +118,7 @@ export async function seedSurfaceFixtures(options: {
     issueMailId: mail.id,
     replyMessageId: await options.replyMessage(),
     textRevisionId: revisions[0].id,
+    artifactId,
+    questionIssueId: question.id,
   }
 }

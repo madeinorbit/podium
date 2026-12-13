@@ -73,6 +73,8 @@ export const SURFACE_EXCEPTIONS: Readonly<Record<string, string>> = {
 
 /** Rows sent after every other, in this order: each ends something a later request needs. */
 export const LAST_ENTRIES: readonly string[] = [
+  // The sampled kill consumes the primary session used by later query and command rows.
+  'trpc:sessions.kill',
   'http:POST /auth/members/disable',
   'http:POST /auth/members/enable',
   'http:POST /auth/members/revoke',
@@ -163,6 +165,23 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     }
   }
   if (name === 'issues.mailInbox') return { id: fixtures.issueId }
+  if (name === 'sessions.ask') {
+    return { sessionId: fixtures.mailAgentId, question: 'Surface question', timeoutSeconds: 0 }
+  }
+  if (name === 'issues.move') {
+    return { id: fixtures.issueId, before: fixtures.issues.record }
+  }
+  if (name === 'issues.panelApply') {
+    return { id: fixtures.issueId, op: 'todo-add', text: 'Surface review item' }
+  }
+  if (name === 'issues.setCoordinator') return { id: fixtures.issueId, sessionId: null }
+  if (name === 'issues.artifactRead') return { id: fixtures.issueId, index: 1 }
+  if (name === 'issues.answerQuestion' && extra) {
+    return { id: extra.questionIssueId, answer: 'Continue' }
+  }
+  if (name === 'files.read' && extra) {
+    return { issueId: fixtures.issueId, artifactId: extra.artifactId, path: 'report.md' }
+  }
   if (name === 'issues.depAdd' || name === 'issues.depRemove') {
     return { fromId: fixtures.issueId, toId: fixtures.issues.record, type: 'related' }
   }
@@ -443,12 +462,13 @@ export const EDGE_REQUESTS: Readonly<Record<string, EdgeRequest>> = {
   },
   'http:GET /files/artifact/:issueId/:artifactId/*': {
     method: 'GET',
-    path: (fixtures) => `/files/artifact/${encodeURIComponent(fixtures.issueId)}/1/report.md`,
+    path: (fixtures) =>
+      `/files/artifact/${encodeURIComponent(fixtures.issueId)}/${encodeURIComponent(fixtures.surface?.artifactId ?? '1')}/report.md`,
   },
   'http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*': {
     method: 'GET',
     path: (fixtures) =>
-      `/files/artifact/workspace/${encodeURIComponent(fixtures.workspaceId)}/${encodeURIComponent(fixtures.issueId)}/1/report.md`,
+      `/files/artifact/workspace/${encodeURIComponent(fixtures.workspaceId)}/${encodeURIComponent(fixtures.issueId)}/${encodeURIComponent(fixtures.surface?.artifactId ?? '1')}/report.md`,
   },
   'http:POST /mcp': post('/mcp', () => ({
     jsonrpc: '2.0',

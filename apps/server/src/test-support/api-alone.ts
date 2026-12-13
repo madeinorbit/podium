@@ -1194,6 +1194,8 @@ export async function startApiAlone(
     const surfaceFixtures = opts.surfaceFixtures
       ? await seedSurfaceFixtures({
           issueId,
+          machineId: daemon.machineId,
+          askingSessionId: mailAgentId,
           send: async (name, input, type = 'mutation') =>
             await sendProcedure(
               { name: 'A', route: world.route(A), op: (op) => world.apiAlone(A, op) },
