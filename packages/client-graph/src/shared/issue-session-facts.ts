@@ -60,7 +60,10 @@ export class IssueSessionFactsIndex {
       if (after) {
         this.sessions.set(id, after)
         let members = this.owners.get(after.owner)
-        if (!members) this.owners.set(after.owner, (members = new Map()))
+        if (!members) {
+          members = new Map()
+          this.owners.set(after.owner, members)
+        }
         members.set(id, after)
       } else this.sessions.delete(id)
       if (before && before.owner !== after?.owner) this.update(before.owner, before, undefined)
@@ -74,7 +77,10 @@ export class IssueSessionFactsIndex {
     after: Contribution | undefined,
   ): void {
     let total = this.totals.get(owner)
-    if (!total) this.totals.set(owner, (total = {}))
+    if (!total) {
+      total = {}
+      this.totals.set(owner, total)
+    }
     const replicaReduced =
       before?.replicaActivityAt !== undefined &&
       before.replicaActivityAt === total.replicaActivityAt &&

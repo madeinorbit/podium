@@ -1133,16 +1133,16 @@ export function createRowSource(
     const ancestors = new Set<string>()
     while (!ancestors.has(rootId)) {
       ancestors.add(rootId)
-      const current = loader.stubOf('issueProjection', rootId) ?? row('issue', rootId)
+      const current = row('issue', rootId) ?? loader.stubOf('issueProjection', rootId)
       const parentId = (current as AnyRow | undefined)?.parentId
       if (typeof parentId !== 'string') break
-      const parent = loader.stubOf('issueProjection', parentId) ?? row('issue', parentId)
+      const parent = row('issue', parentId) ?? loader.stubOf('issueProjection', parentId)
       if (!parent || (parent as AnyRow).archived || (parent as AnyRow).deletedAt) break
       rootId = parentId
     }
     const pending = readPending()
     const issueIds = new Set<string>()
-    const formal = [rootId]
+    const formal = [rootId, ...ancestors]
     for (let at = 0; at < formal.length; at++) {
       const id = formal[at]!
       if (issueIds.has(id)) continue
@@ -1150,7 +1150,13 @@ export function createRowSource(
       if (!value) continue
       if (id !== rootId && !SCHEMA.issue.relations.parent!.where?.test(value)) continue
       issueIds.add(id)
-      formal.push(...loader.stubsByParent(id))
+      for (const child of new Set([
+        ...loader.stubsByParent(id),
+        ...pending.issueProjections.keys(),
+      ])) {
+        const current = row('issue', child) as AnyRow | undefined
+        if (current?.parentId === id) formal.push(child)
+      }
     }
     if (!issueIds.has(issueId) || !issueIds.has(rootId)) return undefined
     const sessionIds = new Set<string>()
@@ -1162,7 +1168,10 @@ export function createRowSource(
       const starter = (projection as AnyRow | undefined)?.startedBySession
       if (typeof starter !== 'string') continue
       let candidates = started.get(starter)
-      if (!candidates) started.set(starter, (candidates = []))
+      if (!candidates) {
+        candidates = []
+        started.set(starter, candidates)
+      }
       candidates.push(id)
     }
     const pendingOwners = new Map<string, string[]>()
@@ -1170,7 +1179,10 @@ export function createRowSource(
       const session = row('session', id) as AnyRow | undefined
       if (typeof session?.issueId !== 'string') continue
       let ids = pendingOwners.get(session.issueId)
-      if (!ids) pendingOwners.set(session.issueId, (ids = []))
+      if (!ids) {
+        ids = []
+        pendingOwners.set(session.issueId, ids)
+      }
       ids.push(id)
     }
     const todo = [...issueIds]

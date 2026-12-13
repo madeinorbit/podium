@@ -1,8 +1,9 @@
+import { NAVIGATION_LOADING } from '@podium/client-core/navigation-provider'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { loadingNavigationProvider } from '@podium/client-core/ui'
-import { NAVIGATION_LOADING } from '@podium/client-core/navigation-provider'
 import type { MobxPool } from '@podium/client-graph'
 import type { PoolScreen } from '@podium/client-graph/host'
+
 const generations = new WeakMap<ClientRuntime, object>()
 const navigations = new WeakMap<ClientRuntime, object>()
 

@@ -132,6 +132,7 @@ it('prioritizes bootstrap mission members, provenance and resume peers through e
   })
   f.replace()
   f.source.flush()
+  const stubs = new Map(f.tables.get('issueProjections'))
   f.replica.loader = () => ({
     online: false,
     firstDownload: false,
@@ -140,9 +141,9 @@ it('prioritizes bootstrap mission members, provenance and resume peers through e
     status: () => 'loading',
     isComplete: () => undefined,
     wasRefused: () => false,
-    stubOf: (_entity, id) => f.tables.get('issueProjections')?.get(id),
+    stubOf: (_entity, id) => stubs.get(id),
     stubsByParent: (id) =>
-      [...f.tables.get('issueProjections')!.values()]
+      [...stubs.values()]
         .filter((row) => row.parentId === id)
         .map((row) => row.id as string),
     stubRows: () => [],
@@ -163,6 +164,13 @@ it('prioritizes bootstrap mission members, provenance and resume peers through e
         .map((row) => row.id)
         .sort(),
     ).toEqual(['peer', 'sender', 'spin-sender'])
+    // Current rows can move ahead of the stub metadata, including a queued edit.
+    putIssue('elsewhere')
+    putIssue('child', { parentId: 'elsewhere' })
+    const moved = f.source.source.bootstrapRelated!('child')!
+    expect(moved.rootId).toBe('elsewhere')
+    expect(moved.rows.some((row) => row.kind === 'issue' && row.id === 'child')).toBe(true)
+    expect(f.source.source.bootstrapRelated!('root')!.rows).toEqual([{ kind: 'issue', id: 'root' }])
   } finally {
     f.source.dispose()
   }

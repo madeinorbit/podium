@@ -24,28 +24,28 @@
  * {@link DeviceQueries}, never a map.
  */
 
-import type { EntityName, ModelSchema } from './schema'
-import type { RowRecord, RowSourceEvent } from './source'
-import { createReaderIndex, type IssueScopeFacts, type ReaderQuestion } from './reader-questions'
+import {
+  createIssueIdentities,
+  type IssueIdentities,
+  type IssueIdentityFact,
+} from './issue-identities'
 import {
   createIssueQuestions,
   type IssueQuestionFacts,
   type IssueQuestions,
 } from './issue-questions'
-import {
-  createIssueIdentities,
-  type IssueIdentityFact,
-  type IssueIdentities,
-} from './issue-identities'
+import { createReaderIndex, type IssueScopeFacts, type ReaderQuestion } from './reader-questions'
+import { createRelationIndex, type RelationDelta, type RelationQueries } from './relation-index'
+import type { EntityName, ModelSchema } from './schema'
 import type { SessionActivityQuestion } from './session-activity'
 import {
   createSessionQuestions,
   type MachineSession,
-  type TriageSession,
-  type SessionQuestions,
   type SessionQuestionFacts,
+  type SessionQuestions,
+  type TriageSession,
 } from './session-questions'
-import { createRelationIndex, type RelationDelta, type RelationQueries } from './relation-index'
+import type { RowRecord, RowSourceEvent } from './source'
 
 type Row = Readonly<Record<string, unknown>>
 

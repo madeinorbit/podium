@@ -7,19 +7,19 @@ import type { StartupPool } from '@podium/client-graph/host'
 import { asSessionId, asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { StartupWorkspaceGate } from '@/app/StartupWorkspaceGate'
 import {
   attachWorklistPool,
   useStartupWorklistPool,
   useWorklistPool,
 } from '@/app/store-worklist-pool'
-import { StartupWorkspaceGate } from '@/app/StartupWorkspaceGate'
 import { openEmptyDevice } from '@/test-support/empty-device'
+import * as startupScheduler from '../../../../../packages/client-graph/src/host/startup-scheduler'
 import {
   ISSUE,
   issueValue,
 } from '../../../../../packages/client-graph/src/test-support/device.test.fixture'
 import { session as sessionValue } from '../../../../../packages/sync/src/conformance/collection-server'
-import * as startupScheduler from '../../../../../packages/client-graph/src/host/startup-scheduler'
 import { createSidebarFixture } from '../../../test/sidebar-fixture'
 import { usePaneSession } from '../terminal/use-session-pane-inputs'
 import { PoolSidebarUnified } from './pool-sidebar'
