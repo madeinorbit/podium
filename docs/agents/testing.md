@@ -598,6 +598,10 @@ evidence, and the deliberately broken boundary fixture, are recorded separately 
    reason, in `SURFACE_EXCEPTIONS` (`test-support/api-process-proof/surface-rows.ts`). A row with
    neither a request nor an exception fails the run.
 
+   This fixture simulates the daemon, including its utility-command results; it proves API
+   routing, saved commands and database equivalence. Actual agent execution, file writes and
+   repository operations need the separately recorded real-daemon lab proof.
+
    ```bash
    API_PROCESS_PROOF=1 API_PROCESS_PROOF_OUT=/tmp/api-proof \
      bun run test:file -- apps/server/src/api-process-proof.core-process.bun.test.ts

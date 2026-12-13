@@ -130,6 +130,10 @@ const only = (process.env.API_PROCESS_PROOF_ROWS || undefined)
   .filter(Boolean)
 const surface =
   only === undefined ? API_SURFACE : API_SURFACE.filter((row) => only.includes(row.entry))
+for (const entry of only ?? []) {
+  if (!API_SURFACE.some((row) => row.entry === entry))
+    throw new Error(`API_PROCESS_PROOF_ROWS names no surface row: ${entry}`)
+}
 
 for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === selectedEngine)) {
   test.skipIf(!enabled)(
@@ -139,6 +143,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
       const harness = await startApiAlone(engine, {
         router: true,
         apiProcesses: engine === 'sqlite' ? 1 : 2,
+        simulateUtilities: true,
       })
       try {
         const beforeCensuses = await harness.apiCensuses()
@@ -320,7 +325,18 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
           writeFileSync(
             join(out, `surface-${engine}.json`),
             JSON.stringify(
-              { engine, complete: true, counts, drivenMs, totalMs, censuses, heaps, rows: table },
+              {
+                engine,
+                complete: true,
+                machineDriver:
+                  'simulated daemon and utility results; real-daemon lab proof is separate',
+                counts,
+                drivenMs,
+                totalMs,
+                censuses,
+                heaps,
+                rows: table,
+              },
               null,
               2,
             ),

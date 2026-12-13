@@ -681,7 +681,7 @@ async function scenario1(rig: Rig): Promise<void> {
   check(
     '1',
     savedWithinWindow / (durationMs / 1000) >= 19.5 && reports === sentReports,
-    `saved agent-state rate ${round(savedWithinWindow / (durationMs / 1000))}/s during the 60 s load (target 20/s; minimum 19.5/s); all ${sentReports} reports acknowledged`,
+    `saved agent-state rate ${round(savedWithinWindow / (durationMs / 1000))}/s during the 60 s load (target 20/s; minimum 19.5/s); acknowledged ${reports}/${sentReports} reports`,
   )
   check(
     '1',
@@ -757,7 +757,7 @@ function mixedRequests(sessions: readonly string[], marker: string, count: numbe
                         input: {
                           sessionId,
                           text: `${marker}message-${index}`,
-                          mutationId: `msg_api_proof_${index}`,
+                          mutationId: `msg_81690000-0000-4000-8000-${String(index).padStart(12, '0')}`,
                         },
                       }
     requests.push(request)
@@ -864,6 +864,14 @@ async function scenario2(rig: Rig, root: string): Promise<void> {
     ms: round(concurrentMs),
     unsettledWishes: unsettled,
     answers: statuses(answers.values()),
+    firstErrors: [...answers]
+      .filter(([, answer]) => !answer.ok)
+      .slice(0, 3)
+      .map(([request, answer]) => ({
+        procedure: request.name,
+        status: answer.status,
+        text: answer.text.slice(0, 500),
+      })),
     apiRequests: rig.router.stats().apiRequests,
   })
   // THE SERIAL REPLAY: the same requests, one at a time, on a deployment of the starting copy.
@@ -998,9 +1006,20 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
     driver.daemon.caller = '127.0.0.1'
     second.caller = '127.0.0.1'
   }
-  await driver.daemon.connect()
-  await second.connect()
-  await driver.client.signIn()
+  try {
+    await driver.daemon.connect()
+    await second.connect()
+    await driver.client.signIn()
+  } catch (error) {
+    // A replay that fails before it becomes a Rig still owns its sockets and four children.
+    driver.daemon.keepLinked = false
+    second.keepLinked = false
+    await driver.disconnect().catch(() => undefined)
+    await second.disconnect().catch(() => undefined)
+    await router.close()
+    await cluster.stopAll()
+    throw error
+  }
   const pg = selfHosted ? undefined : connectPgTest(rig.copy, 2)
   const sqlite = selfHosted ? openDatabase(location, { readOnly: true }) : undefined
   const replay: Rig = {
@@ -1482,7 +1501,13 @@ async function scenario7(rig: Rig, root: string): Promise<void> {
   })
   const refRouter = new TestRouter({
     callerHeader: CALLER_HEADER,
-    single: { name: reference.name, url: reference.url },
+  })
+  // The reference is hosted, so it still needs workspace selection. `single` is the
+  // self-hosted router mode and deliberately removes that selector.
+  refRouter.setPools({
+    apis: [{ name: reference.name, url: reference.url }],
+    machines: [],
+    syncs: [],
   })
   refRouter.listen()
   const refDriver = new WorkspaceDriver(driver.workspace, () => refRouter.url)
@@ -1515,7 +1540,7 @@ async function scenario7(rig: Rig, root: string): Promise<void> {
     check(
       '7',
       true,
-      `median ${api.median} ms, p95 ${api.p95} ms through the api pool; reference median ${ref.median} ms, p95 ${ref.p95} ms (${api.median > ref.median ? `slower by ${round(api.median - ref.median)} ms at the median: one router hop and the request's composition lookup` : 'not slower'})`,
+      `median ${api.median} ms, p95 ${api.p95} ms through the api pool; reference median ${ref.median} ms, p95 ${ref.p95} ms (${api.median > ref.median ? `slower by ${round(api.median - ref.median)} ms at the median; cause is not profiled by this relative timing fixture` : 'not slower'})`,
     )
   } finally {
     await refDriver.client.disconnect().catch(() => undefined)

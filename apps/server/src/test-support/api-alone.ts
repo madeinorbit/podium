@@ -55,6 +55,7 @@ import {
   type DaemonMessage,
   type SessionContextReadInput,
 } from '@podium/protocol/daemon'
+import { isPasswordHash } from '@podium/runtime/auth-store'
 import type WebSocket from 'ws'
 import { API_SURFACE } from '../api-surface'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
@@ -557,6 +558,9 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
     // A sealed secret and a record's own id the process minted (a crash's short id): each
     // process draws its own.
     if (value.startsWith('vault:v1:') || key === 'wrapped_data_key') return '<sealed>'
+    // Login hashes carry a fresh salt. The surface password fixture separately verifies the
+    // expected password against each world's raw hash before this comparison.
+    if (key === 'password' && isPasswordHash(value)) return '<salted password hash>'
     // A machine's attach epoch: each process that holds the daemon's link attached it itself
     // (M for A's database, C for its copy; POD-8162).
     if (key === 'epoch') return '<epoch>'
@@ -971,6 +975,8 @@ export async function startApiAlone(
     router?: true
     /** One API on SQLite for the self-hosted surface proof; other callers keep B. */
     apiProcesses?: 1 | 2
+    /** Simulated utility results for the surface proof; real-daemon evidence is separate. */
+    simulateUtilities?: true
   } = {},
 ): Promise<ApiAloneHarness> {
   const pipe = await pipeEnv(engine)
@@ -995,8 +1001,8 @@ export async function startApiAlone(
   let reference: Cluster | undefined
   const sockets: WebSocket[] = []
   const clients: FeedTestClient[] = []
-  const machineDaemon = apiAloneDaemon()
-  const referenceDaemon = apiAloneDaemon()
+  const machineDaemon = apiAloneDaemon({ simulateUtilities: opts.simulateUtilities })
+  const referenceDaemon = apiAloneDaemon({ simulateUtilities: opts.simulateUtilities })
   let router: TestRouter | undefined
   const close = async () => {
     await router?.close()
@@ -1534,7 +1540,7 @@ export async function startApiAlone(
           ['A', answerA, rowChanges(beforeA, afterA)],
           ['C', answerC, rowChanges(beforeC, afterC)],
         ] as const) {
-          for (const problem of which.expect({ answer, added: addedIn(changes) }))
+          for (const problem of await which.expect({ answer, added: addedIn(changes) }))
             problems.push(`${world}: ${problem}`)
         }
       }

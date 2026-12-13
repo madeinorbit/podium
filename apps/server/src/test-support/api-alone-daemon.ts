@@ -1,9 +1,13 @@
-/** The api-alone harness's fake PTY: real run commands, start material, bind and first output. */
+/** Fake PTY and opt-in simulated utility outcomes; none is real-daemon filesystem evidence. */
+import { posix } from 'node:path'
 import { asSessionId, BUILTIN_HARNESS_KINDS } from '@podium/model'
-import type {
-  ControlMessage,
-  MachineCommandMessage,
-  SessionRunCommandBody,
+import {
+  type ControlMessage,
+  FileWriteCommandBody,
+  FolderCreateCommandBody,
+  type MachineCommandMessage,
+  SessionConfigureCommandBody,
+  type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { daemonReportHistory, inventoryValueItems, type ReportLink } from './machine-reports'
@@ -46,7 +50,7 @@ function controlLink(socket: WebSocket): ReportLink {
 }
 
 /** Each world's daemon keeps its command mark and report history across reconnects. */
-export function apiAloneDaemon() {
+export function apiAloneDaemon(options: { simulateUtilities?: true | undefined } = {}) {
   const databaseId = 'api-alone-daemon'
   const reports = daemonReportHistory(databaseId)
   let link: ReportLink
@@ -174,6 +178,39 @@ export function apiAloneDaemon() {
     ])
     if (saved.refused.length) throw new Error(`run result refused: ${JSON.stringify(saved)}`)
   }
+  const utilityResult = (command: MachineCommandMessage): unknown => {
+    if (!options.simulateUtilities) return undefined
+    switch (command.kind) {
+      case 'session.configure': {
+        const { model, effort } = SessionConfigureCommandBody.parse(command.body)
+        return { ok: true, effective: 'next-turn', granted: { model, effort } }
+      }
+      case 'folder.create':
+      case 'folder.rename':
+      case 'repo.create': {
+        const body = FolderCreateCommandBody.parse(command.body)
+        if (!body.name || body.name.includes('/') || body.name === '.' || body.name === '..')
+          throw new Error('the simulated folder fixture needs one valid name segment')
+        return { path: posix.join(body.parentPath, body.name) }
+      }
+      case 'file.write': {
+        const body = FileWriteCommandBody.parse(command.body)
+        return { baseHash: `1:${body.size}` }
+      }
+      default:
+        return undefined
+    }
+  }
+  const finishUtility = async (command: MachineCommandMessage, result: unknown) => {
+    const saved = await reports.send([
+      {
+        kind: 'machineCommandResult',
+        body: { epoch: command.epoch, id: command.id, state: 'succeeded', result },
+      },
+    ])
+    if (saved.refused.length)
+      throw new Error(`simulated utility result refused: ${JSON.stringify(saved)}`)
+  }
   return {
     inventory,
     async attach(socket: WebSocket, receiveCommands = true) {
@@ -195,7 +232,14 @@ export function apiAloneDaemon() {
           stateMark()
           if (seen.has(frame.id)) return
           seen.add(frame.id)
-          if (frame.kind !== 'session.run') return
+          if (frame.kind !== 'session.run') {
+            const result = utilityResult(frame)
+            if (result !== undefined)
+              void finishUtility(frame, result).catch((error: unknown) => {
+                completion(frame.id).reject(error)
+              })
+            return
+          }
           const done = completion(frame.id)
           running = running
             .then(() => done.released)

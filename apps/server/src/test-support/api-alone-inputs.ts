@@ -154,7 +154,7 @@ export interface ApiAloneCase {
   readonly expect?: (shown: {
     readonly answer: { readonly status: number; readonly body: unknown }
     readonly added: Readonly<Record<string, readonly string[]>>
-  }) => string[]
+  }) => string[] | Promise<string[]>
 }
 
 /**

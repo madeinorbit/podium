@@ -27,6 +27,8 @@
  * {@link LAST_ENTRIES} run after every other row, in their order: each ends something a later
  * request needs (the sign-in, the vault, a member's access).
  */
+
+import { verifyPasswordHash } from '@podium/runtime/auth-store'
 import WebSocket from 'ws'
 import { API_SURFACE, type SurfaceRow } from '../../api-surface'
 import { plainCommands } from '../../modules/plain-command/commands'
@@ -79,6 +81,17 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   }
   if (name === 'issues.defer') return { id: fixtures.issueId, until: '2099-01-01T00:00:00.000Z' }
   if (name === 'issues.reparent') return { id: fixtures.issueId, parentId: null }
+  if (name === 'issues.setPlacement') {
+    return { id: fixtures.issueId, originId: fixtures.issues.record, placement: 'own' }
+  }
+  if (name === 'issues.subscriptionAdd') {
+    return {
+      event: 'issue.updated',
+      source: { kind: 'issue', ref: fixtures.issueId },
+      subscriber: { kind: 'session', id: fixtures.sessionId },
+      deliver: { notify: true },
+    }
+  }
   if (name === 'issues.share' || name === 'issues.unshare') {
     return { id: fixtures.issueId, grantee: fixtures.granteeId, verb: 'read' }
   }
@@ -136,6 +149,35 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
 const fromSchema = (name: string): ApiAloneCase => ({
   name: 'from the input schema',
   input: (fixtures) => sampledInput(name, fixtures),
+  ...(name === 'sessions.configure'
+    ? {
+        expect: ({ answer }) => {
+          const value = (
+            answer.body as { result?: { data?: { ok?: boolean; effective?: string } } }
+          )?.result?.data
+          return answer.status === 200 && value?.ok === true && value.effective === 'next-turn'
+            ? []
+            : [`the simulated driver did not grant configuration: ${JSON.stringify(answer)}`]
+        },
+      }
+    : {}),
+  ...(name === 'auth.setPassword'
+    ? {
+        name: 'the new password verifies against each stored salted hash',
+        expect: async ({ added }) => {
+          const rows = (added.account ?? []).map((row) => JSON.parse(row)) as {
+            provider_id: string
+            password: string | null
+          }[]
+          const passwords = rows.filter((row) => row.provider_id === 'credential')
+          return passwords.length === 1 &&
+            passwords[0]?.password &&
+            (await verifyPasswordHash('api-proof-password', passwords[0].password))
+            ? []
+            : ['the newly saved login hash does not verify the requested password']
+        },
+      }
+    : {}),
 })
 
 const TASK_SHARING_REFUSAL =
