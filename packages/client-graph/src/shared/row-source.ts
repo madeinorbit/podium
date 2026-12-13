@@ -1148,7 +1148,7 @@ export function createRowSource(
       if (issueIds.has(id)) continue
       const value = row('issue', id) as AnyRow | undefined
       if (!value) continue
-      if (id !== rootId && !SCHEMA.issue.relations.parent.where?.test(value)) continue
+      if (id !== rootId && !SCHEMA.issue.relations.parent!.where?.test(value)) continue
       issueIds.add(id)
       formal.push(...loader.stubsByParent(id))
     }
@@ -1187,7 +1187,7 @@ export function createRowSource(
         for (const candidate of started.get(sessionId) ?? []) {
           if (issueIds.has(candidate)) continue
           const value = row('issue', candidate) as AnyRow | undefined
-          const relation = SCHEMA.issue.relations.missionStartedBy
+          const relation = SCHEMA.issue.relations.missionStartedBy!
           if (!value || relation.kind !== 'belongsTo' || !relation.where?.test(value)) continue
           issueIds.add(candidate)
           todo.push(candidate)
