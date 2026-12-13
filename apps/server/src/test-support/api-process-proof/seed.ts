@@ -118,6 +118,16 @@ export async function seedSurfaceFixtures(options: {
     })
     destructiveIssueIds[command] = target.id
   }
+  const moveIssueIds = {} as { target: string; anchor: string }
+  for (const role of ['target', 'anchor'] as const) {
+    const target = await call<{ id: string }>('issues.create', {
+      repoPath: '/srv/repo',
+      machineId: options.machineId,
+      title: `Surface move ${role}`,
+      startNow: false,
+    })
+    moveIssueIds[role] = target.id
+  }
   return {
     credentialId: credential.credentialId,
     workflowId: workflow.workflow.id,
@@ -131,5 +141,6 @@ export async function seedSurfaceFixtures(options: {
     artifactId,
     questionIssueId: question.id,
     destructiveIssueIds,
+    moveIssueIds,
   }
 }

@@ -177,8 +177,8 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     return { id: fixtures.automationId, patch: { name: 'Surface automation' } }
   }
   if (name === 'machines.pairingCode') return {}
-  if (name === 'issues.move') {
-    return { id: fixtures.issueId, before: fixtures.issues.record }
+  if (name === 'issues.move' && extra) {
+    return { id: extra.moveIssueIds.target, before: extra.moveIssueIds.anchor }
   }
   if (name === 'issues.panelApply') {
     return { id: fixtures.issueId, op: 'todo-add', text: 'Surface review item' }

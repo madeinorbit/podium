@@ -241,13 +241,20 @@ export async function sendProcedure(
     if (input !== undefined) url.searchParams.set('input', JSON.stringify(input))
     return await answerOf(await fetch(url, { headers: to.route.clientHeaders }))
   }
-  return await answerOf(
+  // A single-call batch with no index0 represents omitted input on the JSON wire. A
+  // literal null and an empty JSON request body are different inputs to tRPC.
+  if (input === undefined) url.searchParams.set('batch', '1')
+  const answer = await answerOf(
     await fetch(url, {
       method: 'POST',
       headers: { ...to.route.clientHeaders, 'content-type': 'application/json' },
-      ...(input === undefined ? {} : { body: JSON.stringify(input) }),
+      body: JSON.stringify(input === undefined ? {} : input),
     }),
   )
+  if (input !== undefined) return answer
+  if (!Array.isArray(answer.body) || answer.body.length !== 1)
+    throw new Error(`expected one tRPC batch answer: ${JSON.stringify(answer)}`)
+  return { ...answer, body: answer.body[0] }
 }
 
 /** The rows of `API_SURFACE` in the driven set, with their inputs and senders. */

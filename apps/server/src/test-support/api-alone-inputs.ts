@@ -88,6 +88,7 @@ export interface ApiAloneFixtures {
     readonly artifactId: string
     readonly questionIssueId: string
     readonly destructiveIssueIds: Readonly<Record<'archive' | 'close' | 'delete', string>>
+    readonly moveIssueIds: { readonly target: string; readonly anchor: string }
   }
 }
 
