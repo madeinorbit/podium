@@ -136,6 +136,7 @@ export function createPoolHost({
     slot.error = null
     slot.ready = false
     slot.startup = null
+    slot.publication = { pool: null, startup: null }
     let disposed = false
     let stopScreens: (() => void) | undefined
     let stopStartup: (() => void) | undefined
@@ -195,6 +196,7 @@ export function createPoolHost({
       slot.project = null
       slot.ready = false
       slot.startup = null
+      slot.publication = { pool: null, startup: null }
       slot.error = null
       if (handle !== null) {
         retire(handle.pool)
