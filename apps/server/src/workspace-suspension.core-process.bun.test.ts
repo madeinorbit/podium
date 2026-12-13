@@ -224,11 +224,8 @@ async function startRig(): Promise<Rig> {
   } catch (error) {
     // What the processes said while the visits failed: their warnings and errors.
     for (const process of Object.values(started.processes))
-      for (const record of process
-        .records()
-        .filter((entry) => entry.level === 'warn' || entry.level === 'error' || entry.err)
-        .slice(-15))
-        console.error(`[${process.name}] ${record.msg} ${JSON.stringify(record.err ?? '')}`)
+      for (const record of process.records().slice(-25))
+        console.error(`[${process.name}] ${JSON.stringify(record).slice(0, 1500)}`)
     throw error
   }
   return started
