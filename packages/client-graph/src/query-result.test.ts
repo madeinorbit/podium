@@ -8,6 +8,20 @@ import {
 } from './query-result'
 import { LOADING } from './worklist/rollup'
 
+it('keeps scalar first reads linear while a bootstrap builder accepts new members', () => {
+  const compare = vi.fn((a: { at: number }, b: { at: number }) => b.at - a.at)
+  const builder = createKeyedAnswerBuilder(compare)
+  for (let at = 0; at < 512; at++) {
+    builder.answer.set(String(at), '', { at })
+    expect(builder.answer.first()).toEqual({ at })
+  }
+  expect(compare.mock.calls.length).toBeLessThan(512 * 3)
+  const held = builder.answer.fork()
+  builder.answer.set('511', '', { at: -1 })
+  expect(builder.answer.first()).toEqual({ at: 510 })
+  expect(held.first()).toEqual({ at: 511 })
+})
+
 function fixture(prefix = '') {
   const rows = observable.map<string, { title: string; order: string; privateBody?: string }>(
     [
