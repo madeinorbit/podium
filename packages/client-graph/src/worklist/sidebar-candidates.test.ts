@@ -5,7 +5,7 @@
  * collection (open, not proposed) never holds, because they reach the device
  * through another collection (recent, or a session's comes-with).
  */
-import { runInAction } from 'mobx'
+import { autorun, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MobxPool } from '../pool'
 import { sidebarNested, sidebarView } from './sidebar'
@@ -183,6 +183,33 @@ describe('the declared candidates, by row', () => {
 })
 
 describe('the pool files only candidates', () => {
+  it('keeps self-sufficient rows without reading seat history, then observes seats when needed', () => {
+    const pool = poolWith([
+      issue('open-1'),
+      issue('fold-2', { stage: 'done', closedReason: 'completed', parentId: null }),
+      closedAgentTask('merge-3', { branch: 'issue/3', gitState: { shared: false, ahead: 1 } }),
+    ], true)
+    const summaries = vi.spyOn(pool.visibleInputs, 'seatSummary')
+    const values: boolean[][] = []
+    const stop = autorun(() => values.push(
+      ['open-1', 'fold-2', 'merge-3'].map((id) => worklistView(pool).knownRow(id)!.flat),
+    ))
+    try {
+      expect(values.at(-1)).toEqual([true, true, true])
+      expect(summaries).not.toHaveBeenCalled()
+      update(pool, [issue('open-1', { audience: 'agent' })])
+      expect(values.at(-1)).toEqual([false, true, true])
+      expect(summaries).toHaveBeenCalled()
+      update(pool, [session('live-1', 'open-1')])
+      expect(values.at(-1)).toEqual([true, true, true])
+      update(pool, [session('live-1', 'open-1', { archived: true })])
+      expect(values.at(-1)).toEqual([false, true, true])
+    } finally {
+      stop()
+      summaries.mockRestore()
+    }
+  })
+
   it('does not activate rich rows for merged historical branches when the list opens', () => {
     const history = Array.from({ length: 2048 }, (_, at) =>
       closedAgentTask(`history-${at}`, {

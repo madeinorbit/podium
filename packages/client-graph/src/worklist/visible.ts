@@ -1102,7 +1102,6 @@ function flatOf(
   standing: Standing,
   self: Pick<IssueVisibility, 'retained' | 'seatIds'>,
 ): boolean {
-  if (self.retained) return true
   // A finished row awaiting merge is kept without limit (`rows.ts:95-104`,
   // `visibility.ts:31-32`): unlanded commits stay unlanded, so no window is
   // read. Before the sessionless switch, as the legacy gate is before its own.
@@ -1112,8 +1111,9 @@ function flatOf(
     case 'fold':
       return true
     case 'drop':
-      return false
+      return self.retained
     case 'decay': {
+      if (self.retained) return true
       // `issueVisibleInSidebar` (`visibility.ts:25-41`) for a finished child.
       const { readMs, hasRead } = readCursorOf(input.issueRead(id))
       if (!hasRead || unreadPartOf(input, id, standing, self.seatIds)) {
