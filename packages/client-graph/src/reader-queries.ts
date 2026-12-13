@@ -10,7 +10,7 @@ import { residentIds } from './enumerate'
 import { omitGone } from './lookup'
 import type { MobxPool } from './pool'
 import { createKeyedAnswer, createQueryResult, type QueryResultSpec } from './query-result'
-import type { DeviceQueries } from './shared/device-index'
+import type { DeviceQueries, IssueIdentityReader, IssueQuestionReader } from './shared/device-index'
 import type { IssueIdentities } from './shared/issue-identities'
 import type { IssueChildCounts, IssueQuestions } from './shared/issue-questions'
 import {
@@ -72,8 +72,10 @@ export class ReaderQueries {
     'readerQueries.containingIssuePaths',
   )
   private effectiveIssues: IssueQuestions | undefined
+  private borrowedIssueQuestions: IssueQuestionReader | undefined
   private effectiveIssueSource: DeviceQueries | undefined
   private effectiveIssueIdentities: IssueIdentities | undefined
+  private borrowedIssueIdentities: IssueIdentityReader | undefined
   private effectiveIdentitySource: DeviceQueries | undefined
   // side-state: signal: a registry of the atoms readers observe; each answer kept beside its atom is reported through it
   private readonly linkedIssueAtoms = new Map<
@@ -209,7 +211,7 @@ export class ReaderQueries {
       )
     this.stopTables.push(
       observe(pool.tables.repo, (change) => {
-        if (!this.publishing) this.unpublishedIssueWrites = true
+        this.beginResidentIssueWrite()
         const row =
           change.type === 'delete'
             ? undefined
@@ -222,7 +224,7 @@ export class ReaderQueries {
     )
     this.stopTables.push(
       observe(pool.tables.worktree, (change) => {
-        if (!this.publishing) this.unpublishedIssueWrites = true
+        this.beginResidentIssueWrite()
         const row = pool.tables.worktree.get(change.name) as
           | Readonly<Record<string, unknown>>
           | undefined
@@ -352,7 +354,7 @@ export class ReaderQueries {
     id: string,
     previous?: Readonly<Record<string, unknown>>,
   ): void {
-    if (entity === 'issue' && !this.publishing) this.unpublishedIssueWrites = true
+    if (entity === 'issue') this.beginResidentIssueWrite()
     const present = this.pool.tables[entity].has(id)
     if (!present) this.residentOrder[entity].delete(id)
     else if (!this.residentOrder[entity].has(id))
@@ -421,13 +423,24 @@ export class ReaderQueries {
     }
     return this.effectiveSessions
   }
-  private issueQuestions(): IssueQuestions {
+  private issueQuestions(): IssueQuestionReader {
     const index = this.index()
+    if (this.borrowedIssueQuestions && this.effectiveIssueSource === index)
+      return this.borrowedIssueQuestions
+    this.borrowedIssueQuestions = undefined
     if (!this.effectiveIssues || this.effectiveIssueSource !== index) {
       this.effectiveIssueSource = index
       this.effectiveIssues = index.forkIssueQuestions()
     }
     return this.effectiveIssues
+  }
+  private ownIssueQuestions(): IssueQuestions {
+    if (this.borrowedIssueQuestions) {
+      this.borrowedIssueQuestions = undefined
+      this.effectiveIssues = undefined
+    }
+    this.issueQuestions()
+    return this.effectiveIssues!
   }
   private correctCount(entity: 'issue' | 'session', id: string): void {
     const before = this.extras[entity].has(id)
@@ -436,8 +449,11 @@ export class ReaderQueries {
     else this.extras[entity].delete(id)
     if (before !== extra) this.observed.get(`count:${entity}`)?.atom.reportChanged()
   }
-  private issueIdentities(): IssueIdentities {
+  private issueIdentities(): IssueIdentityReader {
     const source = this.index()
+    if (this.borrowedIssueIdentities && this.effectiveIdentitySource === source)
+      return this.borrowedIssueIdentities
+    this.borrowedIssueIdentities = undefined
     if (!this.effectiveIssueIdentities || this.effectiveIdentitySource !== source) {
       this.effectiveIdentitySource = source
       const identities = source.forkIssueIdentities()
@@ -448,6 +464,22 @@ export class ReaderQueries {
       })
     }
     return this.effectiveIssueIdentities
+  }
+  private ownIssueIdentities(): IssueIdentities {
+    if (this.borrowedIssueIdentities) {
+      this.borrowedIssueIdentities = undefined
+      this.effectiveIssueIdentities = undefined
+    }
+    this.issueIdentities()
+    return this.effectiveIssueIdentities!
+  }
+  private beginResidentIssueWrite(): void {
+    if (this.publishing) return
+    this.unpublishedIssueWrites = true
+    // Detach before repo override bookkeeping changes, so alias comparisons
+    // still see the previous prefix and never edit the borrowed source.
+    if (this.borrowedIssueQuestions) this.ownIssueQuestions()
+    if (this.borrowedIssueIdentities) this.ownIssueIdentities()
   }
   /** Exact ID, exact display alias, then a parsed human ref. First demand
    * reads maintained roots; it never seeds references from resident rows. */
@@ -537,7 +569,7 @@ export class ReaderQueries {
         this.publishLinkedIssue(identifier)
   }
   private changeIssueIdentity(id: string, change: (identities: IssueIdentities) => void): void {
-    const identities = this.issueIdentities(),
+    const identities = this.ownIssueIdentities(),
       previous = identities.fact(id)
     const before = identities.factAlias(previous)
     const beforePrefix = previous?.repoId ? identities.repoPrefix(previous.repoId) : undefined
@@ -581,7 +613,7 @@ export class ReaderQueries {
     const row = omitGone(this.pool.row('repo', id)) as Readonly<Record<string, unknown>> | undefined
     this.residents.apply({ type: 'update', rows: [{ kind: 'repo', id, value: row }] })
     this.routeQueryChanges(this.residents.changes)
-    const identities = this.issueIdentities(),
+    const identities = this.ownIssueIdentities(),
       before = identities.repoPrefix(id)
     const bare = identities.setRepo(id, prefix)
     for (const token of this.sessionReferenceAtoms.keys()) {
@@ -1023,7 +1055,7 @@ export class ReaderQueries {
     state.atom.reportChanged()
   }
   private changeIssueFacts(id: string, change: (questions: IssueQuestions) => void): void {
-    const questions = this.issueQuestions(),
+    const questions = this.ownIssueQuestions(),
       previous = questions.fact(id),
       before = previous?.parentId
     change(questions)
@@ -1308,6 +1340,12 @@ export class ReaderQueries {
       event.type === 'update' &&
       !this.unpublishedIssueWrites &&
       event.rows.every((row) => row.kind === 'issue')
+    // Freeze the before roots before the source changes. The first ordinary
+    // update must still compare the old and new parent/alias facts correctly.
+    if (!this.bootstrapIssues) {
+      if (this.borrowedIssueQuestions) this.ownIssueQuestions()
+      if (this.borrowedIssueIdentities) this.ownIssueIdentities()
+    }
     if (this.initialReplacement || this.bootstrapIssues) {
       this.residents.apply(event)
       this.routeQueryChanges(this.residents.changes)
@@ -1333,16 +1371,17 @@ export class ReaderQueries {
       }
     this.publicationTopologyBefore = before
   }
-  /** The source has installed the whole bounded batch. Borrow its persistent
-   * roots before slot observers run, rather than filing the same facts again. */
+  /** Borrow current read-only roots without forking between bounded batches.
+   * Forks would force the source to copy its AVL paths again for the next batch. */
   adoptBootstrapIssues(): void {
     if (!this.bootstrapIssues) return
     const index = this.index()
     this.effectiveIssueSource = index
-    this.effectiveIssues = index.forkIssueQuestions()
+    this.effectiveIssues = undefined
+    this.borrowedIssueQuestions = index.borrowIssueQuestions()
     this.effectiveIdentitySource = index
-    this.effectiveIssueIdentities = index.forkIssueIdentities()
-    for (const [id, prefix] of this.repoOverrides) this.effectiveIssueIdentities.setRepo(id, prefix)
+    this.effectiveIssueIdentities = undefined
+    this.borrowedIssueIdentities = index.borrowIssueIdentities()
   }
   publish(event: RowSourceEvent): void {
     const index = this.index()
@@ -1387,6 +1426,8 @@ export class ReaderQueries {
       for (const state of this.issuePrefixAtoms.values()) this.publishIssuePrefix(state.prefix)
     }
     if (event.type === 'replace' || fresh) {
+      this.borrowedIssueQuestions = undefined
+      this.borrowedIssueIdentities = undefined
       this.effectiveSource = index
       this.effectiveSessions = index.forkSessionQuestions(
         (id) => this.index().sessionCollapsed(id),
@@ -1881,9 +1922,11 @@ export class ReaderQueries {
     this.effectiveSource = undefined
     this.effectiveIssues?.clear()
     this.effectiveIssues = undefined
+    this.borrowedIssueQuestions = undefined
     this.effectiveIssueSource = undefined
     this.effectiveIssueIdentities?.clear()
     this.effectiveIssueIdentities = undefined
+    this.borrowedIssueIdentities = undefined
     this.effectiveIdentitySource = undefined
   }
 }

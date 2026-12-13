@@ -49,6 +49,12 @@ import { createRelationIndex, type RelationDelta, type RelationQueries } from '.
 
 type Row = Readonly<Record<string, unknown>>
 
+export type IssueQuestionReader = Pick<IssueQuestions, 'fact' | 'childCounts' | 'containingIssueId'>
+export type IssueIdentityReader = Pick<
+  IssueIdentities,
+  'fact' | 'repoIds' | 'repoPrefix' | 'resolve' | 'referenceId' | 'hasPrefix' | 'aliasKeys' | 'factAlias'
+>
+
 /** The questions the device index answers. The only surface readers get. */
 export interface DeviceQueries {
   /** Publications applied so far: a reader's memo key. */
@@ -67,8 +73,11 @@ export interface DeviceQueries {
   issueRepoPathRevision(path: string): number
   issueScope(id: string): IssueScopeFacts | undefined
   forkIssueQuestions(): IssueQuestions
+  /** Current read-only roots; a caller must fork before keeping a shadow. */
+  borrowIssueQuestions(): IssueQuestionReader
   issueQuestionFact(id: string): IssueQuestionFacts | undefined
   forkIssueIdentities(): IssueIdentities
+  borrowIssueIdentities(): IssueIdentityReader
   issueIdentityFact(id: string): IssueIdentityFact | undefined
   issueIdentityRepoPrefix(id: string): string | undefined
   issueIdentityRepoChanges(event: RowSourceEvent): ReadonlySet<string>
@@ -275,8 +284,10 @@ export function createDeviceIndex(schema: ModelSchema): DeviceIndex {
     issueRepoPathRevision: (path) => readers.repoPathRevision(path),
     issueScope: (id) => readers.issueScope(id),
     forkIssueQuestions: () => issueQuestions.fork(),
+    borrowIssueQuestions: () => issueQuestions,
     issueQuestionFact: (id) => issueQuestions.fact(id),
     forkIssueIdentities: () => issueIdentities.fork(),
+    borrowIssueIdentities: () => issueIdentities,
     issueIdentityFact: (id) => issueIdentities.fact(id),
     issueIdentityRepoPrefix: (id) => issueIdentities.repoPrefix(id),
     issueIdentityRepoChanges: (event) =>
