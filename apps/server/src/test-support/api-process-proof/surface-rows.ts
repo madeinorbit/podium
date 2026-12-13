@@ -95,6 +95,10 @@ const procedures = appRouter._def.procedures as unknown as Record<string, Proced
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
 function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   const extra = fixtures.surface
+  if (extra && ['issues.archive', 'issues.close', 'issues.delete'].includes(name)) {
+    const command = name.slice('issues.'.length) as keyof typeof extra.destructiveIssueIds
+    return { id: extra.destructiveIssueIds[command] }
+  }
   if (name === 'credentials.add') {
     return {
       type: 'anthropic.claude-token',
@@ -168,6 +172,11 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   if (name === 'sessions.ask') {
     return { sessionId: fixtures.mailAgentId, question: 'Surface question', timeoutSeconds: 0 }
   }
+  if (name === 'automations.setEnabled') return { id: fixtures.automationId, enabled: false }
+  if (name === 'automations.update') {
+    return { id: fixtures.automationId, patch: { name: 'Surface automation' } }
+  }
+  if (name === 'machines.pairingCode') return {}
   if (name === 'issues.move') {
     return { id: fixtures.issueId, before: fixtures.issues.record }
   }

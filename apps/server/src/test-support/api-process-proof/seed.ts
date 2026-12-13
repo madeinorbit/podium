@@ -108,6 +108,16 @@ export async function seedSurfaceFixtures(options: {
     options: ['Continue'],
     askedBy: options.askingSessionId,
   })
+  const destructiveIssueIds = {} as Record<'archive' | 'close' | 'delete', string>
+  for (const command of ['archive', 'close', 'delete'] as const) {
+    const target = await call<{ id: string }>('issues.create', {
+      repoPath: '/srv/repo',
+      machineId: options.machineId,
+      title: `Surface sync ${command} target`,
+      startNow: false,
+    })
+    destructiveIssueIds[command] = target.id
+  }
   return {
     credentialId: credential.credentialId,
     workflowId: workflow.workflow.id,
@@ -120,5 +130,6 @@ export async function seedSurfaceFixtures(options: {
     textRevisionId: revisions[0].id,
     artifactId,
     questionIssueId: question.id,
+    destructiveIssueIds,
   }
 }

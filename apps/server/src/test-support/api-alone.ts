@@ -245,7 +245,7 @@ export async function sendProcedure(
     await fetch(url, {
       method: 'POST',
       headers: { ...to.route.clientHeaders, 'content-type': 'application/json' },
-      body: JSON.stringify(input ?? null),
+      ...(input === undefined ? {} : { body: JSON.stringify(input) }),
     }),
   )
 }
