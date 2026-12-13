@@ -64,9 +64,14 @@ export async function openTestIdentity(
     trustedProxyHops?: number
     /** The ids of the members `addMember` makes, for a test that names one. */
     newMemberId?: () => string
+    /** The identity's clock, for a test that moves time (a support grant's expiry). */
+    now?: () => Date
   } = {},
 ): Promise<TestIdentity> {
-  const { workspace } = await openServerIdentity(store, { newMemberId: opts.newMemberId })
+  const { workspace } = await openServerIdentity(store, {
+    newMemberId: opts.newMemberId,
+    now: opts.now,
+  })
   const credentials = memberCredentials(store.users, () => workspace.core.accounts)
   return {
     workspace,

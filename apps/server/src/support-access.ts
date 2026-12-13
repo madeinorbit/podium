@@ -23,6 +23,7 @@
  */
 import type { MachineCommandKind } from '@podium/protocol/daemon'
 import type { CommandPrincipal, UserCommandPrincipal } from './command-principal'
+import type { MemberResolution } from './identity/member-of-request'
 import type { PodiumPlugin, SupportStaffAccount } from './plugins'
 import { type SettingsAuditRow, supportAccessRow } from './store/settings-audit'
 
@@ -560,12 +561,27 @@ export const SUPPORT_EDGE_RULES: ReadonlyMap<string, 'read' | 'procedures' | 'so
     ['*', 'deny'],
   ])
 
-/** Whether the edge admits a support member's request to an entry point. */
-export function supportEdgeAdmits(path: string, method: string, upgrade: boolean): boolean {
+/** The routes under a `read` entry point that read with a POST: their body is the query. */
+export const SUPPORT_READING_POSTS: ReadonlySet<string> = new Set(['/sync/collections'])
+
+/**
+ * Whether the edge admits a support member's request to an entry point. `routed` is the
+ * request's path (the workspace's prefix removed), for the reads that are a POST.
+ */
+export function supportEdgeAdmits(
+  path: string,
+  method: string,
+  upgrade: boolean,
+  routed: string,
+): boolean {
   const rule = SUPPORT_EDGE_RULES.get(path) ?? 'deny'
   if (rule === 'procedures') return !upgrade
   if (rule === 'socket') return upgrade
-  if (rule === 'read') return !upgrade && (method === 'GET' || method === 'HEAD')
+  if (rule === 'read') {
+    if (upgrade) return false
+    if (method === 'GET' || method === 'HEAD') return true
+    return method === 'POST' && SUPPORT_READING_POSTS.has(routed)
+  }
   return false
 }
 
@@ -602,6 +618,20 @@ export async function recordSupportAccess(
       now: now.toISOString(),
     }),
   )
+}
+
+/**
+ * The recorder a request's tRPC context carries (`Context.supportAccess`): each procedure a support
+ * member calls goes on the trail, under the grant that admitted them. None for anyone else.
+ */
+export function supportAccessOf(
+  resolution: MemberResolution,
+  trail: SupportAccessTrail,
+): ((route: string, outcome: SupportAccess['outcome']) => Promise<void>) | undefined {
+  if (resolution.kind !== 'member' || !isSupportPrincipal(resolution.principal)) return undefined
+  const { memberId, accountId } = resolution
+  return (route, outcome) =>
+    recordSupportAccess(trail, { grantId: memberId, accountId, route, outcome })
 }
 
 /** The staff accounts the plugins name, joined; undefined when no plugin answers (self-hosted). */

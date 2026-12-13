@@ -40,6 +40,7 @@ import { asMachineId, asSessionId, asUserId, type SessionId } from '@podium/mode
 import { CAP_METADATA_DELTA, CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import WebSocket from 'ws'
+import { openServerIdentity } from './identity/server-identity'
 import { composeWorkspaceLedger } from './ledger-composition'
 import { StoreDatabase, storeWakeUpOptions } from './store'
 import { pairingCodeHash } from './store/machine-pairing-codes'
@@ -98,6 +99,15 @@ interface Rig {
   readonly a: WorkspaceDriver
   readonly b: WorkspaceDriver
   readonly processes: Readonly<Record<'machine' | 'api' | 'sync' | 'worker', HarnessProcess>>
+  /** A Podium staff account let into B by B's admin (POD-8549); A never let it in. */
+  readonly support: SupportOfB
+}
+
+/** The staff account of B's support grant, and the grant. */
+interface SupportOfB {
+  readonly email: string
+  readonly password: string
+  readonly grantId: string
 }
 
 let rig: Rig | undefined
@@ -321,6 +331,33 @@ async function seedSameIds(url: string, workspaces: readonly ProvisionedWorkspac
   }
 }
 
+/**
+ * A SUPPORT GRANT IN B (POD-8549): a staff account, made the way the platform makes one, and
+ * B's admin lets it in for four hours. A grants it nothing. Written before any process starts.
+ */
+async function grantSupportInB(url: string, b: ProvisionedWorkspace): Promise<SupportOfB> {
+  const database = await StoreDatabase.open(url, null, { wakeUp: storeWakeUpOptions() })
+  try {
+    const store = await database.workspace(b.id)
+    await store.attachChangeLog()
+    composeWorkspaceLedger(store, { now: Date.now })
+    const identity = (await openServerIdentity(store)).workspace
+    const email = `${b.marker}support@example.com`
+    const password = randomBytes(12).toString('hex')
+    const staff = await identity.core.accounts.create({ name: 'Podium support', email, password })
+    const grant = await identity.memberships.grantSupport({
+      actor: { memberId: SAME_IDS.memberId },
+      accountId: staff.id,
+      hours: 4,
+      kind: 'consent',
+    })
+    await database.releaseWorkspace(b.id)
+    return { email, password, grantId: grant.memberId }
+  } finally {
+    await database.close()
+  }
+}
+
 async function startRig(): Promise<Rig> {
   const root = mkdtempSync(join(tmpdir(), 'cross-workspace-'))
   const database = await startDatabase()
@@ -334,6 +371,7 @@ async function startRig(): Promise<Rig> {
     sameIds: true,
   })
   await seedSameIds(database.url, workspaces)
+  const support = await grantSupportInB(database.url, workspaces[1] as ProvisionedWorkspace)
   const machine = await cluster.start('machine')
   const api = await cluster.start('api')
   const sync = await cluster.start('sync')
@@ -361,6 +399,7 @@ async function startRig(): Promise<Rig> {
     a,
     b,
     processes: { machine, api, sync, worker },
+    support,
   }
   rig = started
   // Both workspaces live on the one machine process: their daemons linked, their clients
@@ -393,12 +432,13 @@ async function dialNaming(
   client: FakeClient,
   selector: string,
   path: '/client' | '/feed',
+  cookie: string = client.cookie,
 ): Promise<{ admitted: boolean; answer: string; text: string }> {
   const url = `${live().router.url.replace(/^http/, 'ws')}${path}?cap=${CAP_SYNC_HTTP_V1}`
   const socket = new WebSocket(url, {
     headers: {
       [WORKSPACE_ID_HEADER]: selector,
-      cookie: client.cookie,
+      cookie,
       [CALLER_HEADER]: client.caller,
     },
     perMessageDeflate: false,
@@ -815,6 +855,57 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
     await delay(1_000)
     expect(parks(a.daemon)).toBe(parkedA)
     expectNothingForeign('machine command', b, before)
+  }, 60_000)
+
+  // POD-8549: a grant admits its staff account to the workspace that granted it, as a reader,
+  // and to nothing else: naming A with the grant's sign-in is refused as an unknown workspace.
+  test('channel: a support grant in B', async () => {
+    const { a, b, router, support } = live()
+    const before = counted(b.isolation)
+    const login = await fetch(`${router.url}/auth/login`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        [WORKSPACE_ID_HEADER]: b.workspace.id,
+        [CALLER_HEADER]: b.client.caller,
+      },
+      body: JSON.stringify({ email: support.email, password: support.password }),
+    })
+    expect(login.status).toBe(200)
+    const cookie = login.headers
+      .getSetCookie()
+      .map((value) => value.split(';')[0])
+      .join('; ')
+    // B's own data, read under the grant.
+    nextRequestId(b)
+    const found = await b.client.call('search.query', { text: 'needle', limit: 100 }, 'query', {
+      cookie,
+    })
+    expectNoCanary('support search.query', found.full)
+    expect(found.ok).toBe(true)
+    expectOwn('support search.query', found.full, b)
+    // A write is refused in B itself.
+    nextRequestId(b)
+    const wrote = await b.client.call('issues.create', { title: 'x' }, 'mutation', { cookie })
+    expect([wrote.ok, wrote.code]).toEqual([false, 'FORBIDDEN'])
+    // Naming A with the grant's sign-in: an api request and the client socket.
+    nextRequestId(b, true)
+    const crossed = await b.client.call('search.query', { text: 'needle', limit: 100 }, 'query', {
+      cookie,
+      selector: a.workspace.id,
+    })
+    nextRequestId(b, true)
+    const unknown = await b.client.call('search.query', { text: 'needle', limit: 100 }, 'query', {
+      cookie,
+      selector: UNKNOWN_WORKSPACE,
+    })
+    expectNoCanary('support api request naming A', crossed.full)
+    expectRefusedAsUnknown('support api request', crossed, unknown, a.workspace.id)
+    const socket = await dialNaming(b.client, a.workspace.id, '/client', cookie)
+    const socketUnknown = await dialNaming(b.client, UNKNOWN_WORKSPACE, '/client', cookie)
+    expectNoCanary('support /client naming A', socket.text)
+    expectRefusedAsUnknown('support /client', socket, socketUnknown, a.workspace.id)
+    expectNothingForeign('a support grant in B', b, before)
   }, 60_000)
 
   test('channel: log lines of every process', async () => {

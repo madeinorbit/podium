@@ -179,11 +179,7 @@ import {
 import { sessionOfActingOwner } from './modules/sessions/session-tool-tokens'
 import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
-import {
-  operatorTokenFor,
-  registerOperatorRoutes,
-  supportBreakGlassEnabled,
-} from './operator-routes'
+import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import { pluginJobs } from './plugin-jobs'
@@ -245,8 +241,8 @@ import { probeStatements } from './store/executor/statement-probe'
 import { workspaceQueries } from './store/executor/sync-drizzle'
 import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
 import { proveMachineHello } from './store/machines'
-import { isSupportPrincipal, recordSupportAccess, supportStaffOf } from './support-access'
-import { breakGlassGrants } from './support-break-glass'
+import { supportAccessOf, supportStaffOf } from './support-access'
+import { operatorSupportGrants } from './support-break-glass'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -1668,9 +1664,7 @@ async function bootServer(
       holderId,
       lifecycle: database.workspaceLifecycle,
       // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
-      ...(supportBreakGlassEnabled(process.env)
-        ? { supportGrants: breakGlassGrants(dataHost, supportStaff) }
-        : {}),
+      supportGrants: operatorSupportGrants(process.env, dataHost, supportStaff),
       hosts: {
         data: dataHost,
         ...(machineQueryPipe ? { pipeInFlight: machineQueryPipe.pipe.inFlight } : {}),
@@ -2252,17 +2246,7 @@ async function bootServer(
           principal,
           capability: principal.capability,
           // A support member's calls go on the audit trail, each one (POD-8549).
-          ...(resolution.kind === 'member' && isSupportPrincipal(resolution.principal)
-            ? {
-                supportAccess: (route: string, outcome: 'applied' | 'refused') =>
-                  recordSupportAccess(data.store.settingsAudit, {
-                    grantId: resolution.memberId,
-                    accountId: resolution.accountId,
-                    route,
-                    outcome,
-                  }),
-              }
-            : {}),
+          supportAccess: supportAccessOf(resolution, data.store.settingsAudit),
           // The accounts repository, WITHOUT which every credential write refuses.
           // `auth.*` is per-account since POD-1554, so `familyState` forwards this to
           // InstanceService and `requireAccountStore` throws 'account store unavailable'

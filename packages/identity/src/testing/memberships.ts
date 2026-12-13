@@ -45,6 +45,7 @@ export const MEMBERSHIP_SUITE_CASES = [
   'disable then enable between two catch-ups still moves the member generation',
   'imports legacy links by hash, redeems each once and refuses expired links',
   'accountOfActiveMember names the account of an active member and of nobody else',
+  'a support grant admits its staff account until it expires or is ended, holds no seat on the roster, and only the grant operations change it',
 ] as const
 
 const WORKSPACE = 'local'
@@ -52,6 +53,8 @@ const ALICE_PASSWORD = 'alice correct horse battery'
 const BOB_PASSWORD = 'bob staple tractor window'
 const MALLORY_PASSWORD = 'mallory umbrella saddle quartz'
 const DAY = 86_400_000
+const HOUR = 3_600_000
+const SAM_PASSWORD = 'sam lantern meadow copper'
 
 type Edition = 'self-hosted' | 'cloud'
 
@@ -1224,6 +1227,146 @@ export function membershipCases(context: MembershipCasesContext): void {
       expect(await workspace.resolve(noCredential(), loopback())).toEqual({
         kind: 'unauthenticated',
       })
+    })
+
+    // SUPPORT GRANTS (POD-8549): Sam is a Podium staff account, made by the platform and never
+    // invited here. Alice lets him in; the grant admits him until it expires or she ends it.
+    test(13, async () => {
+      const staff = await core.accounts.create({
+        name: 'Sam',
+        email: 'sam@example.test',
+        password: SAM_PASSWORD,
+      })
+      if (!local)
+        await runtime.library.internalAdapter.updateUser(staff.id, { emailVerified: true })
+      const grant = (input: {
+        actor?: Actor
+        accountId?: string
+        hours: number
+        kind?: 'consent' | 'break-glass'
+        reason?: string
+        operatorId?: string
+      }) =>
+        workspace.memberships.grantSupport({
+          actor: input.actor ?? asAlice(),
+          accountId: input.accountId ?? staff.id,
+          hours: input.hours,
+          kind: input.kind ?? 'consent',
+          ...(input.reason !== undefined ? { reason: input.reason } : {}),
+          ...(input.operatorId !== undefined ? { operatorId: input.operatorId } : {}),
+        })
+      const operator = { actor: { system: 'operator' } as Actor, operatorId: 'op_1' }
+
+      // The bounds: 1 to 72 hours by consent, 1 to 4 with a reason by break-glass.
+      expect(await refusedWith(() => grant({ hours: 73 }))).toBe('support-invalid')
+      expect(await refusedWith(() => grant({ hours: 0 }))).toBe('support-invalid')
+      expect(
+        await refusedWith(() => grant({ ...operator, hours: 5, kind: 'break-glass', reason: 'x' })),
+      ).toBe('support-invalid')
+      expect(await refusedWith(() => grant({ ...operator, hours: 4, kind: 'break-glass' }))).toBe(
+        'support-invalid',
+      )
+      // Consent is an admin's; break-glass is the operator's alone.
+      const bob = await join()
+      expect(await refusedWith(() => grant({ actor: { memberId: bob.memberId }, hours: 4 }))).toBe(
+        'admin-required',
+      )
+      expect(
+        await refusedWith(() => grant({ hours: 4, kind: 'break-glass', reason: 'no operator' })),
+      ).toBe('not-allowed')
+      // A member of the workspace is let in as a member, never by a grant.
+      expect(await refusedWith(() => grant({ accountId: bob.accountId, hours: 4 }))).toBe(
+        'already-a-member',
+      )
+
+      const roster = (await workspace.memberships.list()).map((m) => m.memberId)
+      const consent = await grant({ hours: 4 })
+      expect(consent.grantedBy).toBe(`member:${alice.memberId}`)
+      expect(consent.reason).toBe(null)
+      expect(consent.expiresAt.getTime()).toBe(consent.createdAt.getTime() + 4 * HOUR)
+      expect(consent.accountId).toBe(staff.id)
+      expect((await workspace.memberships.supportGrants()).map((g) => g.memberId)).toEqual([
+        consent.memberId,
+      ])
+      // Not on the roster, so it holds no seat, and its member row has the support role.
+      expect((await workspace.memberships.list()).map((m) => m.memberId)).toEqual(roster)
+      const row = await rowOf(consent.memberId)
+      expect(row?.role).toBe('support')
+      expect(row?.state).toBe('active')
+      // One unexpired grant per account.
+      expect(await refusedWith(() => grant({ hours: 24 }))).toBe('support-active')
+      // Only the grant operations change it.
+      const target = { actor: asAlice(), memberId: consent.memberId }
+      expect(
+        await refusedWith(() => workspace.memberships.setRole({ ...target, role: 'member' })),
+      ).toBe('not-allowed')
+      expect(await refusedWith(() => workspace.memberships.disable(target))).toBe('not-allowed')
+      expect(await refusedWith(() => workspace.memberships.enable(target))).toBe('not-allowed')
+      expect(await refusedWith(() => workspace.memberships.remove(target))).toBe('not-allowed')
+      expect(
+        await refusedWith(() => workspace.memberships.invite({ ...target, role: 'member' })),
+      ).toBe('not-allowed')
+
+      // Sam signs in and is the support member; the heartbeat's revalidation holds.
+      const signedIn = issued(await signIn('Sam', SAM_PASSWORD))
+      const resolved = await workspace.resolve(requestOf(signedIn), https())
+      expect(resolved.kind === 'member' && resolved.role).toBe('support')
+      expect(resolved.kind === 'member' && resolved.memberId).toBe(consent.memberId)
+      const held = {
+        deviceSignInId: signedIn.deviceSignInId,
+        memberId: consent.memberId,
+        role: 'support' as const,
+      }
+      expect(await workspace.revalidate(held)).toBe(true)
+
+      // Past its expiry nothing has run, and the grant admits nobody: resolution and the
+      // heartbeat compare the time.
+      ahead = 4 * HOUR + 1_000
+      expect(await workspace.resolve(requestOf(signedIn), https())).toEqual({
+        kind: 'not-a-member',
+        accountId: staff.id,
+        membership: 'removed',
+      })
+      expect(await workspace.revalidate(held)).toBe(false)
+      expect(await workspace.memberships.supportGrants()).toEqual([])
+
+      // A break-glass grant after it: the lapsed grant ends, and the new one has its own id.
+      const glass = await grant({
+        ...operator,
+        hours: 4,
+        kind: 'break-glass',
+        reason: 'Ticket 42: the workspace does not load',
+      })
+      expect(glass.grantedBy).toBe('operator:op_1')
+      expect(glass.reason).toBe('Ticket 42: the workspace does not load')
+      expect(glass.memberId === consent.memberId).toBe(false)
+      expect((await rowOf(consent.memberId))?.state === 'active').toBe(false)
+      const before = (await rowOf(glass.memberId))?.generation as number
+      expect((await workspace.resolve(requestOf(signedIn), https())).kind).toBe('member')
+
+      // Alice ends it at once: the member row stops and its generation steps, which is what
+      // closes the staff account's sockets in every process.
+      const ended = await workspace.memberships.endSupport({
+        actor: asAlice(),
+        memberId: glass.memberId,
+      })
+      expect(ended?.endedAt === null).toBe(false)
+      const after = await rowOf(glass.memberId)
+      expect(after?.state === 'active').toBe(false)
+      expect((after?.generation as number) > before).toBe(true)
+      expect((await workspace.resolve(requestOf(signedIn), https())).kind).toBe('not-a-member')
+      expect(await workspace.memberships.supportGrants()).toEqual([])
+      // Ending it again changes nothing; Bob, a member, ends nothing.
+      expect(await workspace.memberships.endSupport(target)).toBe(undefined)
+      expect(
+        await refusedWith(() =>
+          workspace.memberships.endSupport({
+            actor: { memberId: bob.memberId },
+            memberId: glass.memberId,
+          }),
+        ),
+      ).toBe('admin-required')
+      await aliceUnchanged()
     })
   })
 }

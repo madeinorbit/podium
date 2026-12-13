@@ -147,6 +147,8 @@ export async function openServerIdentity(
     readOnly?: boolean
     /** Tests only: the ids of the members this server mints. Absent: the model's. */
     newMemberId?: (() => string) | undefined
+    /** Tests only: the identity's clock (a support grant's expiry, POD-8549). Absent: the time. */
+    now?: (() => Date) | undefined
     /**
      * The seats the workspace's plan allows (POD-8439; `IdentityConfig.memberLimit`), for the
      * core built here. A hosted seam builds its own core and passes its own. Absent: no limit.
@@ -200,6 +202,7 @@ export async function openServerIdentity(
     },
     rateLimit: { storage: 'database' },
     newMemberId: opts.newMemberId ?? newMemberId,
+    ...(opts.now ? { now: opts.now } : {}),
     memberExists: async (id, memberId) =>
       id === workspaceId && (await store.database.memberExists(workspaceId, memberId)),
     ...(memberLimit

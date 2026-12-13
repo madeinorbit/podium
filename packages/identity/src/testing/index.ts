@@ -62,7 +62,7 @@ export interface MemberRowState {
   memberId: string
   /** A leg whose member rows cannot tell removed from disabled answers 'disabled' for both. */
   state: 'active' | 'disabled' | 'removed'
-  role: 'admin' | 'member'
+  role: 'admin' | 'member' | 'support'
   accountId: string | null
   /** The membership version last applied to the row. */
   version: number

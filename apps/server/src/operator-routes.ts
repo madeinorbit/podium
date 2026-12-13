@@ -137,7 +137,7 @@ export interface OperatorRouteDeps {
   > &
     Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob' | 'statesOf'>>
   /** Present only with `PODIUM_SUPPORT_BREAK_GLASS=1`: the break-glass route (POD-8549). */
-  readonly supportGrants?: OperatorSupportGrants
+  readonly supportGrants?: OperatorSupportGrants | undefined
 }
 
 /** The longest break-glass grant, in hours (the identity package refuses longer ones too). */

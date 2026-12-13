@@ -931,7 +931,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       // and every request recorded on the trail. A tRPC request is recorded per procedure, by the
       // procedure middleware, which also applies each procedure's own rule.
       if (caller.kind === 'member' && caller.role === 'support') {
-        const admitted = supportEdgeAdmits(entry.path, request.method, upgrade)
+        const admitted = supportEdgeAdmits(entry.path, request.method, upgrade, routedPath(request))
         if (!admitted || entry.path !== '/trpc/') {
           await found.composition?.recordSupportAccess?.({
             grantId: caller.memberId,

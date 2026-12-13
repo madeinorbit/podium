@@ -9,11 +9,27 @@
  */
 import { MembershipRefused } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
-import type { BreakGlassAnswer, OperatorSupportGrants } from './operator-routes'
+import {
+  type BreakGlassAnswer,
+  type OperatorSupportGrants,
+  supportBreakGlassEnabled,
+} from './operator-routes'
 import { supportAccessRow } from './store/settings-audit'
 import type { SupportStaffOf } from './support-access'
 import type { DataComposition } from './workspace-composition'
 import type { WorkspaceHold } from './workspace-host'
+
+/**
+ * The operator's break-glass grants, or none: without `PODIUM_SUPPORT_BREAK_GLASS=1` the route is
+ * not registered, so its path answers 404 like any unknown one.
+ */
+export function operatorSupportGrants(
+  env: Readonly<Record<string, string | undefined>>,
+  host: { acquire(id: WorkspaceId, why: 'request'): Promise<WorkspaceHold<DataComposition>> },
+  supportStaff: SupportStaffOf | undefined,
+): OperatorSupportGrants | undefined {
+  return supportBreakGlassEnabled(env) ? breakGlassGrants(host, supportStaff) : undefined
+}
 
 export function breakGlassGrants(
   host: { acquire(id: WorkspaceId, why: 'request'): Promise<WorkspaceHold<DataComposition>> },

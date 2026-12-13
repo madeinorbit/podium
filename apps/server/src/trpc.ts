@@ -104,7 +104,7 @@ export interface Context {
    * A support member's request (POD-8549): records one call on the workspace's audit trail.
    * Present only when {@link principal} is a support member.
    */
-  supportAccess?: (route: string, outcome: 'applied' | 'refused') => Promise<void>
+  supportAccess?: ((route: string, outcome: 'applied' | 'refused') => Promise<void>) | undefined
 
   overrideScope?: boolean
   /**
