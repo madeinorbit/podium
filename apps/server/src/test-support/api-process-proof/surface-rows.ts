@@ -192,7 +192,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
     return {
       id: 'eff_81690000-0000-4000-8000-000000000006',
       kind: SESSION_INTERRUPT_KIND,
-      target: { kind: 'session', id: fixtures.otherSessionId },
+      target: { kind: 'session', id: fixtures.mailAgentId },
       input: {},
     }
   }
