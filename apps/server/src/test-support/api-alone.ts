@@ -1502,7 +1502,9 @@ export async function startApiAlone(
     }
     const c: ApiAloneProcess = {
       name: 'C',
-      route: ref.route(0),
+      get route() {
+        return ref.route(0)
+      },
       op: (op) => ref.apiAlone(0, op),
     }
 
@@ -1755,14 +1757,26 @@ export async function startApiAlone(
       apiOutput: () => world.output(A),
       async stopMachine() {
         await world.stop(M)
+        // The offline answers are checked on A alone. Give C the same machine-role
+        // restart before resuming differential writes: boot reconciliation and the
+        // daemon's restated inventory must not run only in A's world.
+        if (opts.surfaceFixtures) await ref.stop(0)
       },
       async startMachine() {
         await world.start(M)
+        if (opts.surfaceFixtures) await ref.start(0)
         // M's holder id is new: the router's table names the process that holds it now.
         if (router !== undefined) router.setPools(await routerPools())
         machineSocket = await linkDaemon(world, M, daemon, machineDaemon, receiveCommands)
         sockets.push(machineSocket)
         await linkTargetDaemon()
+        if (opts.surfaceFixtures) {
+          sockets.push(await linkDaemon(ref, 0, daemon, referenceDaemon, receiveCommands))
+          if (targetDaemon)
+            sockets.push(
+              await linkDaemon(ref, 0, targetDaemon, targetReferenceDaemon, receiveCommands),
+            )
+        }
       },
       directRoute: (which) => world.route(which === 'A' ? A : which === 'B' ? B : M),
       async stopApi() {
