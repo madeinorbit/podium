@@ -18,7 +18,7 @@ export function recordSurfaceInput(name: string, fixtures: ApiAloneFixtures): un
   const user = asUserId(fixtures.userId)
   switch (name) {
     case 'records.agentProfile.create':
-      return { id: PROFILE_ID, fields: { name: 'Surface generic profile' } }
+      return { id: PROFILE_ID, fields: { name: 'api-proof-profile' } }
     case 'records.agentProfile.edit':
       return { id: PROFILE_ID, patch: { description: 'Edited surface generic profile' } }
     case 'records.agentProfile.remove':
@@ -52,9 +52,9 @@ export function recordSurfaceInput(name: string, fixtures: ApiAloneFixtures): un
     case 'records.tabOrder.remove':
       return { id: tabOrderRowId(user, '/core-test') }
     case 'records.userLayout.edit':
-      return { id: layoutRowId(user, 'podium.panelMode'), patch: { value: 'native' } }
+      return { id: layoutRowId(user, 'panelMode'), patch: { value: 'native' } }
     case 'records.userLayout.remove':
-      return { id: layoutRowId(user, 'podium.panelMode') }
+      return { id: layoutRowId(user, 'panelMode') }
     case 'records.userPreferences.edit':
       return { id: userPreferencesRowId(user), patch: { 'roles.coding.model': 'auto' } }
     case 'records.instancePreferences.edit':
@@ -72,9 +72,9 @@ export function recordSurfaceInput(name: string, fixtures: ApiAloneFixtures): un
           }
         : undefined
     case 'layout.set':
-      return { values: { 'podium.panelMode': 'native' } }
+      return { values: { panelMode: 'native' } }
     case 'layout.clear':
-      return { keys: ['podium.panelMode'] }
+      return { keys: ['panelMode'] }
     default:
       return undefined
   }
