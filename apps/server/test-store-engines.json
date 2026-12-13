@@ -99,7 +99,6 @@
   },
   "pending": [],
   "beyondStoreShard": {
-    "apps/server/src/support-access.test.ts": "Support grants (POD-8549): their expiry, end and refusals must hold on Postgres and SQLite alike.",
     "apps/server/src/admin-audit-filters.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/admin-audit-projection.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/admin-routes.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
@@ -397,6 +396,7 @@
     "apps/server/src/store.tenant-feed.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/store.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/stored-bytes-upload.test.ts": "Member upload reservations, parallel acceptance and abandoned-byte release must hold on SQLite and Postgres (POD-8442).",
+    "apps/server/src/support-access.test.ts": "Support grants (POD-8549): their expiry, end and refusals must hold on Postgres and SQLite alike.",
     "apps/server/src/sync-feed.statement-count.test.ts": "The sync feed's statement pins (hello, bootstrap and delta, in process and on the sync worker), the same counts on both engines (POD-6989, POD-6991, POD-6994).",
     "apps/server/src/sync-worker/producer.engines.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/sync-worker/producer.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
