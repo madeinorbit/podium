@@ -1111,7 +1111,7 @@ function committedSourceExport(binding: SessionBindingRecord): boolean {
 
 /**
  * A committed source no longer delivers native receipts: its attempt has ended
- * and its observations have passed to a new machine incarnation. Keep their
+ * and execution has moved to a new machine incarnation. Keep the observations'
  * evidence, but retire delivery markers stamped for this source and generation.
  * Untagged, foreign or newer evidence still needs its ordinary resolution.
  * Also used read-only for exports written before source commit did this (POD-8780).
