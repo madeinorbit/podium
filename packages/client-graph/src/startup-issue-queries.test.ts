@@ -8,8 +8,15 @@ const issue = (id: string, patch: object = {}): RowRecord => ({
   kind: 'issue',
   id,
   value: {
-    id, title: id, seq: 1, repoId: 'repo', repoPath: '/synthetic',
-    audience: 'human', stage: 'in_progress', createdAt: stamp, updatedAt: stamp,
+    id,
+    title: id,
+    seq: 1,
+    repoId: 'repo',
+    repoPath: '/synthetic',
+    audience: 'human',
+    stage: 'in_progress',
+    createdAt: stamp,
+    updatedAt: stamp,
     ...patch,
   } as never,
 })
@@ -22,15 +29,22 @@ it('adopts issue query roots in bootstrap batches without replaying resident fac
   const borrow = vi.spyOn(index, 'forkIssueQuestions').mockImplementation(() => {
     const questions = fork()
     const set = questions.set.bind(questions)
-    questions.set = (...args) => { replay(); set(...args) }
+    questions.set = (...args) => {
+      replay()
+      set(...args)
+    }
     return questions
   })
   pool.apply({ type: 'replace', rows: [issue('root')] })
   let children: unknown
-  const stop = autorun(() => { children = pool.queries.issueChildCounts('root') })
-  const batch = Array.from({ length: 128 }, (_, at) => issue(`child-${at}`, { parentId: 'root', seq: at + 2 }))
+  const stop = autorun(() => {
+    children = pool.queries.issueChildCounts('root')
+  })
+  const batch = Array.from({ length: 128 }, (_, at) =>
+    issue(`child-${at}`, { parentId: 'root', seq: at + 2 }),
+  )
   let during: unknown
-  const stopTable = observe(pool.tables.issue, change => {
+  const stopTable = observe(pool.tables.issue, (change) => {
     if (change.name === 'child-0') during = pool.queries.issueChildCounts('root')
   })
   try {
@@ -40,17 +54,32 @@ it('adopts issue query roots in bootstrap batches without replaying resident fac
     expect(replay).not.toHaveBeenCalled()
     pool.apply({ type: 'update', rows: [issue('child-0', { parentId: 'root', stage: 'done' })] })
     expect(children).toEqual({ childCount: 128, childDoneCount: 1 })
-  } finally { stopTable(); stop(); borrow.mockRestore(); pool.dispose() }
+  } finally {
+    stopTable()
+    stop()
+    borrow.mockRestore()
+    pool.dispose()
+  }
 })
 
 it('keeps unpublished resident edits when more bootstrap issues arrive', () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
   pool.apply({ type: 'replace', rows: [issue('root')] })
-  runInAction(() => pool.tables.issue.set('root', issue('root', { isDraftVessel: true, parentId: 'elsewhere' }).value as never))
+  runInAction(() =>
+    pool.tables.issue.set(
+      'root',
+      issue('root', { isDraftVessel: true, parentId: 'elsewhere' }).value as never,
+    ),
+  )
   try {
-    pool.apply({ type: 'update', rows: [issue('child', { parentId: 'root' })] }, { bootstrap: true })
+    pool.apply(
+      { type: 'update', rows: [issue('child', { parentId: 'root' })] },
+      { bootstrap: true },
+    )
     expect(pool.queries.issueScope('root')?.draft).toBe(true)
     expect(pool.queries.issueChildCounts('elsewhere')).toEqual({ childCount: 1, childDoneCount: 0 })
     expect(pool.queries.issueChildCounts('root')).toEqual({ childCount: 1, childDoneCount: 0 })
-  } finally { pool.dispose() }
+  } finally {
+    pool.dispose()
+  }
 })

@@ -1333,8 +1333,7 @@ export class ReaderQueries {
     this.effectiveIssues = index.forkIssueQuestions()
     this.effectiveIdentitySource = index
     this.effectiveIssueIdentities = index.forkIssueIdentities()
-    for (const [id, prefix] of this.repoOverrides)
-      this.effectiveIssueIdentities.setRepo(id, prefix)
+    for (const [id, prefix] of this.repoOverrides) this.effectiveIssueIdentities.setRepo(id, prefix)
   }
   publish(event: RowSourceEvent): void {
     const index = this.index()
