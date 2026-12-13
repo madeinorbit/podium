@@ -348,7 +348,7 @@ it('releases temporary observers in bounded turns after the completed view commi
 
 it('limits rich field preparation to the viewport subtree', async () => {
   const child = issue('child')
-  child.value = { ...child.value as object, parentId: 'task-0', audience: 'agent' } as never
+  child.value = { ...(child.value as object), parentId: 'task-0' } as never
   const f = fixture([...rows(), child])
   const handle = f.open()
   await handle.startup!.finish()
