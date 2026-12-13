@@ -78,7 +78,7 @@ export async function ensureLocalIdentity(store: SessionStore, workspace: Worksp
             ...storedLink,
             kind: 'invitation',
             memberId: invite.memberId,
-            role: target ? legacyRole(target.role) : invite.role,
+            role: legacyRole(target?.role ?? invite.role),
             email:
               invite.email ??
               (invite.memberId ? (membersById.get(invite.memberId)?.email ?? null) : null),
