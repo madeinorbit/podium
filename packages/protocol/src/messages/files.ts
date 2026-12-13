@@ -88,9 +88,11 @@ export function assetTypeForExtension(ext: string): string | undefined {
 // The daemon sniffs unlisted files for binary data. Artifact snapshots also
 // distinguish Markdown from plain text. Never reflect supplied MIME parameters.
 const assetTypes = new Map(
-  [...Object.values(ASSET_CONTENT_TYPES), 'application/octet-stream', 'text/markdown; charset=utf-8'].map(
-    (type) => [type.split(';', 1)[0], type] as const,
-  ),
+  [
+    ...Object.values(ASSET_CONTENT_TYPES),
+    'application/octet-stream',
+    'text/markdown; charset=utf-8',
+  ].map((type) => [type.split(';', 1)[0], type] as const),
 )
 
 export function canonicalAssetType(value: string): string | undefined {

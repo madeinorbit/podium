@@ -32,7 +32,8 @@ export function rawFileHeaders(args: {
 }): Record<string, string> {
   const { cacheControl, download } = args
   const type = canonicalAssetType(args.contentType)
-  const inert = type && (INERT_TYPES.has(type) || type.startsWith('audio/') || type.startsWith('video/'))
+  const inert =
+    type && (INERT_TYPES.has(type) || type.startsWith('audio/') || type.startsWith('video/'))
   const interactive = !download && type === 'text/html; charset=utf-8'
   return {
     'content-type': type ?? 'text/plain; charset=utf-8',
@@ -61,6 +62,7 @@ function attachmentDisposition(name: string): string {
 /** The save-as name for a `?download=1` request, or undefined for an inline response. */
 export function downloadName(query: string | undefined, path: string): string | undefined {
   if (!query || query === '0' || query === 'false') return undefined
-  const base = path.endsWith('/') || path.endsWith(machinePathSeparator(path)) ? '' : machinePathBasename(path)
+  const base =
+    path.endsWith('/') || path.endsWith(machinePathSeparator(path)) ? '' : machinePathBasename(path)
   return base || 'download'
 }

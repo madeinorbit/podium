@@ -1,7 +1,7 @@
 import { useHttpOrigin } from '@podium/client-core/react'
 import type { FileScope } from '@podium/client-core/values'
 import { machinePathBasename } from '@podium/model'
-import { Maximize2, Minus, Plus, X } from 'lucide-react'
+import { FileText, Maximize2, Minus, Plus, X } from 'lucide-react'
 import { type JSX, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { DownloadFileButton } from './DownloadFileButton'
@@ -32,6 +32,12 @@ export function AssetFilePanel({
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
   const url = rawFileUrl({ httpOrigin: origin, scope, path })
+  // Chromium blocks its PDF plugin in a sandbox and Firefox can abort the
+  // navigation. Viewer detection only selects the UI. Never relax the sandbox.
+  const pdfFallback =
+    kind === 'pdf' &&
+    (!globalThis.navigator?.pdfViewerEnabled ||
+      /(?:Chrome|Chromium|Firefox)\//.test(navigator.userAgent))
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
   const [fit, setFit] = useState(true)
   const [zoom, setZoom] = useState(100)
@@ -59,8 +65,12 @@ export function AssetFilePanel({
           >
             {path}
           </span>
-          <OpenInBrowserButton scope={scope} path={path} dirty={false} />
-          <DownloadFileButton scope={scope} path={path} dirty={false} />
+          {!pdfFallback && (
+            <>
+              <OpenInBrowserButton scope={scope} path={path} dirty={false} />
+              <DownloadFileButton scope={scope} path={path} dirty={false} />
+            </>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -163,6 +173,17 @@ export function AssetFilePanel({
                 : { width: `${Math.round((dimensions.width * zoom) / 100)}px`, height: 'auto' }
             }
           />
+        </div>
+      ) : pdfFallback ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-4 text-center">
+          <FileText size={28} className="text-muted-foreground" aria-hidden="true" />
+          <p className="text-sm text-muted-foreground">
+            PDF preview is unavailable in this browser.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <OpenInBrowserButton scope={scope} path={path} dirty={false} showLabel />
+            <DownloadFileButton scope={scope} path={path} dirty={false} showLabel />
+          </div>
         </div>
       ) : kind === 'pdf' ? (
         <iframe

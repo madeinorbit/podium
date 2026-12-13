@@ -3,16 +3,18 @@ import { describe, expect, it } from 'vitest'
 import { downloadName, rawFileHeaders } from './raw-file-headers'
 
 describe('rawFileHeaders', () => {
-  it.each(['text/html; charset=utf-8', ' text/html', 'TEXT/HTML', ' Text/Html ; charset=other'])(
-    'keeps %s interactive only inside an opaque origin',
-    (contentType) => {
-      const h = rawFileHeaders({ contentType, cacheControl: 'no-cache' })
-      expect(h['content-type']).toBe('text/html; charset=utf-8')
-      expect(h['content-security-policy']).toMatch(/^sandbox allow-scripts/)
-      expect(h['content-security-policy']).not.toContain('allow-same-origin')
-      expect(h['x-content-type-options']).toBe('nosniff')
-    },
-  )
+  it.each([
+    'text/html; charset=utf-8',
+    ' text/html',
+    'TEXT/HTML',
+    ' Text/Html ; charset=other',
+  ])('keeps %s interactive only inside an opaque origin', (contentType) => {
+    const h = rawFileHeaders({ contentType, cacheControl: 'no-cache' })
+    expect(h['content-type']).toBe('text/html; charset=utf-8')
+    expect(h['content-security-policy']).toMatch(/^sandbox allow-scripts/)
+    expect(h['content-security-policy']).not.toContain('allow-same-origin')
+    expect(h['x-content-type-options']).toBe('nosniff')
+  })
 
   it.each([
     ['image/svg+xml', 'image/svg+xml'],
@@ -29,15 +31,20 @@ describe('rawFileHeaders', () => {
     expect(h['x-content-type-options']).toBe('nosniff')
   })
 
-  it.each(['application/pdf', 'audio/mpeg', 'video/mp4', 'image/png'])(
-    'preserves native viewing for %s with only canonical parameters',
-    (type) => {
-      const h = rawFileHeaders({ contentType: ` ${type.toUpperCase()}; extra=bad`, cacheControl: 'private' })
-      expect(h['content-type']).toBe(type)
-      expect(h['content-security-policy']).toBeUndefined()
-      expect(h['x-content-type-options']).toBe('nosniff')
-    },
-  )
+  it.each([
+    'application/pdf',
+    'audio/mpeg',
+    'video/mp4',
+    'image/png',
+  ])('preserves native viewing for %s with only canonical parameters', (type) => {
+    const h = rawFileHeaders({
+      contentType: ` ${type.toUpperCase()}; extra=bad`,
+      cacheControl: 'private',
+    })
+    expect(h['content-type']).toBe(type)
+    expect(h['content-security-policy']).toBeUndefined()
+    expect(h['x-content-type-options']).toBe('nosniff')
+  })
 
   it('always pins the type and forbids sniffing', () => {
     const h = rawFileHeaders({ contentType: 'image/png', cacheControl: 'immutable' })
@@ -63,11 +70,18 @@ describe('rawFileHeaders', () => {
   })
 })
 
-
-it.each(['/repo/site/index.html', String.raw`C:\repo\site\index.html`, 'C:/repo/site/index.html'])('machine paths: download uses the file basename for %s', path => {
+it.each([
+  '/repo/site/index.html',
+  String.raw`C:\repo\site\index.html`,
+  'C:/repo/site/index.html',
+])('machine paths: download uses the file basename for %s', (path) => {
   expect(downloadName('1', path)).toBe('index.html')
   expect(downloadName('false', path)).toBeUndefined()
 })
-it.each(['', '/repo/', 'C:\\repo\\'])('machine paths: empty download basename falls back for %s', path => {
+it.each([
+  '',
+  '/repo/',
+  'C:\\repo\\',
+])('machine paths: empty download basename falls back for %s', (path) => {
   expect(downloadName('1', path)).toBe('download')
 })

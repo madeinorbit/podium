@@ -24,11 +24,13 @@ export function OpenInBrowserButton({
   scope,
   path,
   dirty,
+  showLabel = false,
 }: {
   scope: FileScope
   path: string
   /** Warn when the tab would show the on-disk bytes, not what's in the editor. */
   dirty: boolean
+  showLabel?: boolean
 }): JSX.Element | null {
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
@@ -37,9 +39,13 @@ export function OpenInBrowserButton({
 
   return (
     <Button
-      render={<a href={url} target="_blank" rel="noopener noreferrer" />}
-      variant="ghost"
-      size="icon-xs"
+      nativeButton={false}
+      render={
+        // biome-ignore lint/a11y/useAnchorContent: Button supplies the children and accessible name.
+        <a href={url} target="_blank" rel="noopener noreferrer" />
+      }
+      variant={showLabel ? 'outline' : 'ghost'}
+      size={showLabel ? 'sm' : 'icon-xs'}
       aria-label="Open in browser"
       title="Open in browser"
       onClick={(event) => {
@@ -53,6 +59,7 @@ export function OpenInBrowserButton({
       }}
     >
       <ExternalLink size={14} />
+      {showLabel && 'Open in browser'}
     </Button>
   )
 }

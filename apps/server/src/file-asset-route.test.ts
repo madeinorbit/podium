@@ -209,22 +209,25 @@ describe('GET /files/asset: bytes as file.asset slices (POD-8194)', () => {
 
 describe('GET /files/asset: preview isolation', () => {
   const url = '/files/asset?sessionId=s&path=/repo/report.pdf'
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>document.title="unexpected"</script></svg>'
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>document.title="unexpected"</script></svg>'
 
-  it.each(['iframe', 'document', 'image', undefined])(
-    'blocks SVG scripts even with a PDF path and destination %s',
-    async (dest) => {
-      const server = app(machineWith(Buffer.from(svg), 'image/svg+xml'))
-      const headers = new Headers()
-      if (dest) headers.set('sec-fetch-dest', dest)
-      const res = await server.request(url, { headers })
-      expect(res.status).toBe(200)
-      expect(await res.text()).toBe(svg)
-      expect(res.headers.get('content-type')).toBe('image/svg+xml')
-      expect(res.headers.get('content-security-policy')).toBe('sandbox')
-      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
-    },
-  )
+  it.each([
+    'iframe',
+    'document',
+    'image',
+    undefined,
+  ])('blocks SVG scripts even with a PDF path and destination %s', async (dest) => {
+    const server = app(machineWith(Buffer.from(svg), 'image/svg+xml'))
+    const headers = new Headers()
+    if (dest) headers.set('sec-fetch-dest', dest)
+    const res = await server.request(url, { headers })
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(svg)
+    expect(res.headers.get('content-type')).toBe('image/svg+xml')
+    expect(res.headers.get('content-security-policy')).toBe('sandbox')
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  })
 
   it('checks the returned type on the actual PDF request, including ranges', async () => {
     const server = app(machineWith(Buffer.from(svg), 'image/svg+xml'))

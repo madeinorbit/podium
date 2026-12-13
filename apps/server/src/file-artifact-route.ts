@@ -152,7 +152,10 @@ export function registerArtifactRoute(
       discard(r.body)
       return c.body(null, 416, { 'content-range': `bytes */${r.size}` })
     }
-    if (c.req.query('preview') === 'pdf' && canonicalAssetType(r.contentType) !== 'application/pdf') {
+    if (
+      c.req.query('preview') === 'pdf' &&
+      canonicalAssetType(r.contentType) !== 'application/pdf'
+    ) {
       discard(r.body)
       return c.text('This file cannot be previewed as a PDF.', 415)
     }

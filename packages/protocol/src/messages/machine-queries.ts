@@ -492,12 +492,15 @@ export const MACHINE_QUERY_KINDS = {
     ]),
     answer: z.object({
       size: z.number().int().nonnegative(),
-      contentType: z.string().max(128).transform((value, ctx) => {
-        const type = canonicalAssetType(value)
-        if (type) return type
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Unsupported asset content type' })
-        return z.NEVER
-      }),
+      contentType: z
+        .string()
+        .max(128)
+        .transform((value, ctx) => {
+          const type = canonicalAssetType(value)
+          if (type) return type
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Unsupported asset content type' })
+          return z.NEVER
+        }),
       dataBase64: z.string(),
     }),
     maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,

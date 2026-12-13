@@ -151,7 +151,10 @@ export function registerAssetRoute(app: Hono, readerOf: (request: Request) => As
 
     // Check the actual GET (including each range), not a separate probe whose
     // answer could differ from the bytes that reach the frame.
-    if (c.req.query('preview') === 'pdf' && canonicalAssetType(first.contentType) !== 'application/pdf') {
+    if (
+      c.req.query('preview') === 'pdf' &&
+      canonicalAssetType(first.contentType) !== 'application/pdf'
+    ) {
       return c.text('This file cannot be previewed as a PDF.', 415)
     }
 
