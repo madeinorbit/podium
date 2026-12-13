@@ -108,6 +108,7 @@ import {
 import { registerEffectCommands } from './modules/effects/sync-write'
 import { assetRootMachine, listMachineDir, readAssetSlice } from './modules/files/asset-query'
 import { blobDeletionsFor } from './modules/files/delete-blobs-later'
+import { storedByteUploads } from './modules/files/stored-bytes'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
@@ -889,7 +890,13 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     settingChanged: async (machineId) =>
       await nudgeMachine(store, machineId, MACHINE_SETTINGS_NUDGE),
   })
+  const uploadBytes = storedByteUploads(
+    store.workspaceId,
+    store.database.workspaceLifecycle,
+    parts.workspaceLimits,
+  )
   const issueArtifacts = new IssueArtifactStore({
+    uploadBytes,
     files: parts.files,
     deletions: blobDeletionsFor(store, parts.files),
     uploads: store.artifactUploads,
@@ -922,6 +929,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     },
   })
   const pendingUploads = new PendingUploadStore({
+    uploadBytes,
     files: parts.files,
     deletions: blobDeletionsFor(store, parts.files),
     records: store.pendingUploads,

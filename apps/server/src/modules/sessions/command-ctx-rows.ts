@@ -144,12 +144,18 @@ export async function sessionCommandCtxOnRows(
       ),
     attachDraftArtifacts: async (issueId, artifacts) => {
       for (const artifact of artifacts) {
-        await issues.crud.panelArtifactUpload(writerFor('attachDraftArtifacts'), issueId, artifact)
+        await issues.crud.panelArtifactUpload(
+          writerFor('attachDraftArtifacts'),
+          issueId,
+          artifact,
+          principal.kind === 'user',
+        )
       }
     },
     discardUnlaunchedDraft: async (issueId) =>
       await issues.attention.discardUnlaunchedDraft(issueId),
-    holdUpload: async (input) => await services.pendingUploads.put(input),
+    holdUpload: async (input) =>
+      await services.pendingUploads.put({ ...input, memberStarted: principal.kind === 'user' }),
     claimUploads: async (issueId, input) =>
       await issues.crud.panelChatUploadsClaim(writerFor('claimUploads'), issueId, input),
     uploadsAtRest: async (issueId, input) =>

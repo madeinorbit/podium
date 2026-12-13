@@ -240,6 +240,7 @@ const deleteUpload = prepared((db, t) =>
   db
     .delete(t.pendingUploads)
     .where(inWorkspace(t.pendingUploads, eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id'))))
+    .returning({ size: t.pendingUploads.size, claimedIssueId: t.pendingUploads.claimedIssueId })
     .prepare(),
 )
 
@@ -247,6 +248,7 @@ const deleteUploadBatch = preparedFamily((db, t, size: number) =>
   db
     .delete(t.pendingUploads)
     .where(inWorkspace(t.pendingUploads, inListOf(t.pendingUploads.id, size, 'ids')))
+    .returning({ size: t.pendingUploads.size, claimedIssueId: t.pendingUploads.claimedIssueId })
     .prepare(),
 )
 
@@ -420,8 +422,9 @@ export class PendingUploadsRepository {
   }
 
   /** Forget one upload (swept); a missing row is fine. */
-  async delete(id: string): Promise<void> {
-    await deleteUpload(this.db).run({ id })
+  async delete(id: string): Promise<number> {
+    const row = await deleteUpload(this.db).get({ id })
+    return row?.claimedIssueId === null ? row.size : 0
   }
 
   /**
@@ -432,10 +435,11 @@ export class PendingUploadsRepository {
     return (await uploadsAfter(this.db).all({ after, limit })).map(fromStored)
   }
 
-  async deleteBatch(ids: readonly string[]): Promise<void> {
-    if (!ids.length) return
+  async deleteBatch(ids: readonly string[]): Promise<number> {
+    if (!ids.length) return 0
     const size = inListSize(ids.length)
-    await deleteUploadBatch(this.db, size).run(inListValues(ids, size, 'ids'))
+    const rows = await deleteUploadBatch(this.db, size).all(inListValues(ids, size, 'ids'))
+    return rows.reduce((bytes, row) => bytes + (row.claimedIssueId === null ? row.size : 0), 0)
   }
 
   async oldestCreatedAt(): Promise<number | undefined> {

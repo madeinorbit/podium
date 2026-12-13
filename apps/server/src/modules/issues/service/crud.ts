@@ -135,6 +135,7 @@ export interface ArtifactAddInput {
 
 /** An artifact-add checked and resolved, before any byte moves (POD-6420). */
 export interface ArtifactAddPlan {
+  memberStarted?: boolean
   issueId: IssueId
   seq: number
   /** The checkout the daemon reads from. */
@@ -461,6 +462,7 @@ export class IssueCrudModule {
       issueId: row.id,
       seq: row.seq,
       root,
+      memberStarted: opts?.actorSessionId === undefined,
       ...(machineId ? { machineId } : {}),
       sourcePath,
       ...(extraPaths?.length ? { extraPaths } : {}),
@@ -486,6 +488,7 @@ export class IssueCrudModule {
         message: 'permanent issue artifact storage is unavailable',
       })
     const snap = await store.snapshot({
+      memberStarted: plan.memberStarted,
       issueId: plan.issueId,
       root: plan.root,
       ...(plan.machineId ? { machineId: plan.machineId } : {}),
@@ -571,7 +574,11 @@ export class IssueCrudModule {
    * write: nothing synced changes and nothing shows until a `commit` publishes
    * the staged upload (an `issue.artifactPublish` record). Takes no writer.
    */
-  async stageArtifactUpload(id: string, packet: ArtifactUploadPacket): Promise<IssueProjection> {
+  async stageArtifactUpload(
+    id: string,
+    packet: ArtifactUploadPacket,
+    memberStarted = true,
+  ): Promise<IssueProjection> {
     if (packet.action === 'commit') {
       throw new IssueRefusal('an upload commit publishes through an issue.artifactPublish record')
     }
@@ -579,7 +586,7 @@ export class IssueCrudModule {
     const artifacts = this.store.deps.artifacts
     if (!artifacts?.transfer)
       throw new IssueRefusal('direct artifact uploads are unavailable on this server')
-    await artifacts.transfer(row.id, packet)
+    await artifacts.transfer(row.id, packet, memberStarted)
     return await this.store.projection(await this.store.rowOrThrow(row.id))
   }
 
@@ -630,6 +637,7 @@ export class IssueCrudModule {
     writer: IssueWriter,
     id: string,
     input: { id: string; filename: string; dataBase64: string },
+    memberStarted = true,
   ): Promise<IssueProjection> {
     const row = await this.store.rowOrThrow(await this.store.resolveRef(id))
     const store = this.store.deps.artifacts
@@ -640,6 +648,7 @@ export class IssueCrudModule {
       })
     if (!/^[A-Za-z0-9._-]+$/.test(input.id)) throw new IssueRefusal('invalid draft artifact id')
     const snap = await store.upload({
+      memberStarted,
       issueId: row.id,
       filename: input.filename,
       dataBase64: input.dataBase64,

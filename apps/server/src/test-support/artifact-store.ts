@@ -36,10 +36,18 @@ export function memoryArtifactUploads(): ArtifactUploadState {
       return true
     },
     async delete(issueId, uploadId) {
+      const bytes = rows.get(id(issueId, uploadId))?.received.reduce((sum, n) => sum + n, 0) ?? 0
       rows.delete(id(issueId, uploadId))
+      return bytes
     },
     async deleteIssue(issueId) {
-      for (const [key, row] of rows) if (row.issueId === issueId) rows.delete(key)
+      let bytes = 0
+      for (const [key, row] of rows)
+        if (row.issueId === issueId) {
+          bytes += row.received.reduce((sum, n) => sum + n, 0)
+          rows.delete(key)
+        }
+      return bytes
     },
     async createdBefore(before, limit): Promise<ArtifactUploadRef[]> {
       return [...rows.values()]

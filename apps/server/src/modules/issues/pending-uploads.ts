@@ -4,6 +4,7 @@ import type { IssueId, UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { PendingUploadRow, PendingUploadsRepository } from '../../store/pending-uploads'
 import { type BlobDeletions, immediateBlobDeletions } from '../files/immediate-blob-deletions'
+import { putUpload, type UploadBytes } from '../files/stored-bytes'
 import { artifactContentType } from './artifact-store'
 
 /**
@@ -59,6 +60,7 @@ export interface PendingUploadStoreOptions {
   /** This workspace's `pending_uploads` rows. */
   records: PendingUploadRecords
   deletions?: BlobDeletions
+  uploadBytes?: UploadBytes
   now?: () => number
 }
 
@@ -89,12 +91,14 @@ export class PendingUploadStore {
   private readonly records: PendingUploadRecords
   private readonly now: () => number
   private readonly deletions: BlobDeletions
+  private readonly uploadBytes: UploadBytes | undefined
 
   constructor(options: PendingUploadStoreOptions) {
     this.files = options.files
     this.records = options.records
     this.now = options.now ?? Date.now
     this.deletions = options.deletions ?? immediateBlobDeletions(options.files)
+    this.uploadBytes = options.uploadBytes
   }
 
   /** Where the upload's bytes are; what a claim copies from and a relinquish back to. */
@@ -111,6 +115,8 @@ export class PendingUploadStore {
     filename: string
     mediaType: string
     bytes: Uint8Array
+    /** Trusted caller intent; agent output is never limited. */
+    memberStarted?: boolean
   }): Promise<PendingUploadMeta> {
     const meta: PendingUploadMeta = {
       id: randomUUID(),
@@ -130,11 +136,19 @@ export class PendingUploadStore {
         message: `the file name ${meta.entry} is too long to store`,
       })
     }
-    await this.files.put(key, input.bytes, { contentType: artifactContentType(meta.entry) })
+    await putUpload(
+      this.files,
+      this.uploadBytes,
+      key,
+      input.bytes,
+      { contentType: artifactContentType(meta.entry) },
+      input.memberStarted,
+    )
     try {
       await this.records.insert(meta)
     } catch (error) {
       await this.deletions.delete([key]).catch(() => {})
+      await this.uploadBytes?.releaseUploadBytes(meta.size)
       throw error
     }
     return meta
@@ -165,6 +179,7 @@ export class PendingUploadStore {
     return await this.deletions.transact(async () => {
       if (!(await this.records.deleteUnclaimed(id, ownerUserId))) return false
       await this.deletions.delete([this.fileKey(meta)])
+      await this.uploadBytes?.releaseUploadBytes(meta.size)
       return true
     })
   }
@@ -191,7 +206,8 @@ export class PendingUploadStore {
         try {
           await this.deletions.transact(async () => {
             if (key !== undefined) await this.deletions.delete([key])
-            await this.records.delete(upload.id)
+            const bytes = await this.records.delete(upload.id)
+            await this.uploadBytes?.releaseUploadBytes(bytes)
           })
           removed += 1
         } catch {

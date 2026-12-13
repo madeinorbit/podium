@@ -103,7 +103,8 @@ export async function sessionCommandCtx(
   }
   const principal = await sessionPrincipal(live, capability)
   const deps: SessionCommandDeps = {
-    holdUpload: async (input) => await services.pendingUploads.put(input),
+    holdUpload: async (input) =>
+      await services.pendingUploads.put({ ...input, memberStarted: principal.kind === 'user' }),
     claimUploads: async (issueId, input) =>
       await issues.crud.panelChatUploadsClaim(writerFor('claimUploads'), issueId, input),
     uploadsAtRest: async (issueId, input) =>

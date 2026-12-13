@@ -55,6 +55,7 @@ import type { z } from 'zod'
 import { isUnexpectedFailure } from '../../client-error-diagnostics'
 import { clientRefusalCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
+import { LimitsUnavailable, type PlanLimitBody, PlanLimitReached } from '../../plan-limits'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { defineEffectKind } from '../effects/kinds'
@@ -96,6 +97,14 @@ const failed = (code: string, message: string): EffectOutcome => ({
 
 function failedOf(error: unknown): EffectOutcome {
   const message = error instanceof Error ? error.message : String(error)
+  if (error instanceof PlanLimitReached) {
+    return {
+      status: 'failed',
+      error: { code: error.code, message },
+      result: { planLimit: error.body() },
+    }
+  }
+  if (error instanceof LimitsUnavailable) return failed(error.code, message)
   if (isIssueRefusal(error)) return failed(REFUSED, message)
   if (isIssueNotFound(error)) return failed(NOT_FOUND, message)
   // A fault tRPC wrapped stays a fault: rebuilt as a coded error its text
@@ -488,6 +497,13 @@ function settledOrThrow(id: string, row: EffectRow | undefined): void {
     case 'failed': {
       const code = row.error?.code ?? 'failed'
       const message = row.error?.message ?? 'issues.panelApply failed'
+      if (code === 'limits_unavailable') throw new LimitsUnavailable()
+      if (code === 'plan_limit_reached') {
+        const body = (row.result as { planLimit?: PlanLimitBody } | undefined)?.planLimit
+        if (body?.limit === 'storedBytes') {
+          throw new PlanLimitReached(body.limit, body.allowed, body.current, body.upgradeUrl)
+        }
+      }
       if (code === REFUSED) throw new IssueRefusal(message)
       if (code === NOT_FOUND) throw new TRPCError({ code: 'NOT_FOUND', message })
       // A stored internal error is a fault, whatever an older run wrote with it.

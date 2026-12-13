@@ -31,6 +31,7 @@ import { TRPCError } from '@trpc/server'
 import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
 import type { AssetSlice } from '../files/asset-query'
 import { type BlobDeletions, immediateBlobDeletions } from '../files/immediate-blob-deletions'
+import { putUpload, type UploadBytes } from '../files/stored-bytes'
 
 /**
  * Permanent artifact snapshot store (#441), on the workspace's
@@ -120,6 +121,8 @@ export interface ArtifactSnapshot {
 }
 
 export interface ArtifactSnapshotInput {
+  /** Trusted caller intent; a running agent's output is never limited. */
+  memberStarted?: boolean
   issueId: IssueId
   root: string
   machineId?: MachineId
@@ -141,6 +144,7 @@ export interface PublishedUpload {
 }
 
 export interface ArtifactUploadInput {
+  memberStarted?: boolean
   issueId: IssueId
   filename: string
   dataBase64: string
@@ -177,6 +181,7 @@ export interface IssueArtifactStoreOptions {
   /** This workspace's `artifact_uploads` rows. */
   uploads: ArtifactUploadState
   deletions?: BlobDeletions
+  uploadBytes?: UploadBytes
   /**
    * How a snapshot reaches a machine. Absent in a store that only reads and stages (the read
    * route of an `api` process, the upload move job): adding an artifact from a machine path
@@ -340,6 +345,7 @@ export class IssueArtifactStore {
   private readonly rpc: ArtifactRpc | undefined
   private readonly now: () => number
   private readonly deletions: BlobDeletions
+  private readonly uploadBytes: UploadBytes | undefined
 
   constructor(options: IssueArtifactStoreOptions) {
     this.files = options.files
@@ -347,6 +353,7 @@ export class IssueArtifactStore {
     this.rpc = options.rpc
     this.now = options.now ?? Date.now
     this.deletions = options.deletions ?? immediateBlobDeletions(options.files)
+    this.uploadBytes = options.uploadBytes
   }
 
   /** The machine side of a snapshot; a store built without one refuses to add from a machine. */
@@ -365,6 +372,7 @@ export class IssueArtifactStore {
   async transfer(
     issueId: IssueId,
     raw: ArtifactUploadPacket,
+    memberStarted = true,
   ): Promise<{ snapshot: ArtifactSnapshot; path: string; title?: string } | undefined> {
     const packet = ArtifactUploadPacket.parse(raw)
     if (!ID_RE.test(issueId)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'bad issue ref' })
@@ -376,7 +384,7 @@ export class IssueArtifactStore {
         await this.beginUpload(issueId, packet)
         return
       case 'chunk':
-        await this.acceptChunk(issueId, packet)
+        await this.acceptChunk(issueId, packet, memberStarted)
         return
       case 'commit': {
         const row = await this.uploads.get(issueId, packet.uploadId)
@@ -420,6 +428,7 @@ export class IssueArtifactStore {
   private async acceptChunk(
     issueId: IssueId,
     packet: Extract<ArtifactUploadPacket, { action: 'chunk' }>,
+    memberStarted: boolean,
   ): Promise<void> {
     const bytes = Buffer.from(packet.dataBase64, 'base64')
     if (
@@ -452,7 +461,7 @@ export class IssueArtifactStore {
         return
       }
       if (bytes.length === 0) return
-      await this.putChunk(key, bytes)
+      await this.putChunk(key, bytes, memberStarted)
       const next = [...row.received]
       next[member] = packet.offset + bytes.length
       if (await this.uploads.advance(issueId, packet.uploadId, row.received, next)) return
@@ -464,14 +473,18 @@ export class IssueArtifactStore {
     })
   }
 
-  private async putChunk(key: BlobKey, bytes: Buffer): Promise<void> {
+  private async putChunk(key: BlobKey, bytes: Buffer, memberStarted: boolean): Promise<void> {
+    // A replay at the limit needs no room and makes no second reservation.
+    if (await this.files.head(key)) {
+      await this.assertSameChunk(key, bytes)
+      return
+    }
     if (!this.files.conditionalWrites) {
-      if (await this.files.head(key)) await this.assertSameChunk(key, bytes)
-      else await this.files.put(key, bytes)
+      await putUpload(this.files, this.uploadBytes, key, bytes, undefined, memberStarted)
       return
     }
     try {
-      await this.files.put(key, bytes, { ifAbsent: true })
+      await putUpload(this.files, this.uploadBytes, key, bytes, { ifAbsent: true }, memberStarted)
     } catch (error) {
       // Another process kept the chunk's key busy past the store's wait: nothing
       // was written, so the packet is sent again, as after a lost row advance.
@@ -615,8 +628,9 @@ export class IssueArtifactStore {
   /** Delete an upload's staging, then its row. */
   private async discardUpload(issueId: IssueId, uploadId: string): Promise<void> {
     await this.deletions.transact(async () => {
-      await this.uploads.delete(issueId, uploadId)
+      const bytes = await this.uploads.delete(issueId, uploadId)
       await this.deletePrefix(uploadPrefix(issueId, uploadId))
+      await this.uploadBytes?.releaseUploadBytes(bytes)
     })
   }
 
@@ -635,6 +649,7 @@ export class IssueArtifactStore {
     if (o.artifactId) await this.deletePrefix(prefix)
     const machine = o.machineId ? { machineId: o.machineId } : {}
     const abs = (p: string) => resolveMachinePath(o.root, p)
+    let bundleBytes = 0
     try {
       // Resolve the pull plan: [absolute source path, relpath inside the bundle].
       let plan: Array<{ src: string; rel: string; sourcePath: string }>
@@ -666,7 +681,6 @@ export class IssueArtifactStore {
           message: `artifact bundle has ${plan.length} files (cap ${ARTIFACT_FILE_COUNT_CAP})`,
         })
       }
-      let bundleBytes = 0
       const files: ArtifactManifestFile[] = []
       for (const { src, rel } of plan) {
         const size = await this.pullFile(
@@ -674,6 +688,7 @@ export class IssueArtifactStore {
           src,
           storableMemberKey(o.issueId, artifactId, rel),
           rel,
+          o.memberStarted,
         )
         bundleBytes += size
         if (bundleBytes > ARTIFACT_BUNDLE_CAP_BYTES) {
@@ -692,6 +707,7 @@ export class IssueArtifactStore {
       }
     } catch (err) {
       await this.deletePrefix(prefix).catch(() => {})
+      await this.uploadBytes?.releaseUploadBytes(bundleBytes)
       throw err
     }
   }
@@ -720,9 +736,16 @@ export class IssueArtifactStore {
       })
     }
     const artifactId = asArtifactId(randomBytes(6).toString('hex'))
-    await this.files.put(storableMemberKey(o.issueId, artifactId, o.filename), bytes, {
-      contentType: artifactContentType(o.filename),
-    })
+    await putUpload(
+      this.files,
+      this.uploadBytes,
+      storableMemberKey(o.issueId, artifactId, o.filename),
+      bytes,
+      {
+        contentType: artifactContentType(o.filename),
+      },
+      o.memberStarted,
+    )
     return {
       artifactId,
       entry: o.filename,
@@ -844,6 +867,7 @@ export class IssueArtifactStore {
     srcAbs: string,
     key: BlobKey,
     rel: string,
+    memberStarted = true,
   ): Promise<number> {
     const rpc = this.machineRpc()
     let offset = 0
@@ -878,7 +902,14 @@ export class IssueArtifactStore {
         if (offset >= total) controller.close()
       },
     })
-    const written = await this.files.put(key, body, { contentType: artifactContentType(rel) })
+    const written = await putUpload(
+      this.files,
+      this.uploadBytes,
+      key,
+      body,
+      { contentType: artifactContentType(rel) },
+      memberStarted,
+    )
     return written.size
   }
 
@@ -917,9 +948,10 @@ export class IssueArtifactStore {
   async removeIssue(issueId: IssueId): Promise<void> {
     if (!ID_RE.test(issueId)) return
     await this.deletions.transact(async () => {
-      await this.uploads.deleteIssue(issueId)
+      const bytes = await this.uploads.deleteIssue(issueId)
       await this.deletePrefix(joinKey(ARTIFACTS, issueId))
       await this.deletePrefix(uploadsPrefix(issueId))
+      await this.uploadBytes?.releaseUploadBytes(bytes)
     })
   }
 

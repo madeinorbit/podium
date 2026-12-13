@@ -76,6 +76,7 @@ async function holdDraftArtifacts(
       filename: artifact.filename,
       mediaType: artifact.mimeType,
       bytes: new Uint8Array(Buffer.from(artifact.dataBase64, 'base64')),
+      memberStarted: principal.kind === 'user',
     })
     held.push({ id: artifact.id, uploadId: upload.id })
   }

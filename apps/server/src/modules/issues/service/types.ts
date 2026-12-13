@@ -421,6 +421,7 @@ export interface IssueDeps {
     /** Publish a staged CLI upload under a given id (POD-6420). */
     publishUpload?: import('../artifact-store').IssueArtifactStore['publishUpload']
     snapshot(o: {
+      memberStarted?: boolean
       issueId: IssueId
       root: string
       machineId?: MachineId
@@ -434,7 +435,12 @@ export interface IssueDeps {
       files: { path: string; size: number }[]
       sourcePaths?: string[]
     }>
-    upload(o: { issueId: IssueId; filename: string; dataBase64: string }): Promise<{
+    upload(o: {
+      issueId: IssueId
+      filename: string
+      dataBase64: string
+      memberStarted?: boolean
+    }): Promise<{
       artifactId: ArtifactId
       entry: string
       files: { path: string; size: number }[]

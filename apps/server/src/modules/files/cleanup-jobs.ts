@@ -12,6 +12,7 @@ import {
 import { blobDeletionsFor, deleteBlobsLater } from './delete-blobs-later'
 import { fileJobStorage, filePassFenced } from './job-storage'
 import { ORPHAN_AUDIT_BATCH, OrphanAudit } from './orphan-audit'
+import { storedByteUploads } from './stored-bytes'
 
 const log = createLogger('server:file-cleanup')
 const BATCH = 100
@@ -54,8 +55,12 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
         }
         return await ctx.commit(
           async () => {
-            await store.pendingUploads.deleteBatch(rows.map((row) => row.id))
+            const bytes = await store.pendingUploads.deleteBatch(rows.map((row) => row.id))
             await deleteBlobsLater(store, store.workspaceId, keys)
+            await storedByteUploads(
+              store.workspaceId,
+              ctx.database.workspaceLifecycle,
+            ).releaseUploadBytes(bytes)
             const oldest = await store.pendingUploads.oldestCreatedAt()
             return at(oldest === undefined ? undefined : oldest + UPLOAD_MAX_AGE_MS)
           },
@@ -75,10 +80,14 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
         return await ctx.commit(
           async () => {
             if (row) {
-              await store.artifactUploads.delete(row.issueId, row.uploadId)
+              const bytes = await store.artifactUploads.delete(row.issueId, row.uploadId)
               await deleteBlobsLater(store, store.workspaceId, {
                 prefix: joinKey('artifacts', '.uploads', row.issueId, row.uploadId),
               })
+              await storedByteUploads(
+                store.workspaceId,
+                ctx.database.workspaceLifecycle,
+              ).releaseUploadBytes(bytes)
             }
             const oldest = await store.artifactUploads.oldestCreatedAt()
             return at(oldest === undefined ? undefined : oldest + UPLOAD_MAX_AGE_MS)

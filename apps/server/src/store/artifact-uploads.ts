@@ -124,6 +124,7 @@ const deleteUpload = prepared((db, t) =>
         eq(t.artifactUploads.uploadId, param(t.artifactUploads.uploadId, 'uploadId')),
       ),
     )
+    .returning({ receivedJson: t.artifactUploads.receivedJson })
     .prepare(),
 )
 
@@ -136,6 +137,7 @@ const deleteIssueUploads = prepared((db, t) =>
         eq(t.artifactUploads.issueId, param(t.artifactUploads.issueId, 'issueId')),
       ),
     )
+    .returning({ receivedJson: t.artifactUploads.receivedJson })
     .prepare(),
 )
 
@@ -249,13 +251,18 @@ export class ArtifactUploadsRepository {
   }
 
   /** Forget one upload (published, aborted or swept); a missing row is fine. */
-  async delete(issueId: IssueId, uploadId: string): Promise<void> {
-    await deleteUpload(this.db).run({ issueId, uploadId })
+  async delete(issueId: IssueId, uploadId: string): Promise<number> {
+    const row = await deleteUpload(this.db).get({ issueId, uploadId })
+    return row === undefined ? 0 : decodeReceived(row.receivedJson).reduce((sum, n) => sum + n, 0)
   }
 
   /** Forget every upload of an issue (hard issue deletion). */
-  async deleteIssue(issueId: IssueId): Promise<void> {
-    await deleteIssueUploads(this.db).run({ issueId })
+  async deleteIssue(issueId: IssueId): Promise<number> {
+    const rows = await deleteIssueUploads(this.db).all({ issueId })
+    return rows.reduce(
+      (bytes, row) => bytes + decodeReceived(row.receivedJson).reduce((sum, n) => sum + n, 0),
+      0,
+    )
   }
 
   /**

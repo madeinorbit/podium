@@ -941,7 +941,11 @@ const defs = {
       if (input.op === 'artifact-upload') {
         if (!input.upload) throw new IssueRefusal('artifact-upload requires an upload packet')
         if (input.upload.action !== 'commit') {
-          return await ctx.crud.stageArtifactUpload(input.id, input.upload)
+          return await ctx.crud.stageArtifactUpload(
+            input.id,
+            input.upload,
+            ctx.caller.capability.actorSessionId === undefined,
+          )
         }
       }
       // Inline: an artifact op in a dispatcher a test builds by hand, with no
