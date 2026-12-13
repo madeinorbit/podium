@@ -216,6 +216,19 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     )
     await store.repos.addRepo(sourceRepo, sourceId, originUrl)
     await store.repos.addRepo(targetRepo, targetId, originUrl)
+    if (process.env.PODIUM_E2E_HANDOFF_BROWSER === '1') {
+      // The menu reads reported checkout records. Register through the normal
+      // service too so each real daemon learns its roots and reports its git trees.
+      for (const [repo, machineId] of [[sourceRepo, sourceId], [targetRepo, targetId]] as const) {
+        await services.repos.add(issues.reports.store.serverWriter, repo, machineId)
+      }
+      expect(await services.repos.rescanUsable(() => true)).toEqual([])
+      await waitFor(
+        async () => (await store.checkouts.ofMachine(sourceId)).some((checkout) => checkout.path === worktree),
+        15_000,
+        'source daemon reports the movable worktree',
+      )
+    }
     const repos = await store.repos.listRepos()
     expect(repos.find((repo) => repo.machineId === targetId)?.repoId).toBe(
       repos.find((repo) => repo.machineId === sourceId)?.repoId,
