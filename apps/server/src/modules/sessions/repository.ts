@@ -63,6 +63,15 @@ import {
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import type { SessionView } from './view'
 
+/** The fields a row-only stop writes (`stopSessionRows`), all of machine-owned columns. */
+const STOP_FIELDS = [
+  'status',
+  'exitCode',
+  'stoppedAt',
+  'stopReason',
+  'lastActiveAt',
+] as const satisfies readonly (keyof SessionDurableState & SessionsColumn)[]
+
 const log = createLogger('server:sessions')
 
 /** Whether two offers are the same one: its stamp and its content. */
@@ -1066,6 +1075,29 @@ export class SessionRepository {
    * installed the same way, so the machine's own clears (the next turn, the person's send) see
    * the offer a request set.
    */
+  /**
+   * THE COLUMNS A STOP WROTE BY ROW, INSTALLED BY A RUN'S HAND-OVER (POD-8667). A stop parks the
+   * row by one statement (`stop-rows.ts`), in any process; the follower drops a running copy whose
+   * row was parked, but only at its next pass. A hand-over that finds the row parked while the copy
+   * still runs installs the stop's columns into the copy and its committed baseline first, as that
+   * pass would have read them, so the hand-over's own write is cut against the row: its `starting`
+   * and the stop fields a wake clears (`markResumed`) are written. The caller holds the session's
+   * write turn.
+   */
+  installStoppedRow(session: Session, row: SessionRow): void {
+    const id = session.sessionId
+    const from = rowDurableState(row, session.ownerUserId)
+    if (!from) return
+    const install = (state: SessionDurableState): SessionDurableState => {
+      const next = { ...state } as Record<string, unknown>
+      for (const field of STOP_FIELDS) next[field] = from[field]
+      return next as unknown as SessionDurableState
+    }
+    session.installDurableState(install(session.captureDurableState()))
+    const committed = this.capturedSessionStates.get(id)
+    if (committed) this.capturedSessionStates.set(id, install(committed))
+  }
+
   async followRows(sessionIds: readonly SessionId[]): Promise<FollowedSession[]> {
     const resident = sessionIds.filter((id) => this.sessions.has(id))
     if (resident.length === 0) return []

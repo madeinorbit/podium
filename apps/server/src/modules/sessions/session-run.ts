@@ -482,8 +482,12 @@ export class SessionRun {
       // (`stop-rows.ts`), and the resident copy learns it only at the follower's next pass. A
       // copy still `live` would hand a parked session over as an attach to a process the stop
       // ended, with no `starting` write, so its bind would leave the row parked. The status this
-      // run starts from is the row's, read above in this transaction.
+      // run starts from is the row's, read above in this transaction, and the stop's columns are
+      // installed into the copy first, so the write below is cut against the row.
       const status = row.status as Session['status']
+      if (parked(status) && !parked(session.status)) {
+        this.ports.repository.installStoppedRow(session, row)
+      }
       if (wish.replace) {
         // A restart is of a running process. A row parked or starting since it was asked for
         // starts on the credential it names at its next start; nothing is stopped here.

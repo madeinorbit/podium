@@ -475,7 +475,11 @@ describe('a resume by the machine process right after an api process stopped the
       geometry: { cols: 80, rows: 24 },
     })
     await runEnded(t.m.reg, t.id)
-    expect((await t.a.store.sessions.getSession(t.id))?.status).toBe('live')
+    const row = await t.a.store.sessions.getSession(t.id)
+    expect(row?.status).toBe('live')
+    // The wake clears what the stop wrote, though the copy never held it.
+    expect(row?.stopReason ?? null).toBeNull()
+    expect(row?.stoppedAt ?? null).toBeNull()
   })
 })
 
