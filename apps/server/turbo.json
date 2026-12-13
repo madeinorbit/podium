@@ -3421,6 +3421,7 @@
         "src/gateway/peer-handshake.test.ts",
         "src/gateway/peer-handshake.ts",
         "src/gateway/plane-liveness.ts",
+        "src/gateway/pre-auth-frame-bounds.test.ts",
         "src/gateway/presence-routing.test.ts",
         "src/gateway/presence-routing.ts",
         "src/gateway/rate-gate.ts",
