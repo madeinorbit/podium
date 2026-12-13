@@ -27,10 +27,10 @@ import {
   deviceSignInCookieName,
   SESSION_COOKIE,
   WORKSPACE_CONNECTION_LIMIT_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
   WORKSPACE_SUSPENDED_CLOSE,
-  WORKSPACE_DELETED_CLOSE,
 } from '@podium/protocol'
 import { loadConfig, stateDir } from '@podium/runtime/config'
 import {
@@ -50,7 +50,10 @@ export function makeOperatorIssueClient(baseUrl: string): IssueTrpc {
 }
 
 class WorkspaceCliError extends Error {
-  constructor(message: string, readonly exitCode: number) {
+  constructor(
+    message: string,
+    readonly exitCode: number,
+  ) {
     super(message)
   }
 }

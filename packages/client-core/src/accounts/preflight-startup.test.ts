@@ -75,3 +75,48 @@ it('reports an auth network failure after a valid version without opening the pr
     kind: 'unreachable',
   })
 })
+
+it('requires a verified HTTPS profile to supply an absent workspace identity, never an explicit mismatch', async () => {
+  const origin = 'https://podium.example'
+  const savedProfile = {
+    httpOrigin: origin,
+    workspaceId: 'workspace',
+    instanceId: 'instance',
+    mode: 'protected',
+    transport: 'trusted-https',
+    id: 'profile',
+    name: 'Profile',
+    createdAt: '',
+    updatedAt: '',
+  } as const
+  let advertised: string | undefined
+  vi.stubGlobal('fetch', async (url: string) =>
+    url.endsWith('/version')
+      ? Response.json({
+          wireVersion: CLIENT_WIRE_VERSION,
+          minSupportedVersion: MIN_CLIENT_WIRE_VERSION,
+          instanceId: 'instance',
+          workspaceId: advertised,
+        })
+      : Response.json({ needsAuth: true, authed: false }),
+  )
+  const mismatch = { ok: false, kind: 'workspace-mismatch' }
+  expect(await preflightServer(origin, 'workspace', { native: true })).toMatchObject(mismatch)
+  expect(
+    await preflightServer(origin, 'workspace', {
+      native: true,
+      savedProfile: { ...savedProfile, instanceId: 'other' },
+    }),
+  ).toMatchObject(mismatch)
+  const httpOrigin = 'http://podium.example'
+  expect(
+    await preflightServer(httpOrigin, 'workspace', {
+      native: true,
+      savedProfile: { ...savedProfile, httpOrigin },
+    }),
+  ).toMatchObject({ ok: false, kind: 'cleartext-blocked' })
+  advertised = 'other'
+  expect(await preflightServer(origin, 'workspace', { native: true, savedProfile })).toMatchObject(
+    mismatch,
+  )
+})

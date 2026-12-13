@@ -779,6 +779,30 @@ it.each([
   }
 })
 
+it.each([
+  [403, 'workspace_suspended', 'suspended'],
+  [410, 'workspace_deleted', 'deleted'],
+  [403, 'plan_limit_reached', 'backoff'],
+] as const)('handles HTTP %s %s during a Node ws upgrade', async (statusCode, error, expected) => {
+  const harness = timerHarness()
+  const socket = new FakeSocket()
+  const { state, onTerminal } = remoteConnection([socket], harness.timers)
+  try {
+    void state.start()
+    const response = Object.assign(new EventEmitter(), { statusCode, setEncoding: vi.fn() })
+    socket.emit('unexpected-response', {}, response)
+    response.emit('data', '{"error":')
+    response.emit('data', JSON.stringify(error) + '}')
+    response.emit('end')
+    expect(state.state).toBe(expected)
+    if (expected === 'suspended') expect(harness.pending().map((t) => t.ms)).toEqual([600_000])
+    if (expected === 'deleted') expect(harness.pending()).toEqual([])
+    expect(onTerminal).not.toHaveBeenCalled()
+  } finally {
+    await state.close()
+  }
+})
+
 it('waits ten minutes per suspended dial and drains both outboxes after admission', async () => {
   const harness = timerHarness()
   const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]

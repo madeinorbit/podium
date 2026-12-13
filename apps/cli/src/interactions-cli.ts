@@ -35,8 +35,8 @@
 import type { IssueTrpc } from '@podium/issue-client'
 import type { PendingInteractionWire } from '@podium/protocol'
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 /** `already-answered` / `expired` — a no-op, distinct from a real failure. */
 export const EXIT_SETTLED = 3

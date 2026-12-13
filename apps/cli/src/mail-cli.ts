@@ -14,14 +14,14 @@
  * dual-write mirror rows with the SAME ids).
  */
 
-import type { ThreadId } from '@podium/model'
-import { deadLetterDeliveryLine, deadLetterSenderGloss, MESSAGE_ACCEPTED_LINE } from '@podium/model'
 import {
   makeRelayIssueClient,
   newMessageId,
   pendingSendNote,
   repeatUntilAnswered,
 } from '@podium/issue-client'
+import type { ThreadId } from '@podium/model'
+import { deadLetterDeliveryLine, deadLetterSenderGloss, MESSAGE_ACCEPTED_LINE } from '@podium/model'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
 import {
   declareFlags,

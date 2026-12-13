@@ -87,7 +87,12 @@ it.each([
 ] as const)('cancels sync without expiring the account on %s', async (status, error) => {
   const delta = new HttpDeltaSource({
     origin: 'https://example.test',
-    streamingFetch: { fetch: async () => Response.json({ error }, { status }), credentials: 'include' },
+    streamingFetch: {
+      fetch: async () => Response.json({ error }, { status }),
+      credentials: 'include',
+    },
   })
-  await expect(delta.changesRange({ feedId: 'feed-1', epoch: 'epoch-1', seq: 5 })).rejects.toBeInstanceOf(SyncCancelledError)
+  await expect(
+    delta.changesRange({ feedId: 'feed-1', epoch: 'epoch-1', seq: 5 }),
+  ).rejects.toBeInstanceOf(SyncCancelledError)
 })

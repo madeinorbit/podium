@@ -162,7 +162,10 @@ describe('renderStatus', () => {
         live: [],
         config: { mode: 'daemon' },
         nowMs: T0,
-        connectivity: { status: { state, updatedAt: new Date(T0).toISOString() }, identityVerified: true },
+        connectivity: {
+          status: { state, updatedAt: new Date(T0).toISOString() },
+          identityVerified: true,
+        },
       })
       expect(out).toContain(message)
       expect(out).not.toContain('Re-pair')
