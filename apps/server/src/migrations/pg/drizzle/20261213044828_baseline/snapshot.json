@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "fa735709-3cc1-4b76-8d3b-6ec37beb4751",
+  "id": "bd7353d7-2a38-4abf-8a8f-3ee8a4a0391f",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -22248,6 +22248,34 @@
       "nameExplicit": true,
       "columns": [
         {
+          "value": "kind",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "due_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "parked_at IS NULL AND due_at IS NOT NULL",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_jobs_lifecycle_due",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "jobs"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
           "value": "workspace_id",
           "isExpression": false,
           "asc": true,
@@ -25995,6 +26023,55 @@
       "entityType": "indexes",
       "schema": "public",
       "table": "workflows"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "deleted_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "deleted_at IS NOT NULL AND blobs_removed_at IS NULL",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_workspace_state_blobs_due",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "workspace_state"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "kind",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "level",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_workspace_suspensions_figures",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "workspace_suspensions"
     },
     {
       "nameExplicit": true,

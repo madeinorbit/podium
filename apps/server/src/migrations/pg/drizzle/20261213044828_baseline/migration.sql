@@ -2120,6 +2120,7 @@ CREATE INDEX "idx_issues_agent_profile" ON "issues" ("workspace_id","agent_profi
 CREATE INDEX "idx_jobs_due" ON "jobs" ("lane","due_at" NULLS FIRST);--> statement-breakpoint
 CREATE INDEX "idx_jobs_due_workspace" ON "jobs" ("lane","workspace_id","due_at" NULLS FIRST);--> statement-breakpoint
 CREATE INDEX "idx_jobs_parked" ON "jobs" ("kind","parked_at") WHERE parked_at IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "idx_jobs_lifecycle_due" ON "jobs" ("kind","due_at") WHERE parked_at IS NULL AND due_at IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_labels_name_nocase" ON "labels" ("workspace_id",lower("name"));--> statement-breakpoint
 CREATE INDEX "idx_lock_waiters_session" ON "lock_waiters" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_lock_waiters_lock" ON "lock_waiters" ("workspace_id","repo_id","name","id");--> statement-breakpoint
@@ -2230,6 +2231,8 @@ CREATE INDEX "workflow_runs_status" ON "workflow_runs" ("workspace_id","status",
 CREATE INDEX "workflow_runs_subject" ON "workflow_runs" ("workspace_id","subject_kind","subject_id","started_at");--> statement-breakpoint
 CREATE INDEX "workflow_runs_started" ON "workflow_runs" ("workspace_id","started_at","id");--> statement-breakpoint
 CREATE UNIQUE INDEX "workflows_scope_name_active" ON "workflows" ("workspace_id","scope",COALESCE("scope_ref", ''),"name") WHERE "archived_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "idx_workspace_state_blobs_due" ON "workspace_state" ("deleted_at") WHERE deleted_at IS NOT NULL AND blobs_removed_at IS NULL;--> statement-breakpoint
+CREATE INDEX "idx_workspace_suspensions_figures" ON "workspace_suspensions" ("kind","level");--> statement-breakpoint
 ALTER TABLE "account_machine_sends" ADD CONSTRAINT "fk_account_machine_sends_account_id_accounts_id_fk" FOREIGN KEY ("workspace_id","account_id") REFERENCES "accounts"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "automation_runs" ADD CONSTRAINT "fk_automation_runs_automation_id_automations_id_fk" FOREIGN KEY ("workspace_id","automation_id") REFERENCES "automations"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "credential_machines" ADD CONSTRAINT "fk_credential_machines_credential_id_credentials_id_fk" FOREIGN KEY ("workspace_id","credential_id") REFERENCES "credentials"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint

@@ -294,6 +294,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261212222813_install-vault-key", sql: "CREATE TABLE `install_vault_key` (\n\t`id` integer,\n\t`key_id` text NOT NULL,\n\t`wrapped_data_key` text NOT NULL,\n\t`created_at` text NOT NULL,\n\tCONSTRAINT `install_vault_key_pk` PRIMARY KEY(`id`),\n\tCONSTRAINT \"install_vault_key_one_row\" CHECK(id = 1)\n);\n" },
   { name: "20261213013214_workspace-blobs-removed", sql: "ALTER TABLE `workspace_state` ADD `blobs_removed_at` integer;" },
   { name: "20261213032115_support-grants", sql: "ALTER TABLE `identity_membership` ADD `support_expires_at` integer;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_granted_by` text;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_reason` text;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_ended_at` integer;" },
+  { name: "20261213044828_lifecycle-operator-figures", sql: "CREATE INDEX `idx_jobs_lifecycle_due` ON `jobs` (`kind`,`due_at`) WHERE parked_at IS NULL AND due_at IS NOT NULL;--> statement-breakpoint\nCREATE INDEX `idx_workspace_state_blobs_due` ON `workspace_state` (`deleted_at`) WHERE deleted_at IS NOT NULL AND blobs_removed_at IS NULL;--> statement-breakpoint\nCREATE INDEX `idx_workspace_suspensions_figures` ON `workspace_suspensions` (`kind`,`level`);" },
 ]
 
 /**
