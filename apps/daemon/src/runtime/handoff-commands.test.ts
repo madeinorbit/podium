@@ -89,7 +89,7 @@ function context(files: Files, extra: Partial<CommandRunContext> = {}): CommandR
     readFileTo: async (name, path) => {
       const bytes = files.get(name)
       if (!bytes) throw new Error('no-such-file')
-      await mkdir(dirname(path), { recursive: true })
+      // Like the real runner's open(path, 'w'), this does not create parent directories.
       await writeFile(path, bytes)
       return bytes.byteLength
     },
@@ -295,6 +295,7 @@ async function throughImport(w: World) {
     phase: 'claimed',
   })
   const ib = importBody(w, made)
+  expect(await exists(join(w.targetMachine.home, '.podium', 'handoff'))).toBe(false)
   const landed = ok(
     await w.targetMachine.kinds.import.run(ib, context(w.files)),
     HandoffImportCommandResult,
@@ -311,7 +312,7 @@ async function throughImport(w: World) {
 }
 
 describe('the legs of a move on two machines', () => {
-  it('moves the session: each leg twice answers the same, and both claims end final', async () => {
+  it('moves into a fresh target: each leg twice answers the same, and both claims end final', async () => {
     const w = await world()
     const { landed } = await throughImport(w)
     expect(await readFile(join(landed.cwd, 'tracked.txt'), 'utf8')).toBe('dirty survives\n')

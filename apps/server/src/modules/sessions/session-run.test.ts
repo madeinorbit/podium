@@ -44,6 +44,8 @@ import {
   stateMachineCommandMark,
   waitFor,
 } from './oracle-support'
+import { runCommandId } from './run-command'
+import { createRunCommand } from './run-request'
 import type { Session } from './session'
 import { runFailureText, SessionRun, type SessionRunPorts } from './session-run'
 
@@ -948,6 +950,36 @@ describe('a restart is one session.run command (POD-7759)', () => {
     expect(await statusOf(o, id)).toBe('starting')
     expect(oldWakeFrames(o.daemon)).toEqual([])
     expect(o.daemon.filter((frame) => frame.type === 'kill')).toEqual([])
+  })
+
+  it.each([
+    'source',
+    'target',
+  ] as const)('starts a live handoff session on the %s instead of attaching', async (role) => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = await liveSession(o)
+    const peer = asMachineId('handoff-peer')
+    const binding = {
+      transitionId: `adopt:mov_00000000-0000-4000-8000-000000000001:${role}-launch`,
+      machineAccess: 'allowed' as const,
+      transferId: 'mov_00000000-0000-4000-8000-000000000001',
+      role,
+      fromMachineId: role === 'source' ? o.machineId : peer,
+      toMachineId: role === 'target' ? o.machineId : peer,
+    }
+    await createRunCommand(o.store, {
+      id: runCommandId.forTransition(id, binding.transitionId),
+      sessionId: id,
+      machineId: o.machineId,
+      cwd: '/p',
+      wish: { origin: 'request', adoptedBinding: binding },
+    })
+    const body = (await nextRunCommand(o.daemon, id)).body as SessionRunCommandBody
+    expect(body.setup?.attachOnly).toBeUndefined()
+    expect(body.setup?.priorStatus).toBe('live')
+    expect(body.setup?.spawn.adoptedBinding).toEqual(binding)
+    expect(body.setup?.spawn.binding).toBeUndefined()
+    expect(await statusOf(o, id)).toBe('starting')
   })
 
   it('in-turn puts the row back live; a failure after the stop parks it hibernated', async () => {

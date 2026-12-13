@@ -494,7 +494,9 @@ export class SessionRun {
         if (status !== 'live') {
           throw new PrepareRefusal('not-running')
         }
-      } else if (!parked(status)) {
+      } else if (!parked(status) && !wish.adoptedBinding) {
+        // A handoff can retain the source's live status after stopping its process. Its
+        // adopted binding starts a process on this side; there is nothing here to attach to.
         return {
           sessionId,
           wish,

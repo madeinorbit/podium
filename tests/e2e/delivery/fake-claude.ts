@@ -152,7 +152,7 @@ function submit(text) {
   void runTurns()
 }
 
-record({ t: 'boot', argv })
+record({ t: 'boot', argv, cwd, transcriptPath })
 process.stdout.write('\x1b[2J\x1b[H> ')
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()

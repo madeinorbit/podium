@@ -1,0 +1,400 @@
+/** A first handoff to a freshly joined daemon must download its package into a new home. */
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { claudeProjectSlug } from '@podium/harness'
+import { asMachineId, firstAdminMemberId, type SessionId } from '@podium/model'
+import { wireSchemaDigest } from '@podium/protocol'
+import { saveConfig } from '@podium/runtime/config'
+import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
+import {
+  createMachineSupervisorConnection,
+  loadSupervisorState,
+  saveSupervisorState,
+} from '@podium/runtime/machine-supervisor'
+import { afterAll, expect, it } from 'vitest'
+import { userCommandPrincipal } from '../../apps/server/src/command-principal'
+import { moveLegId } from '../../apps/server/src/modules/sessions/handoff/move'
+import { runCommandId } from '../../apps/server/src/modules/sessions/run-command'
+import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
+import { startServer } from '../../apps/server/src/test-support/enrolled-server'
+import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
+import { FAKE_CLAUDE_SOURCE } from './delivery/fake-claude'
+import { freePort, waitFor } from './delivery/world'
+import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
+
+const ISOLATION_PORT = 9938
+process.env.PODIUM_DEVELOPMENT = '1'
+const harness = applyHarnessEnv(ISOLATION_PORT)
+afterAll(() => reapHarnessSessions(ISOLATION_PORT))
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+
+function required<T>(value: T | null | undefined, what: string): T {
+  if (value === undefined || value === null) throw new Error(`missing ${what}`)
+  return value
+}
+
+it('hands a live worktree session and its transcript to a fresh independent daemon', async () => {
+  saveConfig({ mode: 'all-in-one' })
+  const server = await startServer()
+  const { sessionStore: store, live, issues, services } = server.registry
+  const sourceId = asMachineId(readOrCreateLocalMachineId())
+  const owner = await firstAdminMemberId(store)
+  const serverUrl = `ws://127.0.0.1:${server.port}`
+  const processes: DaemonProcessHandle[] = []
+  const agentPids = new Set<number>()
+  let sessionId: SessionId | undefined
+  let moveId: string | undefined
+  let targetUp = false
+  let supervisor: ReturnType<typeof createMachineSupervisorConnection> | undefined
+  const records = (
+    home: string,
+  ): Array<{ t: string; pid: number; nativeId: string; prompt?: string }> => {
+    const path = join(home, 'records', `${sessionId}.jsonl`)
+    return existsSync(path)
+      ? readFileSync(path, 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : []
+  }
+  const runRoot = mkdtempSync(join(harness.base, 'move-'))
+  const sourceHome = join(runRoot, 'source')
+  const targetHome = join(runRoot, 'target')
+
+  try {
+    for (const home of [sourceHome, targetHome]) {
+      mkdirSync(home, { recursive: true })
+      mkdirSync(join(home, 'records'))
+      mkdirSync(join(home, 'bin'))
+      writeFileSync(join(home, 'fake-claude.cjs'), FAKE_CLAUDE_SOURCE)
+      writeFileSync(
+        join(home, 'bin', 'claude'),
+        `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(home, 'fake-claude.cjs'))} "$@"\n`,
+        { mode: 0o755 },
+      )
+    }
+    const sourceRepo = join(sourceHome, 'repo')
+    const targetRepo = join(targetHome, 'repo')
+    const originUrl = 'https://example.com/team/shared.git'
+    mkdirSync(sourceRepo)
+    git(sourceRepo, 'init', '-q', '-b', 'main')
+    git(sourceRepo, 'config', 'user.name', 'Test')
+    git(sourceRepo, 'config', 'user.email', 'person@example.com')
+    git(sourceRepo, 'remote', 'add', 'origin', originUrl)
+    writeFileSync(join(sourceRepo, 'tracked.txt'), 'base\n')
+    git(sourceRepo, 'add', '.')
+    git(sourceRepo, 'commit', '-q', '-m', 'base')
+    git(
+      targetHome,
+      'clone',
+      '-q',
+      '--no-local',
+      '--single-branch',
+      '-b',
+      'main',
+      sourceRepo,
+      targetRepo,
+    )
+    git(targetRepo, 'remote', 'set-url', 'origin', originUrl)
+    const worktreeName = 'issue-qa-shared-transfer'
+    const branch = 'issue/qa-shared-transfer'
+    const worktree = join(sourceRepo, '.worktrees', worktreeName)
+    git(sourceRepo, 'worktree', 'add', '-q', '-b', branch, worktree)
+    writeFileSync(join(worktree, 'branch.txt'), 'source commit\n')
+    git(worktree, 'add', '.')
+    git(worktree, 'commit', '-q', '-m', 'issue commit')
+    writeFileSync(join(worktree, 'tracked.txt'), 'dirty tracked content\n')
+    writeFileSync(join(worktree, 'untracked.txt'), 'untracked content\n')
+
+    await store.machines.setMachineOwner(sourceId, owner)
+    await live.machines.changeAssignment(
+      sourceId,
+      { server: true, agentExecution: true },
+      'handoff-test',
+    )
+    const targetStateDir = join(targetHome, 'state')
+    const targetState = loadSupervisorState(targetStateDir)
+    targetState.assignment = { server: false, agentExecution: true }
+    targetState.generation = 1
+    saveSupervisorState(targetStateDir, targetState)
+    supervisor = createMachineSupervisorConnection({
+      serverUrl,
+      stateDir: targetStateDir,
+      state: targetState,
+      pairCode: await live.machines.mintPairingCode({ ownerUserId: owner }),
+      name: 'handoff-target',
+      build: {
+        appVersion: 'fixture',
+        wireSchemaDigest: wireSchemaDigest(),
+        supervisorGeneration: 1,
+      },
+      deliveryCaps: [],
+      report: () => ({
+        server: { policy: 'disabled', state: 'stopped', observedAt: new Date().toISOString() },
+        agentExecution: {
+          policy: 'enabled',
+          state: targetUp ? 'available' : 'starting',
+          observedAt: new Date().toISOString(),
+        },
+      }),
+      onGrant: () => {},
+    })
+    supervisor.start()
+    expect(await supervisor.waitUntilConnected(15_000)).toBe(true)
+    const targetId = asMachineId(targetState.machineId)
+    expect(targetId).not.toBe(sourceId)
+    await live.machines.changeAssignment(
+      targetId,
+      { server: false, agentExecution: true },
+      'handoff-test',
+    )
+
+    for (const [home, machineId] of [
+      [sourceHome, sourceId],
+      [targetHome, targetId],
+    ] as const) {
+      const stateDir = join(home, 'state')
+      const hookPort = await freePort()
+      const daemon = await startDaemonProcess({
+        dir: join(home, 'process'),
+        inheritEnv: false,
+        env: {
+          ...harness.env,
+          HOME: home,
+          PATH: `${join(home, 'bin')}:${harness.env.PATH ?? ''}`,
+          PODIUM_DEVELOPMENT: '1',
+          PODIUM_STATE_DIR: stateDir,
+          PODIUM_NO_SCOPE: '1',
+          ABDUCO_SOCKET_DIR: join(home, 'sockets'),
+          PODIUM_TEST_DELIVERY_DIR: join(home, 'records'),
+          PODIUM_TEST_DELIVERY_HOOK_PORT: String(hookPort),
+          PODIUM_TEST_DELIVERY_HOME: home,
+        },
+        options: {
+          serverUrl,
+          machineId,
+          ...(machineId === sourceId ? { machineToken: server.machineToken } : {}),
+          identityDir: stateDir,
+          backend: 'host',
+          discovery: {
+            background: false,
+            homeDir: home,
+            cachePath: join(stateDir, 'discovery.db'),
+          },
+          metrics: { background: false },
+          harnessUpdates: false,
+          hooks: { port: hookPort, settingsDir: join(home, 'hooks') },
+          agentRelay: { port: 0 },
+        },
+        readyTimeoutMs: 60_000,
+      })
+      processes.push(daemon)
+    }
+    targetUp = true
+    supervisor.report()
+    await waitFor(
+      async () => (await live.machines.listMachines()).filter((m) => m.online).length === 2,
+      15_000,
+      'both independent daemons online',
+    )
+    await store.repos.addRepo(sourceRepo, sourceId, originUrl)
+    await store.repos.addRepo(targetRepo, targetId, originUrl)
+    const repos = await store.repos.listRepos()
+    expect(repos.find((repo) => repo.machineId === targetId)?.repoId).toBe(
+      repos.find((repo) => repo.machineId === sourceId)?.repoId,
+    )
+    const issue = await issues.crud.create(issues.reports.store.serverWriter, {
+      repoPath: sourceRepo,
+      machineId: sourceId,
+      title: 'QA shared transfer',
+      startNow: false,
+    })
+    await issues.crud.update(issues.reports.store.serverWriter, issue.id, {
+      worktreePath: worktree,
+      branch,
+      stage: 'in_progress',
+    })
+    const created = await live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: worktree,
+      machineId: sourceId,
+      issueId: issue.id,
+    })
+    sessionId = created.sessionId
+    await waitFor(
+      async () =>
+        (await live.sessions.listSessions(undefined, 'rpc')).some(
+          (s) => s.sessionId === sessionId && s.status === 'live',
+        ),
+      20_000,
+      'source agent live',
+      () => processes[0]?.output(6000) ?? '',
+    )
+    const sent = await live.sessions.receiptSend('now', {
+      writer: live.sessions.serverWriter,
+      sessionId,
+      text: 'Remember the shared transfer marker',
+    })
+    expect(sent.ok, JSON.stringify(sent)).toBe(true)
+    await waitFor(
+      async () => {
+        const current = (await live.sessions.listSessions(undefined, 'rpc')).find(
+          (s) => s.sessionId === sessionId,
+        )
+        return (
+          current?.status === 'live' &&
+          current.resume?.kind === 'claude-session' &&
+          current.agentState?.phase === 'idle' &&
+          records(sourceHome).some((entry) => entry.t === 'submit')
+        )
+      },
+      40_000,
+      'source prompt and resume reference',
+      () => processes[0]?.output(6000) ?? '',
+    )
+    const source = required(await store.sessions.getSession(sessionId), 'source session')
+    const sourceTranscript = join(
+      sourceHome,
+      '.claude',
+      'projects',
+      claudeProjectSlug(worktree),
+      `${source.resumeValue}.jsonl`,
+    )
+    const sourceBoot = required(
+      records(sourceHome).find((entry) => entry.t === 'boot'),
+      'source agent boot',
+    )
+    expect(sourceBoot.nativeId, JSON.stringify(sourceBoot)).toBe(source.resumeValue)
+    // The submit hook binds the native id before the fake writes its transcript. Wait for
+    // the completed turn itself rather than the server's initially idle projection.
+    await waitFor(
+      () => {
+        if (!existsSync(sourceTranscript)) return false
+        const transcript = readFileSync(sourceTranscript, 'utf8')
+        return (
+          transcript.includes('Remember the shared transfer marker') &&
+          transcript.includes('"type":"assistant"')
+        )
+      },
+      15_000,
+      'source transcript contains the completed turn',
+      () => JSON.stringify(sourceBoot),
+    )
+    expect(readFileSync(sourceTranscript, 'utf8')).toContain('Remember the shared transfer marker')
+    agentPids.add(sourceBoot.pid)
+    expect(existsSync(join(targetHome, '.podium', 'handoff'))).toBe(false)
+    expect(existsSync(join(targetRepo, '.worktrees', worktreeName))).toBe(false)
+
+    const moving = handoffThroughEffect(
+      services,
+      userCommandPrincipal(store.workspaceId, owner, 'admin'),
+      {
+        sessionId,
+        machineId: targetId,
+      },
+    ).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    )
+    const movingSessionId = sessionId
+    await waitFor(
+      async () => {
+        moveId ??= (await store.machineMoves.openOf(movingSessionId))?.id
+        return moveId !== undefined
+      },
+      10_000,
+      'saved handoff move',
+    )
+    const openedMoveId = required(moveId, 'handoff move')
+    const outcome = await moving
+    const commands = await Promise.all(
+      [
+        { leg: 'prepare' as const, round: 1 as const },
+        { leg: 'export' as const, round: 1 as const },
+        { leg: 'import' as const },
+        { leg: 'commit-source' as const },
+        { leg: 'commit-target' as const },
+      ].map((leg) => store.machineCommands.get(moveLegId(openedMoveId, leg))),
+    )
+    expect(outcome, JSON.stringify(commands)).toHaveProperty('result.ok', true)
+    expect(commands.map((command) => [command?.kind, command?.machineId, command?.state])).toEqual([
+      ['handoff.prepare', targetId, 'succeeded'],
+      ['handoff.export', sourceId, 'succeeded'],
+      ['handoff.import', targetId, 'succeeded'],
+      ['handoff.commit', sourceId, 'succeeded'],
+      ['handoff.commit', targetId, 'succeeded'],
+    ])
+    const targetWorktree = join(targetRepo, '.worktrees', worktreeName)
+    let targetLaunchState = ''
+    await waitFor(
+      async () => {
+        const current = (await live.sessions.listSessions(undefined, 'rpc')).find(
+          (s) => s.sessionId === sessionId,
+        )
+        targetLaunchState = JSON.stringify({
+          session: current,
+          run: await store.machineCommands.get(
+            runCommandId.forTransition(movingSessionId, `adopt:${openedMoveId}:target-launch`),
+          ),
+          records: records(targetHome),
+          move: await store.machineMoves.get(openedMoveId),
+        })
+        return (
+          current?.machineId === targetId &&
+          current.status === 'live' &&
+          records(targetHome).some((entry) => entry.t === 'boot')
+        )
+      },
+      30_000,
+      'same session resumed on target',
+      () => `${targetLaunchState}\n${processes[1]?.output(6000) ?? ''}`,
+    )
+    agentPids.add(
+      required(
+        records(targetHome).find((entry) => entry.t === 'boot'),
+        'target agent boot',
+      ).pid,
+    )
+    expect(readFileSync(join(targetWorktree, 'tracked.txt'), 'utf8')).toBe(
+      'dirty tracked content\n',
+    )
+    expect(readFileSync(join(targetWorktree, 'untracked.txt'), 'utf8')).toBe('untracked content\n')
+    expect(readFileSync(join(targetWorktree, 'branch.txt'), 'utf8')).toBe('source commit\n')
+    const targetTranscript = join(
+      targetHome,
+      '.claude',
+      'projects',
+      claudeProjectSlug(targetWorktree),
+      `${source.resumeValue}.jsonl`,
+    )
+    expect(readFileSync(targetTranscript, 'utf8')).toBe(readFileSync(sourceTranscript, 'utf8'))
+    expect(() => process.kill(sourceBoot.pid, 0)).toThrow()
+    expect(await store.issues.getIssue(issue.id)).toMatchObject({
+      machineId: targetId,
+      repoPath: targetRepo,
+      worktreePath: targetWorktree,
+    })
+    expect((await store.machineMoves.get(openedMoveId))?.outcome).toBe('done')
+  } finally {
+    if (sessionId) {
+      for (const home of [sourceHome, targetHome]) {
+        for (const entry of records(home)) agentPids.add(entry.pid)
+      }
+      await live.sessions
+        .killSession(live.sessions.serverWriter, { sessionId })
+        .catch(() => undefined)
+    }
+    for (const child of processes) await child.stop().catch(() => child.crash())
+    for (const pid of agentPids) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {}
+    }
+    supervisor?.close()
+    await server.close()
+  }
+}, 180_000)

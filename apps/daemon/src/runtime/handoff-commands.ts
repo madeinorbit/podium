@@ -65,6 +65,7 @@ import {
   exportHandoffPackage,
   importHandoffPackage,
   resolveExportSource,
+  stageDirFor,
 } from '../handoff-package'
 import { listBranchTips } from '../machine-commands/branch-transfer'
 import type {
@@ -472,6 +473,8 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
       return failed('refused', { refusal: 'claim-not-admitted' })
     }
     try {
+      // The target may never have exported a package: its download needs its own stage folder.
+      await mkdir(stageDirFor(home()), { recursive: true, mode: 0o700 })
       await context.readFileTo(HANDOFF_PACKAGE_FILE, bundleStagePath(home(), sessionId), { signal })
     } catch (error) {
       if (signal.aborted) throw error
