@@ -1,15 +1,18 @@
+import { isMachineQueryError, machineQueryReasonText } from '@podium/client-core/machine-queries'
 import { useRequestClient, useSocketHub, useUiValue } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
 import { observer } from '@podium/client-graph/react'
 import type { MachineFacts, MachineId, SessionId } from '@podium/model/browser'
-import { machinePathKey } from '@podium/model/browser'
+import { isMachineOfflineForLiveTerminal, machinePathKey } from '@podium/model/browser'
 import { submitNow } from '@podium/protocol'
 import { useTerminalSession } from '@podium/terminal-client-react'
 import { Monitor } from 'lucide-react'
 import type { JSX } from 'react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { formatAppError } from '@/app/AppErrorPage'
 import type { Trpc } from '@/app/trpc'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { isKnownRefPrefix } from '@/lib/markdown-references'
 import { activateRef } from '@/lib/ref-activation'
 import { TERMINAL_DEFAULTS } from './appearance'
@@ -64,6 +67,15 @@ export const DockShellPanel = observer(function DockShellPanel({
   )
   const machines = usePaneMachines()
   const machineLabel = resolveShellMachineLabel(session, machines, machineId)
+  const targetMachineId = machineId ?? session?.machineId
+  const machine = targetMachineId
+    ? machines.find((candidate) => candidate.id === targetMachineId)
+    : machines.find((candidate) => candidate.hostsServer)
+  const machineOffline = !!machine && isMachineOfflineForLiveTerminal(machine)
+  const [start, setStart] = useState<
+    { status: 'starting' | 'resolved' } | { status: 'failed'; cause: unknown }
+  >({ status: 'starting' })
+  const [attempt, setAttempt] = useState(0)
   // Dead = unrevivable in place. 'starting' (and a live shell whose machine is
   // reconnecting) are HEALTHY
   // transients — treating them as dead made this effect archive a spawning
@@ -106,10 +118,11 @@ export const DockShellPanel = observer(function DockShellPanel({
     reconciledFor.current !== resolveKey &&
     (!mapped || !!session || hasSessions)
 
-  const creating = useRef(false)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: presence changes and the explicit retry re-arm a failed request.
   useEffect(() => {
-    if (!needsResolve || creating.current) return
-    creating.current = true
+    if (!needsResolve) return
+    let current = true
+    setStart({ status: 'starting' })
     const key = resolveKey
     void (async () => {
       try {
@@ -130,6 +143,7 @@ export const DockShellPanel = observer(function DockShellPanel({
           input,
           { legacy: async () => await trpc.shells.forWorktree.mutate(input) },
         )
+        if (!current) return
         pendingId.current = sessionId
         // The server wins: rewrite the cache when it disagrees. The orphaned
         // local shell is NOT archived — it may hold a live process and its
@@ -138,16 +152,48 @@ export const DockShellPanel = observer(function DockShellPanel({
         // still in `dockShells`, so it resurfaces there on its own.
         if (sessionId !== mapped) setDockShell(cwd, sessionId)
         reconciledFor.current = key
-      } catch {
-        // Leave the mapping as-is; the panel shows the connecting state and the
-        // next store change retries.
-      } finally {
-        creating.current = false
+        setStart({ status: 'resolved' })
+      } catch (cause) {
+        if (current) setStart({ status: 'failed', cause })
       }
     })()
-  }, [needsResolve, resolveKey, cwd, machineId, mapped, trpc, setDockShell])
+    return () => {
+      current = false
+    }
+    // Machine presence is the existing pushed condition, not a probe. A failed
+    // start retries when the daemon returns; unrelated store changes do not.
+  }, [
+    needsResolve,
+    resolveKey,
+    cwd,
+    machineId,
+    mapped,
+    trpc,
+    setDockShell,
+    machineOffline,
+    attempt,
+  ])
 
-  const terminalShown = alive && !!mapped && session.status !== 'starting'
+  const retry = (): void => {
+    pendingId.current = null
+    reconciledFor.current = null
+    setAttempt((value) => value + 1)
+  }
+  // Use the same reason text as the Files commands, including the action to
+  // take on the machine. Unknown presence never claims that it is offline.
+  const startMessage = machineOffline
+    ? machineQueryReasonText(
+        { reason: 'machine-offline', message: '' },
+        machine?.name ?? machineLabel ?? 'This machine',
+      )
+    : start.status === 'failed'
+      ? isMachineQueryError(start.cause)
+        ? (machineQueryReasonText(start.cause, machine?.name ?? machineLabel ?? 'This machine') ??
+          'Could not start shell. Try again.')
+        : formatAppError(start.cause, 'Could not start shell. Try again.')
+      : undefined
+
+  const terminalShown = !startMessage && alive && !!mapped && session.status !== 'starting'
   // Report the rendered dock shell in the viewState `visible` set: the server's
   // viewVisible gate drops resizes from clients not rendering a session, so an
   // unreported dock terminal would stay pinned to the spawn-default 80×24.
@@ -179,7 +225,22 @@ export const DockShellPanel = observer(function DockShellPanel({
           </Badge>
         )}
       </div>
-      {terminalShown && mapped ? (
+      {startMessage ? (
+        <div role="alert" className="space-y-3 p-3 text-xs text-muted-foreground">
+          <p>{startMessage}</p>
+          {machineOffline && <p>The shell will connect automatically when it is back online.</p>}
+          {!parked && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={start.status === 'starting'}
+              onClick={retry}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
+      ) : terminalShown && mapped ? (
         // 'starting' holds the mount: the PTY may not exist server-side yet, and
         // the terminal's one-shot attach would be dropped and never retried.
         <DockShellTerminal key={mapped} sessionId={mapped} hub={hub} />
