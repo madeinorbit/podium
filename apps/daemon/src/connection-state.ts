@@ -906,6 +906,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
           : 'daemon link lost; backing off before reconnecting',
         {
           from,
+          // The close code says who ended the link and why (1009 too large, 4431 rate, 1006 no
+          // close frame); without it a server-side refusal reads as a network drop.
+          ...(code === undefined ? {} : { code }),
           retryBackoffMs: delay,
           consecutiveDrops,
           ...(lastSocketError ? { lastError: lastSocketError } : {}),
