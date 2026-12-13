@@ -71,7 +71,7 @@ for every control it cannot find in code.
 | Signed-in stranger | A verified account, no membership of the target workspace | Membership, data or a foothold in someone else's workspace |
 | Member of another workspace | A full workspace of its own on the same processes, its own daemons | Reads or writes in a neighbour workspace through shared processes, caches, jobs, files |
 | Member of the same workspace with less access | A member (non-admin) role | Admin actions, other members' credentials, other members' sessions and machines |
-| Hostile daemon | A machine enrolled in a workspace and full control of what it sends | Rows of other machines or workspaces, server memory or CPU, code execution in clients |
+| Hostile daemon | A machine enrolled in a workspace and full control of what it sends; on hosted anyone who signs up can enroll one | Rows of other machines or workspaces, other members' sessions in the same workspace, the shared process's memory or CPU, code execution in clients |
 | Compromised client app | A modified web, desktop or phone client with a member's session | Anything the session's capabilities do not allow; other members' devices |
 | Operator with database access | Read and write on the pools and platform databases, no process secrets | Plaintext secrets, impersonation without trace |
 | Support person | Whatever the support-access grant gives (POD-8549, not landed at this read) | Customer data beyond the grant, or after it ends |
@@ -298,11 +298,11 @@ bounded only by the plane's frame limit in the first table. Short paths: `protoc
 | Check | File |
 |---|---|
 | Native frame limit `maxPayloadLength = DAEMON_MESSAGE_BYTES` (about 4.06 MiB) | `server/live/gateway/ws-server.ts:604`, `server/server.ts:2624`, `server/gateway/socket-limits.ts:16` |
-| Per-plane limit before the meter: 1 MiB before admission (`CLIENT_MESSAGE_BYTES`), `REPORT_MESSAGE_BYTES` after; only `machineQueryAnswer` and `machineCommandFileWrite` text frames may be larger; others close with 1009 | `server/gateway/socket-limits.ts:8-61`, called at `server/live/gateway/ws-server.ts:799` |
+| Per-plane limit before the meter: 1 MiB before admission (`CLIENT_MESSAGE_BYTES`), `REPORT_MESSAGE_BYTES` after; only `machineQueryAnswer` and `machineCommandFileWrite` text frames may be larger; others close with 1009. The envelope type of an over-size frame is read with a full `JSON.parse` before the meter (`server/gateway/ws-send.ts:170`, POD-8714) | `server/gateway/socket-limits.ts:8-61`, called at `server/live/gateway/ws-server.ts:799` |
 | Frames queued before admission: one | `server/live/gateway/ws-server.ts:802-806`, `server/live/gateway/daemon-socket.ts:76` |
 | Hello deadline 10 s | `server/gateway/socket-limits.ts:11` |
-| Frame rate 500/s per link, held frames up to 32 MiB, then close 4431 | `server/gateway/daemon-frame-meter.ts:27`, `server/workspace-rates.ts:51`, `server/live/gateway/ws-server.ts:484-498` |
-| Daemon links per workspace | `server/live/gateway/ws-server.ts:454-462` |
+| Frame rate 500/s per link, held frames up to 32 MiB, then close 4431. It counts frames, not bytes or work: compressible ~1 MiB frames cost ~1 KiB on the wire, handlers run unawaited, the per-machine report chain has no bound, and exempt workspaces are unmetered (POD-8714) | `server/gateway/daemon-frame-meter.ts:27`, `server/workspace-rates.ts:51`, `server/live/gateway/ws-server.ts:484-498` |
+| Daemon links per workspace; unauthenticated sockets count against it (POD-8728) | `server/live/gateway/ws-server.ts:454-462` |
 | Terminal output 4 MiB/s per workspace | `server/modules/sessions/terminal.ts:719`, `server/workspace-rates.ts:53` |
 | Binary envelope: metadata 16 KiB, `sourceFrames` 65,536 | `packages/protocol/src/binary-envelope.ts:14-17` |
 | Id fields at most 4096 characters | `packages/model/src/ids/brands.ts:9,47` |
@@ -313,12 +313,12 @@ bounded only by the plane's frame limit in the first table. Short paths: `protoc
 | Check | File |
 |---|---|
 | The workspace is fixed when the socket opens; the hosted edge takes a workspace id, never a slug | `server/workspace-edge.ts:841-886` |
-| First frame checked against the workspace's own store | `server/gateway/daemon-admission.ts:62-115` |
+| First frame checked against the workspace's own store. Three shapes are admitted to the full handshake without proof (unknown kind, `machineToken` without hint, `machineKey` naming any existing machine), so a refused caller can cost more than one store open (POD-8728) | `server/gateway/daemon-admission.ts:62-115` |
 | Machine key challenge binds machine, installation, connection and nonce; ed25519 verify; revoked or superseded rows refused | `server/handshake/envelope.ts:120-150`, `server/modules/machines/enrollment.ts:301-314` |
-| The principal comes from the acceptor, never from a frame; a second hello is refused | `server/live/gateway/daemon-socket.ts:295-307,423-435` |
+| The principal comes from the acceptor, never from a frame; a second hello is refused | `server/live/gateway/daemon-socket.ts:296-306,425-436` |
 | A revoke closes the socket | `server/live/gateway/daemon-socket.ts:295-306` |
 | Pairing cannot take an existing machine id | `server/modules/machines/enrollment.ts:137-162,218-227` |
-| Machine pair code: 40 bits, 10 minutes, single use, mint 5/min, redeem 120/min per workspace; failed admissions 10/min per address | `server/hub/pairing.ts:10-122`, `server/admission-refusals.ts:6-100` |
+| Machine pair code: 40 bits, 10 minutes, single use, mint 5/min per (workspace, minting member), redeem 120/min per workspace; failed admissions 10/min per exact address, covering only the read-only check and the suspended proof (POD-8731) | `server/hub/pairing.ts:10-122`, `server/admission-refusals.ts:6-100` |
 
 ### 7.3 Machine reports (`machineReports` frame)
 
@@ -360,6 +360,16 @@ always the authenticated machine. The default body limit is 64 KiB
 | foundConversation | :401 | :278 | machine | 64 KiB |
 | conversationScanDiagnostics | :408 | :286 | machine | 64 KiB |
 
+Review verdict (POD-8683): every kind holds for ownership. Per item the order is count by kind,
+the repeat check, the kind lookup, the byte check, the schema; the count is keyed by the
+daemon's `kind` string with no bound (POD-8730). Machine-subject kinds that name other objects
+were checked: `gitRefTip` only for a ref in this machine's watch list
+(`server/modules/issues/git-ref-watch.ts:214-222`); `foundConversation` keyed by this machine
+(`server/modules/memory/service.ts:146-175`), with no bound on its number of rows;
+`machineInventory` sign-in effects only for this machine's open attempts
+(`server/modules/credentials/sign-in-attempts.ts:452`). `sessionCwd` feeds the relay scope by
+path (POD-8732).
+
 ### 7.4 Machine query answers (`machineQueryAnswer` frame)
 
 An answer is taken only for a pending query of this machine on this link
@@ -400,6 +410,10 @@ registered at `server/modules/machine-queries/kinds.ts:77-121`.
 | dir.browse | :687 | 512 KiB | member, server |
 | test.echo, test.control | :711, :730 | 1 KiB | tests only |
 
+Review verdict (POD-8683): every kind holds (pending-query match on machine and link, byte
+limit, schema), except `file.asset`'s content type (POD-8674, fixed). Every answer frame over
+about 1.06 MiB is parsed once to read its type before the meter, pending or not (POD-8714).
+
 ### 7.5 Every other daemon frame
 
 Ownership: whether the server checks that a session named in the frame belongs to the
@@ -407,25 +421,25 @@ sending machine.
 
 | Frame | Schema | Size and shape | Ownership |
 |---|---|---|---|
-| peerHello (before auth) | `server/handshake/envelope.ts:302` | credential fields capped (`envelope.ts:92-130`); `bindingSessionIds`, `caps`, `claims`, `build` frame cap only | n/a |
+| peerHello (before auth) | `server/handshake/envelope.ts:302` | only `publicKey`, the rotation fields and the proof are capped; `secret`, `code`, `token`, `machineHint` and claims are not (POD-8733); `bindingSessionIds`, `caps`, `claims`, `build` frame cap only | n/a |
 | pair, hello (old) | `protocol/daemon-handshake.ts:5-21` | refused as an old version (`server/gateway/daemon-admission.ts:49-58`) | n/a |
 | oauthLoopbackCallback | `protocol/oauth-loopback.ts:25` | strict, every field capped | machine |
 | agentRelayRequest | `protocol/issues.ts:13` | `requestId`, `router`, `proc` frame cap; `input` unknown, checked per procedure | session owned by sender (`server/modules/issues/session-principals.ts:79-87`) |
 | sessionResumeRef | `protocol/daemon.ts:42` | `kind` 4096, `value` 256 KiB | checked (`server/modules/sessions/session-binding.ts:47`) |
 | updateStatus | `protocol/update.ts:79` | strings frame cap; `percent` 0-100 | machine |
-| bind | `protocol/terminal.ts:823` | `cmd`, `cwd`, `configureFields`, `driverId` frame cap; geometry has no maximum | REVIEW: no owner check found in `server/modules/sessions/daemon-lifecycle.ts:346` |
-| geometryApplied | `protocol/terminal.ts:772` | geometry has no maximum | REVIEW: `daemon-lifecycle.ts:1180` |
-| driverSelected | `protocol/terminal.ts:732` | frame cap | REVIEW: `daemon-lifecycle.ts:1151` |
+| bind | `protocol/terminal.ts:823` | `cmd`, `cwd`, `configureFields`, `driverId` frame cap; geometry has no maximum | **none** (`server/modules/sessions/daemon-lifecycle.ts:346-470`; a parked target is loaded first), POD-8727; geometry unbounded, POD-8729 |
+| geometryApplied | `protocol/terminal.ts:772` | geometry has no maximum | **none** (`daemon-lifecycle.ts:1180-1208`), POD-8727, POD-8729 |
+| driverSelected | `protocol/terminal.ts:732` | frame cap | **none** (`daemon-lifecycle.ts:1151-1178`), POD-8727 |
 | agentFrame, agentFrameBatch | `protocol/terminal.ts:903,909` | frame cap; output rate | checked (`daemon-lifecycle.ts:1113-1119`) |
 | ptyOutput, ptyPicture (binary) | `packages/protocol/src/binary-envelope.ts:58` | report frame cap; refused before auth or without the capability (`daemon-socket.ts:217-231`) | checked (`daemon-lifecycle.ts:1113-1119`) |
-| agentExit | `protocol/terminal.ts:406` | shape | REVIEW: `daemon-lifecycle.ts:1234` |
-| spawnError | `protocol/terminal.ts:915` | `message` frame cap | REVIEW: `daemon-lifecycle.ts:1238` |
-| reattachFailed | `protocol/terminal.ts:920` | `reason` frame cap, cut to 2000 when stored | REVIEW: `daemon-lifecycle.ts:1257` |
+| agentExit | `protocol/terminal.ts:406` | shape | **none** (`daemon-lifecycle.ts:258-300`; no `observerGeneration` skips the lease check), POD-8727 |
+| spawnError | `protocol/terminal.ts:915` | `message` frame cap | **none** (`daemon-lifecycle.ts:486-510`), POD-8727 |
+| reattachFailed | `protocol/terminal.ts:920` | `reason` frame cap, cut to 2000 when stored | **none** (`daemon-lifecycle.ts:516-550`), POD-8727 |
 | sessionKillResult | `protocol/terminal.ts:937` | frame cap | checked (`daemon-lifecycle.ts:1248`) |
-| agentContext | `protocol/terminal.ts:947` | `percent` 0-100 | REVIEW: `server/modules/sessions/daemon-projection.ts:370` |
-| transcriptDelta | `protocol/transcript.ts:13` | items frame cap; 12,000 items kept in memory (`server/modules/sessions/transcript-merge.ts:3`) | REVIEW: `daemon-projection.ts:381` |
+| agentContext | `protocol/terminal.ts:947` | `percent` 0-100 | **none** (`server/modules/sessions/daemon-projection.ts:370-377`), POD-8727, POD-8725 |
+| transcriptDelta | `protocol/transcript.ts:13` | items and item strings frame cap; 12,000 items kept in memory with no byte bound (`server/modules/sessions/transcript-merge.ts:3`, POD-8725) | **none** (`daemon-projection.ts:381-400`), POD-8725 |
 | hostMetrics | `protocol/host.ts:41` | frame cap | machine |
-| sessionOpenUrl | `protocol/browser-open.ts:21` | `url` must parse; no scheme allowlist | checked (`daemon-lifecycle.ts:1135`) |
+| sessionOpenUrl | `protocol/browser-open.ts:21` | `url` must parse; no scheme allowlist, no length limit, pending requests unbounded (POD-8723) | checked (`daemon-lifecycle.ts:1135`) |
 | sessionOpenUrlResult | `protocol/browser-open.ts:56` | frame cap | checked (`server/gateway/browser-open.ts:86`) |
 | serverTransferResult, serverEndpointResult | `protocol/server-transfer.ts:297,251` | mostly capped | machine; hosted has no transfer (section 6) |
 | runtimeQueueDrainAbandoned | `protocol/runtime.ts:1119` | `turnIds` frame cap | checked (`daemon-lifecycle.ts:1279`) |
@@ -439,13 +453,22 @@ sending machine.
 | machineCommandFileRead, machineCommandFileWrite | `protocol/machine-command-files.ts:50,94` | fully capped (name regex, 1 MiB part, sha) | `server/modules/machine-commands/command-file-reads.ts:54`, `command-file-writes.ts:36` |
 | `/machine` plane: machineReport, updateStatus, updateSpaceResult | `protocol/update.ts:111,79,15` | frame cap; `volumes` 16 | slot holder (`daemon-socket.ts:665`) |
 
-Rows marked REVIEW are the hostile-daemon reviewer's to confirm or refute.
+The rows first marked REVIEW were resolved by the hostile-daemon reviewer (POD-8683): all eight
+have no owner check, so a daemon can end, relabel or write into other members' sessions in its
+workspace (POD-8727). `agentRelayRequest` takes its scope from a daemon-reported cwd by path
+(POD-8732). `daemonLogBatch` files are per workspace and machine, sanitised, 10 MB x 5
+(`packages/runtime/src/forwarded-log-files.ts:20-40`).
 
 ### 7.6 Terminal output in the client
 
 The server forwards terminal bytes unchanged (`server/modules/sessions/terminal.ts:699-728`).
 The client is xterm.js (`packages/terminal-client/src/terminal-view.ts:171-195`). OSC 52
-clipboard reads are refused; writes are honoured with no user gesture, a pastejacking channel from repository content or a hostile daemon (`terminal-view.ts:233-237,987`, POD-8721); URL links
+clipboard reads are refused. A write is tried at once (it succeeds where the browser allows a
+write without a gesture) and otherwise held until the viewer's next gesture in the pane: either
+way a daemon or repository content can replace another member's clipboard without a sign
+(`terminal-view.ts:233-237,823-850`, POD-8721). xterm.js's built-in OSC 8 link provider allows
+http(s) only and confirms with the full URI. Geometry has no client clamp (POD-8729). Parser
+replies go back as input to the asking session only (`terminal-view.ts:633`); URL links
 match http and https only (`packages/terminal-client/src/url-link-provider.ts:15`). A
 `sessionOpenUrl` opens after the member confirms a toast that shows only the host, with no scheme allowlist
 (`apps/web/src/app/BrowserOpenOverlay.tsx:47-56`, POD-8723).
