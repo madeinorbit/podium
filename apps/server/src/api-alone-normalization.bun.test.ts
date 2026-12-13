@@ -48,3 +48,24 @@ test('memory fade comparison preserves the exact expiry interval and null', () =
     fadesAtMs: null,
   })
 })
+
+test('a compound message feed key shares its payload identity and retains its stored audience', () => {
+  const session = 'stored-session-8169'
+  const owner = 'stored-owner-8169'
+  const otherOwner = 'other-owner-8169'
+  const entry = '2026-12-01T00:00:00.000Z_abcdef12'
+  const known = new Set([session, owner, otherOwner, entry])
+  const world = (suffix: string, audience = owner) => {
+    const message = `cmask:${entry}:${suffix}`
+    return normalize(
+      { entity_id: `${session}\n${audience}\n${message}`, payload: { messageId: message } },
+      new MintedIds().namesFor((id) => known.has(id), 1),
+    )
+  }
+  expect(world('abcdef12')).toEqual(world('87654321'))
+  expect(world('abcdef12')).toEqual({
+    entity_id: `${session}\n${owner}\n<minted 1.1>`,
+    payload: { messageId: '<minted 1.1>' },
+  })
+  expect(world('abcdef12', otherOwner)).not.toEqual(world('abcdef12'))
+})

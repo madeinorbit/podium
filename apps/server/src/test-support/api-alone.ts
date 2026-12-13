@@ -509,13 +509,16 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
     // A machine's attach epoch: each process that holds the daemon's link attached it itself
     // (M for A's database, C for its copy; POD-8162).
     if (key === 'epoch') return '<epoch>'
-    // The feed key joins its stored owner and short fact id with a newline. Compare the
-    // owner verbatim and the fact by its existing minted identity, just as in the answer.
+    // Compound feed keys contain the same identities as their payloads: e.g. owner/fact,
+    // or session/owner/message. Keep the parts and order; name only actual new identities.
     if (key === 'entity_id' || key === 'entityId') {
       const parts = value.split('\n')
-      const factId = parts[1]
-      if (parts.length === 2 && factId !== undefined && MEMORY_FACT_ID.test(factId))
-        return `${parts[0]}\n${ids(factId) ?? factId}`
+      if (parts.length > 1)
+        return parts
+          .map((part) =>
+            ID_LIKE.test(part) || MEMORY_FACT_ID.test(part) ? (ids(part) ?? part) : part,
+          )
+          .join('\n')
     }
     if (
       ID_LIKE.test(value) ||
