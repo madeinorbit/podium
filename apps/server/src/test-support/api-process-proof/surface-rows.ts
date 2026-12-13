@@ -13,8 +13,8 @@
  *   with the harness's fixtures for the keys that name one (a query and a write alike; a write
  *   that its sampled input does not reach is refused the same way in both worlds, and the
  *   report says which rows answered 2xx);
- * - any other `sync.submit` registration: one submit, its input sampled from the tRPC procedure
- *   of the same name when there is one, else `{}`;
+ * - any other `sync.submit` registration: a complete envelope containing an input sampled
+ *   from the actual composed command registry;
  * - an HTTP route: the request {@link EDGE_REQUESTS} names;
  * - a socket (verdict e): a dial through the router, which sends it to the machine process,
  *   compared with the reference; and the same dial at each api process itself, which must not
@@ -29,6 +29,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { SyncRecord } from '@podium/protocol'
 import { verifyPasswordHash } from '@podium/runtime/auth-store'
 import WebSocket from 'ws'
 import { API_SURFACE, type SurfaceRow } from '../../api-surface'
@@ -307,6 +308,8 @@ interface EdgeRequest {
   readonly anonymous?: true
   /** Check that the generated link carries this invitation's token, then compare its path/token. */
   readonly invitationLink?: true
+  /** Validate and compare the ordered bootstrap records rather than opaque NDJSON text. */
+  readonly bootstrapStream?: true
   /**
    * The answer is the answering process's own (`/version`, the operator's routes): its status
    * is compared, its body is not, and the reason is printed with the row.
@@ -422,7 +425,7 @@ export const EDGE_REQUESTS: Readonly<Record<string, EdgeRequest>> = {
   'http:POST /auth/server-transfer-claim': post('/auth/server-transfer-claim', () => ({
     code: 'api-process-proof-no-such-claim',
   })),
-  'http:GET /sync/bootstrap': get('/sync/bootstrap'),
+  'http:GET /sync/bootstrap': get('/sync/bootstrap', { bootstrapStream: true }),
   'http:GET /sync/delta': get('/sync/delta?after=0'),
   'http:POST /sync/collections': post('/sync/collections', () => ({ collections: [] })),
   // The tRPC mount: every `trpc:` row is sent through it; this is its answer to no procedure.
@@ -632,6 +635,28 @@ function rowOf(
           ],
           send: async (to, input) => {
             const answer = await sendProcedure(to, name, type, input)
+            if (name === 'hosts.reclaimInventory' && answer.status === 200) {
+              const body = answer.body as { result: { data: { diagnostics: unknown[] } } }
+              if (!Array.isArray(body.result.data.diagnostics))
+                throw new Error('the reclaim inventory has no diagnostics array')
+              // Diagnostics have no priority/order contract. Retain every value and duplicate;
+              // the two copied databases may enumerate their repository rows in another order.
+              return {
+                ...answer,
+                body: {
+                  ...body,
+                  result: {
+                    ...body.result,
+                    data: {
+                      ...body.result.data,
+                      diagnostics: [...body.result.data.diagnostics].sort((a, b) =>
+                        JSON.stringify(a).localeCompare(JSON.stringify(b)),
+                      ),
+                    },
+                  },
+                },
+              }
+            }
             if (
               (name === 'credentials.add' || name === 'credentials.renew') &&
               answer.status === 200
@@ -741,6 +766,32 @@ function rowOf(
               liveDials.set(surface.entry, direct)
             }
             const answer = await send(to.route.httpUrl)
+            if (request.bootstrapStream && answer.status === 200) {
+              if (typeof answer.body !== 'string') throw new Error('bootstrap is not NDJSON')
+              const records = answer.body
+                .trim()
+                .split('\n')
+                .map((line) => {
+                  const raw = JSON.parse(line) as unknown
+                  const parsed = SyncRecord.safeParse(raw)
+                  if (!parsed.success)
+                    throw new Error(`invalid bootstrap record: ${parsed.error.message}`)
+                  // Keep all original fields; validation must not drop an unexpected value.
+                  return raw as SyncRecord
+                })
+              const meta = records[0]
+              const complete = records.at(-1)
+              if (
+                meta?.type !== 'syncMeta' ||
+                meta.mode !== 'snapshot' ||
+                complete?.type !== 'syncComplete' ||
+                meta.transferId !== complete.transferId ||
+                meta.seq !== complete.seq ||
+                records.some((record) => record.type === 'syncError')
+              )
+                throw new Error('the bootstrap transfer did not complete its snapshot')
+              return { ...answer, body: records }
+            }
             if (request.invitationLink && answer.status === 200) {
               const body = answer.body as { url: string; invite: { token: string } }
               const url = new URL(body.url)
