@@ -1145,7 +1145,7 @@ export class MobxPool {
    * reseeds every table. The relation reader reports what the index's delta
    * moved.
    */
-  apply(event: RowSourceEvent): void {
+  apply(event: RowSourceEvent, options?: { readonly bootstrap?: boolean }): void {
     if (this.disposed) return
     const out = ingestOut()
     runInAction(() => {
@@ -1190,8 +1190,9 @@ export class MobxPool {
       if (machineRows.length) headerEntities(this).apply(machineRows as never)
       const tableRows = event.rows
       const reseedRows = event.rows
-      this.queries.beginPublication(event)
+      this.queries.beginPublication(event, options)
       this.ownIndex?.apply(event)
+      this.queries.adoptBootstrapIssues()
       const index = this.deviceIndex()
       if (event.type === 'replace') {
         referenceViewIfPresent(this)?.resetUnresolved()

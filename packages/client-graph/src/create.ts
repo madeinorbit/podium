@@ -132,7 +132,7 @@ export function createWorklistPool(
                     } else if (!newer.has(`${next.value.kind}:${next.value.id}`))
                       batch.push(next.value)
                   }
-                  if (batch.length) pool.apply({ type: 'update', rows: batch })
+                  if (batch.length) pool.apply({ type: 'update', rows: batch }, { bootstrap: true })
                   if (ended) {
                     // New sessions arrive after the initial source order. Existing
                     // sessions already admitted above retain their original positions.

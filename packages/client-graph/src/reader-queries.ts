@@ -132,6 +132,10 @@ export class ReaderQueries {
   private publishing = false
   /** The first replacement bulk-seeds facets and adopts complete source roots. */
   private initialReplacement = false
+  /** Bootstrap can borrow source issue roots until a direct table edit needs
+   * its resident shadow. A publication already carries painted optimism. */
+  private bootstrapIssues = false
+  private unpublishedIssueWrites = false
   /**
    * Whether a feed publication is being installed now (between
    * `beginPublication` and the end of `publish`). Its records enter the
@@ -205,6 +209,7 @@ export class ReaderQueries {
       )
     this.stopTables.push(
       observe(pool.tables.repo, (change) => {
+        if (!this.publishing) this.unpublishedIssueWrites = true
         const row =
           change.type === 'delete'
             ? undefined
@@ -217,6 +222,7 @@ export class ReaderQueries {
     )
     this.stopTables.push(
       observe(pool.tables.worktree, (change) => {
+        if (!this.publishing) this.unpublishedIssueWrites = true
         const row = pool.tables.worktree.get(change.name) as
           | Readonly<Record<string, unknown>>
           | undefined
@@ -346,6 +352,7 @@ export class ReaderQueries {
     id: string,
     previous?: Readonly<Record<string, unknown>>,
   ): void {
+    if (entity === 'issue' && !this.publishing) this.unpublishedIssueWrites = true
     const present = this.pool.tables[entity].has(id)
     if (!present) this.residentOrder[entity].delete(id)
     else if (!this.residentOrder[entity].has(id))
@@ -357,7 +364,7 @@ export class ReaderQueries {
     // At startup the complete source roots are already being installed.
     // Keep insertion/presence bookkeeping here. The incoming batch already
     // seeded facets before slot observers can read them.
-    if (this.initialReplacement) return
+    if (this.initialReplacement || (this.bootstrapIssues && entity === 'issue')) return
     // Index stored fields, including painted edits, from the resident slot.
     // A display facade would evaluate companion joins during hydration.
     // biome-ignore format: Keep the call-site inventory tag immediately above its call.
@@ -1284,10 +1291,18 @@ export class ReaderQueries {
     | undefined
   /** Keep the named before facts before table observers can adopt a freshly
    * replaced source root. This is publication input, released at publish. */
-  beginPublication(event: RowSourceEvent): void {
+  beginPublication(event: RowSourceEvent, options?: { readonly bootstrap?: boolean }): void {
     this.publishing = true
     this.initialReplacement = this.sourceSeen === undefined && event.type === 'replace'
-    if (this.initialReplacement) this.residents.apply(event)
+    this.bootstrapIssues =
+      options?.bootstrap === true &&
+      event.type === 'update' &&
+      !this.unpublishedIssueWrites &&
+      event.rows.every((row) => row.kind === 'issue')
+    if (this.initialReplacement || this.bootstrapIssues) {
+      this.residents.apply(event)
+      this.routeQueryChanges(this.residents.changes)
+    }
     this.publicationTopologyBefore = undefined
     if (
       !this.topologyListeners.size ||
@@ -1308,6 +1323,18 @@ export class ReaderQueries {
         )
       }
     this.publicationTopologyBefore = before
+  }
+  /** The source has installed the whole bounded batch. Borrow its persistent
+   * roots before slot observers run, rather than filing the same facts again. */
+  adoptBootstrapIssues(): void {
+    if (!this.bootstrapIssues) return
+    const index = this.index()
+    this.effectiveIssueSource = index
+    this.effectiveIssues = index.forkIssueQuestions()
+    this.effectiveIdentitySource = index
+    this.effectiveIssueIdentities = index.forkIssueIdentities()
+    for (const [id, prefix] of this.repoOverrides)
+      this.effectiveIssueIdentities.setRepo(id, prefix)
   }
   publish(event: RowSourceEvent): void {
     const index = this.index()
@@ -1343,6 +1370,14 @@ export class ReaderQueries {
     for (const row of event.rows)
       if (row.kind === 'worktree')
         this.changeWorktree(row.id, row.value as Readonly<Record<string, unknown>> | undefined)
+    if (this.bootstrapIssues) {
+      // These small registries contain observed questions only. Their cached
+      // answers still describe the previous roots and publish real changes.
+      for (const id of this.issueChildAtoms.keys()) this.publishIssueChildren(id)
+      for (const cwd of this.containingIssueAtoms.keys()) this.publishContainingIssue(cwd)
+      for (const id of this.linkedIssueAtoms.keys()) this.publishLinkedIssue(id)
+      for (const state of this.issuePrefixAtoms.values()) this.publishIssuePrefix(state.prefix)
+    }
     if (event.type === 'replace' || fresh) {
       this.effectiveSource = index
       this.effectiveSessions = index.forkSessionQuestions(
@@ -1449,6 +1484,7 @@ export class ReaderQueries {
       event.rows.some((row) => row.kind === 'repo' || row.kind === 'worktree'),
     )
     this.publishing = false
+    this.bootstrapIssues = false
     if (event.type === 'replace' || fresh) {
       for (const atom of this.sessionAtoms.values()) atom.reportChanged()
     } else {
