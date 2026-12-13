@@ -521,7 +521,9 @@ describe('break-glass support access', () => {
     expect(made.grantedBy).toBe('operator:op_1')
     const [listed] = await identity.workspace.memberships.supportGrants()
     expect(listed?.reason).toBe('Ticket 42: the workspace does not load')
-    expect((listed?.expiresAt.getTime() ?? 0) - (listed?.createdAt.getTime() ?? 0)).toBe(4 * HOUR)
+    const length = (listed?.expiresAt.getTime() ?? 0) - (listed?.createdAt.getTime() ?? 0)
+    // Its creation and its expiry are stamped by two writes of one transaction.
+    expect(Math.abs(length - 4 * HOUR)).toBeLessThan(1_000)
     const opening = (await store.settingsAudit.list(10_000)).find(
       (row) => row.command === 'support.access',
     )
