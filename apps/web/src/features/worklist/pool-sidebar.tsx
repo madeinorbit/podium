@@ -17,8 +17,8 @@ import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import type { SidebarRowValues } from '@podium/client-graph/worklist/sidebar-row'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { machinePathKey, type SessionId } from '@podium/model/browser'
-import * as m from 'motion/react-m'
 import { autorun } from 'mobx'
+import * as m from 'motion/react-m'
 import {
   type AnimationEvent,
   type JSX,

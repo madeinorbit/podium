@@ -1,6 +1,6 @@
+import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import type { MobxPool } from '@podium/client-graph'
 import type { StartupPool } from '@podium/client-graph/host'
-import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import { here } from '@podium/client-graph/lookup'
 import { observer } from '@podium/client-graph/react'
 import { asIssueId, machinePathBasename } from '@podium/model/browser'
