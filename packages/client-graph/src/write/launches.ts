@@ -592,6 +592,19 @@ export class PoolLaunches {
     for (const record of this.ports.launchEffects()) {
       const launch = launchOf(record, (record.input ?? {}) as LaunchInput)
       if (launch === undefined) continue
+      // A completed start can arrive before its historical session is loaded,
+      // or remain after that session leaves memory. Neither absence is a new
+      // launch. Replaying it paints a fake starting session at the requested
+      // cwd, then reports a worktree move when the real row arrives.
+      // Starts already owned here (including the durable queue after reload)
+      // still keep their paint until the session's row confirms them.
+      if (
+        record.effect.status === 'succeeded' &&
+        !live.has(launch.sessionId) &&
+        !this.local.has(launch.sessionId) &&
+        !this.painted.has(launch.sessionId)
+      )
+        continue
       // The record supersedes its queued create.
       this.recorded.add(launch.sessionId)
       live.set(launch.sessionId, {
