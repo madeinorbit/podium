@@ -8,10 +8,15 @@ import { omitGone } from '@podium/client-graph/lookup'
 import { missions } from '@podium/client-graph/mission'
 import { missionView, readMissionActionInputs } from '@podium/client-graph/mission-view'
 import type { SliceIssue } from '@podium/client-graph/shared/slice-types'
-import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { allowImperativeRead } from '@podium/mobx-helpers'
-import { asIssueId, asSessionId, type IssueId, type SessionId } from '@podium/model/browser'
+import {
+  asIssueId,
+  asSessionId,
+  type IssueId,
+  issueReturnedFromDefer,
+  type SessionId,
+} from '@podium/model/browser'
 import { runInAction } from 'mobx'
 import { useMemo, useRef } from 'react'
 import { useOperatorFocus } from '@/app/operator-focus'
@@ -266,7 +271,8 @@ export function createPoolWorkActions(
       if (!changed && lastIssueNavigation === commandKey) return
       lastIssueNavigation = commandKey
       void commands.issues.markRead(id)
-      if (worklist.knownRow(id)?.returnedFromDefer) void commands.issues.defer(id, null)
+      if (issueReturnedFromDefer(clicked, pool.clock.peekNow()))
+        void commands.issues.defer(id, null)
       if (paneSession) void commands.sessions.markRead(paneSession)
     })
     focus(id)
