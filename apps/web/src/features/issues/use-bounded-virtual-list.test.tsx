@@ -178,6 +178,32 @@ function flushViewport(): void {
 }
 
 describe('bounded variable-height issue window', () => {
+  it('measures initial refs once after their DOM commit', () => {
+    vi.useFakeTimers()
+    const measured: string[] = []
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.virtualIssueKey) measured.push(this.dataset.virtualIssueKey)
+      return { height: 40 } as DOMRect
+    })
+    const view = render(<WindowHarness keys={SHORT_KEYS} />)
+    sizeViewport(view.getByTestId('scroll'), 320)
+    expect(measured).toEqual([])
+    flushViewport()
+    expect(new Set(measured)).toEqual(new Set(SHORT_KEYS))
+    expect(measured).toHaveLength(SHORT_KEYS.length)
+  })
+
+  it('cancels queued row measurements on unmount', () => {
+    vi.useFakeTimers()
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    const view = render(<WindowHarness keys={SHORT_KEYS} />)
+    view.unmount()
+    flushViewport()
+    expect(measure).not.toHaveBeenCalled()
+  })
+
   it('keeps a viewport buffer mounted on either side of a deep scroll', () => {
     vi.useFakeTimers()
     const view = render(<WindowHarness />)

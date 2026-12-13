@@ -204,6 +204,8 @@ export function useBoundedVirtualList({
   const nodesRef = useRef(new Map<string, HTMLElement>())
   const callbacksRef = useRef(new Map<string, RefCallback<HTMLElement>>())
   const observerRef = useRef<ResizeObserver | null>(null)
+  const pendingMeasurements = useRef(new Set<string>())
+  const measurementFrame = useRef<number | null>(null)
   const emptyLayout: Layout = {
     keys: [],
     indexes: new Map(),
@@ -436,25 +438,50 @@ export function useBoundedVirtualList({
     [estimateSize],
   )
 
+  // Ref callbacks run among other components' layout writes. Measure the
+  // committed batch together so each row does not force another full layout.
+  const queueMeasurement = useCallback(
+    (key: string) => {
+      pendingMeasurements.current.add(key)
+      if (measurementFrame.current !== null) return
+      measurementFrame.current = window.requestAnimationFrame(() => {
+        measurementFrame.current = null
+        const keys = [...pendingMeasurements.current]
+        pendingMeasurements.current.clear()
+        for (const key of keys) {
+          const node = nodesRef.current.get(key)
+          if (node) recordSize(key, node)
+        }
+      })
+    },
+    [recordSize],
+  )
+
   useLayoutEffect(() => {
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const node = entry.target as HTMLElement
-        const key = node.dataset.virtualIssueKey
-        if (key) recordSize(key, node)
-      }
-    })
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver((entries) => {
+            for (const entry of entries) {
+              const key = (entry.target as HTMLElement).dataset.virtualIssueKey
+              if (key) queueMeasurement(key)
+            }
+          })
     observerRef.current = observer
     for (const [key, node] of nodesRef.current) {
-      observer.observe(node)
-      recordSize(key, node)
+      observer?.observe(node)
+      queueMeasurement(key)
     }
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
       observerRef.current = null
+      if (measurementFrame.current !== null) {
+        window.cancelAnimationFrame(measurementFrame.current)
+        measurementFrame.current = null
+      }
+      pendingMeasurements.current.clear()
     }
-  }, [recordSize])
+  }, [queueMeasurement])
 
   const measureRef = useCallback(
     (key: string): RefCallback<HTMLElement> => {
@@ -466,17 +493,18 @@ export function useBoundedVirtualList({
         if (!node) {
           nodesRef.current.delete(key)
           callbacksRef.current.delete(key)
+          pendingMeasurements.current.delete(key)
           return
         }
         node.dataset.virtualIssueKey = key
         nodesRef.current.set(key, node)
         observerRef.current?.observe(node)
-        recordSize(key, node)
+        queueMeasurement(key)
       }
       callbacksRef.current.set(key, callback)
       return callback
     },
-    [recordSize],
+    [queueMeasurement],
   )
 
   // Keep the same visible row at the same pixel when expansion, filtering or a
