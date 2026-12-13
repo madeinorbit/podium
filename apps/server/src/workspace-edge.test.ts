@@ -12,7 +12,11 @@
 import { createHash } from 'node:crypto'
 import { createIdentityCore, type WorkspaceIdentity } from '@podium/identity'
 import { asSessionId, asUserId, newMemberId } from '@podium/model'
-import { decodePairingEnvelope } from '@podium/protocol'
+import {
+  decodePairingEnvelope,
+  WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
+} from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -441,6 +445,8 @@ describe('hosted edge, two workspaces in one database', () => {
         answers[`http ${entry.path}`] = { status: response.status, body: await response.text() }
       }
       for (const entry of SOCKETS) {
+        // A machine link proves its key before it is told anything (its own test, below).
+        if (MACHINE_LINKS.includes(entry.path)) continue
         const answer = await upgrade(`${samplePath(entry)}?workspace=${id}`, headers)
         answers[`socket ${entry.path}`] =
           answer.kind === 'refused' && 'refusal' in answer
@@ -449,6 +455,32 @@ describe('hosted edge, two workspaces in one database', () => {
       }
       return answers
     }
+
+    const MACHINE_LINKS: readonly string[] = ['/daemon', '/machine']
+
+    it('admits a machine link with nothing loaded, to be closed once its key is proven', async () => {
+      for (const [state, close] of [
+        ['suspended', WORKSPACE_SUSPENDED_CLOSE],
+        ['deleted', WORKSPACE_DELETED_CLOSE],
+      ] as const) {
+        if (state === 'suspended') suspend('abuse')
+        else refused.set('ws_a', new HostRefusal('workspace_deleted', testWorkspaceId('ws_a')))
+        for (const path of MACHINE_LINKS) {
+          acquires.splice(0)
+          const request = new Request(`${ORIGIN}${path}?workspace=ws_a`)
+          const answer = await edge.bind(request, true)
+          expect(answer, `${state} ${path}`).toMatchObject({
+            kind: 'suspended',
+            workspaceId: 'ws_a',
+            close: { code: close.code, reason: close.reason },
+          })
+          // The host was asked, refused, and holds nothing; no member row was read.
+          expect(acquires).toEqual(['ws_a'])
+          expect(memberReads).toEqual([])
+          edge.release(request, { linger: false })
+        }
+      }
+    })
 
     it('tells a member why, with the kind of the suspension as its reason', async () => {
       for (const kind of ['billing', 'abuse', 'deletion']) {

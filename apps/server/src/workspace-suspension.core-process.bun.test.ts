@@ -183,7 +183,10 @@ async function startRig(): Promise<Rig> {
   const cluster = new Cluster({ root, operatorToken: token }, database.url)
   const router = new TestRouter({ callerHeader: 'x-harness-caller' })
   const run = Date.now().toString(36)
-  const workspaces = await provisionWorkspaces(database.url, [`ws_${run}_a`, `ws_${run}_b`])
+  // Provisioned with the processes' own vault key, which the workspaces' secrets are sealed with.
+  const workspaces = await provisionWorkspaces(database.url, [`ws_${run}_a`, `ws_${run}_b`], {
+    vaultKeyFile: cluster.vaultKeyFile,
+  })
   const machine = await cluster.start('machine', { env: FAULTS })
   const api = await cluster.start('api', { env: FAULTS })
   const sync = await cluster.start('sync', { env: FAULTS })
