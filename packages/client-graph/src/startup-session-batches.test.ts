@@ -82,7 +82,7 @@ it.each([
     },
   )
   try {
-    expect(await handle.startup!.finish()).toBe(!retire)
+    expect(await handle.startup?.finish()).toBe(!retire)
     expect(handle.pool.tables.session.size).toBe(retire ? 0 : 256)
     expect(writes).toBe(0)
   } finally {

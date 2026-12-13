@@ -975,7 +975,17 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
     get: () => read(atom, () => (cached ??= snapshot(root))),
     /** Partial answers and an exact pending count, without enumerating rows. */
     summary: () =>
-      read(atom, () => (summary ??= { rows: (cached ??= snapshot(root)), pending }), true),
+      read(
+        atom,
+        () => {
+          if (!summary) {
+            cached ??= snapshot(root)
+            summary = { rows: cached, pending }
+          }
+          return summary
+        },
+        true,
+      ),
     firstMatch(index: number): Loaded<T> {
       const match = declared(matches, index, 'match')
       return read(match.atom, () => at(match.root, 0))
