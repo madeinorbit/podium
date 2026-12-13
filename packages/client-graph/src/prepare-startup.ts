@@ -20,12 +20,17 @@ export function prepareStartup(
   const release = (): Promise<void> => {
     if (releasing) return releasing
     disposed = true
-    releasing = Promise.resolve().then(async () => {
-      while (stops.length) {
-        for (let at = 0; at < 32 && stops.length; at++) stops.pop()?.()
-        if (stops.length) await yieldToHost()
-      }
-    }).catch((error) => { dispose(); throw error })
+    releasing = Promise.resolve()
+      .then(async () => {
+        while (stops.length) {
+          for (let at = 0; at < 32 && stops.length; at++) stops.pop()?.()
+          if (stops.length) await yieldToHost()
+        }
+      })
+      .catch((error) => {
+        dispose()
+        throw error
+      })
     return releasing
   }
   const retain = (stop: () => void) => {

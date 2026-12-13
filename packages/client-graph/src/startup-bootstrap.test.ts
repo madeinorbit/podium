@@ -325,9 +325,13 @@ it('releases temporary observers in bounded turns after the completed view commi
   const release = await handle.pool.worklist.retainInBatches(async () => {})
   let releasing = false
   let turns = 0
-  const preparation = prepareStartup(handle.pool, async () => {
-    if (releasing) turns++
-  }, { issueIds: ['task-0'] })
+  const preparation = prepareStartup(
+    handle.pool,
+    async () => {
+      if (releasing) turns++
+    },
+    { issueIds: ['task-0'] },
+  )
   try {
     await preparation.ready
     releasing = true
@@ -335,5 +339,9 @@ it('releases temporary observers in bounded turns after the completed view commi
     expect(preparation.release()).toBe(first)
     await first
     expect(turns).toBe(3)
-  } finally { preparation.dispose(); release(); handle.dispose() }
+  } finally {
+    preparation.dispose()
+    release()
+    handle.dispose()
+  }
 })
