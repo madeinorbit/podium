@@ -245,11 +245,20 @@ function PairStep({
           )}
         </TabsContent>
         <TabsContent value="desktop">
-          <p className={prose}>
-            {hosted
-              ? 'Install the Podium desktop app on the computer and sign in with this account. The app pairs the computer it runs on with this workspace.'
-              : 'Install the Podium desktop app on the computer and connect it to this server. The app pairs the computer it runs on.'}
-          </p>
+          {hosted ? (
+            // Cloud sign-in opens the app as a client; it registers no machine
+            // (ClientRegistrationNotice skips hosted), so it must not promise pairing.
+            <p className={prose}>
+              The desktop app signs in to Podium Cloud and opens this workspace. Signing in does not
+              pair the computer: to run agents on it, run the command from the macOS or Linux tab in
+              a terminal there. Agents on Podium Cloud run on macOS or Linux computers.
+            </p>
+          ) : (
+            <p className={prose}>
+              Install the Podium desktop app on the computer and connect it to this server. The app
+              pairs the computer it runs on.
+            </p>
+          )}
           <a
             className="mt-3 inline-block text-[13px] font-medium text-primary underline-offset-4 hover:underline"
             href={DESKTOP_DOWNLOAD_URL}

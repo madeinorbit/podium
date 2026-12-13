@@ -3,7 +3,7 @@ import {
   legacyServerCapabilities,
   ServerCapabilitiesContext,
 } from '@podium/client-core/react/server-capabilities'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ChecklistMachine, checklistState } from './first-run-checklist'
@@ -111,15 +111,19 @@ describe('an empty hosted workspace', () => {
     expect(within(step(2)).queryByRole('button', { name: 'Start a session' })).toBeNull()
   })
 
-  it('explains that the desktop app pairs the computer it runs on', async () => {
+  it('says Cloud sign-in in the desktop app does not pair the computer', async () => {
     render(<Deck />)
     await screen.findByTestId('first-run-join-command')
     const tab = screen.getByRole('tab', { name: 'Desktop app' })
     fireEvent.click(tab)
-    await waitFor(() =>
-      expect(screen.getByText(/The app pairs the computer it runs on/)).toBeTruthy(),
-    )
-    expect(screen.getByRole('link', { name: 'Download the desktop app' })).toBeTruthy()
+    // Hosted sign-in registers no machine (ClientRegistrationNotice skips it):
+    // the copy sends the reader to the generated join command instead.
+    const link = await screen.findByRole('link', { name: 'Download the desktop app' })
+    const panel = link.closest('[role="tabpanel"]') as HTMLElement
+    expect(panel.textContent).toContain('Signing in does not pair the computer')
+    expect(panel.textContent).toContain('run the command from the macOS or Linux tab')
+    expect(panel.textContent).not.toContain('pairs the computer it runs on')
+    expect(panel.textContent).not.toMatch(/Windows/)
   })
 })
 
