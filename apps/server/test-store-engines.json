@@ -366,6 +366,7 @@
     "apps/server/src/modules/updates/space-preview.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/updates/target-refresh.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/updates/wave.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/workflows/advance-receipts.test.ts": "Workflow advance receipts must be text Postgres stores: their NUL-joined key failed every advance with a mutation id there (POD-8664).",
     "apps/server/src/modules/workflows/multi-user.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/workflows/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/operator-routes.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

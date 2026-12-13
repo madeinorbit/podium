@@ -86,18 +86,24 @@ export function advanceIdempotencyKey(args: {
   readonly runId: string
   readonly mutationId: MutationId
 }): string {
-  // The separator is an ESCAPED NUL, never a literal one. A literal 0x00 byte
-  // makes this file BINARY: `grep -n` and `rg -n` suppress line hits inside it
-  // and agent wrappers can answer "no match" for content that is plainly
-  // there — which is how a whole module becomes invisible to an audit.
-  // `scripts/check-no-nul-bytes.ts` exists for exactly that and caught this
-  // file; POD-730 hit the same class of failure from the other side.
-  //
-  // NUL is still the right SEPARATOR: it cannot occur in a contract name, a
-  // run id or a mutation id, so no two distinct triples can collide by one of
-  // them containing the delimiter — which a space or a colon cannot promise.
-  return `${args.contract}\u0000${args.runId}\u0000${args.mutationId}`
+  // A reserved prefix and a JSON array, as the sync write entry point keys its
+  // own receipts (`podium:actor:v1:`, `scopedMutationId`). JSON is unambiguous:
+  // a part that holds a quote, a comma or a control character is escaped, so no
+  // two triples encode alike and the key cannot be told apart from its parts.
+  // It is also text every engine stores. The key used to join the parts with
+  // NUL, which Postgres refuses in a text value (`invalid byte sequence for
+  // encoding "UTF8": 0x00`), so every advance that carried a mutation id
+  // answered 500 there (POD-8664). JSON writes a NUL inside a client's mutation
+  // id as the six characters `\u0000`, so no part can bring one back.
+  return WORKFLOW_ADVANCE_KEY_PREFIX + JSON.stringify([args.contract, args.runId, args.mutationId])
 }
+
+/**
+ * The namespace of {@link advanceIdempotencyKey} in `applied_mutations`, beside
+ * the sync write entry point's `podium:actor:v1:` keys and the bare mutation
+ * ids other doors record. Versioned, so a later encoding gets a new namespace.
+ */
+export const WORKFLOW_ADVANCE_KEY_PREFIX = 'podium:workflow-advance:v1:'
 
 /** What an advance carries for delivery identity, as the framework sees it. */
 export interface AdvanceDeliveryIdentity {

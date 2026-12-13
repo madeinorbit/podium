@@ -25,6 +25,7 @@ import {
   AMBIGUOUS_ADVANCE_MESSAGE,
   advanceIdempotencyKey,
   assertAdvanceIsDeliverable,
+  WORKFLOW_ADVANCE_KEY_PREFIX,
 } from './idempotency'
 import {
   canReadWorkflowEntity,
@@ -277,6 +278,40 @@ describe('run-scoped idempotency', () => {
         mutationId: asMutationId('m'),
       }),
     ).toBe(a)
+  })
+
+  it('is text every engine stores: no NUL, even from a NUL in a mutation id (POD-8664)', () => {
+    // Postgres refuses 0x00 in a text value, so a key holding one failed every
+    // advance there with a 500. The old key joined its parts with NUL.
+    const key = advanceIdempotencyKey({
+      contract: 'workflows.checkpoint',
+      runId: 'wrun_1',
+      mutationId: asMutationId('mut\u0000with-nul'),
+    })
+    expect(key).not.toContain('\u0000')
+    expect(key).toBe(
+      `${WORKFLOW_ADVANCE_KEY_PREFIX}["workflows.checkpoint","wrun_1","mut\\u0000with-nul"]`,
+    )
+  })
+
+  it('no two triples share a key, whatever their parts hold', () => {
+    // Parts that hold the old separator, the JSON punctuation or one another's
+    // text: a joined encoding collides on some of them, JSON on none.
+    const parts = ['a', 'a,b', 'a","b', 'a\u0000b', 'a\\', '"', '', 'b']
+    const seen = new Map<string, string>()
+    for (const contract of ['workflows.skip', 'workflows.retry'])
+      for (const runId of parts)
+        for (const mutationId of parts) {
+          const triple = JSON.stringify([contract, runId, mutationId])
+          const key = advanceIdempotencyKey({
+            contract,
+            runId,
+            mutationId: asMutationId(mutationId),
+          })
+          expect(seen.get(key) ?? triple).toBe(triple)
+          seen.set(key, triple)
+        }
+    expect(seen.size).toBe(2 * parts.length * parts.length)
   })
 })
 

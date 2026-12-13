@@ -2851,6 +2851,7 @@
         "src/modules/vault/registry.ts",
         "src/modules/vault/trpc.ts",
         "src/modules/vault/vault-family.test.ts",
+        "src/modules/workflows/advance-receipts.test.ts",
         "src/modules/workflows/binding-record.ts",
         "src/modules/workflows/engine.test.ts",
         "src/modules/workflows/handlers/advances.ts",
