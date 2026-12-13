@@ -183,6 +183,23 @@ describe('the declared candidates, by row', () => {
 })
 
 describe('the pool files only candidates', () => {
+  it('keeps a remaining checkout eligible for a prefix-owned session after its branch is merged', () => {
+    const branch = { branch: 'issue/3', gitState: { shared: false, ahead: 1, merged: true } }
+    const pool = poolWith([
+      issue('open-1'),
+      closedAgentTask('done-3', { ...branch, worktreePath: '/code/alpha' }),
+    ])
+    expect(pool.worklist.tracks('done-3')).toBe(true)
+    expect(shown(pool)).not.toContain('done-3')
+    // R3 has no issueId: the worktree prefix supplies ownership.
+    update(pool, [session('loose-3', null)])
+    expect(shown(pool)).toContain('done-3')
+    update(pool, [session('loose-3', null, { archived: true })])
+    expect(shown(pool)).not.toContain('done-3')
+    update(pool, [closedAgentTask('done-3', { ...branch, worktreePath: null })])
+    expect(pool.worklist.tracks('done-3')).toBe(false)
+  })
+
   it('keeps self-sufficient rows without reading seat history, then observes seats when needed', () => {
     const pool = poolWith([
       issue('open-1'),

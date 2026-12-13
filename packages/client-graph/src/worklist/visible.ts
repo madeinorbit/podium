@@ -1501,7 +1501,7 @@ export const SIDEBAR_CANDIDATES = {
 /** Neither rule tests a time or an argument. */
 const NO_CLOCK = { now: 0, args: {} } as const
 
-/** The declared superset, narrowed by the same merge verdict the row's presence reads. */
+/** A finished branch needs unmerged work, or a remaining checkout whose R3 seats may keep it. */
 export function isSidebarCandidate(row: SliceIssue): boolean {
   return (
     matchesWhere(
@@ -1509,7 +1509,10 @@ export function isSidebarCandidate(row: SliceIssue): boolean {
       row as unknown as Readonly<Record<string, unknown>>,
       NO_CLOCK,
     ) &&
-    (row.audience === 'human' || !isFinished(row) || awaitingMergeOf(row))
+    (row.audience === 'human' ||
+      !isFinished(row) ||
+      awaitingMergeOf(row) ||
+      (typeof row.worktreePath === 'string' && row.worktreePath.length > 0))
   )
 }
 
