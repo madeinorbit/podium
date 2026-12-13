@@ -119,6 +119,7 @@ describe('artifact-add as an issue.artifactAdd record', () => {
     )
     ;(o.reg.services.issueArtifacts as unknown as { uploadBytes: UploadBytes }).uploadBytes =
       uploadBytes
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     let caught: unknown
     try {
       await o.call.issues.panelApply({ id: issueId, op: 'artifact-add', path: 'report.md' })
@@ -137,11 +138,11 @@ describe('artifact-add as an issue.artifactAdd record', () => {
       },
     })
     expect((caught as TRPCError).cause).toBeInstanceOf(PlanLimitReached)
-    const record = await o.store.effects.newestOnTarget(
-      ISSUE_ARTIFACT_EFFECT_KIND.add,
-      { kind: 'issue', id: issueId },
-      'failed',
-    )
+    const created = submitted.mock.calls.find(([envelope]) => envelope.command === 'effects.create')
+    const recordId = (created?.[0].input as { id?: string } | undefined)?.id
+    expect(recordId).toBeDefined()
+    const record = await o.store.effects.get(recordId ?? '')
+    expect(record?.status).toBe('failed')
     expect(record?.result).toEqual({
       planLimit: {
         code: 'plan_limit_reached',

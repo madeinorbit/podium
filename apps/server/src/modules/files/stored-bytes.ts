@@ -60,7 +60,9 @@ export async function putUpload(
     return result
   } catch (error) {
     if (known !== undefined) await uploadBytes?.releaseUploadBytes(known)
-    else if (written) await files.delete(key)
+    // Keep the plan refusal if immediate cleanup fails. The snapshot's prefix cleanup and
+    // the already-scheduled orphan audit still owe deletion of these unpublished bytes.
+    else if (written) await files.delete(key).catch(() => {})
     throw error
   }
 }

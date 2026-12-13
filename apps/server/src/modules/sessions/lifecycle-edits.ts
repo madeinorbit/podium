@@ -38,7 +38,7 @@ const REVISION_ATTEMPTS = 3
 export interface LifecycleEditParts {
   readonly syncWrite: Pick<SyncWriteEntry, 'submitDetailed'>
   readonly effects: Pick<ApiEffects, 'awaitSettled' | 'createInUnit'>
-  readonly pendingUploads: Pick<PendingUploadStore, 'put'>
+  readonly pendingUploads: Pick<PendingUploadStore, 'put' | 'discard'>
   readonly lifecycleWishes: Pick<LifecycleWishes, 'desire'>
   /** The session's lifecycle revision now, read from its row. */
   revisionOf(sessionId: SessionId): Promise<number | undefined>
