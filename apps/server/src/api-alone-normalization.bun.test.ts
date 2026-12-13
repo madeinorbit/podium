@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { MintedIds, normalize } from './test-support/api-alone'
+import { knownIn, MintedIds, normalize } from './test-support/api-alone'
 
 test('a short memory fact keeps one minted identity across its answer, feed and evidence', () => {
   const world = (factId: string) => {
@@ -83,4 +83,18 @@ test('identity fields recognize all-letter and underscore ids and retain existin
     { entityId: '<minted 1.1>' },
     { entryId: entry },
   ])
+})
+
+test('a supplied client id stays literal when it occurs inside only one worlds minted record', () => {
+  const input = { target: { clientId: 'c404' } }
+  const world = (storedId: string, generatedId: string) => {
+    const snapshot = { tables: { fixture: [JSON.stringify({ id: storedId })] }, head: 1 }
+    const known = knownIn(snapshot, input)
+    expect(known('c404')).toBe(true)
+    expect(known('c405')).toBe(false)
+    return normalize({ ...input, receipt: { id: generatedId } }, new MintedIds().namesFor(known, 1))
+  }
+  const first = world('earlier-generated-c404-identity', 'new-server-identity-1')
+  expect(first).toEqual(world('different-earlier-generated-identity', 'new-server-identity-2'))
+  expect(first).toEqual({ target: { clientId: 'c404' }, receipt: { id: '<minted 1.1>' } })
 })

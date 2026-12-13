@@ -580,9 +580,9 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
   return value
 }
 
-/** A test of "the database held this string before the request", from a snapshot. */
-function knownIn(snapshot: CoreSnapshot): (text: string) => boolean {
-  const all = Object.values(snapshot.tables).flat().join('\n')
+/** Values supplied by the request are operands, alongside the pre-request database values. */
+export function knownIn(snapshot: CoreSnapshot, input?: unknown): (text: string) => boolean {
+  const all = [JSON.stringify(input), ...Object.values(snapshot.tables).flat()].join('\n')
   return (text) => all.includes(text)
 }
 
@@ -1665,8 +1665,8 @@ export async function startApiAlone(
         c.op({ op: 'changes', after: beforeC.head }),
       ])) as [CoreChangeRow[], CoreChangeRow[]]
       // Named in each world's creation order (`MintedIds`): the answer, the log, the rows.
-      const knownA = knownIn(beforeA)
-      const knownC = knownIn(beforeC)
+      const knownA = knownIn(beforeA, sent)
+      const knownC = knownIn(beforeC, sent)
       const idsA = mintedA.namesFor(knownA, caseNo)
       const idsC = mintedC.namesFor(knownC, caseNo)
       const shownA = normalize(withoutPerProcess(answerA, which), idsA)
