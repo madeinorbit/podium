@@ -242,6 +242,7 @@ export function useFlightDeckWindow(
   // Retain the same row and pixel after a fold, filter or addressed update.
   // Only the deck scroller is adjusted: transcript scroll/anchor belongs to its
   // own pane. Browser anchoring is disabled on this window's scroll surface.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: anchor only when geometry changes; scrolling supplies the current anchor, never another layout change
   useLayoutEffect(() => {
     const previous = priorLayout.current
     const scroll = scrollRef.current
@@ -446,6 +447,7 @@ export const DeckRowPlaceholder = observer(function DeckRowPlaceholder({
   const ref = useRef<HTMLDivElement | null>(null)
   const value = settled(() => row.text)
   const text = value === LOADING ? undefined : value
+  // biome-ignore lint/correctness/useExhaustiveDependencies: text becoming available mounts the native Find proxy, which then needs its attribute and listener
   useLayoutEffect(() => {
     const node = ref.current
     // React treats hidden as a boolean DOM property. Set the enumerated value

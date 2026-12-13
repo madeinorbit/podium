@@ -187,7 +187,9 @@ it('keeps a plain task list with no headers or rails when no phases exist', asyn
   capture('No phases · plain list', f.ui.container)
 })
 
-it.each([20, 200])('draws %i tasks and their phases without rich navigation rows', async (count) => {
+it.each([
+  20, 200,
+])('draws %i tasks and their phases without rich navigation rows', async (count) => {
   const phases = Array.from({ length: count / 10 }, (_, index) =>
     issue(`phase-${index}`, 'root', String(index).padStart(3, '0'), phase),
   )

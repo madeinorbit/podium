@@ -170,10 +170,12 @@ describe('mission row window', () => {
       <Fixture values={values.map((row) => ({ ...row, text: `Renamed ${row.key}` }))} />,
     )
     expect(bounds).not.toHaveBeenCalled()
-    expect(current.container.querySelector('[data-window-container]')?.getAttribute('data-last-text'))
-      .toBe('Renamed row:405')
-    expect(current.container.querySelector('[data-deck-placeholder="row:405"]')?.textContent)
-      .toContain('Renamed row:405')
+    expect(
+      current.container.querySelector('[data-window-container]')?.getAttribute('data-last-text'),
+    ).toBe('Renamed row:405')
+    expect(
+      current.container.querySelector('[data-deck-placeholder="row:405"]')?.textContent,
+    ).toContain('Renamed row:405')
     await scrollTo(current.container, 9000)
     expect(mounted(current.container).length).toBeLessThanOrEqual(windowBudget)
   })
