@@ -119,7 +119,9 @@ it('opens the agent pane for a task clicked during warm startup (POD-8782)', asy
   await open()
   expect(full).toBeNull()
   fireEvent.click(screen.getByText('Synthetic task 1'))
-  await act(async () => { await start!() })
+  await act(async () => {
+    await start!()
+  })
   await waitFor(() => expect(full).not.toBeNull())
   await waitFor(() => {
     expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-1')
