@@ -68,12 +68,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const cleanupOwner = useRef({ profile, updateCredential })
   cleanupOwner.current = { profile, updateCredential }
   useEffect(() => {
-    const owner = cleanupOwner.current
     return mobileWorkspace.watch({
       show: setNotice,
       check: () => checkLiveAuth(httpOrigin, bearer, workspaceId),
       settings: () => workspaceSettingsUrl(httpOrigin, bearer, { workspaceId, workspaceSlug }),
       erase: async (reason, isCurrent) => {
+        // recordUser can learn the member after this gate mounted. Capture
+        // that current owner before awaiting, never a later profile's credential.
+        const owner = cleanupOwner.current
         const accounts =
           Platform.OS === 'web'
             ? (await import('./browser-accounts')).mobileBrowserAccounts(

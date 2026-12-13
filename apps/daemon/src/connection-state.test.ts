@@ -49,7 +49,7 @@ import type { DaemonOptions, ReconnectTimers } from './daemon-options'
 import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import { loadIdentity } from './identity'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
-import { createRuntimeEventOutbox } from './runtime-event-outbox'
+import { createRuntimeEventOutbox, type DurableRuntimeEvent } from './runtime-event-outbox'
 
 const roots: string[] = []
 const MACHINE_ID = asMachineId('11111111-1111-4111-8111-111111111111')
@@ -876,8 +876,8 @@ it.each([
   writeFileSync(join(worktree, 'running-agent.txt'), 'unsaved work')
   try {
     void state.start()
-    state.send(retainedEvent('drop'))
-    state.send(drainReport('drop'))
+    state.send(retainedEvent('drop-event'))
+    state.send(drainReport('drop-report'))
     const journal = runtimeEventOutbox.deliveryJournal(asSessionId('running-agent'))
     journal.store('active-row')
     journal.start('active-row')
@@ -918,6 +918,35 @@ function httpAnswer(socket: FakeSocket, statusCode = 404, error = 'workspace_not
   response.emit('data', JSON.stringify({ error }))
   response.emit('end')
 }
+
+it('keeps prior-version admission evidence when the first upgraded daemon starts after the purge', async () => {
+  let now = 1_000
+  const dir = temp()
+  writeConnectivity(
+    { state: 'disconnected', serverUrl: 'ws://server', lastHelloOkAt: new Date(0).toISOString() },
+    dir,
+  )
+  const timers = timerHarness()
+  const sockets = [new FakeSocket(), new FakeSocket()]
+  const link = remoteConnection(sockets, timers.timers, dir, Math.random, {
+    workspaceId: 'ws-a',
+    now: () => now,
+  })
+  try {
+    void link.state.start()
+    link.state.send(retainedEvent('old-version-event'))
+    httpAnswer(sockets[0]!)
+    expect(link.runtimeEventOutbox.pending()).toHaveLength(1)
+    now += 24 * 60 * 60_000
+    timers.runNext(timers.pending()[0]!.ms)
+    httpAnswer(sockets[1]!)
+    expect(link.state.state).toBe('deleted')
+    expect(link.runtimeEventOutbox.pending()).toEqual([])
+    expect(link.onTerminal).not.toHaveBeenCalled()
+  } finally {
+    await link.state.close()
+  }
+})
 
 it("a gone link's outboxes are dropped after 24 hours and other links keep theirs", async () => {
   let now = 1_000
@@ -1610,7 +1639,7 @@ it('reports each established link lost once, before the reconnect, and never a f
 
 const transcriptDelta = (sessionId: string): DaemonMessage =>
   ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
-const retainedEvent = (deliveryId: string): DaemonMessage => ({
+const retainedEvent = (deliveryId: string): DurableRuntimeEvent => ({
   type: 'runtimeEvent',
   deliveryId,
   sessionId: asSessionId('session-events'),

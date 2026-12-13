@@ -49,8 +49,10 @@ export class WorkspaceAccess {
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
     let erasing: Promise<boolean> | undefined
+    const isDeleted = () => notice?.refusal.kind === 'deleted'
     const erase = (reason: 'deleted' | 'not-found') =>
-      options.erase?.(reason, () => !stopped) ?? Promise.resolve(false)
+      options.erase?.(reason, () => !stopped && (reason === 'deleted' || !isDeleted())) ??
+      Promise.resolve(false)
     const check = () => {
       if (stopped || notice?.refusal.kind !== 'suspended') return
       timer = setTimeout(check, WORKSPACE_SUSPENDED_RETRY_MS)
@@ -94,10 +96,10 @@ export class WorkspaceAccess {
       else timer = setTimeout(check, WORKSPACE_SUSPENDED_RETRY_MS)
     }
     this.missing = async () => {
-      if (stopped || notice?.refusal.kind === 'deleted') return
+      if (stopped || isDeleted()) return
       erasing ??= erase('not-found')
       try {
-        if (!(await erasing) || stopped || notice?.refusal.kind === 'deleted') return
+        if (!(await erasing) || stopped || isDeleted()) return
         clearTimeout(timer)
         notice = { refusal: { kind: 'deleted' } }
         options.show(notice)

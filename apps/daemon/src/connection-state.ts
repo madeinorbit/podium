@@ -52,6 +52,7 @@ import {
 import { loadConfig, resolveConnectBaseUrl, saveConfig, stateDir } from '@podium/runtime/config'
 import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from '@podium/runtime/connectivity'
 import { readDaemonHealth, writeDaemonHealth } from '@podium/runtime/daemon-health'
+import { readMachineState } from '@podium/runtime/local-machine'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { requestParentHelloSignature } from '@podium/runtime/parent-control'
 import { locateDelayMs, locateServer, proveServer } from '@podium/runtime/server-follow'
@@ -70,7 +71,7 @@ import { plainRemoteServerWarning } from './link-warning'
 import type { QueueDrainOutbox } from './queue-drain-outbox'
 import type { DurableRuntimeEvent, RuntimeEventOutbox } from './runtime-event-outbox'
 import { decideOnProtocolMismatch, decidePostUpdate } from './self-update'
-import { probeWorkspaceNotFound, workspaceLinkState } from './workspace-link-state'
+import { probeWorkspaceRefusal, workspaceLinkState } from './workspace-link-state'
 
 const log = createLogger('daemon:connection')
 
@@ -321,11 +322,19 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   const timers = options.reconnectTimers ?? REAL_RECONNECT_TIMERS
   const openSocket = deps.openSocket ?? ((url: string) => new WebSocket(url) as SocketLike)
   const priorHealth = readDaemonHealth(options.identityDir ?? stateDir())
+  // Historical admission, not a live-connectivity claim: old versions already
+  // retain lastHelloOkAt here across disconnects, before per-link evidence existed.
+  const priorConnectivity = readMachineState(options.identityDir ?? stateDir())?.connectivity
   const workspaceLink = workspaceLinkState({
     dir: options.identityDir ?? stateDir(),
     serverUrl: options.serverUrl,
     workspaceId: options.workspaceId,
-    previouslyAdmitted: priorHealth?.serverUrl === options.serverUrl && !!priorHealth.lastHelloOkAt,
+    previouslyAdmitted: [priorHealth, priorConnectivity].some(
+      (previous) =>
+        previous?.serverUrl === options.serverUrl &&
+        typeof previous.lastHelloOkAt === 'string' &&
+        Number.isFinite(Date.parse(previous.lastHelloOkAt)),
+    ),
     now: deps.now,
   })
   let state: DaemonConnectionState = 'idle'
@@ -1398,12 +1407,15 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         !deps.openSocket &&
         process.versions.bun &&
         options.workspaceId &&
-        workspaceLink.hasAdmission
+        code !== WORKSPACE_DELETED_CLOSE.code &&
+        code !== WORKSPACE_SUSPENDED_CLOSE.code
       ) {
-        notFound = await probeWorkspaceNotFound(
+        const refusal = await probeWorkspaceRefusal(
           workspaceEndpoint(activeServerUrl, '/daemon', options.workspaceId),
         )
         if (closing || socketGeneration !== generation) return
+        notFound = refusal === 'not-found'
+        if (refusal === 'deleted') refusalCode = WORKSPACE_DELETED_CLOSE.code
       }
       if (workspaceLink.answered(notFound)) refusalCode = WORKSPACE_DELETED_CLOSE.code
       if (endpointActivationPending) {

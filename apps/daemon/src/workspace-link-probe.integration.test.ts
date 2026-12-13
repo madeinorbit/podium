@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { expect, it } from 'vitest'
-import { probeWorkspaceNotFound } from './workspace-link-state'
+import { probeWorkspaceRefusal } from './workspace-link-state'
 
 it('reads a missing workspace from the daemon upgrade without confusing a suspension or an outage', async () => {
   const seen: { url?: string; authorization?: string }[] = []
@@ -29,15 +29,16 @@ it('reads a missing workspace from the daemon upgrade without confusing a suspen
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const endpoint = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/daemon?workspace=ws-a`
   try {
-    expect(await probeWorkspaceNotFound(endpoint)).toBe(true)
+    expect(await probeWorkspaceRefusal(endpoint)).toBe('not-found')
+    answer = { status: 410, error: 'workspace_deleted' }
+    expect(await probeWorkspaceRefusal(endpoint)).toBe('deleted')
     for (const [status, error] of [
       [404, 'not_found'],
-      [410, 'workspace_deleted'],
       [503, 'workspace_loading'],
       [101, 'workspace_suspended'],
     ] as const) {
       answer = { status, error }
-      expect(await probeWorkspaceNotFound(endpoint)).toBe(false)
+      expect(await probeWorkspaceRefusal(endpoint)).toBeUndefined()
     }
     expect(seen).toHaveLength(5)
     expect(
@@ -49,5 +50,5 @@ it('reads a missing workspace from the daemon upgrade without confusing a suspen
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
-  expect(await probeWorkspaceNotFound(endpoint)).toBe(false)
+  expect(await probeWorkspaceRefusal(endpoint)).toBeUndefined()
 })

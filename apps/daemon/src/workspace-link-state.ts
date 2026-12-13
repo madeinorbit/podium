@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
@@ -18,7 +18,10 @@ export function workspaceLinkState(options: {
   now?: () => number
 }) {
   const { dir, serverUrl, workspaceId } = options
-  const path = join(dir, 'run', 'workspace-link.json')
+  const key = createHash('sha256')
+    .update(JSON.stringify([serverUrl, workspaceId ?? null]))
+    .digest('hex')
+  const path = join(dir, 'run', `workspace-link-${key}.json`)
   const now = options.now ?? Date.now
   let admitted = options.previouslyAdmitted === true
   let missingSince: number | undefined
@@ -89,7 +92,9 @@ export function workspaceLinkState(options: {
 /** Bun's native ws omits unexpected-response. Repeat only a failed upgrade,
  * without a credential or hello, so the very same route can expose its 404.
  * A suspended workspace upgrades successfully and therefore never counts as gone. */
-export function probeWorkspaceNotFound(endpoint: string): Promise<boolean> {
+export function probeWorkspaceRefusal(
+  endpoint: string,
+): Promise<'not-found' | 'deleted' | undefined> {
   const url = new URL(endpoint)
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
   return new Promise((resolve) => {
@@ -101,29 +106,36 @@ export function probeWorkspaceNotFound(endpoint: string): Promise<boolean> {
         'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
       },
     })
-    const finish = (missing: boolean) => {
+    const finish = (refusal?: 'not-found' | 'deleted') => {
       request.destroy()
-      resolve(missing)
+      resolve(refusal)
     }
-    request.setTimeout(10_000, () => finish(false))
+    request.setTimeout(10_000, () => finish())
     request.on('upgrade', (_response, socket) => {
       socket.destroy()
-      finish(false)
+      finish()
     })
-    request.on('error', () => finish(false))
+    request.on('error', () => finish())
     request.on('response', (response) => {
       let body = ''
       response.setEncoding('utf8')
       response.on('data', (chunk: string) => {
         body += chunk
-        if (body.length > 65_536) finish(false)
+        if (body.length > 65_536) finish()
       })
-      response.on('error', () => finish(false))
+      response.on('error', () => finish())
       response.on('end', () => {
         try {
-          finish(response.statusCode === 404 && JSON.parse(body)?.error === 'workspace_not_found')
+          const error = JSON.parse(body)?.error
+          finish(
+            response.statusCode === 404 && error === 'workspace_not_found'
+              ? 'not-found'
+              : response.statusCode === 410 && error === 'workspace_deleted'
+                ? 'deleted'
+                : undefined,
+          )
         } catch {
-          finish(false)
+          finish()
         }
       })
     })

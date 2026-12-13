@@ -1,10 +1,11 @@
 import { httpsRequiredRefusal } from '@podium/protocol'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { Platform } from 'react-native'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const local = vi.hoisted(() => ({
+  workspaceId: undefined as string | undefined,
   identity: undefined as
     | { syncBoundaryId: string; memberId: string; workspaceId: string }
     | undefined,
@@ -25,7 +26,7 @@ vi.mock('./browser-accounts', () => ({
 vi.mock('./server-profile-context', () => ({
   useServerProfile: () => ({
     activation: 'verified',
-    config: { httpOrigin: 'https://a.example' },
+    config: { httpOrigin: 'https://a.example', workspaceId: local.workspaceId },
     bearer: null,
     profile: { id: 'single-server', name: 'A', mode: 'protected', ...local.identity },
     removeProfile: local.removeProfile,
@@ -52,13 +53,55 @@ vi.mock('../components/PressableScale', () => ({
 import { passwordCapabilities } from '../test-support/auth-capabilities'
 import { AuthGate } from './AuthGate'
 import { clearSignedOutNotice, noteSignedOut } from './signed-out-notice'
+import { mobileWorkspace } from './workspace-access'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   clearSignedOutNotice()
   local.identity = undefined
+  local.workspaceId = undefined
   vi.clearAllMocks()
+})
+
+it('4410 erases the phone member learned after the gate mounted', async () => {
+  const prior = Platform.OS
+  ;(Platform as { OS: string }).OS = 'ios'
+  local.workspaceId = 'ws-a'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        needsAuth: true,
+        authed: true,
+        userId: 'member',
+        memberId: 'member',
+        syncBoundaryId: 'ws-a',
+      }),
+    ),
+  )
+  try {
+    const view = render(
+      <AuthGate>
+        <div>WORKSPACE</div>
+      </AuthGate>,
+    )
+    await screen.findByText('WORKSPACE')
+    local.identity = { syncBoundaryId: 'ws-a', memberId: 'member', workspaceId: 'ws-a' }
+    view.rerender(
+      <AuthGate>
+        <div>WORKSPACE</div>
+      </AuthGate>,
+    )
+    act(() => mobileWorkspace.closed('deleted'))
+    await waitFor(() =>
+      expect(local.erase).toHaveBeenCalledExactlyOnceWith(JSON.stringify(['ws-a', 'member'])),
+    )
+    expect(local.updateCredential).toHaveBeenCalledWith(null)
+    expect(local.removeProfile).not.toHaveBeenCalled()
+  } finally {
+    ;(Platform as { OS: string }).OS = prior
+  }
 })
 
 it.each([

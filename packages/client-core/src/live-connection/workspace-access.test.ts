@@ -110,6 +110,40 @@ it('cleans up on 410 or 4410 and confirms a missing workspace before leaving it'
   stop()
 })
 
+it('a late missing-workspace check cannot erase a switched profile or repeat a conclusive deletion', async () => {
+  for (const ending of ['switch', 'delete'] as const) {
+    const access = new WorkspaceAccess()
+    const erased: string[] = []
+    let confirm!: () => void
+    const confirmation = new Promise<void>((resolve) => {
+      confirm = resolve
+    })
+    const erase = vi.fn(async (reason: string, current: () => boolean) => {
+      if (reason === 'not-found') await confirmation
+      if (!current()) return false
+      erased.push(reason)
+      return true
+    })
+    const stop = access.watch({
+      erase,
+      show: vi.fn(),
+      check: vi.fn(),
+      settings: vi.fn(),
+      resume: vi.fn(),
+    })
+    const pending = access.observe(
+      Promise.resolve(Response.json({ error: 'workspace_not_found' }, { status: 404 })),
+    )
+    await vi.waitFor(() => expect(erase).toHaveBeenCalledOnce())
+    if (ending === 'switch') stop()
+    else access.closed('deleted')
+    confirm()
+    await pending
+    expect(erased).toEqual(ending === 'switch' ? [] : ['deleted'])
+    stop()
+  }
+})
+
 it.each([
   [403, 'workspace_suspended'],
   [410, 'workspace_deleted'],

@@ -53,6 +53,20 @@ it('retains the 404 window across restart, and breaks it on any other answer', (
   expect(f.open().answered(true)).toBe(true)
 })
 
+it('keeps independent evidence for links sharing an identity directory', () => {
+  const f = fixture()
+  const a = f.open()
+  a.admitted()
+  a.answered(true)
+  const b = workspaceLinkState({ ...f.options, workspaceId: 'ws-b' })
+  b.admitted()
+  b.delete()
+  f.advance(WORKSPACE_GONE_AFTER_MS)
+  expect(f.open().deleted).toBe(false)
+  expect(f.open().answered(true)).toBe(true)
+  expect(workspaceLinkState({ ...f.options, workspaceId: 'ws-b' }).deleted).toBe(true)
+})
+
 it('a recovered link, a clock rollback and a changed target cannot inherit a gone verdict', () => {
   const f = fixture()
   const link = f.open()
