@@ -1,5 +1,5 @@
-import { asClientPrincipal } from '@podium/client-core/principal'
 import { NAVIGATION_LOADING } from '@podium/client-core/navigation-provider'
+import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime, useUiValue } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { UI_STATE_KEYS } from '@podium/client-core/ui-state'

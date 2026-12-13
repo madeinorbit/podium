@@ -207,14 +207,17 @@ export function createPoolHost({
         const complete = () => {
           if (disposed || slot.ready || !slot.handle) return
           selectionVersion++
-          stopSelectedNavigation?.()
-          stopSelectedNavigation = undefined
           stopScreens = attachPoolScreens(
             screens.filter((screen) => !attachedSelectedScreens.has(screen)),
             runtime,
             slot.handle.pool,
             fail,
           )
+          // Keep the admitted mission usable until the full provider replaces
+          // it. Its generation guard then makes this release a no-op.
+          const releaseSelection = stopSelectedNavigation
+          stopSelectedNavigation = undefined
+          void stopScreens.ready.then(() => releaseSelection?.())
           slot.startup = null
           slot.ready = true
           notify(slot)
