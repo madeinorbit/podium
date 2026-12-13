@@ -15,7 +15,7 @@ import {
 } from '@podium/client-core/transport'
 import { createLogger } from '@podium/logger'
 import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
-import { workspaceRequestInit, workspaceSocketUrl } from '@/lib/workspace-request'
+import { webWorkspace, workspaceRequestInit, workspaceSocketUrl } from '@/lib/workspace-request'
 
 export type { ReportingFetchOptions } from '@podium/client-core/replica-assembly/server-calls'
 export {
@@ -31,7 +31,7 @@ const log = createLogger('web:trpc')
 
 function cookieFetch(base: typeof fetch): typeof fetch {
   return (input, init) =>
-    base(input, workspaceRequestInit(input, { ...init, credentials: 'include' }))
+    webWorkspace.observe(base(input, workspaceRequestInit(input, { ...init, credentials: 'include' })))
 }
 export function reportingFetch(
   base: typeof fetch = fetch,

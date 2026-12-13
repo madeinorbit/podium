@@ -4,7 +4,7 @@ import {
   accountPageUrl,
   type SignInPrompt,
 } from '@podium/client-core/accounts'
-import { SIGNED_OUT_COPY, type SignedOutReason } from '@podium/client-core/live-connection'
+import { type WorkspaceNoticeState, SIGNED_OUT_COPY, type SignedOutReason } from '@podium/client-core/live-connection'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import {
   type CSSProperties,
@@ -29,6 +29,8 @@ import { WorkingMark } from '@/lib/motion/WorkingMark'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { ServerAuthStatusContext } from '@/lib/server-auth-status'
 import type { AuthBootstrap } from '@/lib/use-kernel-replica'
+import { webWorkspace } from '@/lib/workspace-request'
+import { WorkspaceNotice } from './WorkspaceNotice'
 import { beginDesktopSignIn } from './DesktopWelcome'
 import { InviteView } from './InviteView'
 import { AsciiWordmark, prefersReducedMotion } from './podium-wordmark'
@@ -584,7 +586,18 @@ export function LoginGate({
     window.addEventListener(SYNC_AUTH_EXPIRED_EVENT, expired)
     return () => window.removeEventListener(SYNC_AUTH_EXPIRED_EVENT, expired)
   }, [])
-  const httpOrigin = serverConfig(window.location).httpOrigin
+  const { httpOrigin, workspaceId, workspaceSlug } = serverConfig(window.location)
+  const [notice, setNotice] = useState<WorkspaceNoticeState>()
+  useEffect(() => webWorkspace.watch({
+    show: setNotice,
+    check: () => webAuth.checkLiveAuth(httpOrigin, null, workspaceId),
+    settings: () => webAuth.workspaceSettingsUrl(httpOrigin, null, { workspaceId, workspaceSlug }),
+    resume: () => {
+      setPhase('loading')
+      setNotice(undefined)
+      setAuthAttempt((n) => n + 1)
+    },
+  }), [httpOrigin, workspaceId, workspaceSlug])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: authAttempt explicitly re-probes live credentials after sign-out or expiry.
   useEffect(() => {
@@ -656,6 +669,7 @@ export function LoginGate({
 
   // The splash, not nothing: this used to `return null` for a whole network
   // round-trip — the first slice of the boot's black screen (POD-1249).
+  if (notice) return <WorkspaceNotice notice={notice} workspace={workspaceSlug ?? workspaceId} />
   if (inviteToken)
     return (
       <InviteView

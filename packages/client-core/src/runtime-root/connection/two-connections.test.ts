@@ -224,6 +224,27 @@ describe('workspace close decisions on both live sockets', () => {
   })
 
   for (const path of ['/client', '/feed'] as const) {
+    it.each([
+      [4451, 'suspended'],
+      [4410, 'deleted'],
+    ] as const)(`${path} reports %s without expiring the sign-in or redialling on wake`, (code, kind) => {
+      vi.useFakeTimers()
+      const h = setup()
+      h.up()
+      const onWorkspaceClosed = vi.fn()
+      const onSignedOut = vi.fn()
+      const stop = watchSignIn(h.connection.hub, { check: vi.fn(), onSignedOut, onWorkspaceClosed })
+      h.newest(path).closedBy(code)
+      expect(onWorkspaceClosed).toHaveBeenCalledWith(kind)
+      h.connection.hub.connectNow()
+      vi.advanceTimersByTime(59_999)
+      expect(h.count(path)).toBe(1)
+      vi.advanceTimersByTime(1)
+      expect(h.count(path)).toBe(code === 4451 ? 2 : 1)
+      expect(onSignedOut).not.toHaveBeenCalled()
+      stop()
+    })
+
     for (const cold of [true, false]) {
       it.each([
         WORKSPACE_MOVED_CLOSE,

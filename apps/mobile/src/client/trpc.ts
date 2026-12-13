@@ -1,3 +1,4 @@
+import { mobileWorkspace } from './workspace-access'
 import type { AppRouter, RouterOutputs } from '@podium/api-types'
 import { memberFencedFetch } from '@podium/client-core/principal'
 import {
@@ -145,11 +146,11 @@ export async function fetchMobileTransport(
   onAuthExpired?: (error: MobileAuthExpiredError) => void,
   selector?: WorkspaceSelector,
 ): Promise<Response> {
-  const response = await fetch(input, {
+  const response = await mobileWorkspace.observe(fetch(input, {
     ...init,
     credentials: Platform.OS === 'web' ? 'include' : 'omit',
     headers: bearerHeaders(bearer, init?.headers, selector),
-  })
+  }))
   if (bearer && response.status === 401) {
     onAuthExpired?.(new MobileAuthExpiredError())
   }

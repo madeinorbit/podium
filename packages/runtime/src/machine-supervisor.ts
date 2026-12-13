@@ -23,8 +23,8 @@ import {
   type UpdateSpaceCheckMessage,
   type UpdateSpaceEstimate,
   unknownUpdateSpace,
-  WORKSPACE_SUSPENDED_CLOSE,
   WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import { type PodiumConfig, PodiumMode, stateDir } from './config'
 import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from './connectivity'
@@ -789,9 +789,7 @@ export function createMachineSupervisorConnection(
     activeServerUrl = resolveServerUrl()
     activeWorkspaceId = resolveWorkspaceId()
     const grantServerUrl = activeServerUrl
-    const active = new WebSocket(
-      workspaceEndpoint(activeServerUrl, '/machine', activeWorkspaceId),
-    )
+    const active = new WebSocket(workspaceEndpoint(activeServerUrl, '/machine', activeWorkspaceId))
     socket = active
     active.addEventListener('open', () => {
       if (socket === active) {
@@ -1029,9 +1027,11 @@ export function createMachineSupervisorConnection(
           workspaceState = 'suspended'
           log.info('This workspace is suspended.')
         }
-        reportConnectivity(workspaceState
-          ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
-          : { state: 'disconnected', retryBackoffMs: backoffMs })
+        reportConnectivity(
+          workspaceState
+            ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
+            : { state: 'disconnected', retryBackoffMs: backoffMs },
+        )
         scheduleReconnect()
       }
     })
@@ -1070,7 +1070,12 @@ export function createMachineSupervisorConnection(
     reconfigure() {
       // An unchanged URL can carry a new credential or role assignment.
       // Always renew the handshake and invalidate every old socket callback.
-      if (workspaceState && activeServerUrl === resolveServerUrl() && activeWorkspaceId === resolveWorkspaceId()) return
+      if (
+        workspaceState &&
+        activeServerUrl === resolveServerUrl() &&
+        activeWorkspaceId === resolveWorkspaceId()
+      )
+        return
       workspaceState = undefined
       const previous = socket
       socket = undefined

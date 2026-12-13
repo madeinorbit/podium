@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { workspaceSlug } from '@/lib/workspace-request'
 import { serverConfig } from './trpc'
 
-type Workspace = { id: string; slug: string; status?: string }
+type Workspace = { id: string; slug: string; status?: string; state?: { level?: string } | null }
 
 /** Only workspace-prefixed hosted URLs ask their configured server for a registry. */
 export function HostedWorkspaceSwitcher() {
@@ -25,7 +25,7 @@ export function HostedWorkspaceSwitcher() {
       .then(async (response) => {
         if (!response.ok) throw new Error('Workspace list unavailable')
         const result: Workspace[] = await response.json()
-        if (!controller.signal.aborted) setRows(result)
+        if (!controller.signal.aborted) setRows(result.filter((row) => row.status !== 'deleted' && row.state?.level !== 'deleting'))
       })
       .catch(() => {
         if (!controller.signal.aborted) setError(true)

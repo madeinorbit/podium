@@ -173,3 +173,22 @@ it('opens an invitation in the shared web screen before checking an existing bro
   expect(screen.queryByText('Workspace')).toBeNull()
   window.history.replaceState(null, '', '/')
 })
+
+it.each([
+  [403, 'workspace_suspended', 'This workspace is suspended.'],
+  [410, 'workspace_deleted', 'This workspace was deleted.'],
+] as const)('shows a full-page phone workspace notice for %s', async (status, error, title) => {
+  const request = vi.fn(async () => Response.json({
+    error, reason: 'deletion', message: 'Scheduled for next Friday.',
+  }, { status }))
+  vi.stubGlobal('fetch', request)
+  render(<AuthGate><div>APP-READY</div></AuthGate>)
+  await screen.findByText(title)
+  expect(screen.queryByText('APP-READY')).toBeNull()
+  expect(mocks.removeProfile).not.toHaveBeenCalled()
+  expect(mocks.logout).not.toHaveBeenCalled()
+  if (status === 403) {
+    expect(screen.getByText('This workspace is scheduled for deletion.')).toBeTruthy()
+    expect(screen.getByText('Scheduled for next Friday.')).toBeTruthy()
+  } else expect(request).toHaveBeenCalledOnce()
+})

@@ -14,10 +14,11 @@ import {
   KERNEL_REPLICA_DB,
   KERNEL_SIDE_CACHE_PREFIX,
 } from './kernelReplica'
-import { currentWorkspaceSlug } from './workspace-request'
+import { currentWorkspaceSlug, webWorkspace } from './workspace-request'
 
 export const webAuth = createAuthClient({
   credentials: cookieCredentials,
+  fetch: (input, init) => webWorkspace.observe(fetch(input, init)),
   // The shared client already selects the workspace for /auth/*, and leaves platform options unbound.
   validateProbeEnvelope: false,
   timeoutMs: null,

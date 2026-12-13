@@ -16,11 +16,11 @@ import {
   type PeerHello,
   type PeerHelloReply,
   SERVICE_RESTART_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
   WORKSPACE_SUSPENDED_CLOSE,
-  WORKSPACE_DELETED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -739,7 +739,16 @@ function remoteConnection(
       return active
     },
   })
-  return { state, onConnected, onTerminal, onLinkLost, onTranscriptGaps, sendApplicationFrame, queueDrainOutbox, runtimeEventOutbox }
+  return {
+    state,
+    onConnected,
+    onTerminal,
+    onLinkLost,
+    onTranscriptGaps,
+    sendApplicationFrame,
+    queueDrainOutbox,
+    runtimeEventOutbox,
+  }
 }
 
 it.each([

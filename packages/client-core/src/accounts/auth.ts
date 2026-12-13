@@ -511,7 +511,34 @@ export function createAuthClient(options: {
     if (!response.ok) throw new Error(`logout failed: ${response.status}`)
   }
 
-  return { fetchAuthStatus, probeAuth, checkLiveAuth, login, logout }
+  /** Workspace membership and organisation ownership are separate. A suspended
+   * workspace cannot serve its own settings, so use the hosted account endpoints. */
+  async function workspaceSettingsUrl(
+    origin: string,
+    bearer: string | null,
+    selector: WorkspaceSelector,
+  ): Promise<string | undefined> {
+    if (!selector.workspaceId && !selector.workspaceSlug) return
+    const platform = async (path: string) => {
+      const response = await request(origin + path, init(origin, path, bearer, {}, { cache: 'no-store' }))
+      return response.ok ? response.json() : undefined
+    }
+    const rows = await platform('/platform/workspaces')
+    if (!Array.isArray(rows)) return
+    const row = rows.find((workspace) => selector.workspaceId
+      ? workspace?.id === selector.workspaceId
+      : workspace?.slug === selector.workspaceSlug)
+    if (typeof row?.organizationId !== 'string' || !row.organizationId) return
+    const member = await platform(
+      '/platform/auth/organization/get-active-member-role?organizationId=' +
+        encodeURIComponent(row.organizationId),
+    )
+    if (typeof member?.role !== 'string' || !member.role.split(',').includes('owner')) return
+    const { capabilities } = await signInOptions(origin)
+    return capabilities && accountPageUrl(capabilities, 'workspaces')
+  }
+
+  return { fetchAuthStatus, probeAuth, checkLiveAuth, login, logout, workspaceSettingsUrl }
 }
 
 async function readAuthRefusal(response: Response): Promise<{ error?: unknown } | null> {

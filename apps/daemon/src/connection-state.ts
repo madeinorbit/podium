@@ -31,11 +31,11 @@ import {
   type PeerHelloRejected,
   SERVICE_RESTART_CLOSE,
   SERVICE_RESTART_REDIAL_MAX_MS,
+  WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
   WORKSPACE_SUSPENDED_CLOSE,
-  WORKSPACE_DELETED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -792,7 +792,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       return
     }
     if (code === WORKSPACE_SUSPENDED_CLOSE.code || workspaceState === 'suspended') {
-      if (!workspaceState) log.info('This workspace is suspended.', { code, retryBackoffMs: WORKSPACE_LINK_RETRY_MS })
+      if (!workspaceState)
+        log.info('This workspace is suspended.', { code, retryBackoffMs: WORKSPACE_LINK_RETRY_MS })
       workspaceState = state = 'suspended'
       report({ state, retryBackoffMs: WORKSPACE_LINK_RETRY_MS })
       reconnectTimer = timers.setTimeout(() => {
@@ -1333,7 +1334,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
           response.on('data', (chunk: string) => {
             if (body.length < 65536) body += chunk
           })
-          response.on('error', () => { if (isCurrent()) active.terminate() })
+          response.on('error', () => {
+            if (isCurrent()) active.terminate()
+          })
           response.on('end', () => {
             if (!isCurrent()) return
             try {

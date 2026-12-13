@@ -1,3 +1,4 @@
+import { mobileWorkspace } from './workspace-access'
 import {
   createDemoReplica,
   DEMO_PRINCIPAL,
@@ -722,6 +723,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
       activation === 'offline-cache' || (!bearer && mobileAccountCredentials.delivery !== 'browser')
         ? undefined
         : {
+            onWorkspaceClosed: mobileWorkspace.closed,
             check: () => checkLiveAuth(config.httpOrigin, bearer, config.workspaceId),
             ...(signedInMember ? { memberId: signedInMember } : {}),
             onSignedOut: (reason) => {

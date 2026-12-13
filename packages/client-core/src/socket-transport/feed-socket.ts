@@ -26,6 +26,7 @@ import {
 } from '@podium/protocol'
 import {
   WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
+  WORKSPACE_SUSPENDED_RETRY_MS,
   WORKSPACE_RATE_LIMITED_RETRY_MS,
   type WorkspaceClose,
   workspaceCloseOf,
@@ -318,6 +319,7 @@ export class FeedSocket {
 
   connect(): void {
     if (this.socket !== undefined) return
+    if (this.workspaceClose === 'deleted') return
     if (Date.now() < this.retryNotBefore) {
       this.scheduleReconnect()
       return
@@ -399,6 +401,7 @@ export class FeedSocket {
   /** Skip the remaining backoff and dial now (the network or the screen came back). */
   connectNow(): void {
     if (this.socket !== undefined || this.disposed) return
+    if (this.workspaceClose === 'deleted') return
     if (Date.now() < this.retryNotBefore) {
       this.scheduleReconnect()
       return
@@ -457,6 +460,8 @@ export class FeedSocket {
     this.opts.sink.disconnected()
     if (!this.intentionalClose) {
       this.workspaceClose = workspaceCloseOf(cause)
+      if (this.workspaceClose === 'suspended')
+        this.retryNotBefore = Date.now() + WORKSPACE_SUSPENDED_RETRY_MS
       if (this.workspaceClose === 'connection-limit')
         this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
       if (this.workspaceClose === 'rate-limited')
@@ -468,6 +473,7 @@ export class FeedSocket {
     if (cause.cause !== 'wake' && cause.cause !== 'server-relocation') {
       this.opts.onLink?.('lost', cause)
     }
+    if (this.workspaceClose === 'deleted') return
     const retryInMs = this.scheduleReconnect(cause)
     if (this.workspaceClose === 'redial-now')
       log.info('workspace moved — reconnecting feed', { retryInMs, ...cause })

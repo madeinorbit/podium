@@ -54,6 +54,7 @@ export interface SignInWatchOptions {
   memberId?: string
   /** Fired at most once, when the server said this device's sign-in is gone. */
   onSignedOut(reason: SignedOutReason): void
+  onWorkspaceClosed?(kind: 'suspended' | 'deleted'): void
   /** A status request that has not answered by then counts as no answer. Default 10 s. */
   timeoutMs?: number
   setTimeout?: (fn: () => void, ms: number) => unknown
@@ -153,7 +154,9 @@ export function watchSignIn(hub: SignInWatchHub, options: SignInWatchOptions): (
       again = false
       return
     }
-    if (workspaceCloseOf(cause) !== undefined) {
+    const workspace = workspaceCloseOf(cause)
+    if (workspace !== undefined) {
+      if (workspace === 'deleted' || workspace === 'suspended') options.onWorkspaceClosed?.(workspace)
       epoch++
       closeHint = undefined
       again = false

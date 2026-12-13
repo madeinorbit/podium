@@ -25,6 +25,7 @@ vi.mock('@/lib/accounts', async (importOriginal) => {
 
 afterEach(() => {
   cleanup()
+  history.replaceState(null, '', '/')
   localStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -46,6 +47,39 @@ function statusFetch(body: unknown) {
 }
 
 describe('LoginGate', () => {
+  for (const surface of ['browser', 'desktop']) {
+    it.each([
+      [403, 'workspace_suspended', 'This workspace is suspended.'],
+      [410, 'workspace_deleted', 'This workspace was deleted.'],
+    ] as const)(`shows a workspace answer on ${surface} (%s)`, async (status, error, title) => {
+      if (surface === 'desktop') vi.stubGlobal('__PODIUM_DESKTOP__', { platform: 'linux' })
+      history.replaceState(null, '', '/w/studio')
+      const request = vi.fn(async (url: string) => {
+        if (url.endsWith('/platform/workspaces'))
+          return Response.json([{ slug: 'studio', organizationId: 'org1', role: 'member' }])
+        if (url.endsWith('get-active-member-role?organizationId=org1'))
+          return Response.json({ role: 'owner' })
+        if (url.endsWith('/platform/sign-in-options'))
+          return Response.json({ capabilities: accountCapabilities })
+        return Response.json({ error, reason: 'billing', message: 'Check the invoice.' }, { status })
+      })
+      vi.stubGlobal('fetch', request)
+      render(<LoginGate>{child}</LoginGate>)
+      await screen.findByRole('heading', { name: title })
+      expect(screen.queryByText('APP-READY')).toBeNull()
+      expect(removePrincipal).not.toHaveBeenCalled()
+      if (status === 403) {
+        expect(screen.getByText('Payment is overdue.')).toBeTruthy()
+        expect(screen.getByText('Check the invoice.')).toBeTruthy()
+        expect((await screen.findByRole('link', { name: 'Workspace settings' })).getAttribute('href')).toBe('https://accounts.example/account/workspaces')
+      } else {
+        expect(request).toHaveBeenCalledOnce()
+        expect(screen.queryByRole('link')).toBeNull()
+        expect(screen.queryByText(/minute/)).toBeNull()
+      }
+    })
+  }
+
   it('uses the server projection before login without advertising host recovery', async () => {
     vi.stubGlobal(
       'fetch',

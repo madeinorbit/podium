@@ -48,6 +48,7 @@ import {
 } from '@podium/protocol'
 import {
   WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
+  WORKSPACE_SUSPENDED_RETRY_MS,
   WORKSPACE_RATE_LIMITED_RETRY_MS,
   type WorkspaceClose,
   workspaceCloseOf,
@@ -623,6 +624,7 @@ export class SocketHub {
 
   /** All retry and lifecycle callers honor the workspace's admission cooldown. */
   private dialWhenAllowed(): void {
+    if (this.workspaceClose === 'deleted') return
     if (Date.now() < this.retryNotBefore) {
       this.scheduleReconnect()
       return
@@ -809,6 +811,8 @@ export class SocketHub {
     this.inputBinaryAcknowledged = false
     if (!this.intentionalClose) {
       this.workspaceClose = workspaceCloseOf(cause)
+      if (this.workspaceClose === 'suspended')
+        this.retryNotBefore = Date.now() + WORKSPACE_SUSPENDED_RETRY_MS
       if (this.workspaceClose === 'connection-limit')
         this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
       if (this.workspaceClose === 'rate-limited')
@@ -822,7 +826,7 @@ export class SocketHub {
     if (!this.intentionalClose && cause?.cause !== 'wake' && cause?.cause !== 'server-relocation') {
       this.emit('link', 'lost', cause)
     }
-    if (!this.intentionalClose) {
+    if (!this.intentionalClose && this.workspaceClose !== 'deleted') {
       const retryInMs = this.scheduleReconnect(cause)
       // `warn`, so it forwards at the client's default threshold: a client that
       // keeps losing its socket is the thing an operator most wants to see from
@@ -877,6 +881,7 @@ export class SocketHub {
     // one that is down.
     this.companion?.connectNow()
     if (this.socket !== undefined || this.disposed) return
+    if (this.workspaceClose === 'deleted') return
     if (Date.now() < this.retryNotBefore) {
       this.scheduleReconnect()
       return

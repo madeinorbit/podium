@@ -1,3 +1,6 @@
+import type { WorkspaceNoticeState } from '@podium/client-core/live-connection'
+import { mobileWorkspace } from './workspace-access'
+import { WorkspaceNotice } from '../components/WorkspaceNotice'
 import { type AuthBootstrap, offlineProfileStatus } from '@podium/client-core/accounts'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Platform } from 'react-native'
@@ -6,7 +9,7 @@ import { MembershipDeniedView } from '../components/MembershipDeniedView'
 import { startupTiming } from '../lib/startup-timing'
 import { LoginScreen } from '../screens/LoginScreen'
 import { SignInServersScreen } from '../screens/SignInServersScreen'
-import { type AuthStatus, logout, probeAuth } from './auth'
+import { type AuthStatus, checkLiveAuth, logout, probeAuth, workspaceSettingsUrl } from './auth'
 import { AuthStatusContext } from './auth-context'
 import { demoEnabled } from './demoData'
 import { LaunchReadyView } from './launch-ready'
@@ -47,6 +50,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [failure, setFailure] = useState<Extract<AuthBootstrap, { kind: 'failure' }>>()
   const [attempt, setAttempt] = useState(0)
   const [choosingServer, setChoosingServer] = useState(false)
+  const [notice, setNotice] = useState<WorkspaceNoticeState>()
+  const { httpOrigin, workspaceSlug } = config
+  const workspaceId = profile.workspaceId ?? config.workspaceId
+  useEffect(() => mobileWorkspace.watch({
+    show: setNotice,
+    check: () => checkLiveAuth(httpOrigin, bearer, workspaceId),
+    settings: () => workspaceSettingsUrl(httpOrigin, bearer, { workspaceId, workspaceSlug }),
+    resume: () => {
+      setState('checking')
+      setNotice(undefined)
+      setAttempt((n) => n + 1)
+    },
+  }), [httpOrigin, bearer, workspaceId, workspaceSlug])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: selected profile fields own the probe; attempt explicitly retries it.
   useEffect(() => {
@@ -102,6 +118,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   // The persistent LaunchBoundary above this gate owns the visible splash.
   // Returning null keeps it mounted instead of starting the reveal over here.
+  if (notice) return (
+    <LaunchReadyView screen="boot-trouble">
+      <WorkspaceNotice notice={notice} workspace={workspaceSlug ?? workspaceId} />
+    </LaunchReadyView>
+  )
   if (invitationTarget || state === 'checking') return null
   if (state === 'failed' && failure) {
     return (

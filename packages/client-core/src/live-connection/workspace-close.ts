@@ -2,6 +2,8 @@ import {
   WORKSPACE_CONNECTION_LIMIT_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
   WORKSPACE_RATE_LIMITED_CLOSE,
   WORKSPACE_RATE_LIMITED_RETRY_MS,
 } from '@podium/protocol'
@@ -12,7 +14,7 @@ import {
  * - `rate-limited` (POD-8459): this socket sent faster than its limit; redial after
  *   {@link WORKSPACE_RATE_LIMITED_RETRY_MS}, shown as reconnecting, never as an error.
  */
-export type WorkspaceClose = 'redial-now' | 'connection-limit' | 'rate-limited'
+export type WorkspaceClose = 'redial-now' | 'connection-limit' | 'rate-limited' | 'suspended' | 'deleted'
 
 export { WORKSPACE_RATE_LIMITED_RETRY_MS }
 
@@ -29,6 +31,10 @@ export function workspaceCloseOf(
 ): WorkspaceClose | undefined {
   if (cause?.cause !== 'close-event') return undefined
   switch (cause.code) {
+    case WORKSPACE_SUSPENDED_CLOSE.code:
+      return 'suspended'
+    case WORKSPACE_DELETED_CLOSE.code:
+      return 'deleted'
     case WORKSPACE_MOVED_CLOSE.code:
     case WORKSPACE_HELD_ELSEWHERE_CLOSE.code:
       return 'redial-now'
@@ -38,5 +44,47 @@ export function workspaceCloseOf(
       return 'rate-limited'
     default:
       return undefined
+  }
+}
+
+export const WORKSPACE_SUSPENDED_RETRY_MS = 60_000
+
+export type WorkspaceRefusal =
+  | { kind: 'deleted' }
+  | { kind: 'suspended'; reason?: 'billing' | 'abuse' | 'deletion'; message?: string }
+
+/** Only the exact member answers qualify. A plan limit or a plain 403 stays with its caller. */
+export function workspaceRefusalOf(status: number, body: unknown): WorkspaceRefusal | undefined {
+  if (!body || typeof body !== 'object' || !('error' in body)) return
+  if (status === 410 && body.error === WORKSPACE_DELETED_CLOSE.reason) return { kind: 'deleted' }
+  if (status !== 403 || body.error !== WORKSPACE_SUSPENDED_CLOSE.reason) return
+  const reason = 'reason' in body ? body.reason : undefined
+  return {
+    kind: 'suspended',
+    ...(reason === 'billing' || reason === 'abuse' || reason === 'deletion' ? { reason } : {}),
+    ...('message' in body && typeof body.message === 'string' ? { message: body.message } : {}),
+  }
+}
+
+export function workspaceNotice(refusal: WorkspaceRefusal) {
+  if (refusal.kind === 'deleted') return { title: 'This workspace was deleted.' }
+  return {
+    title: 'This workspace is suspended.',
+    detail: refusal.reason && {
+      billing: 'Payment is overdue.',
+      abuse: 'Podium suspended this workspace. Please contact support.',
+      deletion: 'This workspace is scheduled for deletion.',
+    }[refusal.reason],
+    message: refusal.message,
+    retry: 'Podium checks again every minute.',
+  }
+}
+
+export async function workspaceRefusalFromResponse(response: Response) {
+  if (response.status !== 403 && response.status !== 410) return
+  try {
+    return workspaceRefusalOf(response.status, await response.clone().json())
+  } catch {
+    return undefined
   }
 }
