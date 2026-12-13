@@ -1472,11 +1472,10 @@ const FINISHED = [
  * pool holds (the transaction log writes the rebased row into the table), so
  * a local create or edit is judged like any other row.
  *
- * A superset, never a subset, of what shows: the rule still decides. One case
- * is left to the seat: a finished agent issue kept only by an issueless
- * session in its checkout (R3, `laneMemberIds`) files once a seat or its row
- * makes it a candidate; the residency rule this replaces counted none
- * (POD-4745).
+ * A remaining checkout is also a candidate: an issueless session can keep
+ * its issue through R3 (`laneMemberIds`), including when a finished branch
+ * has no unmerged work or no branch name remains. Its filing reaction must
+ * observe that prefix membership before the first session arrives.
  */
 export const SIDEBAR_CANDIDATES = {
   issue: [
@@ -1490,6 +1489,7 @@ export const SIDEBAR_CANDIDATES = {
     ...FINISHED.map(
       (finished) => ({ ...NOT_EXCLUDED, ...finished, branch: { not: { empty: true } } }) as const,
     ),
+    { ...NOT_EXCLUDED, stage: SHOWN_STAGE, worktreePath: { not: { empty: true } } },
   ],
   keeper: {
     archived: { not: true },

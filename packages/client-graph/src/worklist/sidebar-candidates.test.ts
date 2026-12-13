@@ -183,8 +183,8 @@ describe('the declared candidates, by row', () => {
 })
 
 describe('the pool files only candidates', () => {
-  it('keeps a remaining checkout eligible for a prefix-owned session after its branch is merged', () => {
-    const branch = { branch: 'issue/3', gitState: { shared: false, ahead: 1, merged: true } }
+  it.each(['issue/3', null])('keeps a remaining checkout eligible for a prefix-owned session with branch %s', (name) => {
+    const branch = { branch: name, gitState: { shared: false, ahead: 1, merged: true } }
     const pool = poolWith([
       issue('open-1'),
       closedAgentTask('done-3', { ...branch, worktreePath: '/code/alpha' }),
