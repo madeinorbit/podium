@@ -183,7 +183,10 @@ describe('the declared candidates, by row', () => {
 })
 
 describe('the pool files only candidates', () => {
-  it.each(['issue/3', null])('keeps a remaining checkout eligible for a prefix-owned session with branch %s', (name) => {
+  it.each([
+    'issue/3',
+    null,
+  ])('keeps a remaining checkout eligible for a prefix-owned session with branch %s', (name) => {
     const branch = { branch: name, gitState: { shared: false, ahead: 1, merged: true } }
     const pool = poolWith([
       issue('open-1'),
@@ -203,16 +206,21 @@ describe('the pool files only candidates', () => {
   })
 
   it('keeps self-sufficient rows without reading seat history, then observes seats when needed', () => {
-    const pool = poolWith([
-      issue('open-1'),
-      issue('fold-2', { stage: 'done', closedReason: 'completed', parentId: null }),
-      closedAgentTask('merge-3', { branch: 'issue/3', gitState: { shared: false, ahead: 1 } }),
-    ], true)
+    const pool = poolWith(
+      [
+        issue('open-1'),
+        issue('fold-2', { stage: 'done', closedReason: 'completed', parentId: null }),
+        closedAgentTask('merge-3', { branch: 'issue/3', gitState: { shared: false, ahead: 1 } }),
+      ],
+      true,
+    )
     const seats = vi.spyOn(pool.visibleInputs, 'seatList')
     const values: boolean[][] = []
-    const stop = autorun(() => values.push(
-      ['open-1', 'fold-2', 'merge-3'].map((id) => worklistView(pool).knownRow(id)!.flat),
-    ))
+    const stop = autorun(() =>
+      values.push(
+        ['open-1', 'fold-2', 'merge-3'].map((id) => worklistView(pool).knownRow(id)!.flat),
+      ),
+    )
     try {
       expect(values.at(-1)).toEqual([true, true, true])
       expect(seats).not.toHaveBeenCalled()
