@@ -26,6 +26,9 @@ beforeAll(async () => {
   browser = await chromium.launch({
     headless: true,
     executablePath: process.env.PODIUM_NATIVE_IDB_CHROMIUM ?? chromium.executablePath(),
+    env: process.env.PODIUM_NATIVE_IDB_LIBRARY_PATH
+      ? { ...process.env, LD_LIBRARY_PATH: process.env.PODIUM_NATIVE_IDB_LIBRARY_PATH }
+      : process.env,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   })
 })
