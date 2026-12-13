@@ -163,10 +163,14 @@ describe('socket limits', () => {
     } finally {
       parse.mockRestore()
     }
-    ws.message(native as never, '{"type":"machineReports",' + full.slice(1))
-    expect(close).toHaveBeenCalledTimes(2)
+    // Led by a report batch's type and within its bound, it is passed on unparsed: the one parse
+    // finds `transcriptDelta`, the second key's, and closes the link there (POD-8714,
+    // wsServer.daemon.test.ts).
+    const twoTypes = '{"type":"machineReports",' + full.slice(1)
+    ws.message(native as never, twoTypes)
+    expect(close).toHaveBeenCalledTimes(1)
     expect(close).toHaveBeenCalledWith(1009, 'message too large')
-    expect(emit).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenLastCalledWith('message', twoTypes)
   })
 
   it('admits a full sender batch including its item and envelope overhead', () => {
@@ -220,6 +224,46 @@ describe('socket limits', () => {
     expect(close).not.toHaveBeenCalled()
     ws.message(native as never, message + ' ')
     expect(close).toHaveBeenCalledWith(1009, 'message too large')
+  })
+
+  it('holds ordinary daemon text to 1 MiB, and reads a large frame by its leading type without a parse (POD-8714)', () => {
+    const ws = gateway()
+    const emit = vi.fn()
+    const close = vi.fn()
+    const native = () => ({
+      close,
+      data: {
+        kind: 'daemon',
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        socket: { emit, takePressureFrame: () => false },
+      },
+    })
+    const pad = (head: string, bytes: number) =>
+      `${head}"pad":"${'x'.repeat(bytes - head.length - 9)}"}`
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      // An ordinary message just past 1 MiB, the size its sender stays within.
+      const delta = pad('{"type":"transcriptDelta",', MIB + 1)
+      expect(Buffer.byteLength(delta)).toBe(MIB + 1)
+      ws.message(native() as never, delta)
+      expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
+      // A large type that does not lead: refused too.
+      close.mockClear()
+      ws.message(native() as never, pad('{"id":"q","type":"machineQueryAnswer",', 2 * MIB))
+      expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
+      // Led by its type, within its bound: passed on.
+      close.mockClear()
+      const answer = pad('{"type":"machineQueryAnswer",', 3 * MIB)
+      ws.message(native() as never, answer)
+      expect(close).not.toHaveBeenCalled()
+      expect(emit).toHaveBeenLastCalledWith('message', answer)
+      // And a report batch led by its type may not be a query answer's size.
+      ws.message(native() as never, pad('{"type":"machineReports",', 2 * MIB))
+      expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
+      expect(parse).not.toHaveBeenCalled()
+    } finally {
+      parse.mockRestore()
+    }
   })
 
   it.each([

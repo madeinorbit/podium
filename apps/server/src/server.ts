@@ -96,6 +96,7 @@ import {
   withChildPipes,
 } from './gateway/child-pipe'
 import { daemonLinkFactsOf } from './gateway/daemon-link-kind'
+import { resolveDaemonLinkMemoryBytes } from './gateway/daemon-link-ledger'
 import {
   readRelayDaemonLink,
   readRelayFacts,
@@ -177,6 +178,11 @@ import {
   UNFENCED_PORTABLE_STATE,
 } from './modules/server-transfer/portable-fence'
 import { sessionOfActingOwner } from './modules/sessions/session-tool-tokens'
+import {
+  configureProcessTranscriptBudget,
+  ProcessTranscriptBudget,
+  resolveTranscriptProcessBytes,
+} from './modules/sessions/transcript-buffer'
 import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
@@ -1177,8 +1183,15 @@ async function bootServer(
   const workspaceRateLimiter = new WorkspaceRateLimiter({
     rates: resolveWorkspaceRates(process.env, opts.workspaceRates),
     exempt: (id) => permanentIds.some((held) => held === id),
+    // What every daemon link may hold and have in flight (POD-8714): sized to the machine.
+    linkMemoryBytes: resolveDaemonLinkMemoryBytes(process.env),
   })
   configureWorkspaceRates(workspaceRateLimiter)
+  // EVERY WORKSPACE'S TRANSCRIPTS TOGETHER (POD-8714): one budget for the process, sized to the
+  // machine; a malformed setting fails the start here.
+  configureProcessTranscriptBudget(
+    new ProcessTranscriptBudget(resolveTranscriptProcessBytes(process.env)),
+  )
   // THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts): hosted only. The caller's
   // address is the router's `x-forwarded-for` entry, else the socket peer.
   const admissionRefusals = hosted ? new AdmissionRefusals() : undefined

@@ -307,6 +307,13 @@ const DAEMON_REFUSED_CLOSE = { code: 1008, reason: 'handshake refused' } as cons
  */
 export const OUTDATED_CLIENT_LINGER_MS = 30_000
 
+/**
+ * permessage-deflate on every socket of a process that is not piped. A peer's frame reaches its
+ * handler INFLATED, and `maxPayloadLength` bounds the inflated size (POD-8714,
+ * gateway/daemon-link-budget.test.ts proves both on a real Bun server).
+ */
+export const SOCKET_DEFLATE = { compress: '3KB', decompress: '3KB' } as const
+
 /** The refusals that say another process holds the workspace, by their answer (POD-8180). */
 const heldElsewhereOf = new WeakMap<Response, HeldElsewhere>()
 /** The host's refusal code of a refusal answer (POD-8093). */
@@ -479,21 +486,22 @@ export function attachWebSockets(
     const live = data.liveHold?.workspace
     if (!live) return
     live.sockets.daemons.add(socket)
-    // THE LINK'S FRAME RATE (POD-8459): frames past it are held in order, never dropped.
+    // THE LINK'S BUDGET (POD-8459, POD-8714): frames, bytes after inflate, handling time and
+    // work in flight. Frames past it are held in order, never dropped while the link stays.
     const limiter = workspaceRates()
     if (!limiter.exempt(data.workspaceId) && !hosts.live.permanent(data.workspaceId)) {
       data.meter = new DaemonFrameMeter({
         limiter,
+        ledger: limiter.links,
+        workspaceId: data.workspaceId,
         timers: {
           setTimeout: (fn, ms) => realTimers.setTimeout(() => socketWork(data, fn), ms),
           clearTimeout: realTimers.clearTimeout,
         },
         handle: (frame) => routeFrame(native, frame),
-        overflow: () => {
+        overflow: (why) => {
           limitCloses.workspace_rate_limited += 1
-          log.warn('closed a daemon link holding too many frames over its rate', {
-            kind: data.kind,
-          })
+          log.warn('closed a daemon link over its budget', { kind: data.kind, why })
           socket.end(WORKSPACE_RATE_LIMITED_CLOSE.code, WORKSPACE_RATE_LIMITED_CLOSE.reason)
         },
       })
@@ -600,7 +608,7 @@ export function attachWebSockets(
 
   const websocket: NativeWebSocketHandler<SocketData> = {
     data: {} as SocketData,
-    perMessageDeflate: deps.piped ? false : { compress: '3KB', decompress: '3KB' },
+    perMessageDeflate: deps.piped ? false : SOCKET_DEFLATE,
     maxPayloadLength: DAEMON_MESSAGE_BYTES,
     // THE NATIVE LIMIT SITS ABOVE THE APPLICATION MARK, BY ONE FRAME (POD-3931).
     // The sender pauses on `-1` and whenever Bun's buffer is at the plane's
@@ -816,26 +824,38 @@ export function attachWebSockets(
     routeFrame(native, message)
   }
 
-  /** A frame past admission and its link's rate: the ownership re-check, then its handler. */
-  function routeFrame(native: NativeServerWebSocket<SocketData>, message: string | Buffer): void {
-    if (native.data.closed) return
+  /**
+   * A frame past admission and its link's budget: the ownership re-check, then its handler. The
+   * handler's promise, when it returned one, so the link's meter holds the frame in flight until
+   * it settles (POD-8714). A deferred frame is in flight until it was handled.
+   */
+  function routeFrame(
+    native: NativeServerWebSocket<SocketData>,
+    message: string | Buffer,
+  ): Promise<unknown> | undefined {
+    if (native.data.closed) return undefined
     // AFTER A STALL (POD-8469): the frames behind it wait, in order, for the re-read of the
     // live holders, and a frame of a workspace found lost is dropped below.
-    if (deferredFrames.length > 0) {
-      deferredFrames.push([native, message])
-      return
-    }
+    if (deferredFrames.length > 0) return deferFrame(native, message)
     const waiting = deps.ownershipRecheck?.gate()
     if (waiting !== undefined) {
-      deferredFrames.push([native, message])
+      const deferred = deferFrame(native, message)
       void waiting.then(replayDeferredFrames, replayDeferredFrames)
-      return
+      return deferred
     }
-    handleFrame(native, message)
+    return handleFrame(native, message)
   }
 
   /** The frames that waited for an ownership re-check, handled in arrival order. */
-  const deferredFrames: [NativeServerWebSocket<SocketData>, string | Buffer][] = []
+  const deferredFrames: [NativeServerWebSocket<SocketData>, string | Buffer, () => void][] = []
+  function deferFrame(
+    native: NativeServerWebSocket<SocketData>,
+    message: string | Buffer,
+  ): Promise<void> {
+    return new Promise<void>((resolve) => {
+      deferredFrames.push([native, message, resolve])
+    })
+  }
   function replayDeferredFrames(): void {
     while (deferredFrames.length > 0) {
       // A frame that took past the limit while these ran makes another re-read due.
@@ -844,19 +864,25 @@ export function attachWebSockets(
         void waiting.then(replayDeferredFrames, replayDeferredFrames)
         return
       }
-      const [native, message] = deferredFrames.shift() as [
+      const [native, message, handled] = deferredFrames.shift() as [
         NativeServerWebSocket<SocketData>,
         string | Buffer,
+        () => void,
       ]
-      if (!native.data.closed) handleFrame(native, message)
+      const settled = native.data.closed ? undefined : handleFrame(native, message)
+      if (settled === undefined) handled()
+      else settled.then(handled, handled)
     }
   }
 
-  function handleFrame(native: NativeServerWebSocket<SocketData>, message: string | Buffer): void {
+  function handleFrame(
+    native: NativeServerWebSocket<SocketData>,
+    message: string | Buffer,
+  ): Promise<unknown> | undefined {
     const socket = native.data.socket
-    if (!socket) return
+    if (!socket) return undefined
     // WHILE ITS COMPOSITION CLOSES a frame is dropped and not acknowledged (design 3.6).
-    if (native.data.liveHold?.workspace.sockets.closing) return
+    if (native.data.liveHold?.workspace.sockets.closing) return undefined
     // THE I/O-COMPLETION SEAM [POD-1931]. Every inbound frame's handling runs
     // synchronously under this call, and it reaches JS without passing through
     // any scheduler — so neither the statement counters nor the patched timers
@@ -878,13 +904,16 @@ export function attachWebSockets(
       recordWorkspaceEntry(workspaceId, 'frame', wallMs)
       deps.ownershipRecheck?.noteFrame(wallMs)
     }
-    if (!(settled instanceof Promise)) done()
-    else
-      settled.then(done, (error: unknown) => {
-        done()
-        // Unhandled as before: the handler's own rejection is not swallowed here.
-        throw error
-      })
+    if (!(settled instanceof Promise)) {
+      done()
+      return undefined
+    }
+    settled.then(done, (error: unknown) => {
+      done()
+      // Unhandled as before: the handler's own rejection is not swallowed here.
+      throw error
+    })
+    return settled
   }
 
   function closeSocket(native: NativeServerWebSocket<SocketData>): void {

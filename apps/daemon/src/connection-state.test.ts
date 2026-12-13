@@ -20,6 +20,7 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_RATE_LIMITED_CLOSE,
   WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import {
@@ -1078,6 +1079,57 @@ it('warns on 4430 and backs off from 500 ms to a 60 second cap', async () => {
     // An ordinary socket loss retains the existing five-second cap.
     sockets.at(-1)!.emit('close', 1006)
     expect(harness.pending().map((timer) => timer.ms)).toEqual([5000])
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
+
+it('backs off a link closed for its budget (4431) from 5 s to a minute, and starts over after a steady link (POD-8714)', async () => {
+  const harness = timerHarness()
+  let now = 1_000_000
+  const delays = [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]
+  const sockets = Array.from({ length: delays.length + 2 }, () => new FakeSocket())
+  const { state } = remoteConnection(sockets, harness.timers, temp(), Math.random, {
+    now: () => now,
+  })
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  /** Run the reconnect timer: the last one armed with that wait. */
+  const redial = (ms: number) => {
+    const timer = harness
+      .pending()
+      .filter((pending) => pending.ms === ms)
+      .at(-1)
+    if (!timer) throw new Error(`no pending ${ms}ms timer`)
+    timer.cleared = true
+    timer.fn()
+  }
+  const closesFor = () =>
+    sink
+      .snapshot()
+      .filter((record) => record.code === WORKSPACE_RATE_LIMITED_CLOSE.code)
+      .map((record) => record.retryBackoffMs)
+  try {
+    void state.start()
+    // An honest link the server keeps closing after 30 s over its budget: each wait is longer.
+    for (const [i, delay] of delays.entries()) {
+      sockets[i]!.emit('open')
+      sockets[i]!.message(ok)
+      expect(state.state).toBe('connected')
+      now += 30_000
+      sockets[i]!.emit('close', WORKSPACE_RATE_LIMITED_CLOSE.code)
+      expect(closesFor().at(-1)).toBe(delay)
+      redial(delay)
+    }
+    expect(closesFor()).toEqual(delays)
+    // A link that then stays up two minutes is steady: the next close waits 5 s again.
+    const steady = sockets[delays.length]!
+    steady.emit('open')
+    steady.message(ok)
+    now += 120_000
+    steady.emit('close', WORKSPACE_RATE_LIMITED_CLOSE.code)
+    expect(closesFor().at(-1)).toBe(5_000)
   } finally {
     await state.close()
     removeSink()

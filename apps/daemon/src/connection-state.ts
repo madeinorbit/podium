@@ -35,6 +35,8 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_RATE_LIMITED_CLOSE,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
   WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import {
@@ -116,6 +118,15 @@ export function describeSocketError(error: unknown): string {
 const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 5_000
 const MACHINE_LIMIT_RECONNECT_MAX_MS = 60_000
+/**
+ * A LINK CLOSED FOR ITS BUDGET (4431, POD-8714): the server held its frames over the link's or its
+ * workspace's rates for too long, or what it held was past a bound. Redialling at once would send
+ * the same backlog again (every unconfirmed report) into the same budget, so the wait starts at
+ * {@link WORKSPACE_RATE_LIMITED_RETRY_MS} and doubles to a minute with each such close, and starts
+ * over only once a link stayed up {@link RATE_LIMITED_STEADY_MS}.
+ */
+const RATE_LIMITED_RECONNECT_MAX_MS = 60_000
+const RATE_LIMITED_STEADY_MS = 120_000
 const SOCKET_OPEN_DEADLINE_MS = 10_000
 const PEER_HELLO_ACK_DEADLINE_MS = 10_000
 const QUEUE_DRAIN_RETRY_MS = 500
@@ -351,6 +362,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   const runtimeEventSentAtTick = new Map<string, number>()
   let workspaceState: 'suspended' | 'deleted' | undefined
   let reconnectBackoffMs = RECONNECT_MIN_MS
+  /** The wait after the last 4431 close; 0 before the first. */
+  let rateLimitedBackoffMs = 0
+  /** When the current link was established, for {@link RATE_LIMITED_STEADY_MS}. */
+  let linkUpAt: number | undefined
+  const clock = deps.now ?? Date.now
   /**
    * Consecutive drops with no successful connect in between (POD-4261).
    *
@@ -837,11 +853,22 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     const restarting = code === SERVICE_RESTART_CLOSE.code
     const planned = moved || restarting
     const machineLimit = code === WORKSPACE_MACHINE_LIMIT_CLOSE.code
+    const rateLimited = code === WORKSPACE_RATE_LIMITED_CLOSE.code
+    if (rateLimited) {
+      const steady = linkUpAt !== undefined && clock() - linkUpAt >= RATE_LIMITED_STEADY_MS
+      rateLimitedBackoffMs =
+        rateLimitedBackoffMs === 0 || steady
+          ? WORKSPACE_RATE_LIMITED_RETRY_MS
+          : Math.min(rateLimitedBackoffMs * 2, RATE_LIMITED_RECONNECT_MAX_MS)
+    }
+    linkUpAt = undefined
     const maxBackoffMs = machineLimit ? MACHINE_LIMIT_RECONNECT_MAX_MS : RECONNECT_MAX_MS
     const jitterWindow = restarting ? SERVICE_RESTART_REDIAL_MAX_MS : RECONNECT_MIN_MS
     const delay = planned
       ? Math.floor((deps.random ?? Math.random)() * jitterWindow)
-      : Math.min(reconnectBackoffMs, maxBackoffMs)
+      : rateLimited
+        ? rateLimitedBackoffMs
+        : Math.min(reconnectBackoffMs, maxBackoffMs)
     /**
      * THE LINK GOING AWAY, AND COMING BACK (POD-3224, question 13).
      *
@@ -855,7 +882,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
      * `info` and bounded: one line per drop, one per return. A daemon that stays
      * connected writes none.
      */
-    if (!planned && !machineLimit) consecutiveDrops += 1
+    if (!planned && !machineLimit && !rateLimited) consecutiveDrops += 1
     // Escalate on repetition, not on the first drop: keeps a healthy daemon
     // silent and an unhealthy one visible above an info filter.
     const flapping = consecutiveDrops >= FLAPPING_DROP_THRESHOLD
@@ -864,6 +891,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     else if (moved) log.info('workspace moved; reconnecting', { code, retryBackoffMs: delay })
     else if (machineLimit)
       log.warn('the server refused this machine: the workspace has too many machines connected', {
+        code,
+        retryBackoffMs: delay,
+      })
+    else if (rateLimited)
+      log.warn('the server closed this link: it sent more than its workspace may', {
         code,
         retryBackoffMs: delay,
       })
@@ -891,7 +923,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
     // nothing: the timer above still dials the configured URL on schedule.
-    if (!planned && !machineLimit) maybeResolveLocator(delay)
+    if (!planned && !machineLimit && !rateLimited) maybeResolveLocator(delay)
   }
 
   const terminal = (
@@ -1000,6 +1032,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     workspaceLink.admitted()
     state = 'connected'
     linkEstablished = true
+    linkUpAt = clock()
     acceptedCaps = new Set(caps)
     const recoveredAfterMs =
       reconnectBackoffMs === RECONNECT_MIN_MS ? undefined : reconnectBackoffMs

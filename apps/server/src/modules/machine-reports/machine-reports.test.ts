@@ -44,7 +44,12 @@ import { seedSessionRow } from '../../test-support/session-row-seed'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { machineReportKinds } from './definitions'
 import { createReportKindRegistry, defineReportKind, type ReportKindDefinition } from './registry'
-import { MachineReportService, type MachineReportSessions, newEpochReason } from './service'
+import {
+  MACHINE_REPORT_FRAMES_WAITING_MAX,
+  MachineReportService,
+  type MachineReportSessions,
+  newEpochReason,
+} from './service'
 
 const closers: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -286,6 +291,31 @@ function probe(
 }
 
 const notes = (...seqs: number[]) => seqs.map((seq) => ({ seq, kind: NOTE.kind, body: { n: seq } }))
+
+// ---- the chain (POD-8714) -------------------------------------------------------------------
+
+describe("one machine's chain of report frames", () => {
+  it('stays bounded when a link sends batches faster than the store saves them', async () => {
+    const f = await bare()
+    const one = f.service()
+    await one.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    // Twenty batches at once, none answered first: a daemon that does not wait.
+    const frames = Array.from({ length: 20 }, (_, i) =>
+      one.svc.onBatch(f.machineId, { type: 'machineReports', epoch: 1, items: notes(i + 1) }),
+    )
+    expect(one.svc.refusedOverChain).toBe(20 - MACHINE_REPORT_FRAMES_WAITING_MAX)
+    await Promise.all(frames)
+    // The first ones were saved, in order; the rest refused unread, never queued.
+    expect(await f.witnessed()).toEqual(
+      Array.from({ length: MACHINE_REPORT_FRAMES_WAITING_MAX }, (_, i) => i + 1),
+    )
+    // Answered, the daemon sends what is unsaved again, and the chain takes it.
+    expect(await one.batch(1, notes(MACHINE_REPORT_FRAMES_WAITING_MAX + 1))).toMatchObject({
+      through: MACHINE_REPORT_FRAMES_WAITING_MAX + 1,
+      refused: [],
+    })
+  })
+})
 
 // ---- the kinds ------------------------------------------------------------------------------
 

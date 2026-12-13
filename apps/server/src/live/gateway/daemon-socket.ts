@@ -46,9 +46,9 @@ import {
 } from '@podium/protocol'
 import {
   type ControlMessage,
+  DaemonMessage,
   daemonFrameCarriesSecret,
   encodeDaemonMessage,
-  parseDaemonMessage,
 } from '@podium/protocol/daemon'
 import type { DaemonLink } from '../../gateway/daemon-link-kind'
 import type { DaemonControlTransport } from '../../gateway/daemon-ports'
@@ -57,11 +57,12 @@ import {
   createMachineSupervisorAcceptor,
   prepareDaemonFrame,
   receiveDaemonFrame,
+  receiveEstablishedDaemonFrame,
   recordHelloBuild,
 } from '../../gateway/peer-handshake'
 import { DAEMON_PLANE_LIVENESS } from '../../gateway/plane-liveness'
+import { CLIENT_MESSAGE_BYTES, daemonFrameSizeFits } from '../../gateway/socket-limits'
 import {
-  frameEnvelopeType,
   type GatewaySocket,
   safeSendEncoded,
   warnDroppedFrame,
@@ -109,9 +110,7 @@ const terminateBinaryProtocolFailure = (
   ws.terminate()
 }
 
-const decodeLegacyOutput = (
-  message: ReturnType<typeof parseDaemonMessage>,
-): DaemonPtyOutputBatch | null => {
+const decodeLegacyOutput = (message: DaemonMessage): DaemonPtyOutputBatch | null => {
   if (message.type === 'agentFrame')
     return {
       sessionId: message.sessionId,
@@ -428,9 +427,30 @@ export function wireDaemonSocket(
       ws.terminate()
       return
     }
-    const routed = receiveDaemonFrame(acceptor, raw)
+    // THE ONE PARSE of the frame's text (POD-8714): the acceptor's order check reads the
+    // decoded value, not the text again.
+    const routed = receiveEstablishedDaemonFrame(acceptor, raw)
     if (routed.kind === 'rejected') {
       reply(routed.reply)
+      return
+    }
+    if (routed.kind === 'ignored') return
+    if (routed.kind === 'malformed') {
+      warnDroppedFrame('daemon', routed.error)
+      return
+    }
+    // A frame larger than ordinary text was let through by its leading type
+    // (socket-limits.ts); the parsed type must be the same one. No UTF-16 unit is
+    // more than three bytes, so a short string needs no count.
+    if (
+      raw.length * 3 > CLIENT_MESSAGE_BYTES &&
+      !daemonFrameSizeFits(routed.type, Buffer.byteLength(raw))
+    ) {
+      failed = true
+      log.warn('closed a daemon link whose large frame was not the type it led with', {
+        frameType: routed.type,
+      })
+      ws.terminate()
       return
     }
     try {
@@ -438,7 +458,7 @@ export function wireDaemonSocket(
       // is this socket's authenticated one — a machine id in the payload (there
       // is no such field today, and an injected one is inert) can never become
       // the routing identity.
-      const message = parseDaemonMessage(raw)
+      const message = DaemonMessage.parse(routed.decoded)
       if (
         recoveryTransportOnly(registry) &&
         message.type !== 'serverTransferResult' &&
@@ -457,12 +477,21 @@ export function wireDaemonSocket(
         registry.gateway.routeDaemonOutput(principal, output)
         return
       }
-      void registry.gateway.routeDaemonFrame(principal, message, boundWorkspace)
+      // AWAITED (POD-8714): the socket plane holds the frame in flight until its
+      // handler settled, so one link cannot pile up unfinished work. Not an agent's
+      // command: one may wait minutes (`--wait`, an awaited agent) for what later
+      // frames of this same link bring, and its link must not stop behind it.
+      const routing = registry.gateway.routeDaemonFrame(principal, message, boundWorkspace)
+      if (message.type === 'agentRelayRequest') {
+        void routing
+        return
+      }
+      return routing
     } catch (err) {
       // Drop the malformed frame (don't let it tear down the connection) — but
       // never silently: a silent drop here hides protocol drift / poison frames.
       // A frame that can carry a login file is named by its type only (§8).
-      const type = frameEnvelopeType(raw)
+      const type = routed.type
       if (type !== undefined && daemonFrameCarriesSecret(type))
         warnDroppedSecretFrame('daemon', type)
       else warnDroppedFrame('daemon', err)
@@ -559,6 +588,8 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
   const receiveMachineMessage = async (raw: string | Buffer): Promise<void> => {
     if (failed) return
     if (recoveryTransportOnly(registry)) return
+    if (principal !== undefined && resolved !== undefined)
+      return receiveSupervisorMessage(principal, resolved, raw.toString())
     // Resolve the credential BEFORE the synchronous acceptor sees the frame.
     const prepared = resolved
       ? { acceptor: resolved, outcome: receiveDaemonFrame(resolved, raw.toString()) }
@@ -635,6 +666,37 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       return
     }
     if (outcome.kind !== 'deliver') return
+    let decoded: unknown
+    try {
+      decoded = JSON.parse(outcome.raw)
+    } catch (error) {
+      warnDroppedFrame('machine', error)
+      return
+    }
+    return handleSupervisorMessage(principal, decoded)
+  }
+  /** A frame after the handshake: its text parsed once (POD-8714). */
+  const receiveSupervisorMessage = async (
+    principal: MachinePrincipal,
+    acceptor: HandshakeAcceptor,
+    raw: string,
+  ): Promise<void> => {
+    const routed = receiveEstablishedDaemonFrame(acceptor, raw)
+    if (routed.kind === 'rejected') {
+      sendEncoded(routed.reply)
+      return
+    }
+    if (routed.kind === 'ignored') return
+    if (routed.kind === 'malformed') {
+      warnDroppedFrame('machine', routed.error)
+      return
+    }
+    return handleSupervisorMessage(principal, routed.decoded)
+  }
+  const handleSupervisorMessage = async (
+    principal: MachinePrincipal,
+    decoded: unknown,
+  ): Promise<void> => {
     // Wait for this socket's own attach before asking who holds the slot, so the
     // question is never put while the answer is still being written.
     await attached
@@ -670,7 +732,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       return
     }
     try {
-      const message = MachineSupervisorMessage.parse(JSON.parse(outcome.raw))
+      const message = MachineSupervisorMessage.parse(decoded)
       if (message.type === 'updateSpaceResult') {
         registry.live.machines.recordUpdateSpaceResult(principal.machine, message)
       } else if (message.type === 'machineReport') {

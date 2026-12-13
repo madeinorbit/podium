@@ -505,11 +505,34 @@ permanently (a self-hosted server's one workspace).
 | Setting | Default | Per | Over the rate |
 |---|---|---|---|
 | `PODIUM_WORKSPACE_CLIENT_FRAMES_PER_SECOND` | 50 | `/client` socket | The frame is dropped unread, and the socket gets one `rateLimited` notice a second at most. A socket whose drops go on, with no second free of them, for 30 seconds is closed with 4431 `workspace_rate_limited`; a client app redials it after 5 seconds and shows it as reconnecting. Its liveness `ping` is not counted. |
-| `PODIUM_WORKSPACE_DAEMON_FRAMES_PER_SECOND` | 500 | daemon link | The frame is held, in order, and handled as the bucket refills: never dropped. A link holding more than 32 MiB of frames is closed with 4431; its machine redials and sends the reports the server has not confirmed again. |
+| `PODIUM_WORKSPACE_DAEMON_FRAMES_PER_SECOND` | 500 | daemon link | The frame is held, in order, and handled as the bucket refills: never dropped. A link holding more than 32 MiB of frames, or held back by any of its rates without a break for 30 seconds, is closed with 4431; its machine redials after 5 seconds, doubling to a minute with each such close (back to 5 seconds once a link stayed up two minutes), and sends the reports the server has not confirmed again. Frames waiting only for their handlers (a slow store) never count toward the 30 seconds. |
+| `PODIUM_WORKSPACE_DAEMON_BYTES_PER_SECOND` | 8388608 | daemon link | Counted after inflate: a compressible frame costs what it parses to, not its size on the wire. Held as above. |
+| `PODIUM_WORKSPACE_DAEMON_WORKSPACE_BYTES_PER_SECOND` | 16777216 | workspace, all daemon links summed | Held as above. |
+| `PODIUM_WORKSPACE_DAEMON_HANDLING_MS_PER_SECOND` | 250 | daemon link | Milliseconds of the process's loop the link's frames took, parse and synchronous handling, charged after each frame ran. A link in debt has its next frames held until it is repaid. |
+| `PODIUM_WORKSPACE_DAEMON_WORKSPACE_HANDLING_MS_PER_SECOND` | 400 | workspace, all daemon links summed | Held as above. |
 | `PODIUM_WORKSPACE_TERMINAL_INPUT_BYTES_PER_SECOND` | 65536 | workspace | The input is dropped, with the same notice. |
 | `PODIUM_WORKSPACE_TERMINAL_OUTPUT_BYTES_PER_SECOND` | 4194304 | workspace, all viewers summed | The frame is not sent to that viewer, as if its socket were slow: on a session with pictures the viewer is sent the latest screen instead. |
 | `PODIUM_WORKSPACE_MACHINE_QUERIES_PER_SECOND` | 20 | workspace | The query is refused `workspace-rate-limited` (429), before it reaches the machine. |
 | `PODIUM_WORKSPACE_MACHINE_COMMANDS_PER_SECOND` | 10 | workspace | The creation is refused `workspace-rate-limited` (429 where it answers a request). A command that exists already does not count, and a command that stops work is never refused. |
+
+**What daemon links hold** (POD-8714). A daemon frame handed to its handler is *in flight* until
+the handler settles; a frame waiting for its rates is *held*. Both are counted in bytes after
+inflate. One link has at most 64 frames and 16 MiB in flight; one workspace's links 32 MiB in
+flight and 64 MiB held; the process's links together `PODIUM_DAEMON_LINK_MEMORY_BYTES`, half in
+flight and half held (default: a sixteenth of the machine's memory, at least 128 MiB, at most
+1 GiB). A frame past an in-flight budget waits, held. A workspace holding past its budget loses
+its largest link, and the process holding past its own loses the largest link of the workspace
+holding the most, closed with 4431. A daemon text frame larger than 1 MiB is closed with 1009
+before it is parsed, unless it starts with the type of one of the three larger messages (a report
+batch, a machine query answer, a command file write) and is within that message's bound. One
+machine has at most four report frames waiting to be saved; a fifth is refused unread, and the
+machine sends its unconfirmed reports again on its next link.
+
+**Transcripts every workspace retains** (POD-8714). Beside each session's 8 MiB window and each
+workspace's 64 MiB, a machine process keeps one budget for all its workspaces together,
+`PODIUM_TRANSCRIPT_PROCESS_BYTES` (default: an eighth of the machine's memory, at least 256 MiB, at
+most 4 GiB; at least 64 MiB if set). Past it, the workspace updated least recently gives up its
+oldest rows first; older history stays available by paging.
 
 `/version` reports the rates and what each refused since start, as process totals. The operator
 route `GET /operator/workspaces` reports each workspace's event-loop time in the last minute and

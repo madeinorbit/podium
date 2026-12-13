@@ -430,3 +430,125 @@ describe('revoked daemon connection', () => {
     await ws.emit('close')
   })
 })
+
+/**
+ * ONE PARSE, AND THE HANDLER'S PROMISE, PER FRAME (POD-8714). An established link's frame text is
+ * parsed once (the legacy adapter, the acceptor's order check and the schema each parsed it before);
+ * a large frame admitted by the type it led with must parse as that type; and the socket's listener
+ * returns the handler's promise, so the socket plane holds the frame in flight until it settled.
+ */
+describe('an established daemon link (POD-8714)', () => {
+  const answer = (id = 'a0a00000-0000-4000-8000-000000000001') =>
+    frame({ type: 'machineQueryAnswer', id, ok: true, answer: { byAgent: {} } })
+
+  async function established(machine: string) {
+    const store = await openTestStore(':memory:')
+    await store.machines.upsertMachine({
+      id: machine,
+      name: 'box',
+      hostname: 'box',
+      tokenHash: sha256('tok'),
+      ownerUserId: firstAdminMemberId(),
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const handlers: Array<(raw: string | Buffer) => unknown> = []
+    const ws = fakeWs()
+    const on = ws.on
+    ws.on = (ev: string, cb: (...a: unknown[]) => void) => {
+      if (ev === 'message') handlers.push(cb as (raw: string | Buffer) => unknown)
+      on(ev, cb)
+    }
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: machine, token: 'tok', hostname: 'box' }),
+    )
+    expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
+    await vi.waitFor(() => expect(handlers).toHaveLength(1))
+    return { reg, ws, listener: handlers[0] as (raw: string | Buffer) => unknown }
+  }
+
+  it("parses a frame's text once", async () => {
+    const { reg, ws } = await established('m-parse-once')
+    const route = vi.spyOn(reg.gateway, 'routeDaemonFrame').mockResolvedValue(undefined)
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      await ws.emit('message', answer())
+      expect(parse).toHaveBeenCalledTimes(1)
+    } finally {
+      parse.mockRestore()
+    }
+    expect(route).toHaveBeenCalledOnce()
+    await ws.emit('close')
+  })
+
+  it('still refuses a second hello, and every frame after it', async () => {
+    const { reg, ws } = await established('m-second-hello')
+    const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm-second-hello', token: 'tok', hostname: 'box' }),
+    )
+    expect(ws.sent.filter((s) => s.includes('Rejected'))).toHaveLength(1)
+    await ws.emit('message', answer())
+    expect(route).not.toHaveBeenCalled()
+    expect(ws.sent.filter((s) => s.includes('Rejected'))).toHaveLength(2)
+    await ws.emit('close')
+  })
+
+  it('closes a link whose large frame led with one type and parsed as another', async () => {
+    const { reg, ws } = await established('m-two-types')
+    const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
+    // JSON takes the last of two keys: this parses as a `transcriptDelta` of 2 MiB.
+    const twoTypes = `{"type":"machineQueryAnswer","type":"transcriptDelta","pad":"${'x'.repeat(2 * 1024 * 1024)}"}`
+    await ws.emit('message', twoTypes)
+    expect(ws.terminate).toHaveBeenCalledOnce()
+    expect(route).not.toHaveBeenCalled()
+    await ws.emit('close')
+  })
+
+  it("returns the handler's promise, settled when the handler settled", async () => {
+    const { reg, ws, listener } = await established('m-in-flight')
+    let finish!: () => void
+    vi.spyOn(reg.gateway, 'routeDaemonFrame').mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+    )
+    const settled = listener(answer())
+    expect(settled).toBeInstanceOf(Promise)
+    let done = false
+    void (settled as Promise<unknown>).then(() => {
+      done = true
+    })
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+    expect(done).toBe(false)
+    finish()
+    await settled
+    expect(done).toBe(true)
+    await ws.emit('close')
+  })
+
+  it("does not hold an agent's command in flight: it may wait for later frames of its link", async () => {
+    const { reg, ws, listener } = await established('m-relay')
+    const route = vi
+      .spyOn(reg.gateway, 'routeDaemonFrame')
+      .mockReturnValue(new Promise<void>(() => {}))
+    const settled = listener(
+      frame({
+        type: 'agentRelayRequest',
+        requestId: 'r1',
+        sessionId: 's1',
+        router: 'issues',
+        proc: 'show',
+        input: {},
+      }),
+    )
+    expect(route).toHaveBeenCalledOnce()
+    // Settled although the command never ends.
+    await expect(
+      Promise.race([settled, new Promise((r) => setTimeout(() => r('pending'), 50))]),
+    ).resolves.toBeUndefined()
+    await ws.emit('close')
+  })
+})

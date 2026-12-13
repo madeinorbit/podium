@@ -1,5 +1,5 @@
 /**
- * THE TRAFFIC RATES (POD-8459, workspace-rates.ts): the six settings, the token bucket, and the
+ * THE TRAFFIC RATES (POD-8459, workspace-rates.ts): the settings, the token bucket, and the
  * process's per-workspace limiter. The behaviour over each limit at its site is tested beside the
  * site (client-rate-guard, daemon-frame-meter, terminal, machine queries, machine commands).
  */
@@ -18,11 +18,15 @@ import {
 const A = asWorkspaceId('ws_rates_a')
 const B = asWorkspaceId('ws_rates_b')
 
-describe('the six settings', () => {
+describe('the settings', () => {
   it('default to the decided rates', () => {
     expect(resolveWorkspaceRates({})).toEqual({
       clientFrames: 50,
       daemonFrames: 500,
+      daemonBytes: 8 * 1024 * 1024,
+      daemonWorkspaceBytes: 16 * 1024 * 1024,
+      daemonHandlingMs: 250,
+      daemonWorkspaceHandlingMs: 400,
       terminalInputBytes: 64 * 1024,
       terminalOutputBytes: 4 * 1024 * 1024,
       machineQueries: 20,
@@ -35,6 +39,10 @@ describe('the six settings', () => {
     expect(WORKSPACE_RATE_SETTINGS).toEqual({
       clientFrames: 'PODIUM_WORKSPACE_CLIENT_FRAMES_PER_SECOND',
       daemonFrames: 'PODIUM_WORKSPACE_DAEMON_FRAMES_PER_SECOND',
+      daemonBytes: 'PODIUM_WORKSPACE_DAEMON_BYTES_PER_SECOND',
+      daemonWorkspaceBytes: 'PODIUM_WORKSPACE_DAEMON_WORKSPACE_BYTES_PER_SECOND',
+      daemonHandlingMs: 'PODIUM_WORKSPACE_DAEMON_HANDLING_MS_PER_SECOND',
+      daemonWorkspaceHandlingMs: 'PODIUM_WORKSPACE_DAEMON_WORKSPACE_HANDLING_MS_PER_SECOND',
       terminalInputBytes: 'PODIUM_WORKSPACE_TERMINAL_INPUT_BYTES_PER_SECOND',
       terminalOutputBytes: 'PODIUM_WORKSPACE_TERMINAL_OUTPUT_BYTES_PER_SECOND',
       machineQueries: 'PODIUM_WORKSPACE_MACHINE_QUERIES_PER_SECOND',
@@ -46,9 +54,13 @@ describe('the six settings', () => {
     expect(resolveWorkspaceRates(env, { machineCommands: 99 })).toEqual({
       clientFrames: 1,
       daemonFrames: 2,
-      terminalInputBytes: 3,
-      terminalOutputBytes: 4,
-      machineQueries: 5,
+      daemonBytes: 3,
+      daemonWorkspaceBytes: 4,
+      daemonHandlingMs: 5,
+      daemonWorkspaceHandlingMs: 6,
+      terminalInputBytes: 7,
+      terminalOutputBytes: 8,
+      machineQueries: 9,
       machineCommands: 99,
     })
     expect(resolveWorkspaceRates({ PODIUM_WORKSPACE_CLIENT_FRAMES_PER_SECOND: '' })).toEqual(
@@ -84,6 +96,17 @@ describe('a token bucket', () => {
     expect(bucket.take(1_000, 1)).toBe(false)
     expect(bucket.waitMs(1_000, 200)).toBe(4_000)
     expect(bucket.take(5_000, 200)).toBe(true)
+  })
+
+  it('is charged a cost known only after it was paid, into debt, and waits out the debt', () => {
+    // 250 ms of handling a second, a burst of 1000.
+    const bucket = new TokenBucket(250, 1_000, 0)
+    expect(bucket.waitMs(0, 0)).toBe(0)
+    bucket.charge(0, 1_500)
+    // 500 in debt: two seconds until it is out.
+    expect(bucket.waitMs(0, 0)).toBe(2_000)
+    expect(bucket.waitMs(1_999, 0)).toBe(1)
+    expect(bucket.waitMs(2_000, 0)).toBe(0)
   })
 })
 

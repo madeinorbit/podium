@@ -5,7 +5,6 @@ import {
   MACHINE_REPORT_BATCH_MAX_ITEMS,
   MACHINE_REPORT_KINDS,
 } from '@podium/protocol/daemon'
-import { frameEnvelopeType } from './ws-send'
 
 export const CLIENT_MESSAGE_BYTES = 1024 * 1024
 export const HELLO_TIMEOUT_MS = 10_000
@@ -43,30 +42,54 @@ export const DAEMON_MESSAGE_BYTES = Math.max(
   FILE_MESSAGE_BYTES,
 )
 
+/** The daemon messages that may be larger than {@link CLIENT_MESSAGE_BYTES}, and their bound. */
+const OVERSIZED_DAEMON_TYPES: ReadonlyMap<string, number> = new Map([
+  ['machineReports', REPORT_MESSAGE_BYTES],
+  ['machineQueryAnswer', QUERY_MESSAGE_BYTES],
+  ['machineCommandFileWrite', FILE_MESSAGE_BYTES],
+])
+
+/**
+ * The type a large daemon text frame says it is, read from its first bytes without a parse
+ * (POD-8714): every sender of these messages writes `type` first (`JSON.stringify` of an object
+ * literal that starts with it). A frame that does not start so is refused at its size.
+ */
+const LEADING_TYPE = /^\s*\{\s*"type"\s*:\s*"([A-Za-z]{1,64})"/
+
+/**
+ * Whether a daemon text frame of `bytes`, its parsed `type` known, may be that large. The check
+ * after the one parse (daemon-socket.ts), for a frame admitted here by its leading type: JSON
+ * takes the last of two `type` keys, so the parsed type is the one that counts.
+ */
+export function daemonFrameSizeFits(type: string | undefined, bytes: number): boolean {
+  if (bytes <= CLIENT_MESSAGE_BYTES) return true
+  const bound = type === undefined ? undefined : OVERSIZED_DAEMON_TYPES.get(type)
+  return bound !== undefined && bytes <= bound
+}
+
+/**
+ * Close a socket whose frame is larger than its plane allows, BEFORE anything parses it. Bun hands
+ * the frame over inflated, and its own `maxPayloadLength` ({@link DAEMON_MESSAGE_BYTES}) bounds
+ * the inflated size, so this is the frame's real size. An ordinary daemon text frame is held to
+ * {@link CLIENT_MESSAGE_BYTES}; only the few larger messages pass, by their leading type, and the
+ * one parse checks that type again (POD-8714).
+ */
 export function refuseOversizedMessage(
   socket: { close(code: number, reason: string): void },
   frame: string | Buffer,
   plane: 'client' | 'daemon' | 'machine' | 'desktop',
 ): boolean {
   const size = typeof frame === 'string' ? Buffer.byteLength(frame) : frame.byteLength
-  // Bun hands us the inflated message. Ordinary daemon text (including
-  // transcriptDelta) gets exactly 1 MiB, without the report wrapper allowance.
   if (size <= CLIENT_MESSAGE_BYTES) return false
-  if (plane === 'machine' || (plane === 'daemon' && typeof frame !== 'string')) {
-    if (size <= REPORT_MESSAGE_BYTES) return false
-  }
-  if (plane === 'daemon' && typeof frame === 'string' && size <= DAEMON_MESSAGE_BYTES) {
-    // The three larger senders put type first. Reject other envelopes before
-    // JSON.parse. Verify the parsed type too, including duplicate JSON keys.
-    const type =
-      /^\s*\{\s*"type"\s*:\s*"(machineReports|machineQueryAnswer|machineCommandFileWrite)"/.exec(
-        frame,
-      )?.[1]
-    if (type && frameEnvelopeType(frame) === type) {
-      if (type === 'machineReports' && size <= REPORT_MESSAGE_BYTES) return false
-      if (type === 'machineQueryAnswer' && size <= QUERY_MESSAGE_BYTES) return false
-      if (type === 'machineCommandFileWrite' && size <= FILE_MESSAGE_BYTES) return false
-    }
+  // A binary daemon frame (terminal output) and the machine plane keep the report allowance.
+  if (
+    (plane === 'machine' || (plane === 'daemon' && typeof frame !== 'string')) &&
+    size <= REPORT_MESSAGE_BYTES
+  )
+    return false
+  if (plane === 'daemon' && typeof frame === 'string') {
+    const type = LEADING_TYPE.exec(frame.slice(0, 128))?.[1]
+    if (daemonFrameSizeFits(type, size)) return false
   }
   socket.close(1009, 'message too large')
   return true

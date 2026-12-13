@@ -458,6 +458,52 @@ export function receiveDaemonFrame(
   return prepareDaemonFrame(acceptor, raw).then((prepared) => prepared.outcome)
 }
 
+/** A frame on an established link, its text parsed once (POD-8714). */
+export type EstablishedDaemonFrame =
+  | { readonly kind: 'deliver'; readonly decoded: unknown; readonly type: string | undefined }
+  | { readonly kind: 'rejected'; readonly reply: DaemonHandshakeReply | PeerHelloReply }
+  | { readonly kind: 'malformed'; readonly error: unknown }
+  | { readonly kind: 'ignored' }
+
+/** The frame types the acceptor must see on a live link: each one is a second handshake. */
+const HANDSHAKE_FRAME_TYPES: ReadonlySet<string> = new Set(['peerHello', 'hello', 'pair'])
+
+/**
+ * ONE PARSE PER FRAME ON AN ESTABLISHED LINK (POD-8714). Through {@link receiveDaemonFrame}, the
+ * legacy adapter and the acceptor's order check each parsed the text to read its `type`, and the
+ * message schema parsed it a third time. Here it is parsed once, and the decoded value is what the
+ * caller validates. Only a frame typed as a handshake, or any frame once the acceptor has refused,
+ * still goes through the acceptor, which refuses it exactly as before.
+ */
+export function receiveEstablishedDaemonFrame(
+  acceptor: HandshakeAcceptor,
+  raw: string,
+): EstablishedDaemonFrame {
+  const slow = (): EstablishedDaemonFrame | undefined => {
+    const outcome = receiveResolvedDaemonFrame(acceptor, raw)
+    if (outcome.kind === 'rejected') return outcome
+    return outcome.kind === 'deliver' ? undefined : { kind: 'ignored' }
+  }
+  if (acceptor.state !== 'established') return slow() ?? { kind: 'ignored' }
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(raw)
+  } catch (error) {
+    return { kind: 'malformed', error }
+  }
+  const type =
+    typeof decoded === 'object' &&
+    decoded !== null &&
+    typeof (decoded as { type?: unknown }).type === 'string'
+      ? (decoded as { type: string }).type
+      : undefined
+  if (type !== undefined && HANDSHAKE_FRAME_TYPES.has(type)) {
+    const refused = slow()
+    if (refused) return refused
+  }
+  return { kind: 'deliver', decoded, type }
+}
+
 const asLegacyFrame = (raw: string): DaemonHandshake | null => {
   let parsed: unknown
   try {

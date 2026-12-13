@@ -93,6 +93,15 @@ export interface MachineReportSessions {
   freshen(sessionIds: readonly SessionId[]): void
 }
 
+/**
+ * The most report frames (handshakes and batches) one machine may have waiting in its chain
+ * (POD-8714). A daemon sends its next batch only once the last is answered, so it has one batch
+ * and at most a handshake waiting; a frame past this bound is refused unread and the daemon's
+ * unanswered reports are sent again on its next link. The chain holds every waiting frame parsed,
+ * so it must not grow with what one link sends.
+ */
+export const MACHINE_REPORT_FRAMES_WAITING_MAX = 4
+
 export interface MachineReportServiceDeps<Ports> {
   readonly store: SessionStore
   readonly kinds: ReportKindRegistry<Ports>
@@ -193,6 +202,10 @@ const unitsOf = (items: readonly Checked[]): Checked[][] => {
 
 export class MachineReportService<Ports> {
   private readonly chains = new Map<MachineId, Promise<void>>()
+  /** Each machine's report frames waiting in its chain or running. */
+  private readonly frames = new Map<MachineId, number>()
+  /** Report frames refused because their machine had too many waiting, since start. */
+  refusedOverChain = 0
   private readonly kindCounters = new Map<string, MachineReportKindCounters>()
   private readonly waiting = new Map<MachineId, MachineReportsWaiting>()
   private readonly now: () => number
@@ -207,7 +220,7 @@ export class MachineReportService<Ports> {
 
   /** The handshake. */
   onState(machineId: MachineId, message: MachineReportsStateMessage): Promise<void> {
-    return this.serial(machineId, async () => {
+    return this.daemonFrame(machineId, async () => {
       this.waiting.set(machineId, {
         waiting: message.waiting,
         ...(message.oldestWaitingMs !== undefined
@@ -251,7 +264,7 @@ export class MachineReportService<Ports> {
 
   /** A batch of reports. */
   onBatch(machineId: MachineId, message: MachineReportsMessage): Promise<void> {
-    return this.serial(machineId, async () => {
+    return this.daemonFrame(machineId, async () => {
       try {
         await this.applyBatch(machineId, message, MOVED_RETRIES)
       } catch (err) {
@@ -787,6 +800,27 @@ export class MachineReportService<Ports> {
       this.kindCounters.set(kind, found)
     }
     return found
+  }
+
+  /** A frame from the machine's daemon, in its chain while the chain has room. */
+  private daemonFrame(machineId: MachineId, fn: () => Promise<void>): Promise<void> {
+    const waiting = this.frames.get(machineId) ?? 0
+    if (waiting >= MACHINE_REPORT_FRAMES_WAITING_MAX) {
+      this.refusedOverChain += 1
+      if (this.refusedOverChain === 1 || this.refusedOverChain % 1000 === 0)
+        log.warn('refused a machine report frame: its machine has too many waiting', {
+          machineId,
+          waiting,
+          refused: this.refusedOverChain,
+        })
+      return Promise.resolve()
+    }
+    this.frames.set(machineId, waiting + 1)
+    return this.serial(machineId, fn).finally(() => {
+      const left = (this.frames.get(machineId) ?? 1) - 1
+      if (left > 0) this.frames.set(machineId, left)
+      else this.frames.delete(machineId)
+    })
   }
 
   /** One machine's frames in arrival order. */
