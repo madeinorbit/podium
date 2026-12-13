@@ -634,6 +634,10 @@ export interface DeviceSignInOperations {
    * a code or a password, but for one: a request the same-machine rule admitted
    * as the sole member takes a sign-in of its own before that rule ends, when it
    * invites a second person (apps/server/src/member-routes.ts, POD-7838).
+   *
+   * Without `origin` the new sign-in counts as authenticated now. `origin` says
+   * otherwise: the time the person last proved who they are (null: unknown,
+   * never fresh) and, for a hand-over, the sign-in it came from, which it ends with.
    */
   create(
     accountId: string,
@@ -641,7 +645,14 @@ export interface DeviceSignInOperations {
     delivery: 'cookie' | 'bearer',
     facts: ConnectionFacts,
     life?: { expiresAt: Date; fixed: boolean },
+    origin?: SignInOrigin,
   ): Promise<IssuedSignIn>
+}
+
+/** Where a device sign-in that is not itself a proof of identity came from. */
+export interface SignInOrigin {
+  authenticatedAt: Date | null
+  sourceSignInId?: string
 }
 
 export interface DeviceSignIn {

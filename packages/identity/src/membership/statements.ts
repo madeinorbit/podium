@@ -565,6 +565,7 @@ export const signInWithMembership = prepared<
       lastSeenAt: t.session.lastSeenAt,
       expiresAt: t.session.expiresAt,
       fixedExpiry: t.session.fixedExpiry,
+      authenticatedAt: t.session.authenticatedAt,
       accountEmail: t.user.email,
       accountEmailVerified: t.user.emailVerified,
       memberId: t.membership.memberId,
@@ -690,6 +691,7 @@ export const signInsOfWorkspace = prepared<
       lastSeenAt: t.session.lastSeenAt,
       expiresAt: t.session.expiresAt,
       fixedExpiry: t.session.fixedExpiry,
+      authenticatedAt: t.session.authenticatedAt,
       memberId: t.membership.memberId,
       memberName: t.user.name,
     })

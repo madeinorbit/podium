@@ -16,7 +16,7 @@ import { buildIdentity } from '../core'
 import { saveCode } from '../expiry'
 import type { Runtime } from '../runtime'
 import { isGeneratedIdentifier, sha256Hex, signToken, storedTokenForm } from '../secrets'
-import { claimPairingCode, decideCode } from '../statements'
+import { claimPairingCode, decideCode, signInById } from '../statements'
 import {
   type Account,
   type Capabilities,
@@ -45,6 +45,7 @@ export const IDENTITY_SUITE_CASES = [
   'the capability list of the self-hosted and of the cloud configuration',
   'plain HTTP that is not same-machine is refused; the two cookie names',
   'library writes inside a package transaction roll back with it',
+  'a hand-over keeps its source’s authentication time and ends with its source',
   ...MEMBERSHIP_SUITE_CASES,
 ] as const
 
@@ -1642,6 +1643,93 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           ),
         ).toBe('email-taken')
         expect((await counts()).accounts).toBe(before.accounts + 1)
+      })
+
+      // 14 ----------------------------------------------------------------
+      test(13, async () => {
+        /** The stored row of a sign-in: its creation and its authentication time. */
+        const row = async (id: string) => {
+          const [found] = await signInById(runtime.db()).run({ id, now: clock() })
+          return found
+        }
+        /** A desktop sign-in handed over from `sourceId`, as the cloud's handoff makes it. */
+        const handOver = async (accountId: string, sourceId: string) => {
+          const verifier = randomBytes(32).toString('base64url')
+          await core.codes.begin({ purpose: 'hand-over', challenge: sha256Hex(verifier) })
+          const authorised = await core.codes.authorise({
+            challenge: sha256Hex(verifier),
+            accountId,
+            sourceSignInId: sourceId,
+          })
+          if (typeof authorised !== 'object') throw new Error(`not authorised: ${authorised}`)
+          return issued(
+            await core.codes.redeem(
+              { code: authorised.code, verifier, purpose: 'hand-over' },
+              { kind: 'desktop' },
+              'bearer',
+              https(),
+            ),
+          )
+        }
+
+        // A password sign-in is a proof of identity made when it is created.
+        const signedIn = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+        const fresh = await row(signedIn.deviceSignInId)
+        expect(fresh?.authenticatedAt?.getTime()).toBe(fresh?.createdAt.getTime())
+
+        // A hand-over from a sign-in authenticated two hours ago is just as old,
+        // although its own row is created now; so is a hand-over from that one.
+        const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000)
+        const source = await core.deviceSignIns.create(
+          alice.id,
+          { kind: 'browser' },
+          'cookie',
+          https(),
+          { expiresAt: new Date(Date.now() + 12 * DAY), fixed: false },
+          { authenticatedAt: twoHoursAgo },
+        )
+        const handed = await handOver(alice.id, source.deviceSignInId)
+        const handedRow = await row(handed.deviceSignInId)
+        expect(handedRow?.authenticatedAt?.getTime()).toBe(twoHoursAgo.getTime())
+        expect((handedRow?.createdAt.getTime() ?? 0) > twoHoursAgo.getTime() + 3_500_000).toBe(true)
+        const again = await handOver(alice.id, handed.deviceSignInId)
+        expect((await row(again.deviceSignInId))?.authenticatedAt?.getTime()).toBe(
+          twoHoursAgo.getTime(),
+        )
+        // A source whose authentication time is unknown hands over an unknown one.
+        const carried = await core.deviceSignIns.create(
+          alice.id,
+          { kind: 'browser' },
+          'cookie',
+          https(),
+          undefined,
+          { authenticatedAt: null },
+        )
+        const fromCarried = await handOver(alice.id, carried.deviceSignInId)
+        expect((await row(fromCarried.deviceSignInId))?.authenticatedAt).toBe(null)
+
+        // Revoking the source ends every sign-in handed over from it, transitively.
+        expect(await resolved(again)).toBe(alice.id)
+        await core.deviceSignIns.revoke(source.deviceSignInId, { byAccount: alice.id })
+        expect(await resolved(handed)).not.toBe(alice.id)
+        expect(await resolved(again)).not.toBe(alice.id)
+        expect(await resolved(signedIn)).toBe(alice.id)
+
+        // Signing the source out ends it too.
+        const bobBrowser = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+        const bobDesktop = await handOver(bob.id, bobBrowser.deviceSignInId)
+        expect(await resolved(bobDesktop)).toBe(bob.id)
+        await core.signIn.signOut(requestOf(bobBrowser), https())
+        expect(await resolved(bobDesktop)).not.toBe(bob.id)
+
+        // Ending every other sign-in from a handed-over one keeps the one asking.
+        const kept = await handOver(alice.id, signedIn.deviceSignInId)
+        await core.deviceSignIns.revokeAllForAccount(alice.id, kept.deviceSignInId)
+        expect(await resolved(kept)).toBe(alice.id)
+        expect(await resolved(signedIn)).not.toBe(alice.id)
+        expect(
+          (await core.deviceSignIns.listForAccount(alice.id)).map((entry) => entry.id),
+        ).toEqual([kept.deviceSignInId])
       })
     })
 

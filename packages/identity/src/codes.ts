@@ -38,6 +38,7 @@ import {
   type DeviceSignInOperations,
   IdentityRefused,
   type OneTimeCodeOperations,
+  type SignInOrigin,
 } from './types'
 
 const MINUTE = 60_000
@@ -291,13 +292,16 @@ export function oneTimeCodeOperations(
           // Step 2: a receiver-bound code needs the receiver's own verifier.
           requireVerifier(row)
           let life: { expiresAt: Date; fixed: boolean } | undefined
+          let origin: SignInOrigin | undefined
           if (row.purpose === 'hand-over') {
-            // Step 3: the authorising sign-in must still exist; the new one ends with it.
+            // Step 3: the authorising sign-in must still exist; the new one ends
+            // with it, and is no fresher than it (POD-8686).
             const [source] = row.sourceSignInId
               ? await signInById(runtime.db()).run({ id: row.sourceSignInId, now })
               : []
             if (!source) throw new Refused()
             life = { expiresAt: source.expiresAt, fixed: true }
+            origin = { authenticatedAt: source.authenticatedAt, sourceSignInId: source.id }
           } else if (stored.life) {
             life = {
               expiresAt: new Date(now.getTime() + stored.life.ttlMs),
@@ -325,6 +329,7 @@ export function oneTimeCodeOperations(
             claimed ? (stored.delivery ?? delivery) : delivery,
             facts,
             life,
+            origin,
           )
           // Pairing keeps a short-lived completion marker so the approving
           // device can update its screen. These direct exchanges need none.

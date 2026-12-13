@@ -565,7 +565,9 @@ CREATE TABLE "session" (
 	"device_id" text,
 	"platform" text,
 	"last_seen_at" timestamp,
-	"fixed_expiry" boolean DEFAULT false NOT NULL
+	"fixed_expiry" boolean DEFAULT false NOT NULL,
+	"authenticated_at" timestamp,
+	"source_sign_in_id" text
 );
 --> statement-breakpoint
 CREATE TABLE "user" (
@@ -2090,6 +2092,7 @@ CREATE INDEX "identity_one_time_code_expires_idx" ON "identity_one_time_code" ("
 CREATE INDEX "identity_one_time_code_challenge_idx" ON "identity_one_time_code" ("receiver_challenge");--> statement-breakpoint
 CREATE INDEX "identity_one_time_code_account_idx" ON "identity_one_time_code" ("account_id");--> statement-breakpoint
 CREATE INDEX "session_userId_idx" ON "session" ("user_id");--> statement-breakpoint
+CREATE INDEX "session_source_sign_in_idx" ON "session" ("source_sign_in_id");--> statement-breakpoint
 CREATE INDEX "verification_identifier_idx" ON "verification" ("identifier");--> statement-breakpoint
 CREATE INDEX "idx_issue_comments_issue_time" ON "issue_comments" ("workspace_id","issue_id","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_issue_deps_to_from" ON "issue_deps" ("workspace_id","to_id","from_id","type");--> statement-breakpoint
@@ -2242,6 +2245,7 @@ ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fkey" FOREIGN KEY 
 ALTER TABLE "identity_membership" ADD CONSTRAINT "identity_membership_account_id_user_id_fkey" FOREIGN KEY ("account_id") REFERENCES "user"("id") ON DELETE SET NULL;--> statement-breakpoint
 ALTER TABLE "identity_one_time_code" ADD CONSTRAINT "identity_one_time_code_account_id_user_id_fkey" FOREIGN KEY ("account_id") REFERENCES "user"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "user"("id") ON DELETE CASCADE;--> statement-breakpoint
+ALTER TABLE "session" ADD CONSTRAINT "session_source_sign_in_id_session_id_fkey" FOREIGN KEY ("source_sign_in_id") REFERENCES "session"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "issue_comments" ADD CONSTRAINT "fk_issue_comments_issue_id_issues_id_fk" FOREIGN KEY ("workspace_id","issue_id") REFERENCES "issues"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "issue_deps" ADD CONSTRAINT "fk_issue_deps_from_id_issues_id_fk" FOREIGN KEY ("workspace_id","from_id") REFERENCES "issues"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "issue_deps" ADD CONSTRAINT "fk_issue_deps_to_id_issues_id_fk" FOREIGN KEY ("workspace_id","to_id") REFERENCES "issues"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint

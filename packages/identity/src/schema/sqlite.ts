@@ -9,7 +9,15 @@
  * as `Date`. Boolean defaults are SQL literals, as everywhere in the server schema.
  */
 import { sql } from 'drizzle-orm'
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import {
+  type AnySQLiteColumn,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core'
 
 const time = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
@@ -101,8 +109,19 @@ export const identitySession = sqliteTable(
     platform: text('platform'),
     lastSeenAt: time('last_seen_at'),
     fixedExpiry: integer('fixed_expiry', { mode: 'boolean' }).notNull().default(sql`0`),
+    // When the person last proved who they are for this sign-in. NULL: unknown,
+    // so never a fresh sign-in.
+    authenticatedAt: time('authenticated_at'),
+    // The sign-in this one was handed over from; it ends with that one.
+    sourceSignInId: text('source_sign_in_id').references(
+      (): AnySQLiteColumn => identitySession.id,
+      { onDelete: 'cascade' },
+    ),
   },
-  (table) => [index('identity_session_user_idx').on(table.userId)],
+  (table) => [
+    index('identity_session_user_idx').on(table.userId),
+    index('identity_session_source_idx').on(table.sourceSignInId),
+  ],
 )
 
 /** The library's verification rows. A self-hosted server writes nothing here. */

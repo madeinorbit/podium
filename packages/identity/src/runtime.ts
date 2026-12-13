@@ -333,6 +333,8 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
           platform: { type: 'string', required: false, input: false },
           lastSeenAt: { type: 'date', required: false, input: false },
           fixedExpiry: { type: 'boolean', required: false, input: false },
+          authenticatedAt: { type: 'date', required: false, input: false },
+          sourceSignInId: { type: 'string', required: false, input: false },
         },
       },
       account: {
@@ -462,6 +464,13 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
                   deviceId: device?.deviceId ?? given.deviceId ?? null,
                   platform: device?.platform ?? given.platform ?? null,
                   fixedExpiry: given.fixedExpiry ?? false,
+                  // A sign-in is a proof of identity made now, unless the caller
+                  // says where it came from (a hand-over keeps its source's time).
+                  authenticatedAt:
+                    'authenticatedAt' in given
+                      ? (given.authenticatedAt ?? null)
+                      : session.createdAt,
+                  sourceSignInId: given.sourceSignInId ?? null,
                 },
               }
             },

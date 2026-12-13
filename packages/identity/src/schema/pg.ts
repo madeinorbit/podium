@@ -10,6 +10,7 @@
  */
 import { sql } from 'drizzle-orm'
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   index,
@@ -63,8 +64,18 @@ export const session = pgTable(
     platform: text('platform'),
     lastSeenAt: timestamp('last_seen_at'),
     fixedExpiry: boolean('fixed_expiry').notNull().default(false),
+    // When the person last proved who they are for this sign-in. NULL: unknown,
+    // so never a fresh sign-in.
+    authenticatedAt: timestamp('authenticated_at'),
+    // The sign-in this one was handed over from; it ends with that one.
+    sourceSignInId: text('source_sign_in_id').references((): AnyPgColumn => session.id, {
+      onDelete: 'cascade',
+    }),
   },
-  (table) => [index('session_userId_idx').on(table.userId)],
+  (table) => [
+    index('session_userId_idx').on(table.userId),
+    index('session_source_sign_in_idx').on(table.sourceSignInId),
+  ],
 )
 
 /** A login method of an account: a password or a provider. */

@@ -275,6 +275,8 @@ export interface SignInRow {
   lastSeenAt: Date | null
   expiresAt: Date
   fixedExpiry: boolean
+  /** When the person last proved who they are for this sign-in; null: unknown. */
+  authenticatedAt: Date | null
 }
 
 const signInColumns = (t: HandleFacts['tables']) => ({
@@ -287,6 +289,7 @@ const signInColumns = (t: HandleFacts['tables']) => ({
   lastSeenAt: t.session.lastSeenAt,
   expiresAt: t.session.expiresAt,
   fixedExpiry: t.session.fixedExpiry,
+  authenticatedAt: t.session.authenticatedAt,
 })
 
 /**
@@ -411,9 +414,13 @@ export const deleteSignInsOfAccountExcept = prepared<
     .returning({ id: t.session.id }),
 )
 
-/** A device that signs in again replaces its earlier sign-in. */
+/**
+ * A device that signs in again replaces its earlier sign-in, but never the one
+ * the new sign-in was handed over from: that would end the new one with it.
+ * `source` is the new sign-in's own id when it has no source.
+ */
 export const deleteEarlierSignInsOfDevice = prepared<
-  { accountId: string; deviceId: string; except: string },
+  { accountId: string; deviceId: string; except: string; source: string },
   { id: string }
 >((db, t) =>
   db
@@ -423,9 +430,27 @@ export const deleteEarlierSignInsOfDevice = prepared<
         eq(t.session.userId, p(t.session.userId, 'accountId')),
         eq(t.session.deviceId, p(t.session.deviceId, 'deviceId')),
         ne(t.session.id, p(t.session.id, 'except')),
+        ne(t.session.id, p(t.session.id, 'source')),
       ),
     )
     .returning({ id: t.session.id }),
+)
+
+/**
+ * The sign-in that stays when the account ends all its others no longer ends
+ * with the one it was handed over from, which is about to end.
+ */
+export const detachSignIn = prepared<{ id: string; accountId: string }>((db, t) =>
+  db
+    .update(t.session)
+    .set({ sourceSignInId: null })
+    .where(
+      and(
+        eq(t.session.id, p(t.session.id, 'id')),
+        eq(t.session.userId, p(t.session.userId, 'accountId')),
+        isNotNull(t.session.sourceSignInId),
+      ),
+    ),
 )
 
 // ---------------------------------------------------------------------------

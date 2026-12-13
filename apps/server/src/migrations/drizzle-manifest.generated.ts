@@ -295,6 +295,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261213013214_workspace-blobs-removed", sql: "ALTER TABLE `workspace_state` ADD `blobs_removed_at` integer;" },
   { name: "20261213032115_support-grants", sql: "ALTER TABLE `identity_membership` ADD `support_expires_at` integer;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_granted_by` text;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_reason` text;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_ended_at` integer;" },
   { name: "20261213044828_lifecycle-operator-figures", sql: "CREATE INDEX `idx_jobs_lifecycle_due` ON `jobs` (`kind`,`due_at`) WHERE parked_at IS NULL AND due_at IS NOT NULL;--> statement-breakpoint\nCREATE INDEX `idx_workspace_state_blobs_due` ON `workspace_state` (`deleted_at`) WHERE deleted_at IS NOT NULL AND blobs_removed_at IS NULL;--> statement-breakpoint\nCREATE INDEX `idx_workspace_suspensions_figures` ON `workspace_suspensions` (`kind`,`level`);" },
+  { name: "20261213052930_identity-sign-in-source", sql: "ALTER TABLE `identity_session` ADD `authenticated_at` integer;--> statement-breakpoint\nALTER TABLE `identity_session` ADD `source_sign_in_id` text REFERENCES identity_session(id) ON DELETE CASCADE;--> statement-breakpoint\nCREATE INDEX `identity_session_source_idx` ON `identity_session` (`source_sign_in_id`);" },
 ]
 
 /**
