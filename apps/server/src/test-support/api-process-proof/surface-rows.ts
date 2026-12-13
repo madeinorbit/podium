@@ -480,7 +480,7 @@ const fromSchema = (name: string): ApiAloneCase => ({
     : {}),
   ...(name === 'quota.refresh'
     ? {
-        name: 'the custodian receives the machine quota refresh answer',
+        name: 'the custodian receives both paired machines quota refresh answers',
         expect: ({ answer }) => {
           const value = (
             answer.body as {
@@ -488,9 +488,9 @@ const fromSchema = (name: string): ApiAloneCase => ({
             }
           )?.result?.data
           return answer.status === 200 &&
-            value?.length === 1 &&
-            typeof value[0]?.machineId === 'string' &&
-            value[0]?.changed === true
+            value?.length === 2 &&
+            new Set(value.map((row) => row.machineId)).size === 2 &&
+            value.every((row) => typeof row.machineId === 'string' && row.changed === true)
             ? []
             : [`the machine did not answer the quota refresh: ${JSON.stringify(answer)}`]
         },

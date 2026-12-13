@@ -594,7 +594,9 @@ evidence, and the deliberately broken boundary fixture, are recorded separately 
    on Postgres, one on SQLite, a machine process M, the reference C) with the test router in front, and
    sends at least one real request to **every** row of `API_SURFACE`: the driven rows with their
    api-alone cases, the other tRPC and `sync.submit` rows with an input sampled from their
-   schema, each HTTP row with a request of its own, each socket by dialling it. A generated
+   schema, each HTTP row with a request of its own, each socket by dialling it. Agent-only
+   commands use the fixture agent's private relay control and are labelled `agent-control`;
+   their logical responses are counted separately from routed HTTP responses. A generated
    input must get a successful application answer: equal validation refusals do not establish
    coverage. Procedures with a deliberate product refusal have an explicit fixture asserting
    the exact status and message against an existing record. Each answer is
@@ -609,6 +611,10 @@ evidence, and the deliberately broken boundary fixture, are recorded separately 
    This fixture simulates the daemon, including its utility-command results; it proves API
    routing, saved commands and database equivalence. Actual agent execution, file writes and
    repository operations need the separately recorded real-daemon lab proof.
+   A second paired fixture machine receives the five handoff commands, reads back the exported
+   fixture package and starts the simulated target PTY; it owns the later uninstall command.
+   The updater checks the source-checkout outcome. After the offline phase, M and C both
+   restart and restate their daemon inventories before the final differential writes.
 
    ```bash
    API_PROCESS_PROOF=1 API_PROCESS_PROOF_OUT=/tmp/api-proof \
