@@ -373,6 +373,7 @@ export function createRuntimeWorklistPool(
   let disposed = false
   let stopWarmList: (() => void) | undefined
   let finishAttach: () => void
+  let startupCompletion: Promise<boolean> | undefined
   try {
     handle = createWorklistPool(
       {
@@ -505,7 +506,8 @@ export function createRuntimeWorklistPool(
     pool: attached.pool,
     transactions,
     ...(warm ? { startup: {
-      async finish(): Promise<boolean> {
+      finish(): Promise<boolean> {
+        return startupCompletion ??= (async () => {
         try {
           if (!(await warm.finish()) || disposed) return false
           stopWarmList = await attached.pool.worklist.retainInBatches(options.startup!.yieldToHost)
@@ -516,6 +518,7 @@ export function createRuntimeWorklistPool(
           dispose()
           throw error
         }
+        })()
       },
       release(): void { stopWarmList?.(); stopWarmList = undefined },
     } } : {}),

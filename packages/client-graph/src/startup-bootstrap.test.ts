@@ -1,8 +1,7 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createWorklistPool } from './create'
 import { worklistView } from './worklist/view-model'
 import { worklistGroups } from './worklist/groups'
-import { vi } from 'vitest'
 import { fixedLocals } from './shared/locals-source'
 import type { RowRecord, RowSource, RowSourceEvent } from './shared/source'
 
@@ -110,6 +109,24 @@ it('keeps new feed and optimistic values ahead of queued records, including remo
   } finally { handle.dispose() }
 })
 
+it('preserves initial session arrival order when later sessions update during ingestion', async () => {
+  const session = (id: string, name = id): RowRecord => ({ kind: 'session', id, value: {
+    sessionId: id, name, agentKind: 'codex', status: 'exited', archived: false,
+    cwd: '/synthetic', lastActiveAt: stamp,
+  } as never })
+  const f = fixture([issue('task-0'), ...Array.from({ length: 100 }, (_, at) => session(`session-${at}`))])
+  let turns = 0
+  const handle = f.open(async () => {
+    if (turns++ === 0) f.emit({ type: 'update', rows: [session('session-90', 'Current name'), session('new-session')] })
+  })
+  try {
+    expect(await handle.startup!.finish()).toBe(true)
+    expect(handle.pool.sourcePosition('session', 'session-90')).toBe(91)
+    expect(handle.pool.sourcePosition('session', 'new-session')).toBe(101)
+    expect(handle.pool.sessionObject('session-90').name).toBe('Current name')
+  } finally { handle.dispose() }
+})
+
 it('replaces queued scope data without reintroducing records from the previous scope', async () => {
   const f = fixture()
   let turns = 0
@@ -120,6 +137,28 @@ it('replaces queued scope data without reintroducing records from the previous s
     expect(await handle.startup!.finish()).toBe(true)
     expect([...handle.pool.tables.issue.keys()].sort()).toEqual(['other', 'task-0'])
     expect(handle.pool.issueObject('task-0').title).toBe('New scope')
+  } finally { handle.dispose() }
+})
+
+it('honors a scope replacement while the final queued sessions are being drained', async () => {
+  const session: RowRecord = { kind: 'session', id: 'late-session', value: {
+    sessionId: 'late-session', agentKind: 'codex', status: 'exited', cwd: '/synthetic', lastActiveAt: stamp,
+  } as never }
+  const f = fixture()
+  let admitted = false
+  let replaced = false
+  const handle = f.open(async () => {
+    if (!admitted) { admitted = true; f.emit({ type: 'update', rows: [session] }) }
+    else if (!replaced && handle.pool.tables.session.has('late-session')) {
+      replaced = true
+      f.emit({ type: 'replace', rows: [issue('task-0', 'Replacement'), issue('replacement-only')] })
+    }
+  })
+  try {
+    expect(await handle.startup!.finish()).toBe(true)
+    expect(replaced).toBe(true)
+    expect([...handle.pool.tables.issue.keys()].sort()).toEqual(['replacement-only', 'task-0'])
+    expect(handle.pool.tables.session.size).toBe(0)
   } finally { handle.dispose() }
 })
 

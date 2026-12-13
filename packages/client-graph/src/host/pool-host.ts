@@ -156,7 +156,7 @@ export function createPoolHost({
         slot.handle = createRuntimeWorklistPool(runtime, options)
         slot.project = createPoolProjection
         const complete = () => {
-          if (disposed || !slot.handle) return
+          if (disposed || slot.ready || !slot.handle) return
           stopScreens = attachPoolScreens(screens, runtime, slot.handle.pool, fail)
           slot.handle.startup?.release?.()
           slot.startup = null

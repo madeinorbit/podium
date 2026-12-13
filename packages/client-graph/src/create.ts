@@ -1,5 +1,5 @@
 import { isExcluded } from '@podium/model/browser'
-import { SideSet } from '@podium/sync/side-state'
+import { SideMap, SideSet } from '@podium/sync/side-state'
 import { MobxPool, type PoolLazyOptions } from './pool'
 import type { LocalsSource, RowRecord, RowSource } from './shared/source'
 import type { SliceIssue } from './shared/slice-types'
@@ -50,7 +50,11 @@ export function createWorklistPool(
   let disposed = false
   let iterator: Iterator<RowRecord> | undefined
   let completion: Promise<boolean> | undefined
+  let generation = 0
   const newer = new SideSet<string>('pool.bootstrap.newer')
+  /** Unpublished updates, not a row cache: early session admission must not
+   * reorder the source's initial arrival positions. Readers use the pool. */
+  const sessions = new SideMap<string, RowRecord>('pool.bootstrap.sessions')
   const initialRows = bootstrapping
     ? [...source.snapshot('repo'), ...source.snapshot('machine'), ...warmRows]
     : [
@@ -63,18 +67,29 @@ export function createWorklistPool(
   const offRows = source.subscribe((event) => {
     if (bootstrapping) {
       if (event.type === 'replace') {
+        generation++
         // A scope replacement invalidates the queued seed. Keep only the
         // current viewport until its replacement has been ingested too.
         iterator?.return?.()
         iterator = event.rows[Symbol.iterator]()
         newer.clear()
+        sessions.clear()
         pool.apply({ type: 'replace', rows: event.rows.filter((record) =>
           record.kind === 'repo' || record.kind === 'machine' ||
           (record.kind === 'issue' && startup!.issueIds.includes(record.id)),
         ) })
         return
       }
-      for (const record of event.rows) newer.add(`${record.kind}:${record.id}`)
+      const immediate: RowRecord[] = []
+      for (const record of event.rows) {
+        if (record.kind === 'session') sessions.set(record.id, record)
+        else {
+          newer.add(`${record.kind}:${record.id}`)
+          immediate.push(record)
+        }
+      }
+      if (immediate.length) pool.apply({ type: 'update', rows: immediate })
+      return
     }
     pool.apply(event)
   })
@@ -89,15 +104,32 @@ export function createWorklistPool(
         if (disposed) return false
         iterator ??= source.bootstrapRows!()[Symbol.iterator]()
         while (!disposed) {
+          const readingGeneration = generation
           const batch: RowRecord[] = []
           let ended = false
           for (let at = 0; at < 32; at++) {
             const next = iterator.next()
             if (next.done) { ended = true; break }
-            if (!newer.has(`${next.value.kind}:${next.value.id}`)) batch.push(next.value)
+            const current = next.value.kind === 'session' ? sessions.get(next.value.id) : undefined
+            if (current) { sessions.delete(next.value.id); batch.push(current) }
+            else if (!newer.has(`${next.value.kind}:${next.value.id}`)) batch.push(next.value)
           }
           if (batch.length) pool.apply({ type: 'update', rows: batch })
           if (ended) {
+            // New sessions arrive after the initial source order. Existing
+            // sessions already admitted above retain their original positions.
+            while (sessions.size && !disposed) {
+              const updates: RowRecord[] = []
+              for (const [id, record] of sessions) {
+                sessions.delete(id)
+                updates.push(record)
+                if (updates.length === 32) break
+              }
+              pool.apply({ type: 'update', rows: updates })
+              await startup!.yieldToHost()
+            }
+            if (disposed) return false
+            if (generation !== readingGeneration) continue
             bootstrapping = false
             iterator = undefined
             newer.clear()
@@ -114,6 +146,7 @@ export function createWorklistPool(
       iterator?.return?.()
       iterator = undefined
       newer.clear()
+      sessions.clear()
       offRows()
       offLocals()
       pool.dispose()
