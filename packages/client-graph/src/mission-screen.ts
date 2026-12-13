@@ -230,6 +230,9 @@ export class MissionScreen {
       void task.word
       void task.entity.missionBucket
       void task.shown
+      // The desktop draws Full's leaf counts and words. Its opening must not
+      // also derive the older modes' subtree counters and progress units.
+      if (this.options.fullOnly) return
       const row = task.row
       void row.tasks
       void row.done
@@ -251,10 +254,17 @@ export class MissionScreen {
         // A loading device preference must not briefly draw the default folds.
         // Keep display demand inside this opening until its mode and folds arrive.
         const deck = this.deck
+        if (this.options.fullOnly && !this.full.ready) return false
         const reads = [
           deck.topology,
-          deck.progress,
-          deck.headerReady,
+          ...(this.options.fullOnly
+            ? [
+                settled(() => deck.continuation),
+                settled(() => deck.note),
+                settled(() => deck.presence),
+                settled(() => deck.departures),
+              ]
+            : [deck.progress, deck.headerReady]),
           this.reader.issue(this.rootId),
           settled(() => deck.rowIds()),
           this.folds,
