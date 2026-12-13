@@ -119,11 +119,23 @@ describe('the declared candidates, by row', () => {
     // Only unlanded commits keep a finished agent branch, not the branch name alone.
     const branch = { stage: 'done', audience: 'agent', branch: 'issue/1' }
     expect(isSidebarCandidate(value(branch))).toBe(false)
-    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 1 } }))).toBe(true)
-    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 0 } }))).toBe(false)
-    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: true, ahead: 1 } }))).toBe(false)
-    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 1, merged: true } }))).toBe(false)
-    expect(isSidebarCandidate(value({ ...branch, closedReason: 'cancelled', gitState: { shared: false, ahead: 1 } }))).toBe(false)
+    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 1 } }))).toBe(
+      true,
+    )
+    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 0 } }))).toBe(
+      false,
+    )
+    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: true, ahead: 1 } }))).toBe(
+      false,
+    )
+    expect(
+      isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 1, merged: true } })),
+    ).toBe(false)
+    expect(
+      isSidebarCandidate(
+        value({ ...branch, closedReason: 'cancelled', gitState: { shared: false, ahead: 1 } }),
+      ),
+    ).toBe(false)
     // Never shown: a finished agent task, proposed, archived, deleted.
     expect(isSidebarCandidate(value({ stage: 'done', audience: 'agent' }))).toBe(false)
     expect(isSidebarCandidate(value({ stage: 'proposed' }))).toBe(false)
