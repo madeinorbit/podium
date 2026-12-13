@@ -29,6 +29,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { SESSION_INTERRUPT_KIND } from '@podium/model'
 import {
   CLIENT_WIRE_VERSION,
   parseSyncRecord,
@@ -48,7 +49,7 @@ import {
   sampleOf,
   sendProcedure,
 } from '../api-alone'
-import type { ApiAloneCase, ApiAloneFixtures } from '../api-alone-inputs'
+import { type ApiAloneCase, type ApiAloneFixtures, WAIT_RECORDS } from '../api-alone-inputs'
 import type { CoreTestRoute } from '../core-test-cluster'
 import { recordSurfaceInput } from './record-inputs'
 
@@ -94,7 +95,7 @@ interface ProcedureLike {
 const procedures = appRouter._def.procedures as unknown as Record<string, ProcedureLike>
 
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
-function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
+function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false): unknown {
   const extra = fixtures.surface
   const recordInput = recordSurfaceInput(name, fixtures)
   if (recordInput !== undefined) return recordInput
@@ -116,11 +117,18 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     }
   }
   if (name === 'messages.reply' && extra) return { id: extra.replyMessageId, body: 'surface reply' }
+  if (name === 'mail.reply' && extra)
+    return { id: extra.syncReplyMessageId, body: 'surface sync reply' }
   if (name === 'issues.mailClaim' && extra) return { messageId: extra.issueMailId }
   if ((name === 'issues.editComment' || name === 'issues.deleteComment') && extra) {
     return {
       id: fixtures.issueId,
-      commentId: name === 'issues.editComment' ? extra.editCommentId : extra.deleteCommentId,
+      commentId:
+        name === 'issues.editComment'
+          ? extra.editCommentId
+          : forSync
+            ? extra.syncDeleteCommentId
+            : extra.deleteCommentId,
       ...(name === 'issues.editComment' ? { body: 'Edited surface comment' } : {}),
     }
   }
@@ -128,7 +136,11 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     return { id: fixtures.issueId, revisionId: extra.textRevisionId }
   }
   if (name === 'workflows.fork' && extra) {
-    return { scope: 'global', name: 'Surface workflow fork', revisionId: extra.workflowRevisionId }
+    return {
+      scope: 'global',
+      name: forSync ? 'Surface sync workflow fork' : 'Surface workflow fork',
+      revisionId: extra.workflowRevisionId,
+    }
   }
   if (name === 'workflows.publish' && extra) return { revisionId: extra.workflowRevisionId }
   if (name === 'workflows.revise' && extra) {
@@ -172,8 +184,37 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     }
   }
   if (name === 'issues.mailInbox') return { id: fixtures.issueId }
-  if (name === 'sessions.ask') {
+  if (name === 'sessions.ask' || name === 'mail.ask') {
     return { sessionId: fixtures.mailAgentId, question: 'Surface question', timeoutSeconds: 0 }
+  }
+  if (name === 'mail.send') return { to: fixtures.mailAgentId, body: 'Surface sync message' }
+  if (name === 'effects.create') {
+    return {
+      id: 'eff_81690000-0000-4000-8000-000000000006',
+      kind: SESSION_INTERRUPT_KIND,
+      target: { kind: 'session', id: fixtures.otherSessionId },
+      input: {},
+    }
+  }
+  // An ended record's cancel is explicitly idempotent; dismiss then retires that record.
+  if (name === 'effects.cancel' || name === 'effects.dismiss') return { id: WAIT_RECORDS.ended }
+  if (name === 'shells.forWorktree') {
+    return { worktreePath: '/srv/repo', machineId: fixtures.machineId }
+  }
+  if (name === 'logs.forward') {
+    return {
+      origin: { role: 'web' },
+      records: [
+        { ts: '2026-12-01T00:00:00.000Z', level: 'info', ns: 'api-proof', msg: 'Surface fixture' },
+      ],
+    }
+  }
+  if (name === 'repos.cloneGithub') {
+    return {
+      machineId: fixtures.machineId,
+      repository: 'example/api-proof',
+      destination: '/srv/repo/proof-clone',
+    }
   }
   if (name === 'automations.setEnabled') return { id: fixtures.automationId, enabled: false }
   if (name === 'automations.update') {
@@ -770,7 +811,7 @@ function rowOf(
           cases: [
             {
               name: 'declared command input (the harness adds its sync envelope)',
-              input: (fixtures) => sampledInput(name, fixtures) ?? {},
+              input: (fixtures) => sampledInput(name, fixtures, true) ?? {},
             },
           ],
           send: async (to, input) => {

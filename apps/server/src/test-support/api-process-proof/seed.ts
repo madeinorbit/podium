@@ -42,6 +42,7 @@ export async function seedSurfaceFixtures(options: {
   }
   await call('issues.addComment', { id: options.issueId, body: 'surface comment to edit' })
   await call('issues.addComment', { id: options.issueId, body: 'surface comment to delete' })
+  await call('issues.addComment', { id: options.issueId, body: 'surface sync comment to delete' })
   // addComment returns the issue projection; get the comment identities from their read.
   const comments = await call<{ id: string; body: string }[]>(
     'issues.comments',
@@ -50,7 +51,11 @@ export async function seedSurfaceFixtures(options: {
   )
   const editComment = comments.find((comment) => comment.body === 'surface comment to edit')
   const deleteComment = comments.find((comment) => comment.body === 'surface comment to delete')
-  if (!editComment || !deleteComment) throw new Error('the surface comments are missing')
+  const syncDeleteComment = comments.find(
+    (comment) => comment.body === 'surface sync comment to delete',
+  )
+  if (!editComment || !deleteComment || !syncDeleteComment)
+    throw new Error('the surface comments are missing')
   const mail = await call<{ id: string }>('issues.mailSend', {
     id: options.issueId,
     body: 'surface issue mail to claim',
@@ -135,8 +140,10 @@ export async function seedSurfaceFixtures(options: {
     workflowRuns,
     editCommentId: editComment.id,
     deleteCommentId: deleteComment.id,
+    syncDeleteCommentId: syncDeleteComment.id,
     issueMailId: mail.id,
     replyMessageId: await options.replyMessage(),
+    syncReplyMessageId: await options.replyMessage(),
     textRevisionId: revisions[0].id,
     artifactId,
     questionIssueId: question.id,

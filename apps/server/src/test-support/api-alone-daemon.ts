@@ -6,6 +6,7 @@ import {
   FileWriteCommandBody,
   FolderCreateCommandBody,
   type MachineCommandMessage,
+  RepoCloneCommandBody,
   SessionConfigureCommandBody,
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
@@ -196,6 +197,20 @@ export function apiAloneDaemon(options: { simulateUtilities?: true | undefined }
       case 'file.write': {
         const body = FileWriteCommandBody.parse(command.body)
         return { baseHash: `1:${body.size}` }
+      }
+      case 'repo.clone': {
+        const body = RepoCloneCommandBody.parse(command.body)
+        if (!('parentPath' in body.destination))
+          throw new Error('the simulated surface clone requires a named folder')
+        return {
+          path: posix.join(body.destination.parentPath, body.destination.name),
+          originUrl:
+            'github' in body.repository
+              ? `https://github.com/${body.repository.github}.git`
+              : body.repository.originUrl,
+          head: 'a'.repeat(40),
+          existed: false,
+        }
       }
       default:
         return undefined
