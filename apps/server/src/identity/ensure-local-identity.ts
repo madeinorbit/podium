@@ -24,7 +24,11 @@ export async function ensureLocalIdentity(store: SessionStore, workspace: Worksp
         (await memberships.list()).map((member) => [member.memberId, member]),
       )
       const members = await store.users.listIncludingDisabled()
-      const missing = members.filter((member) => !existing.has(member.id))
+      // A support grant's row (POD-8549) comes from its membership, never from a legacy install,
+      // and is not on the roster `list()` answers: it is never missing.
+      const missing = members.filter(
+        (member) => member.role !== 'support' && !existing.has(member.id),
+      )
       const importLinks = !(await store.settings.legacyIdentityLinksImported())
       if (missing.length === 0 && !importLinks) return counts
 
