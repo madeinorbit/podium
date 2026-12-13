@@ -455,7 +455,8 @@ export interface ApiServiceMembers {
   /** Shared by a person's scan and the background worker's connect scan. */
   readonly repoDiscovery: MachineRepoDiscovery
   /** Process one event window under the workspace's steward job hold. */
-  runStewardTick(): Promise<void>
+  /** One steward poll; the event id it consumed through, for the job's finish to advance to. */
+  runStewardTick(): Promise<number | undefined>
   /** The write funnel the issue and message writes run through. */
   readonly funnel: WriteFunnel
   readonly issueArbitration: IssueAuthorityArbitration
@@ -2252,7 +2253,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
           },
         },
       })
-      await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
+      return await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
     },
     funnel,
     issueArbitration,

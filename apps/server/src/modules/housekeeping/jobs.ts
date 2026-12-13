@@ -19,7 +19,7 @@ import {
 } from '@podium/protocol'
 import { attributionOf, systemPrincipal } from '../../command-principal'
 import { composedLedgerOf } from '../../ledger-composition'
-import { STEWARD_EVENT_LIMIT } from '../../steward'
+import { STEWARD_CURSOR_KEY, STEWARD_EVENT_LIMIT } from '../../steward'
 import type { SessionStore } from '../../store'
 import { moved } from '../../store/messages'
 import { SETTINGS_AUDIT_MAX_AGE_MS } from '../../store/settings-audit'
@@ -347,10 +347,15 @@ export async function runHousekeeping(
   if (name === 'steward-poll') {
     const services = await ctx.services?.()
     if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
-    await services.runStewardTick()
+    const through = await services.runStewardTick()
     return await ctx.commit(
       async () => {
-        const cursor = Number((await store.events.getStewardState('cursor')) ?? 0)
+        // The poll's cursor advance commits with the finish: one commit per poll, not two
+        // (POD-8659; `StewardService.tick`).
+        if (through !== undefined)
+          await store.events.setStewardState(STEWARD_CURSOR_KEY, String(through))
+        const cursor =
+          through ?? Number((await store.events.getStewardState(STEWARD_CURSOR_KEY)) ?? 0)
         return cursor < (await store.events.maxEventId()) &&
           (await store.settings.getSettings()).steward.enabled
           ? 'more'

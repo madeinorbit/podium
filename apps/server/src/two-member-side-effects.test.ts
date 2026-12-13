@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { seedMessage } from './test-support/seed-message'
 import { seedRows } from './test-support/seed-rows'
+import { runStewardPoll } from './test-support/steward-poll'
 import {
   MEMBERS,
   type MemberName,
@@ -37,7 +38,7 @@ beforeAll(async () => {
   const settings = f.handle.registry.sessionStore.settings
   await settings.setSettings({ ...(await settings.getSettings()), steward: { enabled: true } })
   // The background worker's first poll seeds the cursor past history; later polls read on.
-  await f.handle.registry.services.runStewardTick()
+  await runStewardPoll(f.handle.registry.sessionStore, f.handle.registry.services)
   // Sign both in once here, so no test pays for the password checks.
   await f.as('alice')
   await f.as('bob')
@@ -88,7 +89,7 @@ async function stewardCatchesUp(): Promise<void> {
   await store.events.settleGroupedAppends()
   for (let i = 0; i < 50; i++) {
     const head = await store.events.maxEventId()
-    await f.handle.registry.services.runStewardTick()
+    await runStewardPoll(f.handle.registry.sessionStore, f.handle.registry.services)
     if (Number((await store.events.getStewardState('cursor')) ?? 0) >= head) return
   }
   throw new Error('the steward did not catch up')

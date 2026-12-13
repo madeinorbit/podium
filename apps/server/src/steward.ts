@@ -446,7 +446,9 @@ export interface StewardDeps {
   now?: () => string
 }
 
-const CURSOR_KEY = 'cursor'
+/** The steward's cursor, in `steward_state`: the last event id a poll consumed. */
+export const STEWARD_CURSOR_KEY = 'cursor'
+const CURSOR_KEY = STEWARD_CURSOR_KEY
 /** Bound one job's event window while its backlog catches up. The first
  * ownership claim skips history accumulated while the steward was disabled. */
 export const STEWARD_EVENT_LIMIT = 10
@@ -570,14 +572,24 @@ export class StewardService {
   }
 
   /** One poll under the housekeeping.steward-poll job hold: read past the
-   *  cursor, coalesce, handle, then advance. Tests can drive it directly. */
-  async tick(options: StewardTickOptions = {}): Promise<void> {
+   *  cursor, coalesce, handle, then advance. Tests can drive it directly.
+   *
+   *  Returns the event id the poll consumed through, or `undefined` when the cursor stays
+   *  where it is. A job's poll (`owner: 'job'`) leaves that advance to the job, which writes
+   *  it in its finish transaction: on SQLite every commit is a disk sync under the file's
+   *  write lock, and the advance and the finish were two of them per poll (POD-8659). A run
+   *  that dies before its finish then leaves the cursor too, and the next one reads the same
+   *  window again, as after a crash mid-run. Any other poll advances the cursor here. */
+  async tick(options: StewardTickOptions = {}): Promise<number | undefined> {
     // One poll is one unit of work: its own operation, so its reads of the same rows (the
     // repos registry, POD-8378) are memoised for the poll and never beyond it.
-    await withOwnOperation(async () => await this.tickOnce(options))
+    const through = await withOwnOperation(async () => await this.tickOnce(options))
+    if (through !== undefined && options.owner !== 'job')
+      await this.deps.store.setStewardState(CURSOR_KEY, String(through))
+    return through
   }
 
-  private async tickOnce(options: StewardTickOptions): Promise<void> {
+  private async tickOnce(options: StewardTickOptions): Promise<number | undefined> {
     if (!(await this.deps.getSettings()).steward?.enabled) return
     if (options.owner === 'job') {
       const seededAt = await this.deps.store.activateBackgroundSteward()
@@ -717,7 +729,7 @@ export class StewardService {
     }
     // Ignored stale phases are consumed too, so a stopped-only window cannot
     // wedge the cursor or repeat its diagnostic on every poll.
-    await this.deps.store.setStewardState(CURSOR_KEY, String(readEvents[readEvents.length - 1]!.id))
+    return readEvents[readEvents.length - 1]!.id
   }
 
   /**

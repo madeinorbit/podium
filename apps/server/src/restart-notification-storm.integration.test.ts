@@ -21,6 +21,7 @@ import { reportAnyToServer, reportToServer } from './test-support/machine-report
 import { pendingMessages } from './test-support/message-delivery-jobs'
 import { openTestStore } from './test-support/open-test-store'
 import { runStarted } from './test-support/session-run'
+import { runStewardPoll } from './test-support/steward-poll'
 
 type RestartKind = 'daemon-only' | 'server-only' | 'server-and-daemon'
 
@@ -378,7 +379,7 @@ describe('isolated restart notification-storm acceptance', () => {
       // state commit (POD-6233); settle it so the steward and the empty-log
       // assertions below see every row the restarts could have produced.
       await store.events.settleGroupedAppends()
-      await registry.services.runStewardTick()
+      await runStewardPoll(store, registry.services)
       await runScheduledPushes()
 
       expect(bootstrapSnapshots).toHaveLength(6)
@@ -438,8 +439,8 @@ describe('isolated restart notification-storm acceptance', () => {
       await deliver(terminal)
       await deliver(terminal)
       await store.events.settleGroupedAppends()
-      await registry.services.runStewardTick()
-      await registry.services.runStewardTick()
+      await runStewardPoll(store, registry.services)
+      await runStewardPoll(store, registry.services)
       await runScheduledPushes()
 
       const phaseEvents = await store.events.listEventsSince(0, { kinds: ['session.phase'] })
@@ -478,7 +479,7 @@ describe('isolated restart notification-storm acceptance', () => {
       expect(new Set(bootstrapAcks.map((ack) => ack.generation)).size).toBe(8)
       expect(bootstrapAcks.at(-1)?.result).toBe('rejected')
       await store.events.settleGroupedAppends()
-      await registry.services.runStewardTick()
+      await runStewardPoll(store, registry.services)
       await runScheduledPushes()
       expect(ntfy).toHaveBeenCalledTimes(effectsBeforeFinalRestart.ntfy)
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(

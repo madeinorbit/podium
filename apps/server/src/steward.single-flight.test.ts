@@ -78,12 +78,14 @@ describe('the steward poll job hold', () => {
     const issues = await IssueService.create(issueDeps)
 
     let listEventsSinceCalls = 0
+    const listedSince: unknown[] = []
     let onListEvents: () => Promise<void> = async () => {}
     const events = new Proxy(store.events, {
       get(target, prop, receiver) {
         if (prop === 'listEventsSince') {
           return async (...args: unknown[]) => {
             listEventsSinceCalls += 1
+            listedSince.push(args[0])
             await onListEvents()
             return await (target.listEventsSince as (...a: unknown[]) => Promise<unknown>)(...args)
           }
@@ -132,6 +134,8 @@ describe('the steward poll job hold', () => {
           holder,
         }),
       calls: () => listEventsSinceCalls,
+      /** The cursor each poll read past, in order. */
+      listedSince: () => [...listedSince],
       setOnListEvents: (fn: () => Promise<void>) => {
         onListEvents = fn
       },
@@ -176,6 +180,30 @@ describe('the steward poll job hold', () => {
       await Promise.all(attempts)
       for (const runner of runners) await runner.close(0)
     }
+  })
+
+  it("advances the cursor in the poll job's finish transaction (POD-8659)", async () => {
+    // One commit per poll: a run that dies before its finish leaves the cursor where it was,
+    // and the run that takes the hold over reads the same window again.
+    const [service] = await pair()
+    const { store, kinds } = service
+    const ids: number[] = []
+    for (const subject of ['a', 'b', 'c'])
+      ids.push(
+        await store.events.appendEvent({
+          ts: new Date().toISOString(),
+          kind: 'steward.test.unmatched',
+          subject,
+        }),
+      )
+    const result = await crashBetweenEffectAndFinish(store.database, kinds, {
+      kind: housekeepingJob('steward-poll').kind,
+      workspace: store.workspaceId,
+      services: service.services,
+    })
+    expect(result).toMatchObject({ attempt: 2, outcome: 'done' })
+    expect(service.listedSince()).toEqual([0, 0])
+    expect(await store.events.getStewardState('cursor')).toBe(String(ids.at(-1)))
   })
 
   it('runs a fresh service after a crashed tick leaves its hold unfinished', async () => {
