@@ -345,3 +345,24 @@ it('releases temporary observers in bounded turns after the completed view commi
     handle.dispose()
   }
 })
+
+it('limits rich field preparation to the viewport subtree', async () => {
+  const child = issue('child')
+  child.value = { ...child.value as object, parentId: 'task-0', audience: 'agent' } as never
+  const f = fixture([...rows(), child])
+  const handle = f.open()
+  await handle.startup!.finish()
+  const release = await handle.pool.worklist.retainInBatches(async () => {})
+  expect(handle.pool.worklist.children('task-0')).toEqual(['child'])
+  const touched = new Set<string>()
+  const getter = Object.getOwnPropertyDescriptor(WorklistIssue.prototype, 'progress')!.get!
+  const read = vi.spyOn(WorklistIssue.prototype, 'progress', 'get').mockImplementation(function (this: WorklistIssue) {
+    touched.add(this.id)
+    return getter.call(this)
+  })
+  const preparation = prepareStartup(handle.pool, async () => {}, { issueIds: ['task-0'] })
+  try {
+    await preparation.ready
+    expect(touched).toEqual(new Set(['task-0', 'child']))
+  } finally { preparation.dispose(); read.mockRestore(); release(); handle.dispose() }
+})

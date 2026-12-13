@@ -41,6 +41,16 @@ export function prepareStartup(
     .then(async () => {
       const model = worklistView(pool)
       const viewport = new Set(options.issueIds)
+      const presentation = new Set(options.issueIds)
+      const descendants = [...options.issueIds]
+      while (descendants.length) {
+        const id = descendants.pop()!
+        for (const child of pool.worklist.children(id)) {
+          if (presentation.has(child)) continue
+          presentation.add(child)
+          descendants.push(child)
+        }
+      }
       // Prime children before their ancestors so a single root does not hide a
       // whole-tree roll-up inside one batch. These are maintained visible edges.
       const seen = new Set<string>()
@@ -64,27 +74,28 @@ export function prepareStartup(
             autorun(() => {
               void row.sortActivityAt
               if (row.ready !== 'ready') return
+              if (!presentation.has(next.id)) return
               void row.progress
-              if (!viewport.has(next.id)) return
-              void row.title
               void row.timing
               void row.visibleWorking
               void row.visibleAsking
-              void row.origin
-              void row.decision
-              void row.mergeCommits
               void row.hasChildProgress
               void row.showsChildProgress
               void row.visibleUnread
               void row.errorClass
-              void row.returnedFromDefer
               void row.canTuck
               void row.canBringBack
+              void row.visibleFleet
+              void row.visibleSessionIds
+              if (!viewport.has(next.id)) return
+              void row.title
+              void row.origin
+              void row.decision
+              void row.mergeCommits
+              void row.returnedFromDefer
               void row.sessionOnlyDraft
               void row.firstSessionId
               void row.continuation
-              void row.visibleFleet
-              void row.visibleSessionIds
               void row.awaitingFirstPrompt
             }),
           )
