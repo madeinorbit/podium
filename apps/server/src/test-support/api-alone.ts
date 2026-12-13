@@ -440,6 +440,8 @@ function schemaCase(procedure: ProcedureLike): ApiAloneCase {
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/
 const ID_LIKE = /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9_:.-]{7,}$/
+/** Person-memory facts use seven readable characters, including all-letter ids. */
+const MEMORY_FACT_ID = /^m[abcdefghjkmnpqrstuvwxyz23456789]{6}$/
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** A UUID and an ISO time inside a longer string. */
@@ -506,7 +508,20 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
     // A machine's attach epoch: each process that holds the daemon's link attached it itself
     // (M for A's database, C for its copy; POD-8162).
     if (key === 'epoch') return '<epoch>'
-    if (ID_LIKE.test(value) || key === 'id') {
+    // The feed key joins its stored owner and short fact id with a newline. Compare the
+    // owner verbatim and the fact by its existing minted identity, just as in the answer.
+    if (key === 'entity_id' || key === 'entityId') {
+      const parts = value.split('\n')
+      const factId = parts[1]
+      if (parts.length === 2 && factId !== undefined && MEMORY_FACT_ID.test(factId))
+        return `${parts[0]}\n${ids(factId) ?? factId}`
+    }
+    if (
+      ID_LIKE.test(value) ||
+      key === 'id' ||
+      (MEMORY_FACT_ID.test(value) &&
+        ['factId', 'fact_id', 'replacedBy', 'replaced_by'].includes(key))
+    ) {
       const named = ids(value)
       if (named !== undefined) return named
     }
@@ -529,11 +544,27 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
   }
   if (Array.isArray(value)) return value.map((item) => normalize(item, ids))
   if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
+      Object.entries(record)
         .filter(([field]) => field !== 'stack')
         .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([field, inner]) => [field, normalize(inner, ids, field)]),
+        .map(([field, inner]) => {
+          // A fade date can be months away, outside the ordinary clock window. Preserve
+          // its exact interval from reinforcement instead of discarding the expiry rule.
+          const base =
+            field === 'fadesAtMs'
+              ? record.reinforcedAtMs
+              : field === 'fades_at_ms'
+                ? record.reinforced_at_ms
+                : undefined
+          return [
+            field,
+            typeof inner === 'number' && typeof base === 'number'
+              ? { afterReinforcedMs: inner - base }
+              : normalize(inner, ids, field),
+          ]
+        }),
     )
   }
   return value
