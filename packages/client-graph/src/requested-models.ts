@@ -24,6 +24,19 @@ export class MemberModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('member', id, host)
   }
+
+  @lazy get membershipStatus(): NonNullable<MemberView['status']> {
+    return this.status ?? (this.disabledAt ? 'disabled' : 'active')
+  }
+
+  @lazy get statusLabel(): string {
+    return {
+      active: 'Active',
+      invited: 'Invited',
+      disabled: 'Disabled',
+      removed: 'Removed',
+    }[this.membershipStatus]
+  }
 }
 export interface MemberModel extends Readonly<MemberView> {}
 export class DeviceModel extends EntityModel {
@@ -105,12 +118,13 @@ registerModels(
         displayName: 'string',
         email: 'string',
         role: 'string',
+        status: 'enum',
         accountId: 'id',
         avatar: 'string',
         createdAt: 'isoDate',
         disabledAt: 'isoDate',
       },
-      ['email', 'accountId', 'avatar', 'createdAt', 'disabledAt'],
+      ['email', 'status', 'accountId', 'avatar', 'createdAt', 'disabledAt'],
       ['email', 'accountId', 'avatar', 'disabledAt'],
     ),
     device: record(

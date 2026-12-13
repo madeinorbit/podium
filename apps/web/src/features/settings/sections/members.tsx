@@ -183,7 +183,11 @@ const MemberListRow = observer(function MemberListRow({
       pills={
         <>
           {person.self && <Badge variant="outline">You</Badge>}
-          {admin && member.disabledAt && <Badge variant="destructive">Disabled</Badge>}
+          {admin && member.membershipStatus !== 'active' && (
+            <Badge variant={member.membershipStatus === 'invited' ? 'outline' : 'destructive'}>
+              {member.statusLabel}
+            </Badge>
+          )}
         </>
       }
       subtitle={

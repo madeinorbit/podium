@@ -20,6 +20,8 @@ export const MemberView = z.object({
   displayName: z.string(),
   email: z.string().nullable().optional(),
   role: z.string(),
+  /** Membership lifecycle from the admin list; absent in the public roster and older servers. */
+  status: z.enum(['invited', 'active', 'disabled', 'removed']).optional(),
   accountId: z.string().nullable().optional(),
   avatar: z.string().nullable().optional(),
   createdAt: z.string().optional(),

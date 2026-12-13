@@ -1,4 +1,5 @@
-import type { MemberView } from '@podium/model'
+import { MemberView } from '@podium/model'
+import { autorun } from 'mobx'
 import { expect, test } from 'vitest'
 import { isGone, requireHere } from './lookup'
 import { MemberDirectory, type MemberDirectoryAnswer } from './member-directory'
@@ -23,6 +24,72 @@ const adminAnswer = (members: MemberView[]): MemberDirectoryAnswer => ({
 })
 
 test.each([
+  'active',
+  'invited',
+  'disabled',
+  'removed',
+] as const)('membership status %s owns its label and active roster membership, regardless of disabledAt', async (status) => {
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  const directory = new MemberDirectory(pool)
+  try {
+    for (const disabledAt of [null, '2026-02-01T00:00:00Z']) {
+      const row = MemberView.parse({ ...fullMember('person', disabledAt), status })
+      await directory.read(async () => adminAnswer([row]))
+      const model = requireHere(pool.model('member', 'person'))
+      expect(model.status).toBe(status)
+      expect(model.membershipStatus).toBe(status)
+      expect(model.statusLabel).toBe(
+        { active: 'Active', invited: 'Invited', disabled: 'Disabled', removed: 'Removed' }[status],
+      )
+      expect(memberRoster(pool).members.map((member) => member.id)).toEqual(
+        status === 'active' ? ['person'] : [],
+      )
+    }
+  } finally {
+    directory.dispose()
+    pool.dispose()
+  }
+})
+
+test.each([
+  [null, 'active', 'Active'],
+  ['2026-02-01T00:00:00Z', 'disabled', 'Disabled'],
+] as const)('older servers without status keep the disabledAt fallback (%s)', async (disabledAt, status, label) => {
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  const directory = new MemberDirectory(pool)
+  try {
+    await directory.read(async () => adminAnswer([fullMember('person', disabledAt)]))
+    expect(directory.members[0]?.membershipStatus).toBe(status)
+    expect(directory.members[0]?.statusLabel).toBe(label)
+  } finally {
+    directory.dispose()
+    pool.dispose()
+  }
+})
+
+test('an open member model follows disable, removal and reinvitation through joining again', async () => {
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  const directory = new MemberDirectory(pool)
+  const labels: string[] = []
+  await directory.read(async () => adminAnswer([{ ...fullMember('person'), status: 'active' }]))
+  const model = requireHere(pool.model('member', 'person'))
+  const stop = autorun(() => labels.push(model.statusLabel))
+  try {
+    for (const status of ['disabled', 'removed', 'invited', 'active'] as const) {
+      await directory.read(async () =>
+        adminAnswer([{ ...fullMember('person', '2026-02-01T00:00:00Z'), status }]),
+      )
+      expect(directory.members[0]).toBe(model)
+    }
+    expect(labels).toEqual(['Active', 'Disabled', 'Removed', 'Invited', 'Active'])
+  } finally {
+    stop()
+    directory.dispose()
+    pool.dispose()
+  }
+})
+
+test.each([
   'roster',
   'directory',
 ] as const)('a public %s refresh preserves admin member details and shared model identity', async (reader) => {
@@ -30,8 +97,11 @@ test.each([
   const directory = new MemberDirectory(pool)
   const publicDirectory = new MemberDirectory(pool)
   const roster = memberRoster(pool)
-  const active = fullMember('active')
-  const disabled = fullMember('disabled', '2026-02-01T00:00:00Z')
+  const active: MemberView = { ...fullMember('active'), status: 'active' }
+  const disabled: MemberView = {
+    ...fullMember('disabled', '2026-02-01T00:00:00Z'),
+    status: 'disabled',
+  }
   const answer = adminAnswer([active, disabled])
   try {
     await directory.read(async () => answer)
@@ -49,6 +119,7 @@ test.each([
     expect(roster.members[0]).toBe(model)
     expect(model?.displayName).toBe('Renamed')
     expect(model?.role).toBe('admin')
+    expect(model?.status).toBe('active')
     expect(requireHere(pool.row('member', disabled.id))).toEqual(disabled)
     expect(directory.members.map((member) => member.id)).toEqual(['active', 'disabled'])
     expect(directory.actionsFor(active.id)).toEqual(['setRole'])

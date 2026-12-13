@@ -36,6 +36,10 @@ harness/deck-shots.ts <output-directory>` captures the `filters` and `asking` mi
 The checklist takes `scene=empty|online|offline|done`, `hosted=0` and `theme=light`;
 `bun harness/first-run-checklist-shots.ts <output-directory>` captures each scene.
 
+For all four membership states, open `/harness/settings-frame.html?page=members&populated&member-statuses`.
+The removed member keeps a disabled timestamp to catch the former Disabled label; open
+Casey Lane to review the removed message and reinvitation action at desktop and phone widths.
+
 Each specialized config scans only its own HTML entry. The general
 `vite.harness.config.ts` discovers dependencies from the page being opened. Scanning all
 HTML under `apps/web` also visits unrelated mobile fixtures, which pull React Native Flow

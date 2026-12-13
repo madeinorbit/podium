@@ -1,6 +1,7 @@
 import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-request-pool.test.fixture'
+import type { MemberView } from '@podium/model'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -68,9 +69,15 @@ function mockApi(
     refusal?: { path: string; error: string; planLimit?: object }
     /** `GET /auth/members/support`'s answer; absent: the server has no support (404). */
     support?: SupportAnswer
+    member?: Partial<MemberView>
+    actions?: string[]
   } = {},
 ) {
   const data = structuredClone(base)
+  const member = data.members.find((person) => person.id === 'anna')
+  if (!member) throw new Error('Expected the Anna fixture')
+  Object.assign(member, options.member)
+  if (options.actions) data.actions.anna = options.actions
   const capabilities = options.mail
     ? { ...passwordCapabilities, invitationDelivery: 'mail' as const }
     : passwordCapabilities
@@ -228,6 +235,93 @@ test('admin rows open a person page and show device counts and disabled state', 
   expect(ui.getByText('Machines they look after')).toBeTruthy()
   expect(ui.getByText('Send a password reset link')).toBeTruthy()
   expect(ui.getByText('Anna’s phone')).toBeTruthy()
+})
+
+test.each([
+  {
+    status: 'active',
+    label: null,
+    note: null,
+    actions: ['disable', 'remove', 'recovery'],
+    access: ['Disable', 'Remove from workspace', 'Send a password reset link'],
+  },
+  {
+    status: 'invited',
+    label: 'Invited',
+    note: 'Invited. They have not joined this workspace yet.',
+    actions: ['invite'],
+    access: ['Send new sign-in link'],
+  },
+  {
+    status: 'disabled',
+    label: 'Disabled',
+    note: 'Disabled. They cannot sign in.',
+    actions: ['enable', 'remove'],
+    access: ['Enable', 'Remove from workspace'],
+  },
+  {
+    status: 'removed',
+    label: 'Removed',
+    note: 'Removed. They no longer have access to this workspace.',
+    actions: ['invite'],
+    access: ['Invite back to workspace'],
+  },
+] as const)('$status has its own list label, detail message and server-authorized actions', async (state) => {
+  mockApi({
+    member: { status: state.status, disabledAt: '2026-01-01' },
+    actions: [...state.actions],
+  })
+  const { ui } = await openPerson()
+  const element = screen.getByRole('button', { name: 'Anna' }).closest('.settings-list-row')
+  if (!(element instanceof HTMLElement)) throw new Error('Expected the member row')
+  const row = within(element)
+  for (const label of ['Invited', 'Disabled', 'Removed'])
+    expect(Boolean(row.queryByText(label, { exact: true }))).toBe(label === state.label)
+  for (const note of [
+    'Invited. They have not joined this workspace yet.',
+    'Disabled. They cannot sign in.',
+    'Removed. They no longer have access to this workspace.',
+  ])
+    expect(Boolean(ui.queryByText(note))).toBe(note === state.note)
+  for (const label of [
+    'Disable',
+    'Enable',
+    'Remove from workspace',
+    'Send a password reset link',
+    'Send new sign-in link',
+    'Invite back to workspace',
+  ])
+    expect(Boolean(ui.queryByText(label, { exact: true }))).toBe(
+      (state.access as readonly string[]).includes(label),
+    )
+})
+
+test('a removed member gets a new invitation with copy about returning to the workspace', async () => {
+  const request = mockApi({
+    member: { status: 'removed', disabledAt: null },
+    actions: ['invite'],
+  })
+  const { ui } = await openPerson()
+  expect(ui.getByText('Removed. They no longer have access to this workspace.')).toBeTruthy()
+  expect(ui.queryByText(/not finished setting up/)).toBeNull()
+  expect(ui.queryByRole('button', { name: 'Enable…' })).toBeNull()
+  fireEvent.click(ui.getByRole('button', { name: 'Create invite link…' }))
+  expect(
+    ui.getByText('Invite Anna back to this workspace? They can join again using a new invitation.'),
+  ).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: 'Create invitation' }))
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      expect.stringMatching(/\/invite$/),
+      expect.objectContaining({
+        body: JSON.stringify({ memberId: 'anna', role: 'member', current: '', sendEmail: false }),
+      }),
+    ),
+  )
+  expect(await ui.findByRole('textbox', { name: 'Sign-in link' })).toHaveProperty(
+    'value',
+    'https://workspace.example/#invite=new-secret',
+  )
 })
 
 test('role selection waits for a filled password and confirms through the existing route', async () => {

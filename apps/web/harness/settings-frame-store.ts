@@ -7,6 +7,7 @@ import { createPoolProjection } from '@podium/client-graph/runtime-pool'
 import {
   asUserId,
   INSTANCE_PREFERENCES_ROW_ID,
+  type MemberView,
   resolveInstancePreferences,
   resolveUserPreferences,
 } from '@podium/model'
@@ -217,7 +218,7 @@ function endpoint(path: string[] = []): unknown {
         return Promise.resolve({ ok: true, enabled: input.enabled })
       }
       if (key === 'setup.setChannel.mutate') return Promise.resolve(answers['setup.channel.query'])
-      return Promise.resolve(answers[key] ?? {})
+      return Promise.resolve(answers[key] === undefined ? {} : answers[key])
     },
   })
 }
@@ -302,10 +303,48 @@ const updates = {
   waitFor: async () => {},
 }
 export const updateStatus = () => updates
-const members = [
-  { id: 'demo', displayName: 'Alex Morgan', email: 'admin@example.com', role: 'admin' },
-  { id: 'member', displayName: 'Sam Lee', email: 'member@example.com', role: 'member' },
+const members: MemberView[] = [
+  {
+    id: 'demo',
+    displayName: 'Alex Morgan',
+    email: 'admin@example.com',
+    role: 'admin',
+    status: 'active',
+  },
+  {
+    id: 'member',
+    displayName: 'Sam Lee',
+    email: 'member@example.com',
+    role: 'member',
+    status: 'active',
+  },
 ]
+if (params.has('member-statuses'))
+  members.push(
+    {
+      id: 'invited',
+      displayName: 'Taylor Reed',
+      email: 'invited@example.com',
+      role: 'member',
+      status: 'invited',
+    },
+    {
+      id: 'disabled',
+      displayName: 'Jordan Blake',
+      email: 'disabled@example.com',
+      role: 'member',
+      status: 'disabled',
+      disabledAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 'removed',
+      displayName: 'Casey Lane',
+      email: 'removed@example.com',
+      role: 'member',
+      status: 'removed',
+      disabledAt: '2026-11-01T00:00:00Z',
+    },
+  )
 const populated = params.has('populated')
 /** An admin the same-machine rule serves, who never set a password (POD-7838). */
 const passwordless = params.has('nopassword')
@@ -566,9 +605,9 @@ window.fetch = (async (input: RequestInfo | URL) => {
       userId: 'demo',
       prompt: 'email-password',
     })
-  if (path === '/auth/status' && passwordless)
+  if (path === '/auth/status')
     return Response.json({
-      needsAuth: false,
+      needsAuth: !passwordless,
       authed: true,
       userId: 'demo',
       memberId: 'demo',
@@ -577,8 +616,13 @@ window.fetch = (async (input: RequestInfo | URL) => {
     })
   if (path === '/auth/admin/sign-ins')
     return Response.json({ signIns, signInsTotal: signIns.length })
+  if (path === '/auth/members/support')
+    return Response.json({ error: 'Not found' }, { status: 404 })
   if (path === '/auth/members/directory')
-    return Response.json({ members, currentMemberId: member ? 'member' : 'demo' })
+    return Response.json({
+      members: members.filter((person) => person.status === 'active'),
+      currentMemberId: member ? 'member' : 'demo',
+    })
   if (path === '/auth/members/list')
     return Response.json({
       members,
@@ -595,7 +639,13 @@ window.fetch = (async (input: RequestInfo | URL) => {
       currentMemberId: 'demo',
       mailAvailable: false,
       hasOwnCredential: !passwordless,
-      actions: { demo: [], member: ['setRole', 'disable', 'remove', 'recovery'] },
+      actions: {
+        demo: [],
+        member: ['setRole', 'disable', 'remove', 'recovery'],
+        invited: ['invite'],
+        disabled: ['enable', 'remove'],
+        removed: ['invite'],
+      },
     })
   if (path === '/auth/admin/access')
     return Response.json({
