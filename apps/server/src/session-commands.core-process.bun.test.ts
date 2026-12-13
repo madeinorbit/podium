@@ -17,7 +17,7 @@
 import { expect, test } from 'bun:test'
 import { mintDeviceId } from '@podium/model'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
-import { ISSUE_WORK_EFFECT_KIND } from './modules/issues/work-effects'
+import { ISSUE_WORK_EFFECT_KIND, type IssueStartAccepted } from './modules/issues/work-effects'
 import { SESSION_LAUNCH_KIND } from './modules/sessions/session-launch-kind'
 import type { EffectRow } from './store/effects'
 import {
@@ -127,17 +127,20 @@ for (const engine of ENGINES) {
       })
       // An issue's start answers at once the same way, and waits for the machine too.
       const issueStartAt = Date.now()
-      // A UUID mutation id names its record `eff_<id>` (its answer's ids come back as `{}` from
-      // this process today, POD-8375).
-      const issueMutation = crypto.randomUUID()
       const issueStarted = await sendProcedure(h.a, 'issues.start', 'mutation', {
         id: h.fixtures.issues.start,
-        mutationId: issueMutation,
       })
       expect(issueStarted.status).toBe(200)
       expect(Date.now() - issueStartAt).toBeLessThan(10_000)
-      expect(dataOf(issueStarted)).toMatchObject({ ok: true })
-      const issueRoute = { effectId: `eff_${issueMutation}` }
+      // Check the fields directly. Bun 1.4.4's toMatchObject replaces matching values with
+      // expect.any(String) objects, which would turn these IDs into {} on the next request.
+      const issueRoute = dataOf(issueStarted) as IssueStartAccepted
+      expect(issueRoute.ok).toBe(true)
+      expect(typeof issueRoute.sessionId).toBe('string')
+      expect(typeof issueRoute.effectId).toBe('string')
+      expect((await effectOn(h.a, issueRoute.effectId))?.input).toMatchObject({
+        sessionId: issueRoute.sessionId,
+      })
       const issueRead = await sendProcedure(h.a, 'effects.wait', 'query', {
         id: issueRoute.effectId,
         waitMs: 0,
