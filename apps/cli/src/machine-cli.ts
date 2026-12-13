@@ -62,6 +62,7 @@ import {
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
 import { makeOperatorIssueClient } from './operator-client'
+import { cliPlanLimitMessage } from './plan-limits'
 
 type Proc = { query(input?: unknown): Promise<unknown> }
 type Mutation = { mutate(input?: unknown): Promise<unknown> }
@@ -606,7 +607,10 @@ export async function machineCliMain(argv: string[]): Promise<void> {
   try {
     console.log(await runMachineCli(argv, client))
   } catch (error) {
-    fail(error instanceof Error ? error.message : String(error))
+    fail(
+      (await cliPlanLimitMessage(error)) ??
+        (error instanceof Error ? error.message : String(error)),
+    ) // plan_limit_reached on the existing machine command transport.
   }
 }
 

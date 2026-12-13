@@ -40,7 +40,6 @@ import {
   workspaceQueries,
 } from './store/executor/sync-drizzle'
 import { mintSystemWrite, type SystemWrite } from './store/executor/transaction-context'
-import { MachinesRepository } from './store/machines'
 import {
   type LifecycleEvent,
   type StoredWorkspaceState,
@@ -468,11 +467,7 @@ export class WorkspaceLifecycle {
 
   /** Cheap reads only: machine count (POD-8439) and the latest saved usage row. */
   async usageOf(id: WorkspaceId): Promise<WorkspaceUsage> {
-    const machines = await new MachinesRepository(
-      workspaceQueries(this.database.queries, id),
-    ).liveCount()
-    const row = await this.usage.read(id)
-    return { machines, storedBytes: storedBytesOf(row), measuredAt: row?.measuredAt ?? null }
+    return await this.usage.current(workspaceQueries(this.database.queries, id).db)
   }
 
   /** Reserve before accepting an upload. The check and increment share the row lock. */

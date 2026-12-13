@@ -6,7 +6,7 @@ import {
 } from '@podium/harness/driver/host'
 import type { SessionId } from '@podium/model'
 import { asSessionId } from '@podium/model'
-import { AGENT_RELAY_BLOCKING_TIMEOUT_MS } from '@podium/protocol'
+import { AGENT_RELAY_BLOCKING_TIMEOUT_MS, type PlanLimitBody } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 
 /** Procs that legitimately BLOCK server-side longer than a normal RPC, so the hub
@@ -31,11 +31,13 @@ export interface AgentRelayResult {
   ok: boolean
   result?: unknown
   error?: string
+  planLimit?: PlanLimitBody
+  canUpgrade?: boolean
 }
 
 export interface AgentRelayHub {
   relay(req: AgentRelayRequest): Promise<AgentRelayResult>
-  onResult(msg: { requestId: string; ok: boolean; result?: unknown; error?: string }): void
+  onResult(msg: AgentRelayResult & { requestId: string }): void
   pendingCount(): number
 }
 
@@ -86,6 +88,7 @@ export function createAgentRelayHub(
         ok: msg.ok,
         ...(msg.result !== undefined ? { result: msg.result } : {}),
         ...(msg.error !== undefined ? { error: msg.error } : {}),
+        ...(msg.planLimit ? { planLimit: msg.planLimit, canUpgrade: msg.canUpgrade } : {}),
       })
     },
     pendingCount: () => pending.size,

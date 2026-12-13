@@ -64,7 +64,7 @@ function mockApi(
     host?: boolean
     mail?: boolean
     password?: boolean
-    refusal?: { path: string; error: string }
+    refusal?: { path: string; error: string; planLimit?: object }
   } = {},
 ) {
   const data = structuredClone(base)
@@ -86,7 +86,7 @@ function mockApi(
       status: refusal ? 409 : 200,
       json: async () =>
         refusal
-          ? { error: options.refusal?.error }
+          ? { error: options.refusal?.error, ...options.refusal?.planLimit }
           : url.endsWith('/status')
             ? {
                 needsAuth: true,
@@ -475,6 +475,34 @@ test('new link creates the replacement before revoking and keeps the link copyab
   expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveProperty(
     'value',
     'https://workspace.example/#invite=new-secret',
+  )
+})
+
+test('a plan refusal in the invite dialog includes current usage and an Upgrade link', async () => {
+  mockApi({
+    password: false,
+    refusal: {
+      path: '/invite',
+      error: 'Plan limit reached',
+      planLimit: {
+        code: 'plan_limit_reached',
+        limit: 'members',
+        allowed: 3,
+        current: 3,
+        upgradeUrl: 'https://plans.example/upgrade',
+      },
+    },
+  })
+  render(<MembersSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+  const takeover = frame.openTakeover.mock.calls.at(-1)?.[0]
+  render(takeover.content)
+  fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }))
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    "This workspace's plan allows 3 members. It has 3.",
+  )
+  expect(screen.getByRole('link', { name: 'Upgrade' }).getAttribute('href')).toBe(
+    'https://plans.example/upgrade',
   )
 })
 

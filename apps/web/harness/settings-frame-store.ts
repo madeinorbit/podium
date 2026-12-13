@@ -107,6 +107,18 @@ const setupInfo = {
   }),
 }
 const answers: Record<string, unknown> = {
+  'workspace.limits.query': params.has('limits')
+    ? {
+        limits: {
+          members: 3,
+          machines: 2,
+          storedBytes: 5_000_000_000,
+          upgradeUrl: 'https://plans.example/upgrade',
+        },
+        current: { members: 3, machines: 2, storedBytes: 4_250_000_000 },
+        canUpgrade: !member,
+      }
+    : null,
   'settings.viewer.query': {
     permitted: {
       'records.userPreferences.edit': true,
@@ -506,6 +518,17 @@ if (populated) {
 }
 window.fetch = (async (input: RequestInfo | URL) => {
   const path = new URL(String(input), location.href).pathname
+  if (path === '/auth/members/invite' && params.has('limit-refusal'))
+    return Response.json(
+      {
+        code: 'plan_limit_reached',
+        limit: 'members',
+        allowed: 3,
+        current: 3,
+        upgradeUrl: 'https://plans.example/upgrade',
+      },
+      { status: 403 },
+    )
   if (path === '/auth/admin/viewer') {
     if (params.get('viewer') === 'slow') await new Promise((resolve) => setTimeout(resolve, 4000))
     if (params.get('viewer') === 'error')

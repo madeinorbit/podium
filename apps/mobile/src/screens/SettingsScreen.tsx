@@ -44,6 +44,7 @@ import { useAgeNow } from '../lib/clock-hooks'
 import { appVersion } from '../lib/logging'
 import { color, font, grid, leading, radius, sans } from '../theme/theme'
 import { PhoneMachineHarnesses } from './MachineHarnesses'
+import { PlanAndLimits } from './PlanAndLimits'
 import {
   type SettingsMachineStatus,
   useSettingsData,
@@ -352,6 +353,7 @@ const SettingsHome = observer(function SettingsHome() {
           </Card>
 
           <GroupHeader label={hosted ? 'Workspace' : 'Server'} />
+          <PlanAndLimits />
           <Card>
             <NavRow
               icon={Monitor}

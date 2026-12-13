@@ -5,6 +5,7 @@ import {
 } from '@podium/commands'
 import {
   deviceSignInCookieName,
+  PlanLimitBody,
   readHttpsRequiredRefusal,
   type SyncSubmitTransport,
   writesThroughSubmit,
@@ -243,8 +244,20 @@ export function makeRelayIssueClient(
         const text = await res.text().catch(() => '')
         throw new Error(`issue relay HTTP ${res.status}${text ? `: ${text}` : ''}`)
       }
-      const body = (await res.json()) as { ok: boolean; result?: unknown; error?: string }
-      if (!body.ok) throw new Error(body.error ?? 'issue relay failed')
+      const body = (await res.json()) as {
+        ok: boolean
+        result?: unknown
+        error?: string
+        planLimit?: unknown
+        canUpgrade?: boolean
+      }
+      if (!body.ok) {
+        const limit = PlanLimitBody.safeParse(body.planLimit)
+        throw Object.assign(
+          new Error(body.error ?? 'issue relay failed'),
+          limit.success ? { planLimit: limit.data, canUpgrade: body.canUpgrade === true } : {},
+        )
+      }
       return body.result
     }
   const procProxy = (router: string) =>

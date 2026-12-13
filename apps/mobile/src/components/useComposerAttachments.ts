@@ -8,6 +8,7 @@ import type { SessionId } from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { useCallback, useRef, useState } from 'react'
 import { useTrpc } from '../client/hooks'
+import { mobilePlanLimitCopy } from '../client/plan-limits'
 import {
   createAttachmentSessionResolver,
   uploadWithResolvedSession,
@@ -178,9 +179,20 @@ export function useComposerAttachments(
           ),
         )
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        const limit = await mobilePlanLimitCopy(error, trpc) // plan_limit_reached for phone uploads.
+        const message = limit?.message ?? (error instanceof Error ? error.message : String(error))
         changeAttachments((prev) =>
-          prev.map((a) => (a.id === id ? { ...a, state: 'failed', error: message } : a)),
+          prev.map((a) =>
+            a.id === id
+              ? {
+                  ...a,
+                  state: 'failed',
+                  error: message,
+                  upgradeUrl: limit?.upgradeUrl,
+                  planLimitReached: Boolean(limit),
+                }
+              : a,
+          ),
         )
       }
     },

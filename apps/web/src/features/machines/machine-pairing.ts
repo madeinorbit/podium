@@ -1,6 +1,7 @@
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MachineFacts } from '@podium/model'
 import { useCallback, useRef, useState } from 'react'
+import { planLimitCopy } from '@/lib/plan-limit'
 
 export type MachinePairingSetupInfo = Awaited<
   ReturnType<import('@/app/trpc').Trpc['setup']['info']['query']>
@@ -17,6 +18,7 @@ export interface MachinePairingController {
   setupInfo: MachinePairingSetupInfo | null
   publicUrl: string | null
   error: string | null
+  upgradeUrl?: string
   loading: boolean
   podiumManaged: boolean
   newMachine: MachineFacts | null
@@ -59,6 +61,7 @@ export function useMachinePairing({
   const [joinCommand, setJoinCommand] = useState<string | null>(null)
   const [setupInfo, setSetupInfo] = useState<MachinePairingSetupInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [upgradeUrl, setUpgradeUrl] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [podiumManaged, setPodiumManaged] = useState(initialPodiumManaged)
   const [baselineIds, setBaselineIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -79,6 +82,7 @@ export function useMachinePairing({
       setSetupInfo(null)
       setLoading(true)
       setError(null)
+      setUpgradeUrl(undefined)
       try {
         const [pairing, info] = await Promise.all([
           trpc.machines.pairingCode.mutate({ copyAgentCredentials, podiumManaged: managed }),
@@ -89,8 +93,10 @@ export function useMachinePairing({
         setJoinCommand(pairing.joinCommand)
         setSetupInfo(info)
       } catch (cause) {
+        const limit = await planLimitCopy(cause) // plan_limit_reached from pairingCode.
         if (currentRequest !== requestId.current) return
-        setError(cause instanceof Error ? cause.message : String(cause))
+        setError(limit?.message ?? (cause instanceof Error ? cause.message : String(cause)))
+        setUpgradeUrl(limit?.upgradeUrl)
       } finally {
         if (currentRequest === requestId.current) setLoading(false)
       }
@@ -121,6 +127,7 @@ export function useMachinePairing({
     setJoinCommand(null)
     setSetupInfo(null)
     setError(null)
+    setUpgradeUrl(undefined)
     setLoading(false)
     setWatching(false)
     setBaselineIds(new Set())
@@ -132,6 +139,7 @@ export function useMachinePairing({
     setupInfo,
     publicUrl: setupInfo && 'publicUrl' in setupInfo ? setupInfo.publicUrl : null,
     error,
+    upgradeUrl,
     loading,
     podiumManaged,
     newMachine: watching ? findNewMachine(machines, baselineIds, isNewMachineEligible) : null,

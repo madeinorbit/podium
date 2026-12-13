@@ -52,12 +52,37 @@ function setup(
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   delete desktop.__PODIUM_DESKTOP__
   delete desktop.__PODIUM_RESTART__
 })
 
 describe('authenticated native client registration', () => {
+  it('explains a plan-limit refusal while leaving the machine unregistered', async () => {
+    const fixture = setup()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ sections: ['people'] })),
+    )
+    fixture.mint.mockRejectedValueOnce({
+      data: {
+        planLimit: {
+          code: 'plan_limit_reached',
+          limit: 'machines',
+          allowed: 2,
+          current: 2,
+          upgradeUrl: 'https://plans.example/upgrade',
+        },
+      },
+    })
+    expect(await fixture.registration.start(fixture.bridge, fixture.trpc, 'member')).toEqual({
+      message: "This workspace's plan allows 2 machines. It has 2.",
+      upgradeUrl: 'https://plans.example/upgrade',
+    })
+    expect(fixture.save).not.toHaveBeenCalled()
+    expect(fixture.restart).not.toHaveBeenCalled()
+  })
   it('leaves Cloud enrollment to the explicit join flow', async () => {
     const fixture = setup()
     render(

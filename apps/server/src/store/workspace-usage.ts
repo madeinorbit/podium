@@ -1,7 +1,7 @@
 // workspace-scoped (POD-6959)
 /** Install-owned usage readings. No statement calls file storage or keeps row copies. */
 import type { WorkspaceId } from '@podium/model'
-import { eq, getTableColumns, getTableName, is, sql, Table } from 'drizzle-orm'
+import { eq, getTableColumns, getTableName, is, isNull, sql, Table } from 'drizzle-orm'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
@@ -22,6 +22,26 @@ const readUsage = preparedGlobal((db, t) =>
     .select()
     .from(t.workspaceUsage)
     .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .prepare(),
+)
+
+/** The plan read uses the same live-machine predicate as the enrollment limit check. */
+const currentUsage = prepared((db, t) =>
+  db
+    .select({
+      machines:
+        sql<number>`(SELECT count(*) FROM ${t.machines} WHERE ${inWorkspace(t.machines, isNull(t.machines.revokedAt), isNull(t.machines.supersededBy))})`.mapWith(
+          Number,
+        ),
+      storedBytes:
+        sql<number>`COALESCE(${t.workspaceUsage.storedBlobBytes} + ${t.workspaceUsage.storedRowBytes} + ${t.workspaceUsage.acceptedUploadBytes}, 0)`.mapWith(
+          Number,
+        ),
+      measuredAt: t.workspaceUsage.measuredAt,
+    })
+    .from(t.syncFeed)
+    .leftJoin(t.workspaceUsage, inWorkspace(t.workspaceUsage))
+    .where(inWorkspace(t.syncFeed))
     .prepare(),
 )
 
@@ -152,6 +172,12 @@ export const storedBytesOf = (row: StoredWorkspaceUsage | undefined): number =>
 /** Reads and writes are scoped to one explicitly bound workspace id, including install data. */
 export class WorkspaceUsageStatements {
   constructor(private readonly db: StoreDb) {}
+
+  async current(
+    db: WorkspaceDb,
+  ): Promise<{ machines: number; storedBytes: number; measuredAt: string | null }> {
+    return (await currentUsage(db).get()) ?? { machines: 0, storedBytes: 0, measuredAt: null }
+  }
 
   async read(workspace: WorkspaceId): Promise<StoredWorkspaceUsage | undefined> {
     return await readUsage(this.db).get({ workspace })

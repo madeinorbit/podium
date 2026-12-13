@@ -468,13 +468,19 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     icon: Users,
     description:
       'People who can sign in to this workspace. Open someone to change their role, see their devices and keys, or remove them.',
-    keywords: 'people users directory roles invitations admin',
+    keywords: 'people users directory roles invitations admin plan limits usage storage upgrade',
     rows: [
       section(
         'members',
         'Invite someone',
         'Create an invitation link or email an invitation.',
         'invite email member admin',
+      ),
+      row(
+        'members',
+        'Plan and limits',
+        'Members, machines and storage used by this workspace.',
+        'usage upgrade billing GB',
       ),
       section(
         'members',

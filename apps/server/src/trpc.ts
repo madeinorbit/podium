@@ -71,7 +71,7 @@ const log = createLogger('server:trpc')
  */
 export type RequestWorkspace = Pick<
   DataComposition,
-  'id' | 'store' | 'services' | 'capabilities'
+  'id' | 'store' | 'services' | 'capabilities' | 'planUsage'
 > & {
   readonly credentials?: MemberCredentials | undefined
 }

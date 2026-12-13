@@ -214,6 +214,11 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/workspace-usage.ts:currentUsage',
+    "The on-open plan report (POD-8443) counts the workspace's live machines, the same fleet-sized aggregate as machines.liveCount. SQLite may scan that small fleet; the sync_feed anchor and saved workspace_usage row are both single-workspace primary-key lookups. No session or file history is read.",
+  ],
+
+  [
     'apps/server/src/store/session-tool-tokens.ts:deleteAllTokens',
     "A vault reset only (POD-8454): it deletes the key every session tool token is derived from, so it deletes all of the workspace's tokens with it. An operator action, never on a request path.",
   ],

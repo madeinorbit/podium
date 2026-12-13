@@ -2,6 +2,7 @@ import { useServerCapabilities } from '@podium/client-core/react/server-capabili
 import { observer } from '@podium/client-graph/react'
 import { Check, Copy } from 'lucide-react'
 import { useId, useState } from 'react'
+import { PlanUpgradeLink } from '@/components/PlanUpgradeLink'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { useMachinePairing } from '@/features/machines/machine-pairing'
@@ -100,7 +101,7 @@ export const AddMachineFlow = observer(function AddMachineFlow({
               )}
               {pairing.error && (
                 <p className="settings-prose mt-3 text-destructive" role="alert">
-                  {pairing.error}
+                  {pairing.error} <PlanUpgradeLink url={pairing.upgradeUrl} />
                 </p>
               )}
               {!pairing.loading && !pairing.newMachine && pairing.joinCommand && (

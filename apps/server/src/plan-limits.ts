@@ -33,6 +33,42 @@ export interface PlanLimitBody {
 /** One workspace's limits, asked of its plugins at each call; `null`: no limit. */
 export type WorkspaceLimitsOf = () => Promise<WorkspaceLimits | null>
 
+export interface WorkspacePlanUsage {
+  readonly limits: WorkspaceLimits
+  readonly current: {
+    readonly members: number
+    readonly machines: number
+    readonly storedBytes: number
+  }
+}
+
+/** Memberships come from the identity seam, including invitations in the hosted database. */
+export async function workspacePlanUsage(deps: {
+  limits: WorkspaceLimitsOf
+  memberships: { list(): Promise<readonly { status: string }[]> }
+  usage(): Promise<{ machines: number; storedBytes: number }>
+}): Promise<WorkspacePlanUsage | null> {
+  const limits = await deps.limits()
+  if (
+    !limits ||
+    (limits.members === undefined &&
+      limits.machines === undefined &&
+      limits.storedBytes === undefined)
+  )
+    return null
+  const [memberships, usage] = await Promise.all([deps.memberships.list(), deps.usage()])
+  return {
+    limits,
+    current: {
+      members: memberships.filter(
+        (member) => member.status === 'active' || member.status === 'invited',
+      ).length,
+      machines: usage.machines,
+      storedBytes: usage.storedBytes,
+    },
+  }
+}
+
 const NOUNS: Record<PlanLimit, readonly [string, string]> = {
   members: ['member', 'members'],
   machines: ['machine', 'machines'],
@@ -71,6 +107,13 @@ export class PlanLimitReached extends Error {
       ...(this.upgradeUrl === undefined ? {} : { upgradeUrl: this.upgradeUrl }),
     }
   }
+}
+
+/** Keep a plan refusal structured when a transport wraps the domain error. */
+export function planLimitIn(error: unknown, depth = 0): PlanLimitBody | undefined {
+  if (error instanceof PlanLimitReached) return error.body()
+  if (depth < 5 && error instanceof Error && error.cause) return planLimitIn(error.cause, depth + 1)
+  return undefined
 }
 
 /** A plugin could not say what the plan allows, so nothing more is given. */

@@ -12,6 +12,7 @@ import {
 } from './argv'
 import { readArtifactSource } from './artifact-source'
 import { makeOperatorIssueClient } from './operator-client'
+import { cliPlanLimitMessage } from './plan-limits'
 import { inferRepoPath } from './repo-inference'
 
 /**
@@ -317,7 +318,8 @@ export async function issueCliMain(argv: string[]): Promise<void> {
     console.log(outcome.output)
     if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
+    const msg =
+      (await cliPlanLimitMessage(err)) ?? (err instanceof Error ? err.message : String(err)) // plan_limit_reached from issue artifact --add.
     if (argv.includes('--json')) {
       const command = registryCommandOf(argv)
       console.log(JSON.stringify({ ...(command ? { command } : {}), ok: false, error: msg }))

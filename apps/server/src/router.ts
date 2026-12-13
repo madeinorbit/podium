@@ -221,6 +221,13 @@ const fleet = fleetProcedures({
 })
 
 export const appRouter = t.router({
+  workspace: t.router({
+    // The edge admits workspace members; limits and counts are readable by every member.
+    limits: t.procedure.query(async ({ ctx }) => {
+      const usage = await ctx.workspace.planUsage?.()
+      return usage ? { ...usage, canUpgrade: ctx.capability.role === 'admin' } : null
+    }),
+  }),
   /**
    * THE CLOUD SURFACE IS DERIVED (POD-314) — provisioning and lifecycle for
    * HOSTED runtimes. The ~150 lines of `moveSession` logic that used to sit

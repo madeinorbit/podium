@@ -21,6 +21,7 @@ import { type MemberSignInsAnswer, MembersPage, memberRoleLabel } from './member
 import { InviteMember, type MemberLinkReceipt } from './members-invite'
 import { MemberLinkResult } from './members-link-result'
 import { MemberPerson } from './members-person'
+import { PlanAndLimits } from './plan-limits'
 import { ConfirmInline, EntityRow, Section } from './shared'
 
 const createPage = (pool: import('@podium/client-graph/pool').MobxPool) => new MembersPage(pool)
@@ -74,6 +75,7 @@ export const MembersSection = observer(function MembersSection() {
 
   return (
     <>
+      <PlanAndLimits />
       {admin && (
         <SettingsPageActions>
           <Button

@@ -6,6 +6,7 @@ import type { UiState } from '@podium/client-core/ui-state'
 import type { MachineId, SessionId } from '@podium/model/browser'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
+import { planLimitCopy } from '@/lib/plan-limit'
 import { hasFileItems } from './transfer-items'
 
 export interface Attachment extends ComposerAttachment {
@@ -139,10 +140,19 @@ export function useAttachments(opts: {
               : a,
           ),
         )
-      } catch {
+      } catch (cause) {
+        const limit = await planLimitCopy(cause) // plan_limit_reached for file and artifact uploads.
         setAttachments((prev) =>
           prev.map((a) =>
-            a.id === id ? { ...a, error: 'This file could not be attached.', state: 'failed' } : a,
+            a.id === id
+              ? {
+                  ...a,
+                  error: limit?.message ?? 'This file could not be attached.',
+                  upgradeUrl: limit?.upgradeUrl,
+                  planLimitReached: Boolean(limit),
+                  state: 'failed',
+                }
+              : a,
           ),
         )
       }

@@ -4774,6 +4774,7 @@
         "src/workspace-limits.ts",
         "src/workspace-log-context.test.ts",
         "src/workspace-log-context.ts",
+        "src/workspace-plan-limits.test.ts",
         "src/workspace-rates.ts",
         "src/workspace-suspended-answer.test.ts",
         "src/workspace-suspended-answer.ts",

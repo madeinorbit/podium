@@ -30,7 +30,12 @@ import { composeWorkspaceLedger, type LedgerComposition } from './ledger-composi
 import type { EffectExecutorRegistry } from './modules/effects/registry'
 import { issueCreator } from './modules/issues/service/creation'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
-import { type WorkspaceLimitsOf, workspaceLimitsOf } from './plan-limits'
+import {
+  type WorkspaceLimitsOf,
+  type WorkspacePlanUsage,
+  workspaceLimitsOf,
+  workspacePlanUsage,
+} from './plan-limits'
 import { openPluginHooks } from './plugin-workspace-hooks'
 import type { ServerCapabilities } from './server-mode'
 import type { ServerProcess } from './server-process-context'
@@ -69,6 +74,8 @@ export interface DataComposition {
    * stored. A server without a limiting plugin answers `null`: no limit.
    */
   readonly limits: WorkspaceLimitsOf
+  /** Plan usage is a read on open, never a cached copy of the workspace's counts. */
+  readonly planUsage?: () => Promise<WorkspacePlanUsage | null>
   /** Who a request is, in this workspace: one function for every transport (POD-6746). */
   readonly memberOfRequest: MemberOfRequest
   /** A member's password and address, through their account (POD-6746). */
@@ -238,6 +245,12 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       issueCreator: issueCreator(store),
       identity,
       limits,
+      planUsage: () =>
+        workspacePlanUsage({
+          limits,
+          memberships: identity.workspace.memberships,
+          usage: () => process.database.workspaceLifecycle.usageOf(id),
+        }),
       memberOfRequest,
       credentials,
       events,

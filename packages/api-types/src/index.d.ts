@@ -1129,6 +1129,18 @@ type DiscoveredRepo = {
     alsoOn: string[];
 };
 
+/**
+ * A workspace's plan limits, as {@link PodiumPlugin.workspaceLimits} answers them: counts of
+ * `active` and `invited` memberships, of live machines (neither revoked nor superseded), and
+ * the stored bytes of the workspace's files. `upgradeUrl` is where a refusal sends the person.
+ */
+interface WorkspaceLimits {
+    readonly members?: number;
+    readonly machines?: number;
+    readonly storedBytes?: number;
+    readonly upgradeUrl?: string;
+}
+
 /** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
 interface DepReportRef {
     seq: number;
@@ -6540,6 +6552,15 @@ type Output_workflows_get = {
         updatedAt: string;
     };
 };
+type Output_workspace_limits = (null) | ({
+    canUpgrade: boolean;
+    current: {
+        readonly machines: number;
+        readonly members: number;
+        readonly storedBytes: number;
+    };
+    limits: WorkspaceLimits;
+});
 type AppRouter = TRPC.TRPCBuiltRouter<{
     ctx: object;
     meta: object;
@@ -8877,6 +8898,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
             };
             output: Protocol.WorkflowRunWire;
+            meta: unknown;
+        }>;
+    };
+    "workspace": {
+        "limits": TRPC.TRPCQueryProcedure<{
+            input: void;
+            output: Output_workspace_limits;
             meta: unknown;
         }>;
     };

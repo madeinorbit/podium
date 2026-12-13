@@ -1,5 +1,6 @@
 import { FileText } from 'lucide-react'
 import type { JSX } from 'react'
+import { PlanUpgradeLink } from '@/components/PlanUpgradeLink'
 import { cn } from '@/lib/utils'
 import type { Attachment } from './use-attachments'
 
@@ -52,7 +53,7 @@ export function AttachmentStrip({
           {att.state === 'uploading' && <span className="attachment-chip-state">Uploading</span>}
           {att.state === 'failed' && (
             <span className="attachment-chip-state text-destructive">
-              {att.error ?? 'Could not attach'}
+              {att.planLimitReached ? 'Upload refused' : (att.error ?? 'Could not attach')}
             </span>
           )}
           <button
@@ -66,6 +67,13 @@ export function AttachmentStrip({
           </button>
         </div>
       ))}
+      {attachments
+        .filter((att) => att.state === 'failed' && att.planLimitReached)
+        .map((att) => (
+          <p key={`limit-${att.id}`} role="alert" className="basis-full text-sm text-destructive">
+            {att.error} <PlanUpgradeLink url={att.upgradeUrl} />
+          </p>
+        ))}
     </div>
   )
 }

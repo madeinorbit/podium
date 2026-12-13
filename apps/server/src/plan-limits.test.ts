@@ -11,6 +11,7 @@ import {
   PlanLimitReached,
   planLimitAnswer,
   resolvePlanLimits,
+  workspacePlanUsage,
 } from './plan-limits'
 import type { PodiumPlugin, WorkspaceLimits } from './plugins'
 import { errorShapeWithCause } from './trpc'
@@ -23,6 +24,32 @@ const plugin = (
 ): PodiumPlugin => ({ name, register: () => undefined, workspaceLimits: answer })
 
 describe('plan limits from the plugins', () => {
+  it('does not read usage or memberships without limits', async () => {
+    const unused = async (): Promise<never> => {
+      throw new Error('must not read')
+    }
+    expect(
+      await workspacePlanUsage({
+        limits: async () => null,
+        memberships: { list: unused },
+        usage: unused,
+      }),
+    ).toBeNull()
+  })
+
+  it('counts active and invited memberships through identity, and reads saved storage usage', async () => {
+    const limits = { members: 5, machines: 2, storedBytes: 1_000_000_000 }
+    expect(
+      await workspacePlanUsage({
+        limits: async () => limits,
+        memberships: {
+          list: async () =>
+            ['active', 'invited', 'disabled', 'removed'].map((status) => ({ status })),
+        },
+        usage: async () => ({ machines: 2, storedBytes: 750_000_000 }),
+      }),
+    ).toEqual({ limits, current: { members: 2, machines: 2, storedBytes: 750_000_000 } })
+  })
   it('no plugin, or none that limits, is no limit', async () => {
     expect(await resolvePlanLimits(undefined, WS)).toBeNull()
     expect(await resolvePlanLimits([{ name: 'plain', register: () => undefined }], WS)).toBeNull()

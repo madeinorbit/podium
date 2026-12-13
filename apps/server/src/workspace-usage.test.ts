@@ -287,11 +287,11 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     await lifecycle.reserveUploadBytes(b.workspaceId, 50, null)
     const small = await countStatements(a, () => lifecycle.usageOf(a.workspaceId))
     expect(small.result.storedBytes).toBe(20)
-    expect(small.statements).toBe(2)
+    expect(small.statements).toBe(1)
     await lifecycle.releaseUploadBytes(a.workspaceId, 100)
     const large = await countStatements(a, () => lifecycle.usageOf(b.workspaceId))
     expect(large.result.storedBytes).toBe(50)
-    expect(large.statements).toBe(2)
+    expect(large.statements).toBe(1)
   })
 
   it('counts live machines in both pairing modes, excluding revoked and superseded rows', async () => {

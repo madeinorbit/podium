@@ -3,6 +3,7 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import type { Capability } from '../../issue-authz'
+import { PlanLimitReached } from '../../plan-limits'
 import { captureLogs } from '../../test-support/capture-logs'
 import { AgentRelayGate } from './relay-gate'
 import { IssueRefusal } from './service/refusal'
@@ -24,6 +25,7 @@ const sessionId = asSessionId('s1')
 function gateFor(
   dispatch: () => Promise<unknown>,
   diagnostics?: boolean,
+  role: 'admin' | 'member' = 'member',
 ): {
   gate: AgentRelayGate
   sent: ControlMessage[]
@@ -31,7 +33,7 @@ function gateFor(
   const sent: ControlMessage[] = []
   const gate = new AgentRelayGate({
     dispatch,
-    capabilityForSession: () => ({}) as Capability,
+    capabilityForSession: () => ({ role }) as Capability,
     toMachine: (_machine, msg) => sent.push(msg),
     ...(diagnostics === undefined ? {} : { diagnostics }),
   })
@@ -73,6 +75,26 @@ function wrappedRefusal(): Error {
 }
 
 describe('a relayed agent command that fails', () => {
+  for (const role of ['admin', 'member'] as const)
+    it(`preserves a plan refusal and the ${role}'s upgrade hint`, async () => {
+      const refusal = new PlanLimitReached(
+        'storedBytes',
+        5_000_000_000,
+        4_250_000_000,
+        'https://plans.example/upgrade',
+      )
+      const { gate, sent } = gateFor(
+        () => Promise.reject(new TRPCError({ code: 'FORBIDDEN', cause: refusal })),
+        false,
+        role,
+      )
+      await relay(gate)
+      expect(sent[0]).toMatchObject({
+        ok: false,
+        planLimit: refusal.body(),
+        canUpgrade: role === 'admin',
+      })
+    })
   it('preserves an expected refusal message while logging its diagnostic cause', async () => {
     const logs = captureLogs()
     try {

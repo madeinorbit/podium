@@ -3,6 +3,37 @@ import { describe, expect, it, vi } from 'vitest'
 import { createAgentRelayHub, startAgentRelayServer } from './agent-relay'
 
 describe('agent relay hub', () => {
+  it('passes plan-limit detail through to the CLI without reducing it to a string', async () => {
+    let requestId: string | undefined
+    const hub = createAgentRelayHub((message) => {
+      if (message.type === 'agentRelayRequest') requestId = message.requestId
+    })
+    const pending = hub.relay({
+      sessionId: asSessionId('s1'),
+      router: 'issues',
+      proc: 'panelApply',
+    })
+    if (!requestId) throw new Error('No relay request')
+    const planLimit = {
+      code: 'plan_limit_reached' as const,
+      limit: 'storedBytes' as const,
+      allowed: 5_000_000_000,
+      current: 4_250_000_000,
+    }
+    hub.onResult({
+      requestId,
+      ok: false,
+      error: 'Plan limit reached',
+      planLimit,
+      canUpgrade: false,
+    })
+    expect(await pending).toEqual({
+      ok: false,
+      error: 'Plan limit reached',
+      planLimit,
+      canUpgrade: false,
+    })
+  })
   it('sends an agentRelayRequest and resolves on the matching result', async () => {
     const sent: any[] = []
     const hub = createAgentRelayHub((m) => sent.push(m))

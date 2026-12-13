@@ -359,6 +359,11 @@
       "@podium/source": "./test-support/reference-commands.ts",
       "types": "./test-support/reference-commands.ts",
       "import": "./test-support/reference-commands.ts"
+    },
+    "./plan-limits": {
+      "@podium/source": "./src/plan-limits.ts",
+      "types": "./src/plan-limits.ts",
+      "import": "./src/plan-limits.ts"
     }
   },
   "scripts": {

@@ -3,6 +3,7 @@ import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { CLIENT_ERROR_DIAGNOSTICS, failureForClient } from '../../client-error-diagnostics'
 import type { Capability } from '../../issue-authz'
+import { planLimitIn } from '../../plan-limits'
 import { machineCommandKinds } from '../machine-commands/kinds'
 
 const log = createLogger('server:issues')
@@ -295,7 +296,10 @@ export class AgentRelayGate {
     /** The workspace the sending daemon's socket was bound to (POD-7558). */
     boundWorkspace?: WorkspaceId,
   ): Promise<void> {
-    const reply = (r: { ok: boolean; result?: unknown; error?: string }): void =>
+    let capability: Capability | undefined
+    const reply = (
+      r: Omit<Extract<ControlMessage, { type: 'agentRelayResult' }>, 'type' | 'requestId'>,
+    ): void =>
       this.deps.toMachine(machineId, { type: 'agentRelayResult', requestId: msg.requestId, ...r })
     try {
       // RELAY_ALLOWED is a plain object; index it only for OWN keys so a router of
@@ -331,13 +335,8 @@ export class AgentRelayGate {
         msg.router === 'sync' && msg.proc === 'submit'
           ? bindEnvelopeContext(msg.input, msg.sessionId, machineId)
           : bindRelayContext(msg.router, msg.proc, msg.input, msg.sessionId, machineId)
-      const result = this.deps.dispatch(
-        await this.deps.capabilityForSession(msg.sessionId, machineId, boundWorkspace),
-        msg.outsideScope,
-        msg.router,
-        msg.proc,
-        input,
-      )
+      capability = await this.deps.capabilityForSession(msg.sessionId, machineId, boundWorkspace)
+      const result = this.deps.dispatch(capability, msg.outsideScope, msg.router, msg.proc, input)
       const value = await result
       if (value === NO_SUCH_PROCEDURE) {
         reply({ ok: false, error: `no such procedure: ${msg.router}.${msg.proc}` })
@@ -371,7 +370,12 @@ export class AgentRelayGate {
         ...(answer.reference === undefined ? {} : { reference: answer.reference }),
         err,
       })
-      reply({ ok: false, error: answer.text })
+      const planLimit = planLimitIn(err)
+      reply({
+        ok: false,
+        error: answer.text,
+        ...(planLimit ? { planLimit, canUpgrade: capability?.role === 'admin' } : {}),
+      })
     }
   }
 }
