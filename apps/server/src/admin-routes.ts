@@ -164,8 +164,7 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
     if (grant) facts.grant = grant
     const route = text(detail.route)
     if (route) facts.route = route
-    const reason = text(detail.reason)
-    if (reason) facts.reason = reason
+    // Never a break-glass reason: it is the operator's words, shown on the People screen only.
   }
   // Removal can record both the person and a machine whose custody was released.
   if (row.command === 'members.remove' && machineId && memberId)
