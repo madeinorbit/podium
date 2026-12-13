@@ -15,7 +15,7 @@
  * A part is in the first only if it reads no field of the live composition but `data`.
  */
 import { join } from 'node:path'
-import { createLogger, describeError } from '@podium/logger'
+import { createLogger, describeError, getSinks } from '@podium/logger'
 import { asMachineId, asUserId } from '@podium/model'
 import { MEMBER_FENCE_HEADER, type UpdateTarget } from '@podium/protocol'
 import {
@@ -1090,13 +1090,32 @@ export async function startLiveInstallation(
   if (!recoveryOnly || rehearsal) await repairOldInstall(registry, store)
   const telemetry = await wireInstallationTelemetry(registry, store)
   const developmentSourceRoot = development.publisherSourceRoot
+  let artifactOrigin: string | undefined
+  if (!rehearsal && capabilities.devUpdateFeed && developmentSourceRoot) {
+    try {
+      artifactOrigin = resolveDevArtifactOrigin(process.config)
+    } catch (error) {
+      // Publishing to other machines is optional; its address must never prevent their
+      // daemon links from starting. An unusable origin follows the unset, local-only path.
+      const setting =
+        env.PODIUM_DEV_ARTIFACT_BASE_URL === undefined
+          ? 'config.publicUrl'
+          : 'PODIUM_DEV_ARTIFACT_BASE_URL'
+      const warning = `${setting} cannot be used as a remote development artifact origin; the development bundle publisher is local-only`
+      const reason = describeError(error)
+      // Machine children have no logging sink yet (POD-8763). Their inherited stderr still
+      // reaches the operator, so keep this startup warning visible there until they do.
+      if (getSinks().length === 0) {
+        globalThis.process.stderr.write(`[podium:server:http] WARN ${warning}: ${reason}\n`)
+      } else {
+        log.warn(warning, { reason })
+      }
+    }
+  }
   const devPublisher = await wireDevBundlePublisher({
     sourceRoot: rehearsal || !capabilities.devUpdateFeed ? undefined : developmentSourceRoot,
     instanceId: process.instanceId,
-    artifactOrigin:
-      !rehearsal && capabilities.devUpdateFeed && developmentSourceRoot
-        ? resolveDevArtifactOrigin(process.config)
-        : undefined,
+    artifactOrigin,
     localArtifactOrigin: () => `http://127.0.0.1:${process.port()}`,
     hasRemoteUpdateConsumers: async () =>
       (await store.machines.listMachines()).some(
