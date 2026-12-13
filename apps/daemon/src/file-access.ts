@@ -12,7 +12,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { FileReadAnswer } from '@podium/protocol'
 
-import { FILE_READ_MAX_BYTES } from '@podium/protocol'
+import { assetTypeForExtension, FILE_READ_MAX_BYTES } from '@podium/protocol'
 
 type ReadResult = FileReadAnswer
 /** A sandboxed write: written with the new base, a conflict with the file's base, or why not. */
@@ -210,44 +210,6 @@ export async function readFileSandboxed(opts: {
 
 const MAX_ASSET_BYTES = 10 * 1024 * 1024
 
-const ASSET_CONTENT_TYPES: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-  avif: 'image/avif',
-  bmp: 'image/bmp',
-  ico: 'image/x-icon',
-  css: 'text/css; charset=utf-8',
-  js: 'text/javascript; charset=utf-8',
-  mjs: 'text/javascript; charset=utf-8',
-  json: 'application/json; charset=utf-8',
-  map: 'application/json; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
-  html: 'text/html; charset=utf-8',
-  htm: 'text/html; charset=utf-8',
-  csv: 'text/csv; charset=utf-8',
-  tsv: 'text/tab-separated-values; charset=utf-8',
-  pdf: 'application/pdf',
-  woff: 'font/woff',
-  woff2: 'font/woff2',
-  ttf: 'font/ttf',
-  otf: 'font/otf',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mov: 'video/quicktime',
-  m4v: 'video/x-m4v',
-  ogv: 'video/ogg',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  ogg: 'audio/ogg',
-  m4a: 'audio/mp4',
-  aac: 'audio/aac',
-  flac: 'audio/flac',
-}
-
 /** What one asset read found: the bytes of the slice, or why there are none. */
 interface AssetResult {
   ok: boolean
@@ -306,7 +268,7 @@ export async function readAssetSandboxed(opts: {
     // .toml opened in a browser tab (the file viewer's Open in browser) should be
     // readable text; only actual binaries deserve the download fallback.
     const contentType =
-      ASSET_CONTENT_TYPES[ext] ??
+      assetTypeForExtension(ext) ??
       (isBinary(buf) ? 'application/octet-stream' : 'text/plain; charset=utf-8')
     return {
       ok: true,

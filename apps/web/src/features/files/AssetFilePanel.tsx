@@ -166,7 +166,8 @@ export function AssetFilePanel({
         </div>
       ) : kind === 'pdf' ? (
         <iframe
-          src={url}
+          sandbox=""
+          src={`${url}${url.includes('?') ? '&' : '?'}preview=pdf`}
           title={`PDF preview: ${machinePathBasename(path)}`}
           className="min-h-0 flex-1 border-0"
         />

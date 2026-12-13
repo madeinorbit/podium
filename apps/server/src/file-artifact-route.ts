@@ -6,6 +6,7 @@ import {
   type IssueId,
   type WorkspaceId,
 } from '@podium/model'
+import { canonicalAssetType } from '@podium/protocol'
 import type { Context, Hono } from 'hono'
 import { parseByteRange, type ResolvedByteRange, resolveByteRange } from './http-byte-range'
 import type { ArtifactStream } from './modules/issues/artifact-store'
@@ -151,11 +152,14 @@ export function registerArtifactRoute(
       discard(r.body)
       return c.body(null, 416, { 'content-range': `bytes */${r.size}` })
     }
+    if (c.req.query('preview') === 'pdf' && canonicalAssetType(r.contentType) !== 'application/pdf') {
+      discard(r.body)
+      return c.text('This file cannot be previewed as a PDF.', 415)
+    }
     const responseHeaders = {
       ...rawFileHeaders({
         contentType: r.contentType,
         cacheControl: 'private, max-age=31536000, immutable',
-        secFetchDest: c.req.header('sec-fetch-dest'),
         download: downloadName(c.req.query('download'), rel),
       }),
       'accept-ranges': 'bytes',

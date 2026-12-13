@@ -26,7 +26,7 @@ import {
   normalizeMachinePath,
   resolveMachinePath,
 } from '@podium/model'
-import { ASSET_SLICE_BYTES } from '@podium/protocol'
+import { ASSET_SLICE_BYTES, assetTypeForExtension } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
 import type { AssetSlice } from '../files/asset-query'
@@ -63,48 +63,10 @@ import { putUpload, type UploadBytes } from '../files/stored-bytes'
 /** Per-round-trip pull size: the `file.asset` query's largest slice (POD-8194). */
 const PULL_CHUNK_BYTES = ASSET_SLICE_BYTES
 
-const CONTENT_TYPES: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-  avif: 'image/avif',
-  bmp: 'image/bmp',
-  ico: 'image/x-icon',
-  css: 'text/css; charset=utf-8',
-  js: 'text/javascript; charset=utf-8',
-  mjs: 'text/javascript; charset=utf-8',
-  json: 'application/json; charset=utf-8',
-  map: 'application/json; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
-  md: 'text/markdown; charset=utf-8',
-  html: 'text/html; charset=utf-8',
-  htm: 'text/html; charset=utf-8',
-  csv: 'text/csv; charset=utf-8',
-  tsv: 'text/tab-separated-values; charset=utf-8',
-  woff: 'font/woff',
-  woff2: 'font/woff2',
-  ttf: 'font/ttf',
-  otf: 'font/otf',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mov: 'video/quicktime',
-  m4v: 'video/x-m4v',
-  ogv: 'video/ogg',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  ogg: 'audio/ogg',
-  m4a: 'audio/mp4',
-  aac: 'audio/aac',
-  flac: 'audio/flac',
-  pdf: 'application/pdf',
-}
-
 export function artifactContentType(relPath: string): string {
   const ext = relPath.split('.').pop()?.toLowerCase() ?? ''
-  return CONTENT_TYPES[ext] ?? 'application/octet-stream'
+  if (ext === 'md') return 'text/markdown; charset=utf-8'
+  return assetTypeForExtension(ext) ?? 'application/octet-stream'
 }
 
 export interface ArtifactManifestFile {

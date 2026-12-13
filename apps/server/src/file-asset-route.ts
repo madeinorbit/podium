@@ -9,7 +9,7 @@ import {
   normalizeMachinePath,
   type SessionId,
 } from '@podium/model'
-import { ASSET_SLICE_BYTES } from '@podium/protocol'
+import { ASSET_SLICE_BYTES, canonicalAssetType } from '@podium/protocol'
 import type { Hono } from 'hono'
 import { parseByteRange, type ResolvedByteRange, resolveByteRange } from './http-byte-range'
 import type { AssetSlice, AssetTarget } from './modules/files/asset-query'
@@ -149,6 +149,12 @@ export function registerAssetRoute(app: Hono, readerOf: (request: Request) => As
       return c.body(null, 416, { 'content-range': `bytes */${first.size}` })
     }
 
+    // Check the actual GET (including each range), not a separate probe whose
+    // answer could differ from the bytes that reach the frame.
+    if (c.req.query('preview') === 'pdf' && canonicalAssetType(first.contentType) !== 'application/pdf') {
+      return c.text('This file cannot be previewed as a PDF.', 415)
+    }
+
     const size = first.size
     const start = range ? range.offset : 0
     const total = range ? range.length : size
@@ -180,7 +186,6 @@ export function registerAssetRoute(app: Hono, readerOf: (request: Request) => As
       ...rawFileHeaders({
         contentType: first.contentType,
         cacheControl: 'no-cache',
-        secFetchDest: c.req.header('sec-fetch-dest'),
         download: downloadName(c.req.query('download'), path),
       }),
       'accept-ranges': 'bytes',

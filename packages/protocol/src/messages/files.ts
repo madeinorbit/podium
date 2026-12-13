@@ -41,3 +41,58 @@ export const DirListAnswer = z.object({
   error: z.string().optional(),
 })
 export type DirListAnswer = z.infer<typeof DirListAnswer>
+
+/** The types a daemon may report and the raw file routes may emit. */
+const ASSET_CONTENT_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  map: 'application/json; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  htm: 'text/html; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  tsv: 'text/tab-separated-values; charset=utf-8',
+  pdf: 'application/pdf',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  ogv: 'video/ogg',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+}
+
+export function assetTypeForExtension(ext: string): string | undefined {
+  return Object.hasOwn(ASSET_CONTENT_TYPES, ext) ? ASSET_CONTENT_TYPES[ext] : undefined
+}
+
+// The daemon sniffs unlisted files for binary data. Artifact snapshots also
+// distinguish Markdown from plain text. Never reflect supplied MIME parameters.
+const assetTypes = new Map(
+  [...Object.values(ASSET_CONTENT_TYPES), 'application/octet-stream', 'text/markdown; charset=utf-8'].map(
+    (type) => [type.split(';', 1)[0], type] as const,
+  ),
+)
+
+export function canonicalAssetType(value: string): string | undefined {
+  return assetTypes.get(value.split(';', 1)[0]?.trim().toLowerCase())
+}

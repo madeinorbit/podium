@@ -60,7 +60,7 @@ import {
   DesktopPerson,
 } from './desktop'
 import { GitReadOp } from './discovery'
-import { DirListAnswer, FileReadAnswer } from './files'
+import { canonicalAssetType, DirListAnswer, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
 import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
@@ -492,7 +492,12 @@ export const MACHINE_QUERY_KINDS = {
     ]),
     answer: z.object({
       size: z.number().int().nonnegative(),
-      contentType: z.string(),
+      contentType: z.string().max(128).transform((value, ctx) => {
+        const type = canonicalAssetType(value)
+        if (type) return type
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Unsupported asset content type' })
+        return z.NEVER
+      }),
       dataBase64: z.string(),
     }),
     maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
