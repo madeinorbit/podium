@@ -494,7 +494,10 @@ export const AgentPanel = observer(function AgentPanel({
     // against the new daemon). An optimistically-spawned session doesn't exist
     // server-side yet (#119) either — its one-shot attach would be dropped and
     // never retried, so `spawnConfirmed` holds the mount until the reconcile.
-    enabled: gates.terminalMounted && terminalRuntimeRequestedRef.current,
+    // A starting destination can already expose its retained terminal capability,
+    // but its PTY is not bound yet. Wait for live before this one-shot attach.
+    enabled:
+      session?.status === 'live' && gates.terminalMounted && terminalRuntimeRequestedRef.current,
     // Born at W (POD-3239 B1). The shared hook briefly waits for this pane's
     // first live size reading before constructing the buffer. The attach and
     // daemon reports own its grid after that; topic changes never remount it.

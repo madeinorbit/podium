@@ -5,9 +5,11 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Browser, chromium, type Page, type WebSocketRoute } from '@playwright/test'
 import type { SessionId } from '@podium/model'
+import { BinaryEnvelopeHeader, decodeBinaryEnvelope, topicKey } from '@podium/protocol'
 
 export class HandoffTerminalBrowser {
   private readonly events: unknown[] = []
+  private serverTerminal: unknown
   private feedPaused = false
   private readonly feeds: WebSocketRoute[] = []
 
@@ -18,11 +20,21 @@ export class HandoffTerminalBrowser {
     private readonly sessionId: SessionId,
   ) {}
 
-  static async open(origin: string, sessionId: SessionId): Promise<HandoffTerminalBrowser> {
+  static async open(
+    origin: string,
+    sessionId: SessionId,
+    cookie?: string,
+  ): Promise<HandoffTerminalBrowser> {
     const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
     let page: Page | undefined
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+      if (cookie) {
+        const equals = cookie.indexOf('=')
+        await context.addCookies([
+          { name: cookie.slice(0, equals), value: cookie.slice(equals + 1), url: origin },
+        ])
+      }
       await context.addInitScript(() => localStorage.setItem('podium.panelModeDefault', 'native'))
       page = await context.newPage()
       const proof = new HandoffTerminalBrowser(browser, page, origin, sessionId)
@@ -36,15 +48,38 @@ export class HandoffTerminalBrowser {
       })
       page.on('websocket', (socket) => {
         socket.on('framesent', ({ payload }) => {
-          if (typeof payload !== 'string') return
+          if (typeof payload !== 'string') {
+            const { metadata, payload: bytes } = decodeBinaryEnvelope(payload, BinaryEnvelopeHeader)
+            proof.events.push({
+              at: Date.now(),
+              direction: 'sent',
+              frame: metadata,
+              bytes: bytes.byteLength,
+            })
+            return
+          }
           const frame = JSON.parse(payload)
-          if (['attach', 'detach', 'requestControl', 'viewportRequest'].includes(frame.type))
+          if (frame.type === 'input')
+            proof.events.push({
+              at: Date.now(),
+              direction: 'sent',
+              frame: { type: frame.type, sessionId: frame.sessionId },
+              bytes: Buffer.from(frame.data, 'base64').length,
+            })
+          else if (['attach', 'detach', 'requestControl', 'viewportRequest'].includes(frame.type))
             proof.events.push({ at: Date.now(), direction: 'sent', frame })
         })
         socket.on('framereceived', ({ payload }) => {
           if (typeof payload !== 'string') return
           try {
             const frame = JSON.parse(payload)
+            if (
+              ['topicSnapshot', 'topicUpdate'].includes(frame.type) &&
+              frame.key === topicKey('session.terminalState', sessionId)
+            ) {
+              proof.serverTerminal = frame.payload
+              proof.events.push({ at: Date.now(), direction: 'received', frame })
+            }
             if (['attached', 'terminalOutcome', 'controllerChanged'].includes(frame.type))
               proof.events.push({ at: Date.now(), direction: 'received', frame })
           } catch {}
@@ -59,6 +94,7 @@ export class HandoffTerminalBrowser {
         .locator('button.flex-1')
         .first()
         .click({ timeout: 45_000 })
+      await page.getByTestId('mode-native').click()
       await proof.ready(page)
       return proof
     } catch (error) {
@@ -97,12 +133,14 @@ export class HandoffTerminalBrowser {
       this.sessionId,
       { timeout: 45_000 },
     )
-    await page.locator('.xterm-helper-textarea:visible').last().waitFor()
+    await page.locator('.xterm-screen:visible').last().waitFor()
   }
 
   async type(prompt: string, page = this.page): Promise<void> {
-    await this.ready(page)
-    await page.locator('.xterm-helper-textarea:visible').last().focus()
+    // A user can type into the visible screen even when the last attach was
+    // refused. Requiring an acknowledged grid here hides that exact failure.
+    await page.locator('.xterm-screen:visible').last().waitFor()
+    await page.locator('.xterm:visible').last().locator('.xterm-helper-textarea').focus()
     await page.keyboard.type(prompt, { delay: 4 })
     await page.keyboard.press('Enter')
   }
@@ -147,8 +185,10 @@ export class HandoffTerminalBrowser {
       ).__podium
       return { state: api?.state(), diagnostics: api?.diagnostics() }
     })
-    this.events.push({ label, server, browser })
-    console.log(`[handoff-terminal] ${JSON.stringify({ label, server, state: browser.state })}`)
+    this.events.push({ label, server, serverTerminal: this.serverTerminal, browser })
+    console.log(
+      `[handoff-terminal] ${JSON.stringify({ label, server, serverTerminal: this.serverTerminal, state: browser.state })}`,
+    )
     const evidence = process.env.PODIUM_E2E_HANDOFF_EVIDENCE
     if (evidence) {
       mkdirSync(evidence, { recursive: true })
@@ -169,6 +209,7 @@ export class HandoffTerminalBrowser {
       .locator('button.flex-1')
       .first()
       .click({ timeout: 45_000 })
+    await this.ready(page)
     await this.type(prompt, page)
   }
 

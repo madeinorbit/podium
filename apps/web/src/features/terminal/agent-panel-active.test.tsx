@@ -645,7 +645,7 @@ describe('AgentPanel active wiring', () => {
     'native',
     'chat',
   ] as const)('reattaches a warm %s terminal when the session changes machines without an observed transit', async (mode) => {
-    storeSessions = [meta({ machineId: asMachineId('source') })]
+    storeSessions = [meta({ machineId: asMachineId('source'), attachKinds: ['engine'] })]
     await act(async () => {
       renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
     })
@@ -676,6 +676,41 @@ describe('AgentPanel active wiring', () => {
     await flush()
     expect(dispose).toHaveBeenCalledTimes(1)
     expect(mountSessionMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    'native',
+    'chat',
+  ] as const)('waits for the destination runtime before reattaching a warm %s terminal', async (mode) => {
+    storeSessions = [meta({ machineId: asMachineId('source') })]
+    await act(async () => {
+      renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
+    })
+    await flush()
+    expect(mountSessionMock).toHaveBeenCalledTimes(1)
+
+    storePanelMode = { s1: mode }
+    // Placement is saved before the destination PTY binds. An attach during
+    // this window can be refused while the old resident session is replaced.
+    storeSessions = [
+      meta({ machineId: asMachineId('target'), status: 'starting', attachKinds: ['engine'] }),
+    ]
+    await act(async () => {
+      renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
+    })
+    await flush()
+    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(mountSessionMock).toHaveBeenCalledTimes(1)
+
+    storeSessions = [
+      meta({ machineId: asMachineId('target'), status: 'live', attachKinds: ['engine'] }),
+    ]
+    await act(async () => {
+      renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />)
+    })
+    await flush()
+    expect(mountSessionMock).toHaveBeenCalledTimes(2)
+    expect(mountSessionMock.mock.calls[1]?.[1]).toMatchObject({ active: mode === 'native' })
   })
 
   it('balances terminal and transcript resources through a StrictMode probe cycle', async () => {
