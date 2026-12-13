@@ -199,8 +199,10 @@ export function createPoolWorkActions(
       beginSwitch({ sessionId: asSessionId(target), issueId })
   }
   const selectIssue = (id: string, paneSession?: SessionId): boolean => {
-    const clicked = sidebarView(pool).row(id)
-    if (clicked === undefined || clicked === LOADING) return false
+    // Navigation needs identity, membership and a saved layout. Presentation
+    // rollups can still be loading while those addressed records are ready.
+    const clicked = omitGone(pool.row('issue', id)) as SliceIssue | typeof LOADING | undefined
+    if (clicked === undefined || clicked === LOADING || pool.issueObject(id).excluded) return false
     const mission = missions(pool)
     const rootId = mission.rootFor(id)
     if (rootId === undefined || rootId === LOADING) return false
@@ -255,16 +257,16 @@ export function createPoolWorkActions(
       const wasFolded = worklist.wasFoldedBeforeSelection(rootId)
       const changed = runtime.ui.navigateWorkspace({
         selectedIssueId: asIssueId(rootId),
-        ...(clicked.issue.worktreePath ? { selectedWorktree: clicked.issue.worktreePath } : {}),
+        ...(clicked.worktreePath ? { selectedWorktree: clicked.worktreePath } : {}),
         tabId: target,
         firstPane: true,
       })
       worklist.setFolded(wasFolded)
-      const commandKey = JSON.stringify([id, paneSession, clicked.issue.updatedAt])
+      const commandKey = JSON.stringify([id, paneSession, clicked.updatedAt])
       if (!changed && lastIssueNavigation === commandKey) return
       lastIssueNavigation = commandKey
       void commands.issues.markRead(id)
-      if (clicked.returnedFromDefer) void commands.issues.defer(id, null)
+      if (worklist.knownRow(id)?.returnedFromDefer) void commands.issues.defer(id, null)
       if (paneSession) void commands.sessions.markRead(paneSession)
     })
     focus(id)
