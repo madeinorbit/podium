@@ -6,6 +6,7 @@ import {
   issueUserStateRowId,
   layoutRowId,
   pinRowId,
+  subscriptionRowId,
   tabOrderRowId,
   userPreferencesRowId,
   workflowBindingRowId,
@@ -69,6 +70,14 @@ export function recordSurfaceInput(name: string, fixtures: ApiAloneFixtures): un
         ? {
             id: workflowBindingRowId('session', fixtures.mailAgentId),
             patch: { revisionId: fixtures.surface.workflowRevisionId },
+          }
+        : undefined
+    case 'records.subscription.edit':
+    case 'records.subscription.remove':
+      return fixtures.surface
+        ? {
+            id: subscriptionRowId('session', fixtures.mailAgentId, fixtures.surface.subscriptionId),
+            ...(name.endsWith('.edit') ? { patch: { enabled: false } } : {}),
           }
         : undefined
     case 'layout.set':

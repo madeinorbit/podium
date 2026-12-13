@@ -91,6 +91,11 @@ export interface ApiAloneFixtures {
     readonly questionIssueId: string
     readonly destructiveIssueIds: Readonly<Record<'archive' | 'close' | 'delete', string>>
     readonly moveIssueIds: { readonly target: string; readonly anchor: string }
+    readonly subscriptionId: string
+    readonly memoryFactIds: Readonly<
+      Record<'correct' | 'edit' | 'forget' | 'pin' | 'remove' | 'undo', string>
+    >
+    readonly memoryUndoEntryId: string
   }
 }
 

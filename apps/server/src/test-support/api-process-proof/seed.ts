@@ -4,6 +4,7 @@ import type { ApiAloneFixtures } from '../api-alone-inputs'
 
 type SurfaceFixtures = NonNullable<ApiAloneFixtures['surface']>
 type Advance = keyof SurfaceFixtures['workflowRuns']
+type MemoryTarget = keyof SurfaceFixtures['memoryFactIds']
 
 export async function seedSurfaceFixtures(options: {
   issueId: string
@@ -12,6 +13,7 @@ export async function seedSurfaceFixtures(options: {
   send(name: string, input: unknown, type?: 'mutation' | 'query'): Promise<ApiAloneAnswer>
   workflowRun(name: Advance, revisionId: string): Promise<{ id: string }>
   replyMessage(): Promise<string>
+  memoryFact(name: MemoryTarget): Promise<{ id: string; receiptEntryId: string | null }>
 }): Promise<SurfaceFixtures> {
   const call = async <T>(name: string, input: unknown, type: 'mutation' | 'query' = 'mutation') => {
     const answer = await options.send(name, input, type)
@@ -133,6 +135,22 @@ export async function seedSurfaceFixtures(options: {
     })
     moveIssueIds[role] = target.id
   }
+  const subscription = await call<{ id: string }>('issues.subscriptionAdd', {
+    event: 'issue.updated',
+    source: { kind: 'issue', ref: options.issueId },
+    subscriber: { kind: 'session', id: options.askingSessionId },
+    deliver: { notify: true },
+  })
+  // Each destructive memory command owns a fact, copied with the reference database.
+  // Undo also needs the actual receipt in the Concertmaster's chat.
+  const memoryFactIds = {} as Record<MemoryTarget, string>
+  let memoryUndoEntryId: string | null = null
+  for (const name of ['correct', 'edit', 'forget', 'pin', 'remove', 'undo'] as const) {
+    const fact = await options.memoryFact(name)
+    memoryFactIds[name] = fact.id
+    if (name === 'undo') memoryUndoEntryId = fact.receiptEntryId
+  }
+  if (!memoryUndoEntryId) throw new Error('the surface memory undo has no chat receipt')
   return {
     credentialId: credential.credentialId,
     workflowId: workflow.workflow.id,
@@ -149,5 +167,8 @@ export async function seedSurfaceFixtures(options: {
     questionIssueId: question.id,
     destructiveIssueIds,
     moveIssueIds,
+    subscriptionId: subscription.id,
+    memoryFactIds,
+    memoryUndoEntryId,
   }
 }

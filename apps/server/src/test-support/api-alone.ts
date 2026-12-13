@@ -1285,6 +1285,30 @@ export async function startApiAlone(
               held: false,
             })) as string
           },
+          memoryFact: async (name) => {
+            const answer = (await world.apiAlone(M, {
+              op: 'agent',
+              sessionId: name === 'undo' ? concertmasterId : mailAgentId,
+              call: {
+                kind: 'sync',
+                command: 'memory.write',
+                mutationId: `mut_api_proof_memory_seed_${name}`,
+                input: {
+                  text: `The ${name} fixture fact belongs only to the API process proof.`,
+                  tier: 'log',
+                },
+              },
+            })) as {
+              ok?: {
+                outcome?: string
+                result?: { fact?: { id?: string }; receiptEntryId?: string | null }
+              }
+            }
+            const fact = answer.ok?.result
+            if (answer.ok?.outcome !== 'applied' || !fact?.fact?.id)
+              throw new Error(`surface memory seed ${name}: ${JSON.stringify(answer)}`)
+            return { id: fact.fact.id, receiptEntryId: fact.receiptEntryId ?? null }
+          },
         })
       : undefined
 

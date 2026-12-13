@@ -206,6 +206,19 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
   if (name === 'memory.write') {
     return { text: 'The API proof fixture uses isolated state.', tier: 'log' }
   }
+  if (extra && (name === 'memory.correct' || name === 'memory.edit')) {
+    const operation = name === 'memory.correct' ? 'correct' : 'edit'
+    return {
+      factId: extra.memoryFactIds[operation],
+      text: `The ${operation} fixture fact now has its revised surface text.`,
+    }
+  }
+  if (extra && name === 'memory.forget') return { target: extra.memoryFactIds.forget }
+  if (extra && name === 'memory.pin') return { factId: extra.memoryFactIds.pin, pinned: true }
+  if (extra && name === 'memory.remove') return { factId: extra.memoryFactIds.remove }
+  if (extra && name === 'memory.undo') {
+    return { sessionId: fixtures.concertmasterId, entryId: extra.memoryUndoEntryId }
+  }
   if (name === 'effects.create') {
     return {
       id: 'eff_81690000-0000-4000-8000-000000000006',
@@ -831,7 +844,13 @@ function rowOf(
     case 'sync': {
       // These registrations expose only the relay. The existing private agent control
       // resolves its principal from the stored session; it does not pretend to be HTTP.
-      const agent = ['approvals.request', 'memory.write', 'offer.clear', 'offer.set'].includes(name)
+      const agent = [
+        'approvals.request',
+        'memory.write',
+        'memory.forget',
+        'offer.clear',
+        'offer.set',
+      ].includes(name)
         ? (fixtures: ApiAloneFixtures) =>
             name.startsWith('offer.') ? fixtures.columnSessionId : fixtures.mailAgentId
         : undefined
