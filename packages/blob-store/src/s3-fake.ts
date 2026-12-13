@@ -188,6 +188,7 @@ export class S3Fake {
     const method = request.method
     if (name === '') {
       if (method === 'GET' && query['list-type'] === '2') return this.list(query)
+      if (method === 'GET' && 'uploads' in query) return this.listUploads(query)
       return s3Error(501, 'NotImplemented', `${method} on the bucket`)
     }
     if (method === 'POST' && 'uploads' in query) return this.createUpload(name, headers)
@@ -344,6 +345,46 @@ export class S3Fake {
     return xml(
       200,
       `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>${this.bucket}</Name><Prefix>${xmlEscape(prefix)}</Prefix><KeyCount>${page.length}</KeyCount><MaxKeys>${pageSize}</MaxKeys><IsTruncated>${truncated}</IsTruncated>${contents}${next}</ListBucketResult>`,
+    )
+  }
+
+  /**
+   * `ListMultipartUploads`: the unfinished uploads under `prefix`, in (key, upload id) order,
+   * paged by `max-uploads` (capped by {@link S3FakeOptions.maxPageSize}) and the two markers.
+   */
+  private listUploads(query: Record<string, string>): Response {
+    const prefix = query.prefix ?? ''
+    const keyMarker = query['key-marker'] ?? ''
+    const idMarker = query['upload-id-marker'] ?? ''
+    const pageSize = Math.max(1, Math.min(Number(query['max-uploads'] ?? 1000), this.maxPageSize))
+    const all = [...this.uploads]
+      .map(([uploadId, upload]) => ({ uploadId, name: upload.name }))
+      .filter((upload) => upload.name.startsWith(prefix))
+      .sort((a, b) => compareNames(a.name, b.name) || compareNames(a.uploadId, b.uploadId))
+      .filter(
+        (upload) =>
+          keyMarker === '' ||
+          compareNames(upload.name, keyMarker) > 0 ||
+          (upload.name === keyMarker &&
+            idMarker !== '' &&
+            compareNames(upload.uploadId, idMarker) > 0),
+      )
+    const page = all.slice(0, pageSize)
+    const truncated = all.length > page.length
+    const last = page.at(-1)
+    const next =
+      truncated && last !== undefined
+        ? `<NextKeyMarker>${xmlEscape(last.name)}</NextKeyMarker><NextUploadIdMarker>${last.uploadId}</NextUploadIdMarker>`
+        : ''
+    const uploads = page
+      .map(
+        (upload) =>
+          `<Upload><Key>${xmlEscape(upload.name)}</Key><UploadId>${upload.uploadId}</UploadId><Initiated>${new Date(0).toISOString()}</Initiated></Upload>`,
+      )
+      .join('')
+    return xml(
+      200,
+      `<ListMultipartUploadsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Bucket>${this.bucket}</Bucket><Prefix>${xmlEscape(prefix)}</Prefix><MaxUploads>${pageSize}</MaxUploads><IsTruncated>${truncated}</IsTruncated>${next}${uploads}</ListMultipartUploadsResult>`,
     )
   }
 

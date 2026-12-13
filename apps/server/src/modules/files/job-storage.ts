@@ -28,6 +28,9 @@ export function bindFileJobStorage(
         head: source.head.bind(source),
         delete: source.delete.bind(source),
         list: source.list.bind(source),
+        ...(source.abortUnfinishedUploads
+          ? { abortUnfinishedUploads: source.abortUnfinishedUploads.bind(source) }
+          : {}),
         put: async (key, body, options) => {
           await scheduleFileAudit(database, workspace)
           return await source.put(key, body, options)

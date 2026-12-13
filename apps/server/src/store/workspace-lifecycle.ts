@@ -15,7 +15,7 @@
  */
 
 import type { WorkspaceId } from '@podium/model'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
@@ -54,6 +54,7 @@ export type LifecycleEvent =
   | 'deletion cancelled'
   | 'purge started'
   | 'purge finished'
+  | 'blobs removed'
 
 /** One suspension row, as a reader sees it. */
 export interface SuspensionRow {
@@ -126,6 +127,33 @@ const markPurgeStarted = preparedGlobal((db, t) =>
     .update(t.workspaceState)
     .set({ purgeStartedAt: P('at') })
     .where(eq(t.workspaceState.workspaceId, P('workspace')))
+    .prepare(),
+)
+
+/** The tombstone (POD-8495): the purge finished, its rows are gone. Set once. */
+const markDeleted = preparedGlobal((db, t) =>
+  db
+    .update(t.workspaceState)
+    .set({ deletedAt: P('at') })
+    .where(
+      and(eq(t.workspaceState.workspaceId, P('workspace')), isNull(t.workspaceState.deletedAt)),
+    )
+    .returning({ workspaceId: t.workspaceState.workspaceId })
+    .prepare(),
+)
+
+/** The workspace's files are deleted too (POD-8495). Set once. */
+const markBlobsRemoved = preparedGlobal((db, t) =>
+  db
+    .update(t.workspaceState)
+    .set({ blobsRemovedAt: P('at') })
+    .where(
+      and(
+        eq(t.workspaceState.workspaceId, P('workspace')),
+        isNull(t.workspaceState.blobsRemovedAt),
+      ),
+    )
+    .returning({ workspaceId: t.workspaceState.workspaceId })
     .prepare(),
 )
 
@@ -295,6 +323,16 @@ export class WorkspaceLifecycleStatements {
 
   async markPurgeStarted(workspace: WorkspaceId, at: number): Promise<void> {
     await markPurgeStarted(this.db).run({ workspace, at })
+  }
+
+  /** Set `workspace`'s `deleted_at`; true when this call set it. */
+  async markDeleted(workspace: WorkspaceId, at: number): Promise<boolean> {
+    return (await markDeleted(this.db).all({ workspace, at })).length > 0
+  }
+
+  /** Set `workspace`'s `blobs_removed_at`; true when this call set it. */
+  async markBlobsRemoved(workspace: WorkspaceId, at: number): Promise<boolean> {
+    return (await markBlobsRemoved(this.db).all({ workspace, at })).length > 0
   }
 
   async insertEvent(

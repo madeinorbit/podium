@@ -19,6 +19,7 @@ import {
   WORKSPACE,
 } from '../executor/sync-drizzle'
 import { withoutNul } from '../messages'
+import { PURGE_BATCH } from '../workspace-purge'
 import { onSqliteOnly, transcriptHeadline, tsqueryOf } from './search-pg'
 
 // Every query this repository runs, prepared once per store [POD-6147].
@@ -99,6 +100,36 @@ const keysWorkspaceColumn = prepared((db) =>
       db,
       sql`SELECT count(*) AS present FROM pragma_table_info('transcript_fts_keys')
       WHERE name = 'workspace_id'`,
+    ),
+  ),
+)
+
+/**
+ * THE PURGE'S BATCH (POD-8495): the workspace's transcript search rows, at most one purge batch at
+ * a time. On SQLite the FTS rows named by the first keys (FTS5 deletes return nothing, so the
+ * keys' delete counts them), then those keys; on Postgres the rows of `transcript_text`.
+ */
+// In the segment index's own order (its entries end with the rowid), so the two deletes of one
+// batch name the same keys with no sort.
+const PURGE_KEYS = sql`SELECT fts_rowid FROM transcript_fts_keys
+  WHERE workspace_id = ${WORKSPACE} ORDER BY machine_id, native_id, fts_rowid
+  LIMIT ${sql.raw(String(PURGE_BATCH))}`
+const purgeTranscriptRows = prepared((db) =>
+  dialectOf(db) === 'pg'
+    ? db.all<{ one: number }>(sql`DELETE FROM transcript_text
+      WHERE workspace_id = ${WORKSPACE} AND ctid = ANY(ARRAY(
+        SELECT ctid FROM transcript_text WHERE workspace_id = ${WORKSPACE}
+        LIMIT ${sql.raw(String(PURGE_BATCH))}))
+      RETURNING 1 AS one`)
+    : db.all<{ one: number }>(sql`DELETE FROM transcript_fts WHERE rowid IN (${PURGE_KEYS})`),
+)
+const purgeTranscriptKeys = prepared((db) =>
+  db.all<{ one: number }>(
+    sqliteOnly(
+      db,
+      sql`DELETE FROM transcript_fts_keys
+      WHERE workspace_id = ${WORKSPACE} AND fts_rowid IN (${PURGE_KEYS})
+      RETURNING 1 AS one`,
     ),
   ),
 )
@@ -562,6 +593,24 @@ export class TranscriptIndexRepository {
       if (this.available) await this.deleteSegmentRows(machineId, nativeId)
       await setSegmentIndexedBytes(this.db).run({ machineId, nativeId, indexedBytes: 0 })
     })
+  }
+
+  /**
+   * One batch of the workspace's transcript search rows and their keys, for the purge
+   * (POD-8495); the caller holds the transaction. How many went; 0 once none is left, and on a
+   * SQLite store whose search index was never made.
+   */
+  async purgeBatch(): Promise<number> {
+    if (this.pg) return (await executeRaw(purgeTranscriptRows(this.db))).length
+    const [keys] = await executeRaw(keysWorkspaceColumn(this.db))
+    if (Number(keys?.present ?? 0) === 0) return 0
+    await executeRaw(purgeTranscriptRows(this.db))
+    return (await executeRaw(purgeTranscriptKeys(this.db))).length
+  }
+
+  /** The table {@link purgeBatch} counts its rows in: the keys on SQLite, the rows on Postgres. */
+  get purgedTable(): 'transcript_fts_keys' | 'transcript_text' {
+    return this.pg ? 'transcript_text' : 'transcript_fts_keys'
   }
 
   /** One segment's FTS rows and their keys; the caller holds the transaction. */

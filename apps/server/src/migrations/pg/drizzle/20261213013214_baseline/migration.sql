@@ -1992,6 +1992,7 @@ CREATE TABLE "workspace_state" (
 	"created_at" bigint NOT NULL,
 	"deleted_at" bigint,
 	"purge_started_at" bigint,
+	"blobs_removed_at" bigint,
 	CONSTRAINT "workspace_state_pk" PRIMARY KEY("workspace_id")
 );
 --> statement-breakpoint

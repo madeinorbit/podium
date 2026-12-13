@@ -369,6 +369,7 @@
     "apps/server/src/modules/workflows/advance-receipts.test.ts": "Workflow advance receipts must be text Postgres stores: their NUL-joined key failed every advance with a mutation id there (POD-8664).",
     "apps/server/src/modules/workflows/multi-user.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/workflows/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/workspace-purge/purge-job.test.ts": "The workspace purge (POD-8495) deletes a workspace's rows table by table on the shared database and must leave the other workspace whole on both store engines.",
     "apps/server/src/operator-routes.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/relay.model-catalog.test.ts": "Saved model reports publish USE-level machine access records and survive server restart on both engines (POD-8008).",
     "apps/server/src/repo-registry.test.ts": "Registration writes and their machine setting revisions run on both engines.",

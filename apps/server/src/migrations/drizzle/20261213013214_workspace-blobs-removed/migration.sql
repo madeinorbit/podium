@@ -1,0 +1,1 @@
+ALTER TABLE `workspace_state` ADD `blobs_removed_at` integer;

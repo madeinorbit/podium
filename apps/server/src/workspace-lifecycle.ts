@@ -148,6 +148,8 @@ export type LifecycleRefusalCode =
   | 'workspace_not_provisioned'
   | 'suspension_invalid'
   | 'suspension_deleting'
+  /** The id is a purged workspace's tombstone (POD-8495): it is never provisioned again. */
+  | 'workspace_deleted'
 
 /** A change the lifecycle refuses, in words for the caller. Nothing was written. */
 export class LifecycleRefusal extends Error {
@@ -243,6 +245,15 @@ export class WorkspaceLifecycle {
   async provision(id: WorkspaceId, by = 'service'): Promise<void> {
     const queries = this.database.queries
     await queries.createOrJoinTransaction(async () => {
+      // A purged workspace's id is its tombstone (POD-8495): provisioning it again would mint a
+      // new feed row for an id whose history says it was deleted.
+      const [known] = (await this.statements.states([id])).values()
+      if (known !== undefined && known.deletedAt !== null) {
+        throw new LifecycleRefusal(
+          'workspace_deleted',
+          `workspace ${id} was deleted; its id is never provisioned again.`,
+        )
+      }
       const at = this.clock()
       await provisionWorkspaceFeed(queries.db).run({
         workspaceId: id,
@@ -431,6 +442,44 @@ export class WorkspaceLifecycle {
       return true
     })
     return result
+  }
+
+  /**
+   * THE PURGE'S LAST WRITE (POD-8495 step 6): `deleted_at` and the `purge finished` event with its
+   * detail. Called inside the purge's own system write, in the transaction that deletes the
+   * workspace's feed row, so the tombstone and the end of its data commit together. False when
+   * `deleted_at` was already set (a repeat), and then nothing is written.
+   */
+  async markPurged(id: WorkspaceId, detail: string): Promise<boolean> {
+    return await this.inSystemWrite(id, async () => {
+      const at = this.clock()
+      if (!(await this.statements.markDeleted(id, at))) return false
+      await this.event(id, {
+        event: 'purge finished',
+        at,
+        by: 'purge',
+        kind: 'deletion',
+        level: 'deleting',
+        detail,
+      })
+      return true
+    })
+  }
+
+  /**
+   * The deleted workspace's files are gone too (POD-8495, `workspace.purge-blobs`):
+   * `blobs_removed_at` and the `blobs removed` event, in a GLOBAL transaction (the workspace has
+   * no feed row to lock any more). False when it was already set, and nothing is written.
+   */
+  async markBlobsRemoved(id: WorkspaceId, detail: string): Promise<boolean> {
+    let changed = false
+    await this.database.queries.createOrJoinTransaction(async () => {
+      const at = this.clock()
+      if (!(await this.statements.markBlobsRemoved(id, at))) return
+      await this.event(id, { event: 'blobs removed', at, by: 'purge', detail })
+      changed = true
+    })
+    return changed
   }
 
   private cancellableDeletion(id: WorkspaceId, state: StoredWorkspaceState) {

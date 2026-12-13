@@ -102,6 +102,14 @@ export interface BlobStore {
   copy(from: BlobKey, to: BlobKey, opts?: BlobCopyOptions): Promise<void>
   /** The adapter honours `ifAbsent` and `ifMatch`. */
   readonly conditionalWrites: boolean
+  /**
+   * Abort every upload of the workspace that was begun and never completed, and answer how many
+   * (POD-8495). An object store keeps the parts of an unfinished multipart upload, unlisted, until
+   * it is aborted (S3's ListObjectsV2 never shows them), so deleting a workspace's files needs
+   * this beside `list` and `delete`. An adapter whose puts leave nothing unfinished behind (local
+   * disk, memory) has none; a wrapper around a store must pass it on.
+   */
+  abortUnfinishedUploads?(): Promise<number>
 }
 
 export interface BlobStorage {

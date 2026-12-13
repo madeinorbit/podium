@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "5356b473-290b-4d32-8cc0-29a0567b77e9",
+  "id": "fc03e1ae-639a-4c6b-8b17-35e92c80b40a",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -18903,6 +18903,19 @@
       "generated": null,
       "identity": null,
       "name": "purge_started_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "workspace_state"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "blobs_removed_at",
       "entityType": "columns",
       "schema": "public",
       "table": "workspace_state"

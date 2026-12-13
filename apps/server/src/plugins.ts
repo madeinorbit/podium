@@ -189,6 +189,15 @@ export interface PodiumPlugin {
    * each field wins. A call that throws refuses the action with `limits_unavailable`.
    */
   workspaceLimits?(workspaceId: WorkspaceId): Promise<WorkspaceLimits | null>
+  /**
+   * A deleted workspace's rows are gone from this server's database (POD-8495): the purge job
+   * calls this, in the background worker, after its last row batch and before it writes the
+   * tombstone, and waits for it. The platform deletes its own rows of the workspace here
+   * (POD-8497). It must be safe to call again: a purge that is retried calls it again. A hook
+   * that throws fails the purge's run, which is retried with backoff; the purge never finishes
+   * without it.
+   */
+  onWorkspacePurged?(workspaceId: WorkspaceId): Promise<void>
 }
 
 /** A server failure safe to send to an error tracker. `stack` contains frames only. */

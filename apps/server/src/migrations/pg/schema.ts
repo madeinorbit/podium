@@ -4101,6 +4101,7 @@ export const workspaceState = pgTable(
     createdAt: int8('created_at').notNull().$type<SqliteRow<'workspaceState'>['createdAt']>(),
     deletedAt: int8('deleted_at').$type<SqliteRow<'workspaceState'>['deletedAt']>(),
     purgeStartedAt: int8('purge_started_at').$type<SqliteRow<'workspaceState'>['purgeStartedAt']>(),
+    blobsRemovedAt: int8('blobs_removed_at').$type<SqliteRow<'workspaceState'>['blobsRemovedAt']>(),
   },
   (table) => [primaryKey({ name: 'workspace_state_pk', columns: [table.workspaceId] })],
 )

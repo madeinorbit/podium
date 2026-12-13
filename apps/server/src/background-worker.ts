@@ -1,6 +1,7 @@
 import type { BlobStorage, PortableStateWriteFence } from '@podium/blob-store'
 import { createServerFileStorage } from './file-storage'
 import { bindFileJobStorage } from './modules/files/job-storage'
+import { assertFileDelayCoversSignedUrls } from './modules/files/signed-url-lifetime'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 /**
  * THE BACKGROUND WORKER PROCESS (POD-7291; POD-6954 design 4.7).
@@ -64,6 +65,7 @@ import { LogIngestService } from './modules/logs/service'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { bindWorkspacePurge } from './modules/workspace-purge/purge-job'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import type { PodiumPlugin } from './plugins'
 import { ProcessRuntimeHealth } from './runtime-health'
@@ -185,6 +187,8 @@ async function bootBackgroundWorker(
 ): Promise<BackgroundWorker> {
   const { loadConfig } = await import('@podium/runtime/config')
   const config = loadConfig()
+  // A deleted workspace's files must outlive every signed URL issued for them (POD-8495).
+  assertFileDelayCoversSignedUrls(process.env)
   await loadServerJobKinds(config)
   const kinds = loadPluginJobKinds(options.plugins, options.runner?.kinds)
   // AS ITS PARENT OPENS IT (POD-8092): a SQLite file holds the self-hosted workspace, whose
@@ -232,6 +236,8 @@ async function bootBackgroundWorker(
         ) === 'on',
     )
   }
+  // The purge's platform hook (POD-8495): the hosted root's plugins, none when self-hosted.
+  bindWorkspacePurge(database, { plugins: options.plugins ?? [] })
   await database.localWakeUps?.start()
   // Each workspace's store is composed on its first job and released once its jobs are done
   // (POD-8296): the child writes records as the server does, and holds nothing for a workspace

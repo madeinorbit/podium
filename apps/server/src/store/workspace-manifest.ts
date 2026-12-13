@@ -712,6 +712,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     },
   ],
   [
+    'apps/server/src/store/workspace-purge.ts',
+    {
+      reason:
+        "the workspace purge (POD-8495): a deleted workspace's rows of the install tables jobs, member_window_presence and workspace_usage, each statement binding the workspace id; its workspace tables go through the workspace's own handle",
+    },
+  ],
+  [
     'apps/server/src/store/server-secrets.ts',
     {
       reason:

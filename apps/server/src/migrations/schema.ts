@@ -4931,6 +4931,11 @@ export const workspaceState = sqliteTable(
     deletedAt: integer('deleted_at'),
     /** When the purge began (POD-8495). */
     purgeStartedAt: integer('purge_started_at'),
+    /**
+     * When the workspace's files were deleted (POD-8495): one backup retention window after the
+     * purge, by the `workspace.purge-blobs` job. Null until then.
+     */
+    blobsRemovedAt: integer('blobs_removed_at'),
   },
   (table) => [primaryKey({ columns: [table.workspaceId], name: 'workspace_state_pk' })],
 )

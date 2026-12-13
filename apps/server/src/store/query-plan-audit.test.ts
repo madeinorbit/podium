@@ -294,6 +294,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "Retires one write's own change capture (POD-7100): sync_capture holds only the rows the open transaction captured since its last drain and is empty outside a write; the rows above the mark are found by the id range and their distinct kinds sorted in a temporary tree, a few per offline write.",
   ],
   [
+    'apps/server/src/store/workspace-purge.ts:discardCaptureRows',
+    "The workspace purge's own change capture (POD-8495): sync_capture holds only the rows the open transaction captured, here one purge batch's deletes, and is empty outside a write; the purge discards them all before its batch commits. Runs only in a deleted workspace's purge.",
+  ],
+  [
     'apps/server/src/store/issues.ts:issuesOfLabels',
     "The change capture's mapping of renamed labels to the issues carrying them (POD-6920): found through idx_issue_labels_label_id, the distinct issue ids sorted in a temporary tree, a few per label; a label rename is rare.",
   ],
@@ -900,9 +904,35 @@ function tablesInPlan(entry: AuditedStatement): string[] {
 }
 
 /** The list entry for a statement: by `key [shape]` first, then by `key`. */
+/**
+ * THE WORKSPACE PURGE'S BATCHES (POD-8495): a deleted workspace's rows go 5,000 at a time,
+ * each batch `DELETE … WHERE workspace_id = ? AND (<key>) IN (SELECT <key> … WHERE
+ * workspace_id = ? LIMIT 5000)`. The delete seeks every row by its full key; the subquery walks
+ * the workspace's key prefix and its LIMIT stops it at the batch, so a picture that reads
+ * workspace_id as low-selectivity flags a walk the statement never makes in full. The purge
+ * deletes the whole workspace, so reading its rows is the work itself. Only a deleted
+ * workspace's purge job runs them. Listed apart because the default picture does not flag them
+ * (the large-statistics test keeps each entry live).
+ */
+const WHOLE_WORKSPACE_DELETES: ReadonlyMap<string, string> = new Map(
+  [
+    'apps/server/src/store/workspace-purge.ts:purgeBatch',
+    'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
+    'apps/server/src/store/conversations/transcript-index.ts:purgeTranscriptRows',
+    'apps/server/src/store/conversations/transcript-index.ts:purgeTranscriptKeys',
+  ].map((key) => [
+    key,
+    "The workspace purge's bounded batch (POD-8495): the LIMIT 5000 subquery walks the deleted workspace's key prefix and stops at the batch, the delete seeks each row by its key.",
+  ]),
+)
+
 function listEntry(entry: AuditedStatement): string | undefined {
   for (const name of [`${entry.key} [${String(entry.shape)}]`, entry.key]) {
-    const found = ALLOWLIST.get(name) ?? WHOLE_TABLE_READS.get(name) ?? SHAPE_DEBT.get(name)
+    const found =
+      ALLOWLIST.get(name) ??
+      WHOLE_TABLE_READS.get(name) ??
+      SHAPE_DEBT.get(name) ??
+      WHOLE_WORKSPACE_DELETES.get(name)
     if (found !== undefined) return found
   }
   return undefined
@@ -1334,6 +1364,16 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
     // id order.
     writeStatistics(database, analysedAt(1_000_000))
     expect(unexplained()).toEqual([])
+    // The purge's batches are listed for this picture: each still walks under it.
+    {
+      const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+      const walking = new Set(
+        auditDefinitions(keyed)
+          .audited.filter((entry) => entry.findings.length > 0)
+          .map((entry) => entry.key),
+      )
+      expect([...WHOLE_WORKSPACE_DELETES.keys()].filter((key) => !walking.has(key))).toEqual([])
+    }
     // Keep statistics-only explanations live, and limit them to sorts, never scans.
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const sortKeys = new Set(
@@ -1912,6 +1952,8 @@ describe('POD-7034 — every statement under the operator statistics', () => {
    * scan the same statement takes at 512 ids.
    */
   const OPERATOR_PLANS: ReadonlyMap<string, string> = new Map<string, string>([
+    // The workspace purge's bounded batches (POD-8495): see WHOLE_WORKSPACE_DELETES.
+    ...WHOLE_WORKSPACE_DELETES,
     [
       'apps/server/src/store/sessions.ts:readAtOfUser',
       "One person's read times of every session: on a server with one member every row is theirs, so the scan reads the rows the seek on the (user_id, session_id) key would; with more members the statistics give fewer rows a person and it seeks.",

@@ -29,6 +29,7 @@ import { auditedCollectionShapes } from '../store/collections'
 import { shapeOf } from '../store/executor/sync-drizzle'
 import { type IssueListingShape, listingKey } from '../store/issue-listings'
 import { LEGACY_WORKTREE_MIGRATION, WORKTREE_END_COLUMNS } from '../store/issues'
+import { purgeList, SELF_REFERENCE_COLUMNS } from '../store/workspace-purge'
 import { issueRowFixture } from './issue-row'
 import {
   censusScope,
@@ -118,6 +119,10 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
     ),
   ],
   ['apps/server/src/store/pending-uploads.ts:deleteUploadBatch', SIZES],
+  // The workspace purge (POD-8495): one delete a table it batches through, one clear a table
+  // that references itself.
+  ['apps/server/src/store/workspace-purge.ts:purgeBatch', purgeList()],
+  ['apps/server/src/store/workspace-purge.ts:clearSelfReferences', SELF_REFERENCE_COLUMNS],
   ['apps/server/src/store/settings.ts:modelCatalogValues', SIZES],
   ['apps/server/src/store/quota-history.ts:readings', SIZES],
   // The collection fetch (POD-7085): every shape the record declarations can ask.

@@ -153,6 +153,7 @@ import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import { blobDeletionsFor } from './modules/files/delete-blobs-later'
 import { bindFileJobStorage } from './modules/files/job-storage'
+import { assertFileDelayCoversSignedUrls } from './modules/files/signed-url-lifetime'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
 import type { JobRunner } from './modules/jobs/runner'
 import { scheduleJob } from './modules/jobs/schedule'
@@ -862,6 +863,8 @@ async function bootServer(
   if (rehearsal && (!['127.0.0.1', '::1'].includes(host) || process.env.PODIUM_CONNECT !== 'off')) {
     throw new Error('PODIUM_REHEARSAL requires loopback and PODIUM_CONNECT=off')
   }
+  // A deleted workspace's files must outlive every signed URL issued for them (POD-8495).
+  assertFileDelayCoversSignedUrls(process.env)
   const configuredProxyHops = resolveTrustedProxyHops(opts.trustedProxyHops, process.env, host)
   if (
     !Number.isSafeInteger(configuredProxyHops) ||

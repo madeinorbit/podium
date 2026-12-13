@@ -99,6 +99,32 @@ function sqlOf(built: unknown, depth = 0): string[] {
 const PENDING_CAPTURE: ReadonlyMap<string, { readonly task: string; readonly writes: number }> =
   new Map()
 
+/**
+ * Definitions whose plain writes on source tables are deliberate, each with why; never a capture
+ * form and never counted. Only the workspace purge (POD-8495): it deletes a deleted workspace's
+ * rows after every client app of it was drained, and its change log (`changes`), kinds and feed
+ * row go in the same purge, so no reader is left for a captured change, and the sessions whose
+ * asks_user flag an input write would keep go too.
+ */
+const PLAIN_BY_DESIGN: ReadonlyMap<string, string> = new Map(
+  [
+    'apps/server/src/store/workspace-purge.ts:purgeBatch',
+    'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
+  ].map((key) => [
+    key,
+    "The workspace purge (POD-8495) deletes a deleted workspace's rows together with its change log and feed: no reader is left for a captured change.",
+  ]),
+)
+
+/** {@link uncapturedOf} less {@link PLAIN_BY_DESIGN}, and the listed keys it still finds. */
+function withoutPlainByDesign(found: Map<string, string[]>): {
+  readonly rest: Map<string, string[]>
+  readonly listed: ReadonlySet<string>
+} {
+  const rest = new Map([...found].filter(([key]) => !PLAIN_BY_DESIGN.has(key)))
+  return { rest, listed: new Set([...found.keys()].filter((key) => PLAIN_BY_DESIGN.has(key))) }
+}
+
 /** One definition's plain writes on source tables, as the census reports them. */
 function uncapturedOf(
   keyed: readonly Pick<KeyedDefinition, 'key' | 'definition'>[],
@@ -180,7 +206,9 @@ describe('the write census (design 2.5)', () => {
   })
 
   it('finds a capture form for every Postgres write on a source table, less the pending ones', () => {
-    const found = uncapturedOf(keyed)
+    const { rest: found, listed } = withoutPlainByDesign(uncapturedOf(keyed))
+    // No stale entry: each listed definition still makes plain writes.
+    expect([...PLAIN_BY_DESIGN.keys()].filter((key) => !listed.has(key))).toEqual([])
     const byFile = new Map<string, number>()
     for (const [key, lines] of found)
       byFile.set(fileOf(key), (byFile.get(fileOf(key)) ?? 0) + lines.length)
@@ -206,7 +234,9 @@ describe('the write census (design 2.5)', () => {
 
   it('maintains asks_user in every Postgres definition that writes a trigger input', () => {
     expect([
-      ...uncapturedOf(keyed, (text) => unmaintainedAskingWrites(text, renderedWrites(text))),
+      ...withoutPlainByDesign(
+        uncapturedOf(keyed, (text) => unmaintainedAskingWrites(text, renderedWrites(text))),
+      ).rest,
     ]).toEqual([])
     // No current FK cascades into a watched input. Refuse a new one until its
     // post-cascade image is included, instead of silently leaving a stale flag.

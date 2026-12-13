@@ -21,6 +21,8 @@ const MINT_MODULE = `${SERVER_SRC}/store/executor/transaction-context`
 const SYSTEM_WRITE_IMPORTERS: Record<string, string> = {
   'apps/server/src/modules/usage/measure-job.ts':
     'usage.measure must commit install-owned accounting while its workspace is suspended; blob listing and row estimation stay outside the transaction (POD-8505)',
+  'apps/server/src/modules/workspace-purge/purge-job.ts':
+    "workspace.purge deletes a workspace at level 'deleting': its batches, its vault step and its last transaction are system writes, run by the purge job only (POD-8495)",
   'apps/server/src/workspace-lifecycle.test.ts':
     "proves a system write passes a suspended workspace's lock",
 }

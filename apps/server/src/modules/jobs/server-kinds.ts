@@ -53,4 +53,7 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
 
   // Sealing stored secrets still in plain text (POD-8454).
   await import('../credentials/secrets-seal-job')
+
+  // A deleted workspace's purge and, a retention window later, its files (POD-8495).
+  await import('../workspace-purge/purge-job')
 }

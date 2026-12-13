@@ -203,6 +203,19 @@ const MIN_MAX_SEEK =
   "entry at that end of the workspace's index range (a Limit 1 over the index), so it reads " +
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  ...[
+    'apps/server/src/store/workspace-purge.ts:purgeBatch',
+    'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
+    'apps/server/src/store/workspace-purge.ts:purgeJobsBatch',
+    'apps/server/src/store/workspace-purge.ts:purgeWindowsBatch',
+    'apps/server/src/store/conversations/transcript-index.ts:purgeTranscriptRows',
+  ].map(
+    (key) =>
+      [
+        key,
+        "The workspace purge's bounded batch (POD-8495): the subquery reads the ctids of at most 5,000 of a deleted workspace's rows (the workspace's key range, or where that workspace is most of the table a sequential scan with the workspace filter), and its LIMIT stops it there; the statement then fetches each row by its ctid. The purge deletes the whole workspace, so reading its rows is the work itself. Only a deleted workspace's purge job runs it.",
+      ] as const,
+  ),
   [
     'apps/server/src/store/session-tool-tokens.ts:deleteAllTokens',
     "A vault reset only (POD-8454): it deletes the key every session tool token is derived from, so it deletes all of the workspace's tokens with it. An operator action, never on a request path.",
