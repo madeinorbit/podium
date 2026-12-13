@@ -39,7 +39,11 @@ function required<T>(value: T | null | undefined, what: string): T {
 
 it('hands a live worktree session and its transcript to a fresh independent daemon', async () => {
   saveConfig({ mode: 'all-in-one', features: { 'session-handoff': true } })
-  const server = await startServer()
+  // Integration tests suppress the feed process by default. A real browser
+  // needs it to finish cold sync and follow the session's placement changes.
+  const server = await startServer({
+    syncChild: process.env.PODIUM_E2E_HANDOFF_BROWSER === '1' ? 'child' : 'off',
+  })
   const { sessionStore: store, live, issues, services } = server.registry
   const sourceId = asMachineId(readOrCreateLocalMachineId())
   const owner = await firstAdminMemberId(store)
