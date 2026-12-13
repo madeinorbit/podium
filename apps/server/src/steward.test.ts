@@ -448,8 +448,9 @@ describe('StewardService cursor', () => {
       subject: 'iss_live',
       repoPath: '/r',
     })
-    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
-    expect(await store.events.getStewardState('cursor')).toBe(String(liveEvent))
+    // A job's poll returns its advance; the job writes it with its finish (POD-8659).
+    expect(await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })).toBe(liveEvent)
+    expect(await store.events.getStewardState('cursor')).toBe(String(darkHead))
   })
 
   it('bounds later janitor catch-up without changing ordinary steward polls', async () => {
@@ -470,10 +471,13 @@ describe('StewardService cursor', () => {
     }
     const listSpy = vi.spyOn(store.events, 'listEventsSince')
 
-    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
+    const through = await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
 
     expect(listSpy).toHaveBeenLastCalledWith(0, { limit: STEWARD_EVENT_LIMIT })
-    expect(await store.events.getStewardState('cursor')).toBe(String(ids[STEWARD_EVENT_LIMIT - 1]))
+    expect(through).toBe(ids[STEWARD_EVENT_LIMIT - 1])
+    // The job writes a job poll's advance in its finish transaction (POD-8659).
+    expect(await store.events.getStewardState('cursor')).toBe('0')
+    await store.events.setStewardState('cursor', String(through))
     await steward.tick()
     expect(listSpy).toHaveBeenLastCalledWith(ids[STEWARD_EVENT_LIMIT - 1], undefined)
     expect(await store.events.getStewardState('cursor')).toBe(String(ids.at(-1)))
@@ -1878,7 +1882,9 @@ describe('StewardService stored subscriptions (Phase B)', () => {
       ),
     )
     await issues.crud.close(issues.reports.store.serverWriter, x.id)
-    await expect(steward.tick()).resolves.toBeUndefined()
+    const through = await steward.tick()
+    expect(through).toBeDefined()
+    expect(await store.events.getStewardState('cursor')).toBe(String(through))
     expect(await store.events.listEventsSince(0, { kinds: ['steward.notify'] })).toHaveLength(1)
   })
 })
@@ -2015,13 +2021,13 @@ describe('StewardService ack fallback (#237)', () => {
 
   it('is inert without the seam (unwired deployments)', async () => {
     const h = await harness()
-    await h.store.events.appendEvent({
+    const phase = await h.store.events.appendEvent({
       ts: T,
       kind: 'session.phase',
       subject: 's9',
       payload: { phase: 'errored' },
     })
-    await expect(h.steward.tick()).resolves.toBeUndefined()
+    await expect(h.steward.tick()).resolves.toBe(phase)
   })
 })
 
