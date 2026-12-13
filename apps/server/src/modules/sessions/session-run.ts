@@ -478,17 +478,23 @@ export class SessionRun {
       if (wish.firstStart) {
         return await this.prepareFirstStart(session, wish, wish.firstStart, fresh)
       }
+      // ROW, NOT FOLLOWER (POD-8667, as `requestFor`): a stop parks the row by a row statement
+      // (`stop-rows.ts`), and the resident copy learns it only at the follower's next pass. A
+      // copy still `live` would hand a parked session over as an attach to a process the stop
+      // ended, with no `starting` write, so its bind would leave the row parked. The status this
+      // run starts from is the row's, read above in this transaction.
+      const status = row.status as Session['status']
       if (wish.replace) {
         // A restart is of a running process. A row parked or starting since it was asked for
         // starts on the credential it names at its next start; nothing is stopped here.
-        if (session.status !== 'live') {
+        if (status !== 'live') {
           throw new PrepareRefusal('not-running')
         }
-      } else if (!parked(session.status)) {
+      } else if (!parked(status)) {
         return {
           sessionId,
           wish,
-          setup: this.attachOnlySetup(session),
+          setup: this.attachOnlySetup(session, status),
         }
       }
       if (session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
@@ -607,7 +613,7 @@ export class SessionRun {
         ...(workFolder ? { workFolder } : {}),
         ...(issueWorktree ? { issueWorktree } : {}),
         ...(conversation ? { conversation } : {}),
-        priorStatus: session.status,
+        priorStatus: status,
         ...(selection?.forced ? { forcedModel: selection.model } : {}),
       }
       const body: SessionRunCommandBody = { sessionId, wish, setup }
@@ -720,7 +726,10 @@ export class SessionRun {
   }
 
   /** The setup of a run for a row that is not parked: nothing is written or fenced. */
-  private attachOnlySetup(session: Session): SessionRunSetup {
+  private attachOnlySetup(
+    session: Session,
+    status: Session['status'] = session.status,
+  ): SessionRunSetup {
     return {
       spawn: {
         sessionId: session.sessionId,
@@ -731,7 +740,7 @@ export class SessionRun {
         ...(session.resume ? { resume: session.resume } : {}),
       },
       credential: { credentialId: session.credentialId ?? null },
-      priorStatus: session.status,
+      priorStatus: status,
       attachOnly: true,
     }
   }

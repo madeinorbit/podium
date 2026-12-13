@@ -717,6 +717,8 @@ describe('refusals at the hand-over', () => {
                   machineId: reason === 'session-moved' ? asMachineId('other-machine') : machineId,
                   archived: reason === 'session-archived',
                   cwd: '/project',
+                  // The hand-over decides on the row's status (POD-8667), parked here.
+                  status: 'hibernated',
                 },
         },
         users: { get: async () => (reason === 'not-allowed' ? undefined : {}) },

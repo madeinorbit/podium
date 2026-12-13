@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AgentRuntimeState, asMachineId, type SessionId } from '@podium/model'
+import type { ControlMessage, SessionRunCommandBody } from '@podium/protocol/daemon'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { ledgerFor } from '../ledger-composition'
 import { SessionRegistry } from '../live/relay'
@@ -25,7 +26,7 @@ import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
-import { runEnded } from '../test-support/session-run'
+import { nextRunCommand, runCommandsSent, runEnded } from '../test-support/session-run'
 
 const MACHINE = asMachineId('m-write-model')
 const root = mkdtempSync(join(tmpdir(), 'session-write-model-'))
@@ -445,6 +446,36 @@ describe('a resume by the machine process right after an api process stopped the
     })
     expect(answer).toMatchObject({ ok: true, requested: true })
     expect(await t.m.reg.live.sessions.sessionRun.openRun(t.id)).toBeDefined()
+  })
+
+  it('hands the run over as a start of the parked row, which the bind then makes live (POD-8667)', async () => {
+    const t = await twoProcesses('shell')
+    t.m.reg.sessionFollower.close()
+    await stopSessionRows(
+      { store: t.a.store, writer: t.a.writer, now: Date.now },
+      { sessionId: t.id },
+    )
+    expect(t.resident()!.status).toBe('live')
+    const frames = daemonFrames as ControlMessage[]
+    const before = runCommandsSent(frames, t.id).length
+    await t.m.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: t.id })
+    const command = await nextRunCommand(frames, t.id, { after: before })
+    // Decided on the row, not on the resident copy the follower has not dropped yet: a start
+    // (not an attach to a process the stop parked), and the status a failed start goes back to.
+    const setup = (command.body as SessionRunCommandBody).setup
+    expect(setup?.attachOnly).toBeUndefined()
+    expect(setup?.priorStatus).toBe('hibernated')
+    expect((await t.a.store.sessions.getSession(t.id))?.status).toBe('starting')
+    await t.m.reg.gateway.routeDaemonFrame(MACHINE, {
+      type: 'bind',
+      sessionId: t.id,
+      cmd: 'bash',
+      cwd: '/write-model',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+    })
+    await runEnded(t.m.reg, t.id)
+    expect((await t.a.store.sessions.getSession(t.id))?.status).toBe('live')
   })
 })
 
