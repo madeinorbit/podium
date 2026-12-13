@@ -1,7 +1,7 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { expect, it } from 'vitest'
 import { rowKeyOf } from '../../replica/disk-index'
-import { type IdbObjectStoreLike, requestAsPromise } from './idb'
+import { type IdbFactoryLike, type IdbObjectStoreLike, requestAsPromise } from './idb'
 import { readStoredEntities } from './read-rows'
 import type { StoredEntity } from './schema'
 
@@ -14,13 +14,13 @@ const row = (n: number, principal = 'alice', entity = 'issueProjection'): Stored
 })
 
 async function fixture(rows: StoredEntity[]) {
-  const factory = new IDBFactory()
+  const factory = new IDBFactory() as unknown as IdbFactoryLike
   const open = factory.open('bounded-reads', 1)
   open.onupgradeneeded = () => {
     open.result.createObjectStore('entities', { keyPath: ['principal', 'entity', 'entityId'] })
   }
   const db = await requestAsPromise(open)
-  const tx = db.transaction('entities', 'readwrite')
+  const tx = db.transaction(['entities'], 'readwrite')
   const done = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onabort = () => reject(tx.error)
@@ -29,18 +29,18 @@ async function fixture(rows: StoredEntity[]) {
   await done
   const counts = { points: 0, ranges: [] as number[] }
   const read = (keys: string[], ranges = true) => {
-    const store = db.transaction('entities', 'readonly').objectStore('entities')
+    const store = db.transaction(['entities'], 'readonly').objectStore('entities')
     const counted: IdbObjectStoreLike = {
       get(key) {
         counts.points++
-        return store.get(key as Parameters<typeof store.get>[0])
+        return store.get(key)
       },
       getAll(query, count) {
         counts.ranges.push(count!)
-        return store.getAll(query as IDBKeyRange, count)
+        return store.getAll(query, count)
       },
       put: (value) => store.put(value),
-      delete: (key) => store.delete(key as Parameters<typeof store.delete>[0]),
+      delete: (key) => store.delete(key),
       clear: () => store.clear(),
     }
     return readStoredEntities(counted, 'alice', keys, ranges ? IDBKeyRange : undefined)
