@@ -18,7 +18,12 @@ import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-ac
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
-import { runningSessionRuns, runStarted } from '../../test-support/session-run'
+import {
+  completeRun,
+  nextRunCommand,
+  runningSessionRuns,
+  runStarted,
+} from '../../test-support/session-run'
 import { appliedReply, envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import {
   disposeOracles,
@@ -27,6 +32,7 @@ import {
   stateMachineCommandMark,
   waitFor,
 } from './oracle-support'
+import { runCommandId } from './run-command'
 
 afterEach(() => disposeOracles())
 
@@ -309,6 +315,57 @@ describe('records.session.edit', () => {
     expect(
       refusal(await submit(o, editEnvelope(ghost, { desired: 'stopped' }, 1, 'ghost'))).kind,
     ).toBe('unauthorized')
+  })
+})
+
+describe('a run that ends after newer wishes (POD-8667)', () => {
+  it('acknowledges only the revision it served; the newer start gets a run of its own', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const { sessionId: id } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await completeRun(o.reg, o.machineId, o.daemon, await nextRunCommand(o.daemon, id))
+    await goLive(o, id)
+    appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-2'))
+    appliedReply(await editAndSettle(o, id, { desired: 'running' }, 2, 'start-3'))
+    // The daemon starts the run of revision 3 and binds; its result is late.
+    const served = await nextRunCommand(o.daemon, id, { after: 1 })
+    expect(served.id).toBe(runCommandId.forRevision(id, 3))
+    await o.reg.gateway.routeDaemonFrame(o.machineId, {
+      type: 'bind',
+      sessionId: id,
+      cmd: 'claude',
+      cwd: '/p',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
+    expect(await lifecycle(o, id)).toMatchObject({ status: 'live', observedRevision: 2 })
+    // A stop (its cancel of the open run asked for) and a resume, both before that result.
+    appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 3, 'stop-4'))
+    appliedReply(await editAndSettle(o, id, { desired: 'running' }, 4, 'start-5'))
+    expect(await lifecycle(o, id)).toMatchObject({
+      status: 'hibernated',
+      revision: 5,
+      observedRevision: 4,
+    })
+
+    await reportToServer(o.reg, o.machineId, 'machineCommandResult', {
+      epoch: served.epoch,
+      id: served.id,
+      state: 'succeeded',
+      result: { cwd: '/p' },
+    } as never)
+
+    // Revision 5 was not acted on by that run: it stays pending, and its own run is asked for.
+    expect(await lifecycle(o, id)).toMatchObject({
+      status: 'hibernated',
+      revision: 5,
+      observedRevision: 4,
+      failure: null,
+    })
+    const own = await nextRunCommand(o.daemon, id, { after: 2 })
+    expect(own.id).toBe(runCommandId.forRevision(id, 5))
+    await completeRun(o.reg, o.machineId, o.daemon, own)
+    await waitFor(async () => (await lifecycle(o, id)).observedRevision === 5, 'the run to end')
+    expect(await lifecycle(o, id)).toMatchObject({ status: 'live', revision: 5, failure: null })
   })
 })
 

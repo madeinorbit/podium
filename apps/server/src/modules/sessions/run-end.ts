@@ -354,7 +354,7 @@ async function writeEnd(
       payload: { code: -1, ...(row.spawnedBy ? { spawnedBy: row.spawnedBy } : {}) },
     })
   }
-  await acknowledge(store, scope, row, status, failure)
+  await acknowledge(store, scope, row, status, failure, body.wish.revision)
   if (status !== 'starting' && status !== 'live') {
     // The run did not leave the session running: a closed issue's worktree it was asked for may
     // be unused again (POD-7674). Asked here, after the row is as the end leaves it.
@@ -414,6 +414,12 @@ async function settlePlacedMove(
  * Acknowledge the desired-state revision the run served (`acknowledgeIfPending`): only a
  * `running` wish not yet observed, and only while the row is still at that revision. A failure
  * is recorded when the session is not running.
+ *
+ * A RUN THE CONTROLLER ASKED FOR SERVES ITS OWN REVISION (`wish.revision`, POD-8667). One that
+ * ends after newer wishes (a stop cancelled it, then a resume came while it was still open)
+ * acknowledges nothing: the newer `running` wish was not acted on yet, and the controller's pass
+ * after this end (`SessionRun.followUp`) acts on it. Other runs (a first start, a queued
+ * message's wake) name no revision and serve the row's pending one.
  */
 async function acknowledge(
   store: SessionStore,
@@ -421,10 +427,12 @@ async function acknowledge(
   row: SessionRow,
   status: SessionRow['status'],
   failure: string | undefined,
+  served: number | undefined,
 ): Promise<void> {
   const lifecycle = row.lifecycle
   if (lifecycle?.desired !== 'running') return
   if (lifecycle.revision <= lifecycle.observedRevision) return
+  if (served !== undefined && served !== lifecycle.revision) return
   const reason = status === 'live' ? undefined : failure
   await store.sessions.updateColumns(
     scope,
