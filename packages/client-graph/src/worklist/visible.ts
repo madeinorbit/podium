@@ -1638,6 +1638,37 @@ export class VisibleCollection {
   retain(): () => void {
     this.holds += 1
     runInAction(() => this.activate())
+    return this.releaseHold()
+  }
+
+  /** Warm startup files candidates between input turns before publishing the full list. */
+  async retainInBatches(yieldToHost: () => Promise<void>): Promise<() => void> {
+    this.holds += 1
+    const release = this.releaseHold()
+    try {
+      if (this.live) return release
+      this.live = true
+      const ids = this.stops.keys()
+      while (this.live) {
+        const batch: string[] = []
+        let ended = false
+        for (let at = 0; at < 32; at++) {
+          const next = ids.next()
+          if (next.done) { ended = true; break }
+          batch.push(next.value)
+        }
+        runInAction(() => this.startPending(() => batch))
+        if (ended) break
+        await yieldToHost()
+      }
+      return release
+    } catch (error) {
+      release()
+      throw error
+    }
+  }
+
+  private releaseHold(): () => void {
     let released = false
     return () => {
       if (released) return
@@ -1686,9 +1717,14 @@ export class VisibleCollection {
   private activate(): void {
     if (this.live) return
     this.live = true
+    this.startPending(() => this.stops.keys())
+  }
+
+  private startPending(ids: () => Iterable<string>): void {
     // untracked-read: worklist-activate
     sideStateUpkeep(() => {
-      for (const id of this.stops.keys()) this.stops.set(id, this.start(id))
+      for (const id of ids())
+        if (this.stops.get(id) === null) this.stops.set(id, this.start(id))
     })
   }
 

@@ -2,6 +2,7 @@ import { useUiValue } from '@podium/client-core/react'
 import { type IssueNavigationModel, planReorderKeys } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { LOADING } from '@podium/client-graph/loading'
+import { saveWorklistViewport } from '@podium/client-graph/host'
 import { myPreferences, pinnedIds } from '@podium/client-graph/per-user-records'
 import {
   compareStructural,
@@ -34,7 +35,7 @@ import {
 } from 'react'
 import { toast } from 'sonner'
 import { usePanelVisible } from '@/app/panel-visible'
-import { useWorklistPool } from '@/app/store-worklist-pool'
+import { useStartupWorklistPool, useWorklistPool } from '@/app/store-worklist-pool'
 import { ScreenRefreshMark } from '@/components/ScreenRefreshMark'
 import { MobilePromoCard } from '@/features/mobile-handoff/MobilePromoCard'
 import { PHONE_APP_IN_STORES } from '@/features/mobile-handoff/mobile-handoff'
@@ -93,6 +94,7 @@ import {
   ROW_LAYOUT_TRANSITION,
 } from './worklist-motion-tokens'
 import { WorklistWindow } from './worklist-window'
+import { StartupWorklist } from './StartupWorklist'
 
 type Slot = {
   id: string
@@ -160,7 +162,12 @@ const PoolEviction = observer(function PoolEviction({ pool }: { pool: MobxPool }
 /** The lane a slot belongs to, as the top switch names it. Pinned rows are open. */
 const laneOf = (slot: Slot): WorkLane => (slot.lane === 'pinned' ? 'open' : slot.lane)
 
-export const PoolSidebarUnified = observer(function PoolSidebarUnified(): JSX.Element {
+export function PoolSidebarUnified(): JSX.Element {
+  const startup = useStartupWorklistPool()
+  return startup ? <StartupWorklist {...startup} /> : <FullPoolSidebarUnified />
+}
+
+const FullPoolSidebarUnified = observer(function FullPoolSidebarUnified(): JSX.Element {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const pool = useWorklistPool()
   const state = usePoolLayoutState()
@@ -552,6 +559,17 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
   const bands = bandList
     .filter((band) => (lane === 'open' && !filtering) || band.rows.length > 0)
     .sort((a, b) => (order ? rank(order, a.key) - rank(order, b.key) : 0))
+  useEffect(() => {
+    if (!pool.ui || lane !== 'open' || filtering || quickFold || folderDrag) return
+    saveWorklistViewport(pool.ui, [
+      { key: 'pinned', ids: collapsed.has(PINNED_FOLD_KEY) ? [] : pinned.map((item) => item.value.id) },
+      ...bands.map((band) => ({
+        key: band.key,
+        ids: collapsed.has(band.foldKey) ? [] : band.rows
+          .filter((item) => item.phase !== 'exiting').map((item) => item.value.id),
+      })),
+    ])
+  }, [pool, lane, filtering, quickFold, folderDrag, collapsed, pinned, bands])
   const visibleKeys = bands.map((band) => band.key)
   const commitOrder = (visible: readonly string[], moved: string) => {
     const full = placeInFullOrder(pendingOrder ?? naturalOrder, visible, moved)

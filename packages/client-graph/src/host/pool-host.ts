@@ -12,12 +12,16 @@ import {
   preparePoolScreens,
   screenOptions,
 } from './screens'
+import { afterStartupPaint, yieldStartup } from './startup-scheduler'
+import { readWorklistViewport, type WorklistViewport } from './warm-worklist'
 
 export interface PoolHostOptions {
   /** The app's permanent pool screen list. */
   readonly screens: readonly PoolScreen[]
   /** Development builds keep weak references to retired pools for leak checks. */
   readonly dev: boolean
+  /** Web warm starts may publish a bounded viewport before the complete graph. */
+  readonly warmWorklist?: boolean
   /** App startup work before pool options are read.
    * Its stop runs first at teardown. */
   start?(runtime: ClientRuntime): (() => void) | void
@@ -36,6 +40,7 @@ export interface PoolHost {
   ): () => void
   /** null while the graph loads; a rebuild wakes existing readers. */
   usePool(): MobxPool | null
+  useStartupPool(): StartupPool | null
   /** The pool when called, for an action: subscribes the caller to nothing. */
   usePoolNow(): () => MobxPool | null
   /** A scalar reader over the pool for components outside observer trees. */
@@ -54,12 +59,20 @@ interface PoolSlot {
   error: Error | null
   listeners: Set<() => void>
   project: typeof createPoolProjection | null
+  ready: boolean
+  startup: StartupPool | null
+}
+
+export interface StartupPool {
+  readonly pool: MobxPool
+  readonly viewport: WorklistViewport
 }
 
 /** One pool per signed-in runtime for an app, loaded at runtime attachment. */
 export function createPoolHost({
   screens,
   dev,
+  warmWorklist = false,
   start,
   options: hostOptions,
 }: PoolHostOptions): PoolHost {
@@ -72,7 +85,7 @@ export function createPoolHost({
   function slotFor(runtime: object): PoolSlot {
     let slot = slots.get(runtime)
     if (slot === undefined) {
-      slot = { handle: null, error: null, listeners: new Set(), project: null }
+      slot = { handle: null, error: null, listeners: new Set(), project: null, ready: false, startup: null }
       slots.set(runtime, slot)
     }
     return slot
@@ -113,8 +126,11 @@ export function createPoolHost({
     const stopPrepared = preparePoolScreens(screens, runtime)
     const slot = slotFor(runtime)
     slot.error = null
+    slot.ready = false
+    slot.startup = null
     let disposed = false
     let stopScreens: (() => void) | undefined
+    let stopStartup: (() => void) | undefined
     const fail = (cause: unknown): void => {
       if (disposed) return
       slot.error = cause instanceof Error ? cause : new Error(String(cause))
@@ -131,10 +147,30 @@ export function createPoolHost({
           ...screenOptions(screens, runtime),
           ...hostOptions?.(runtime),
         }
+        const viewport = warmWorklist && runtime.ui.view === 'workspace'
+          ? readWorklistViewport(runtime.ui)
+          : undefined
+        if (viewport) options.startup = {
+          issueIds: viewport.sections.flatMap((section) => section.ids), yieldToHost: yieldStartup,
+        }
         slot.handle = createRuntimeWorklistPool(runtime, options)
-        stopScreens = attachPoolScreens(screens, runtime, slot.handle.pool, fail)
         slot.project = createPoolProjection
-        notify(slot)
+        const complete = () => {
+          if (disposed || !slot.handle) return
+          stopScreens = attachPoolScreens(screens, runtime, slot.handle.pool, fail)
+          slot.handle.startup?.release?.()
+          slot.startup = null
+          slot.ready = true
+          notify(slot)
+        }
+        if (viewport && slot.handle.startup) {
+          const handle = slot.handle
+          slot.startup = { pool: handle.pool, viewport }
+          notify(slot)
+          stopStartup = afterStartupPaint(async () => {
+            if (await handle.startup!.finish()) complete()
+          }, fail)
+        } else complete()
       })
       .catch(fail)
     const stopRuntime = runtime.onDispose?.(() => dispose()) ?? (() => {})
@@ -143,12 +179,15 @@ export function createPoolHost({
       disposed = true
       stopRuntime()
       stopStart()
+      stopStartup?.()
       stopScreens?.()
       stopPrepared()
       stopScreens = undefined
       const handle = slot.handle
       slot.handle = null
       slot.project = null
+      slot.ready = false
+      slot.startup = null
       slot.error = null
       if (handle !== null) {
         retire(handle.pool)
@@ -169,7 +208,19 @@ export function createPoolHost({
       },
       () => {
         if (slot.error !== null) throw slot.error
-        return slot.handle?.pool ?? null
+        return slot.ready ? (slot.handle?.pool ?? null) : null
+      },
+    )
+  }
+
+  function useStartupPool(): StartupPool | null {
+    const runtime = useClientRuntime()
+    const slot = slotFor(runtime)
+    return useSyncExternalStore(
+      (listener) => { slot.listeners.add(listener); return () => { slot.listeners.delete(listener) } },
+      () => {
+        if (slot.error !== null) throw slot.error
+        return slot.startup
       },
     )
   }
@@ -183,7 +234,7 @@ export function createPoolHost({
     const runtime = useClientRuntime()
     return useCallback(() => {
       const slot = slotFor(runtime)
-      return slot.error === null ? (slot.handle?.pool ?? null) : null
+      return slot.error === null && slot.ready ? (slot.handle?.pool ?? null) : null
     }, [runtime])
   }
 
@@ -227,7 +278,7 @@ export function createPoolHost({
     return useSyncExternalStore(active && view ? view.subscribe : emptySubscription, snapshot)
   }
 
-  return { attach, usePool, usePoolNow, usePoolProjection, survivors }
+  return { attach, usePool, useStartupPool, usePoolNow, usePoolProjection, survivors }
 }
 
 const emptySubscription = () => () => {}

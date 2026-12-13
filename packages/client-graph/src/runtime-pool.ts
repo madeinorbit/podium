@@ -5,7 +5,7 @@ import { asUserId, layoutRowId, matchesWhere, SIDEBAR_WHERE } from '@podium/mode
 import { Reaction, runInAction, untracked } from 'mobx'
 import { _observerFinalizationRegistry } from 'mobx-react-lite'
 import { DeadlineClock } from './clock'
-import { createWorklistPool, type WorklistPoolHandle } from './create'
+import { createWorklistPool, type PoolStartup, type WorklistPoolHandle } from './create'
 import { attachHeaderSource } from './header-source'
 import { issueSearch } from './issue-search'
 import { omitGone } from './lookup'
@@ -352,6 +352,7 @@ export function createRuntimeWorklistPool(
     preferences?: boolean
     settings?: boolean
     header?: boolean
+    startup?: PoolStartup
   } = {},
 ): WorklistPoolHandle & { readonly transactions: PoolTransactions } {
   const transactions = createRuntimeTransactions(runtime)
@@ -370,6 +371,8 @@ export function createRuntimeWorklistPool(
   let release: (() => void) | undefined
   let attached: WorklistPoolHandle
   let disposed = false
+  let stopWarmList: (() => void) | undefined
+  let finishAttach: () => void
   try {
     handle = createWorklistPool(
       {
@@ -390,80 +393,88 @@ export function createRuntimeWorklistPool(
         ...(runtime.fixtureClock ? { clock: new DeadlineClock(runtime.fixtureClock.now()) } : {}),
       },
       'worklist',
+      options.startup,
     )
     if (runtime.live) handle.pool.bindLive(runtime.live)
-    const pool = handle.pool
-    issueSearch(pool).bind((input) => runtime.api.issues.searchNormalized.query(input))
-    const principal = runtime.principal
-    let stopLayout: () => void = () => {}
-    if (runtime.layout && principal) {
-      const layout = runtime.layout
-      const readLayout = (key: string) => {
-        const model = pool.model('userLayout', layoutRowId(asUserId(principal.userId), key))
-        return model && typeof model !== 'symbol' && !('reason' in model) ? model.value : undefined
-      }
-      stopLayout = layout.attach(readLayout)
-      pool.bindLayout({
-        read: readLayout,
-        ready: (key) =>
-          typeof pool.model('userLayout', layoutRowId(asUserId(principal.userId), key)) !==
-          'symbol',
-        write: (key, value) => layout.set(key, value),
-      })
-    }
-    const disposePool = handle.dispose.bind(handle)
-    handle.dispose = () => {
-      stopLayout()
-      disposePool()
-    }
     handle.pool.bindUi(runtime.ui)
-    // This module loads behind the host's graph import. Register the screen
-    // companions before it publishes the pool; eager hooks acquire only types.
-    if (options.sessionPane) sessionPaneView(handle.pool)
-    if (options.shell) shellViews(handle.pool)
-    if (options.preferences || options.settings) {
-      if (!runtime.deviceState) throw new Error('Preferences require the existing runtime UI owner')
-      attachPreferenceSource(handle.pool, runtime.deviceState)
-    }
-    if (options.settings) {
-      const owner = { ui: runtime.ui, replica: runtime.replica }
-      if (owner.replica === undefined || owner.ui === undefined) {
-        throw new Error('Settings require the existing runtime replica and window owner')
-      }
-      // Machines and repositories come from the replica's records (POD-6644);
-      // the provider runtime owns the window field checked above.
-      attachSettingsSource(handle.pool, { ui: owner.ui, replica: owner.replica })
-    }
-    if (options.header)
-      stopHeader = attachHeaderSource(
-        handle.pool,
-        runtime as Parameters<typeof attachHeaderSource>[1],
-      )
-    const phasePool = handle.pool
-    stopSounds = runtime.attachSessionPhases?.(() => phasePool.sessionPhaseChanges.get())
-    if (runtime.fixtureClock) {
-      const stopClock = runtime.fixtureClock.subscribe((value) => handle!.pool.clock.advance(value))
-      const previousStop = stopSounds
-      stopSounds = () => {
-        stopClock()
-        previousStop?.()
-      }
-    }
-    // One action: the bind paints the starts queued before a reload, which
-    // place their task by this pool, and the log's launch watch first reads
-    // this pool's effects with the feed bound to judge them by.
     attached = handle
-    runInAction(() => {
-      release = runtime.attachPool(phasePool, () => dispose())
-      transactions.bind(rows)
-    })
-    handle.pool.attachTransactions(transactions, true)
-    stopWriter = attachRuntimeWriter(runtime, transactions)
+    const activeHandle = handle
+    finishAttach = () => {
+      const pool = activeHandle.pool
+      issueSearch(pool).bind((input) => runtime.api.issues.searchNormalized.query(input))
+      const principal = runtime.principal
+      let stopLayout: () => void = () => {}
+      if (runtime.layout && principal) {
+        const layout = runtime.layout
+        const readLayout = (key: string) => {
+          const model = pool.model('userLayout', layoutRowId(asUserId(principal.userId), key))
+          return model && typeof model !== 'symbol' && !('reason' in model) ? model.value : undefined
+        }
+        stopLayout = layout.attach(readLayout)
+        pool.bindLayout({
+          read: readLayout,
+          ready: (key) =>
+            typeof pool.model('userLayout', layoutRowId(asUserId(principal.userId), key)) !==
+            'symbol',
+          write: (key, value) => layout.set(key, value),
+        })
+      }
+      const disposePool = activeHandle.dispose.bind(activeHandle)
+      activeHandle.dispose = () => {
+        stopLayout()
+        disposePool()
+      }
+      // This module loads behind the host's graph import. Register the screen
+      // companions before it publishes the pool; eager hooks acquire only types.
+      if (options.sessionPane) sessionPaneView(activeHandle.pool)
+      if (options.shell) shellViews(activeHandle.pool)
+      if (options.preferences || options.settings) {
+        if (!runtime.deviceState) throw new Error('Preferences require the existing runtime UI owner')
+        attachPreferenceSource(activeHandle.pool, runtime.deviceState)
+      }
+      if (options.settings) {
+        const owner = { ui: runtime.ui, replica: runtime.replica }
+        if (owner.replica === undefined || owner.ui === undefined) {
+          throw new Error('Settings require the existing runtime replica and window owner')
+        }
+        // Machines and repositories come from the replica's records (POD-6644);
+        // the provider runtime owns the window field checked above.
+        attachSettingsSource(activeHandle.pool, { ui: owner.ui, replica: owner.replica })
+      }
+      if (options.header)
+        stopHeader = attachHeaderSource(
+          activeHandle.pool,
+          runtime as Parameters<typeof attachHeaderSource>[1],
+        )
+      const phasePool = activeHandle.pool
+      stopSounds = runtime.attachSessionPhases?.(() => phasePool.sessionPhaseChanges.get())
+      if (runtime.fixtureClock) {
+        const stopClock = runtime.fixtureClock.subscribe((value) => activeHandle.pool.clock.advance(value))
+        const previousStop = stopSounds
+        stopSounds = () => {
+          stopClock()
+          previousStop?.()
+        }
+      }
+      // One action: the bind paints the starts queued before a reload, which
+      // place their task by this pool, and the log's launch watch first reads
+      // this pool's effects with the feed bound to judge them by.
+      attached = activeHandle
+      runInAction(() => {
+        release = runtime.attachPool(phasePool, () => dispose())
+        transactions.bind(rows)
+      })
+      activeHandle.pool.attachTransactions(transactions, true)
+      stopWriter = attachRuntimeWriter(runtime, transactions)
+    }
+    if (!activeHandle.startup) finishAttach()
   } catch (error) {
     stopSelection?.()
     stopSounds?.()
     stopWriter?.()
     stopHeader?.()
+    stopWarmList?.()
+    stopWarmList = undefined
     handle?.dispose()
     transactions.dispose()
     release?.()
@@ -478,6 +489,8 @@ export function createRuntimeWorklistPool(
     stopSelection?.()
     stopSounds?.()
     stopHeader?.()
+    stopWarmList?.()
+    stopWarmList = undefined
     // Let go of the pool before it empties its tables: the log's launch
     // watch then has nothing to judge, rather than every start gone.
     try {
@@ -487,5 +500,25 @@ export function createRuntimeWorklistPool(
       rows.dispose()
     }
   }
-  return { pool: attached.pool, transactions, dispose: release! }
+  const warm = attached.startup
+  return {
+    pool: attached.pool,
+    transactions,
+    ...(warm ? { startup: {
+      async finish(): Promise<boolean> {
+        try {
+          if (!(await warm.finish()) || disposed) return false
+          stopWarmList = await attached.pool.worklist.retainInBatches(options.startup!.yieldToHost)
+          if (disposed) { stopWarmList(); stopWarmList = undefined; return false }
+          finishAttach()
+          return true
+        } catch (error) {
+          dispose()
+          throw error
+        }
+      },
+      release(): void { stopWarmList?.(); stopWarmList = undefined },
+    } } : {}),
+    dispose: () => { if (release) release(); else dispose() },
+  }
 }

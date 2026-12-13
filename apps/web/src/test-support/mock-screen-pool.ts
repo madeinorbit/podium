@@ -970,6 +970,7 @@ function useFixturePool(): MobxPool {
 }
 
 vi.mock('@/app/store-worklist-pool', () => ({
+  useStartupWorklistPool: () => null,
   useWorklistPool: useFixturePool,
   useWorklistPoolProjection<T>(read: (pool: MobxPool) => T) {
     const pool = useFixturePool()

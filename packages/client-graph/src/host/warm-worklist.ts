@@ -58,7 +58,8 @@ export function saveWorklistViewport(
   sections: WorklistViewport['sections'],
 ): void {
   const value = worklistViewport(sections)
-  const raw = value ? JSON.stringify(value) : null
+  const encoded = value ? JSON.stringify(value) : null
+  const raw = encoded && encoded.length <= MAX_BYTES ? encoded : null
   if (ui.getDevicePref(UI_STATE_KEYS.worklistViewport) !== raw)
     ui.setDevicePref(UI_STATE_KEYS.worklistViewport, raw)
 }

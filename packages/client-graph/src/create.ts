@@ -8,7 +8,7 @@ import { worklistView } from './worklist/view-model'
 export interface WorklistPoolHandle {
   readonly pool: MobxPool
   /** Present only while a bounded warm viewport is published before the full graph. */
-  readonly startup?: { finish(): Promise<boolean> }
+  readonly startup?: { finish(): Promise<boolean>; release?(): void }
   dispose(): void
 }
 
