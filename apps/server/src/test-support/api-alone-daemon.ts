@@ -212,6 +212,7 @@ export function apiAloneDaemon(options: { simulateUtilities?: true | undefined }
       throw new Error(`simulated utility result refused: ${JSON.stringify(saved)}`)
   }
   return {
+    simulatesUtilities: options.simulateUtilities === true,
     inventory,
     async attach(socket: WebSocket, receiveCommands = true) {
       link = controlLink(socket)

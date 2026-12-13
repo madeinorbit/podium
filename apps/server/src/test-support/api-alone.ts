@@ -764,7 +764,7 @@ async function linkDaemon(
     CAP_MACHINE_REPORTS_V1,
     CAP_SESSION_ACCESS,
   ])
-  answerMachineQueries(socket)
+  answerMachineQueries(socket, runtime.simulatesUtilities)
   await runtime.attach(socket, receiveCommands)
   return socket
 }
@@ -800,7 +800,7 @@ async function pipeEnv(
  * ask, the same on M's link and C's, so A's answer through M and C's own can be compared byte
  * for byte. Every other kind is `unknown-kind`, as a daemon without it answers.
  */
-export function answerMachineQueries(socket: WebSocket): void {
+export function answerMachineQueries(socket: WebSocket, simulateUtilities = false): void {
   socket.on('message', (raw, isBinary) => {
     if (isBinary) return
     let frame: ControlMessage
@@ -810,7 +810,13 @@ export function answerMachineQueries(socket: WebSocket): void {
       return
     }
     if (frame.type !== 'machineQuery') return
-    const answer = machineAnswer(frame.kind, frame.request)
+    // Explicit surface-only simulation of a stopped desktop; no real desktop work is claimed.
+    const answer =
+      simulateUtilities &&
+      frame.kind === 'desktop.act' &&
+      (frame.request as { action?: { kind?: string } }).action?.kind === 'stop'
+        ? { ok: true, desktop: { state: 'stopped' } }
+        : machineAnswer(frame.kind, frame.request)
     const reply: DaemonMessage =
       answer === undefined
         ? { type: 'machineQueryAnswer', id: frame.id, ok: false, reason: 'unknown-kind' }

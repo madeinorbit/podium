@@ -180,6 +180,17 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     return { id: fixtures.automationId, patch: { name: 'Surface automation' } }
   }
   if (name === 'machines.pairingCode') return {}
+  if (name === 'machineQueries.ask') {
+    return {
+      machineId: fixtures.machineId,
+      kind: 'machine.refresh',
+      request: { what: ['quota'] },
+    }
+  }
+  if (name === 'desktop.act') {
+    return { sessionId: fixtures.concertmasterId, action: { kind: 'stop' } }
+  }
+  if (name === 'desktop.frame') return { sessionId: fixtures.concertmasterId }
   if (name === 'issues.move' && extra) {
     return { id: extra.moveIssueIds.target, before: extra.moveIssueIds.anchor }
   }
