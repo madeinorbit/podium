@@ -120,6 +120,8 @@ export const noticeRecipient = prepared<
         ofWorkspace(t),
         eq(t.membership.memberId, p(t.membership.memberId, 'memberId')),
         eq(t.membership.status, 'active'),
+        // Temporary support access must never subscribe a visitor to workspace mail.
+        inArray(t.membership.role, ['admin', 'member']),
         eq(t.user.emailVerified, true),
       ),
     ),
