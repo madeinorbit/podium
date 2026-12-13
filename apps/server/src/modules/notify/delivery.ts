@@ -1,6 +1,7 @@
 import type { UserId } from '@podium/model'
 import type { PodiumSettings } from '@podium/runtime'
 import type { AttentionNotice } from '../../notify'
+import type { MailKind } from './mail'
 
 export interface NotificationPushers {
   email?(address: string, notice: AttentionNotice): Promise<void>
@@ -18,8 +19,24 @@ export class NotificationDelivery {
     private readonly pushers: NotificationPushers,
   ) {}
 
-  async notifyEmail(address: string, notice: AttentionNotice) {
-    await this.pushers.email?.(address, notice)
+static emailEnabled(routes: PodiumSettings['notifications'], kind: MailKind) {
+  if (!routes.email || routes.emailMuted?.includes(kind)) return false
+  switch (kind) {
+    case 'mention':
+      return routes.notices.mention
+    case 'concertmaster-ask':
+      return routes.notices.concertmasterAsk
+    case 'credential-attention':
+      return routes.notices.credentialAttention
+    case 'agent-attention':
+      return true
+  }
+}
+
+  async notifyEmail(user: UserId, kind:MailKind,address: string, notice: AttentionNotice) {
+    if (!this.pushers.email) return
+    const routes = (await this.deps.getSettings(user)).notifications
+    if (NotificationDelivery.emailEnabled(routes,kind)) await this.pushers.email(address, notice)
   }
 
   async notifyExternal(

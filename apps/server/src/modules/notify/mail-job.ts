@@ -11,20 +11,6 @@ import { DEFAULT_NOTIFICATION_PUSHERS } from './service'
 
 const WINDOW_MS = 10 * 60_000
 type Routes = PodiumSettings['notifications']
-function enabled(routes: Routes, kind: MailKind) {
-  if (routes.email === false || routes.emailMuted?.includes(kind)) return false
-  switch (kind) {
-    case 'mention':
-      return routes.notices.mention
-    case 'concertmaster-ask':
-      return routes.notices.concertmasterAsk
-    case 'credential-attention':
-      return routes.notices.credentialAttention
-    case 'agent-attention':
-      return true
-  }
-}
-
 /** Count one eligible notice row or waiting transition in the push's guarded finish.
  * A pending mail job coalesces the whole window without replaying phone pushes. */
 export async function queueNoticeMail(
@@ -36,7 +22,7 @@ export async function queueNoticeMail(
   event: string,
   routes: Routes,
 ) {
-  if (!ctx.mail || !enabled(routes, kind) || ctx.signal.aborted) return 'done' as const
+  if (!ctx.mail || !NotificationDelivery.emailEnabled(routes, kind) || ctx.signal.aborted) return 'done' as const
   return await ctx.commit(async () => {
     if (await store.database.memberWindowPresence.isVisible(store.workspaceId, user)) return
     const { state } = await store.settings.noticeMailState(user, kind)
@@ -108,7 +94,7 @@ export const noticeMailJob = jobKinds.define({
       const settings = await store.settings.getSettingsFor(user)
       const notice =
         link &&
-        enabled(settings.notifications, kind) &&
+        NotificationDelivery.emailEnabled(settings.notifications, kind) &&
         (await currentNotice(store, user, kind, state.source, state.event))
       const send =
         notice && !(await ctx.database.memberWindowPresence.isVisible(store.workspaceId, user))
@@ -130,7 +116,7 @@ export const noticeMailJob = jobKinds.define({
           await mail.port.send(noticeMessage(to, notice, url, link, result.count)),
       },
     )
-    await delivery.notifyEmail(address, result.notice)
+    await delivery.notifyEmail(user, kind, address, result.notice)
     return 'done'
   },
 })
