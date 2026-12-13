@@ -18,6 +18,7 @@
 
 import { asSessionId, asUserId, sessionUserStateRowId } from '@podium/model'
 import { API_ALONE_WAKE_RUNTIME } from './api-alone-cloud'
+import type { StoredSurfaceRecords } from './api-process-proof/seed-records'
 
 /** What every case may name: rows the harness seeds before it copies the database. */
 export interface ApiAloneFixtures {
@@ -96,6 +97,8 @@ export interface ApiAloneFixtures {
       Record<'correct' | 'edit' | 'forget' | 'pin' | 'remove' | 'undo', string>
     >
     readonly memoryUndoEntryId: string
+    readonly records: StoredSurfaceRecords
+    readonly cancelMessageId: string
   }
 }
 

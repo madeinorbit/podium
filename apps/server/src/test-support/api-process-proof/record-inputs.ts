@@ -80,6 +80,16 @@ export function recordSurfaceInput(name: string, fixtures: ApiAloneFixtures): un
             ...(name.endsWith('.edit') ? { patch: { enabled: false } } : {}),
           }
         : undefined
+    case 'records.effect.edit':
+      return fixtures.surface
+        ? {
+            id: fixtures.surface.records.approval.id,
+            expectedRevision: fixtures.surface.records.approval.revision,
+            patch: { decision: 'deny' },
+          }
+        : undefined
+    case 'records.session.remove':
+      return fixtures.surface ? { id: fixtures.surface.records.removeSessionId } : undefined
     case 'layout.set':
       return { values: { panelMode: 'native' } }
     case 'layout.clear':

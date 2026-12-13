@@ -189,6 +189,22 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
     return { sessionId: fixtures.mailAgentId, question: 'Surface question', timeoutSeconds: 0 }
   }
   if (name === 'mail.send') return { to: fixtures.mailAgentId, body: 'Surface sync message' }
+  if (extra && name === 'mail.cancel') return { id: extra.cancelMessageId }
+  if (extra && name === 'mail.dismiss') return { id: extra.records.dismissMessageId }
+  if (extra && name === 'mail.dismissNotice') return { id: extra.records.noticeMessageId }
+  if (name === 'mail.pendingReminders') return {}
+  if (extra && name === 'concertmaster.respond') {
+    return {
+      sessionId: fixtures.concertmasterId,
+      entryId: extra.records.concertmasterAskEntryId,
+      response: 'answered',
+      text: 'Use the surface fixture option.',
+    }
+  }
+  if (extra && name === 'conversations.setMeta')
+    return { id: extra.records.conversationId, name: 'Renamed surface conversation' }
+  if (extra && name === 'interactions.answer')
+    return { id: extra.records.interactionId, text: 'One' }
   if (name === 'approvals.request') {
     return {
       sessionId: fixtures.mailAgentId,
@@ -848,6 +864,7 @@ function rowOf(
         'approvals.request',
         'memory.write',
         'memory.forget',
+        'mail.pendingReminders',
         'offer.clear',
         'offer.set',
       ].includes(name)

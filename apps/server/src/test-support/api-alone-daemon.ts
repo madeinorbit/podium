@@ -7,6 +7,7 @@ import {
   FolderCreateCommandBody,
   type MachineCommandMessage,
   RepoCloneCommandBody,
+  SessionAnswerCommandBody,
   SessionConfigureCommandBody,
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
@@ -182,6 +183,9 @@ export function apiAloneDaemon(options: { simulateUtilities?: true | undefined }
   const utilityResult = (command: MachineCommandMessage): unknown => {
     if (!options.simulateUtilities) return undefined
     switch (command.kind) {
+      case 'session.answer':
+        SessionAnswerCommandBody.parse(command.body)
+        return {}
       case 'session.configure': {
         const { model, effort } = SessionConfigureCommandBody.parse(command.body)
         return { ok: true, effective: 'next-turn', granted: { model, effort } }

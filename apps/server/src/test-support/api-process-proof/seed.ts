@@ -1,6 +1,7 @@
 /** Existing targets for the surface requests, all created before the reference database copy. */
 import type { ApiAloneAnswer } from '../api-alone'
 import type { ApiAloneFixtures } from '../api-alone-inputs'
+import type { StoredSurfaceRecords } from './seed-records'
 
 type SurfaceFixtures = NonNullable<ApiAloneFixtures['surface']>
 type Advance = keyof SurfaceFixtures['workflowRuns']
@@ -14,6 +15,7 @@ export async function seedSurfaceFixtures(options: {
   workflowRun(name: Advance, revisionId: string): Promise<{ id: string }>
   replyMessage(): Promise<string>
   memoryFact(name: MemoryTarget): Promise<{ id: string; receiptEntryId: string | null }>
+  records(): Promise<StoredSurfaceRecords>
 }): Promise<SurfaceFixtures> {
   const call = async <T>(name: string, input: unknown, type: 'mutation' | 'query' = 'mutation') => {
     const answer = await options.send(name, input, type)
@@ -170,5 +172,7 @@ export async function seedSurfaceFixtures(options: {
     subscriptionId: subscription.id,
     memoryFactIds,
     memoryUndoEntryId,
+    records: await options.records(),
+    cancelMessageId: await options.replyMessage(),
   }
 }

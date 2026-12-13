@@ -75,6 +75,7 @@ import {
 } from './api-alone-inputs'
 import { OPTIONAL, sampleOf, type ZodLike } from './api-alone-schema'
 import { seedSurfaceFixtures } from './api-process-proof/seed'
+import type { StoredSurfaceRecords } from './api-process-proof/seed-records'
 import type { CoreApiAloneOp, CoreChangeRow, CoreSnapshot } from './core-test-api-alone'
 import {
   type CoreSessionRowOp,
@@ -1309,6 +1310,13 @@ export async function startApiAlone(
               throw new Error(`surface memory seed ${name}: ${JSON.stringify(answer)}`)
             return { id: fact.fact.id, receiptEntryId: fact.receiptEntryId ?? null }
           },
+          records: async () =>
+            (await world.apiAlone(M, {
+              op: 'surfaceRecords',
+              sessionId: mailAgentId,
+              concertmasterId,
+              machineId: daemon.machineId,
+            })) as StoredSurfaceRecords,
         })
       : undefined
 

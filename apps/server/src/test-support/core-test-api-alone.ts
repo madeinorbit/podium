@@ -46,6 +46,7 @@ import type { SessionStore } from '../store'
 import { storeEngineFor } from '../store-database'
 import type { ApiAloneFixtures } from './api-alone-inputs'
 import { OPTIONAL, sampleOf } from './api-alone-schema'
+import { seedStoredSurfaceRecords } from './api-process-proof/seed-records'
 import { heapClasses } from './heap-classes'
 import { storeSql } from './store-sql'
 
@@ -119,6 +120,8 @@ export type CoreApiAloneOp =
   | { op: 'credentialDigest'; credentialId: string }
   /** Sample declared inputs from this process's actual composed sync registry. */
   | { op: 'surfaceInputs'; fixtures: ApiAloneFixtures }
+  /** Existing stored conversation, question, approval and mailbox targets for the proof. */
+  | { op: 'surfaceRecords'; sessionId: string; concertmasterId: string; machineId: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -415,6 +418,9 @@ export function coreTestApiAlone(deps: {
         return await planted(op.name, op.sessionId)
       case 'agent':
         return await asAgent(op.sessionId, op.call)
+      case 'surfaceRecords':
+        if (!services) throw new Error('this core holds no data composition')
+        return await seedStoredSurfaceRecords(store, services, op, asAgent)
       case 'surfaceInputs': {
         if (!services) throw new Error('this core holds no data composition')
         return Object.fromEntries(
