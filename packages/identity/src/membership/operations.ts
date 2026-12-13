@@ -255,9 +255,28 @@ export function membershipOperations(
           if (id === undefined || (await membership(id))) return refuse('not-allowed')
           if (!(await memberExists(id))) return refuse('not-allowed')
         } else {
-          // The first membership of a workspace that has none: its admin.
+          // Setup bootstraps an empty workspace. The shared platform can also
+          // admit an existing account after checking organisation ownership.
           if (input.role !== 'admin' || input.status !== 'active') return refuse('not-allowed')
-          if ((await anyMembership(db()).run({ workspaceId })).length > 0) {
+          if (
+            input.by === 'organisation' &&
+            !localAccounts &&
+            account?.kind === 'existing' &&
+            id === undefined
+          ) {
+            // Keep the member id (and attribution) when promoting a member or
+            // restoring a disabled membership. Removed rows stay historical.
+            const [live] = await liveMembershipOfAccount(db()).run({
+              workspaceId,
+              accountId: account.accountId,
+            })
+            if (live) {
+              if (live.role !== 'admin' || live.status !== 'active') {
+                await engine.write({ ...live, role: 'admin', status: 'active' }, 'update', actor)
+              }
+              return live.memberId
+            }
+          } else if ((await anyMembership(db()).run({ workspaceId })).length > 0) {
             return refuse('not-allowed')
           }
           id ??= runtime.config.newMemberId()
