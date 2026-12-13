@@ -52,7 +52,14 @@ type Row = Readonly<Record<string, unknown>>
 export type IssueQuestionReader = Pick<IssueQuestions, 'fact' | 'childCounts' | 'containingIssueId'>
 export type IssueIdentityReader = Pick<
   IssueIdentities,
-  'fact' | 'repoIds' | 'repoPrefix' | 'resolve' | 'referenceId' | 'hasPrefix' | 'aliasKeys' | 'factAlias'
+  | 'fact'
+  | 'repoIds'
+  | 'repoPrefix'
+  | 'resolve'
+  | 'referenceId'
+  | 'hasPrefix'
+  | 'aliasKeys'
+  | 'factAlias'
 >
 
 /** The questions the device index answers. The only surface readers get. */
