@@ -62,6 +62,8 @@ interface RowResult {
   result: 'pass' | 'fail' | 'excepted'
   /** A's answer (through the router) per case. */
   statuses: number[]
+  /** Private agent-control replies are explicitly distinguished from routed HTTP. */
+  transports: ('router' | 'agent-control')[]
   /** Successful application answers; a 200 carrying an explicit refusal does not count. */
   successes: number
   /** Refused generated requests retain their answer so the next run can fix its fixture. */
@@ -95,13 +97,21 @@ function recorded(
     send: async (to, input, which) => {
       if (to.name !== 'A') return await row.send(to, input, which)
       const before = harness.routerCounts()?.apiRequests ?? {}
+      results.get(row.entry)?.transports.push(which.agent ? 'agent-control' : 'router')
       try {
         const answer = await row.send(to, input, which)
         const result = results.get(row.entry)
         if (result) {
           result.statuses.push(answer.status)
+          const body = answer.body as {
+            result?: { data?: unknown }
+            ok?: unknown
+          } | null
           const data =
-            (answer.body as { result?: { data?: unknown } } | null)?.result?.data ?? answer.body
+            body?.result?.data ??
+            (body?.ok !== null && typeof body?.ok === 'object' && 'outcome' in body.ok
+              ? body.ok
+              : answer.body)
           const outcome = data as {
             ok?: boolean
             outcome?: string
@@ -115,7 +125,7 @@ function recorded(
             !(outcome?.outcome === 'applied' && outcome.result?.ok === false)
           )
             result.successes += 1
-          else if (result.how === 'sampled')
+          else if (result.how === 'sampled' || result.how === 'agent-control')
             result.refusedAnswers.push({ status: answer.status, body: answer.body })
         }
         return answer
@@ -185,6 +195,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
             how: how.get(row.entry) ?? 'excepted',
             result: how.get(row.entry) === 'excepted' ? 'excepted' : 'pass',
             statuses: [],
+            transports: [],
             successes: 0,
             refusedAnswers: [],
             servedBy: [],
@@ -332,7 +343,10 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
         for (const result of results.values()) {
           if (result.result !== 'excepted' && result.statuses.length === 0)
             fail(result.entry, 'no request of it reached A')
-          if (result.how === 'sampled' && result.successes === 0) {
+          if (
+            (result.how === 'sampled' || result.how === 'agent-control') &&
+            result.successes === 0
+          ) {
             fail(
               result.entry,
               `the generated input produced no successful answer; add a valid fixture or a documented exception before claiming coverage; answers ${JSON.stringify(result.refusedAnswers).slice(0, 1200)}`,

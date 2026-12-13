@@ -48,6 +48,7 @@ import {
   drivenRows,
   sampleOf,
   sendProcedure,
+  sendSyncCommand,
 } from '../api-alone'
 import { type ApiAloneCase, type ApiAloneFixtures, WAIT_RECORDS } from '../api-alone-inputs'
 import type { CoreTestRoute } from '../core-test-cluster'
@@ -188,6 +189,23 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
     return { sessionId: fixtures.mailAgentId, question: 'Surface question', timeoutSeconds: 0 }
   }
   if (name === 'mail.send') return { to: fixtures.mailAgentId, body: 'Surface sync message' }
+  if (name === 'approvals.request') {
+    return {
+      sessionId: fixtures.mailAgentId,
+      machineId: fixtures.machineId,
+      op: { kind: 'update' },
+    }
+  }
+  if (name === 'offer.clear') return {}
+  if (name === 'offer.set') {
+    return {
+      message: 'API proof fixture ready',
+      actions: [{ label: 'Continue', prompt: 'Continue the fixture' }],
+    }
+  }
+  if (name === 'memory.write') {
+    return { text: 'The API proof fixture uses isolated state.', tier: 'log' }
+  }
   if (name === 'effects.create') {
     return {
       id: 'eff_81690000-0000-4000-8000-000000000006',
@@ -668,7 +686,14 @@ export function surfaceRows(
   return { rows: [...rows, ...last], how }
 }
 
-export type RowSource = 'driven' | 'sampled' | 'refusal' | 'edge' | 'socket' | 'excepted'
+export type RowSource =
+  | 'driven'
+  | 'sampled'
+  | 'agent-control'
+  | 'refusal'
+  | 'edge'
+  | 'socket'
+  | 'excepted'
 
 function rowOf(
   surface: SurfaceRow,
@@ -803,28 +828,47 @@ function rowOf(
         },
       }
     }
-    case 'sync':
+    case 'sync': {
+      // These registrations expose only the relay. The existing private agent control
+      // resolves its principal from the stored session; it does not pretend to be HTTP.
+      const agent = ['approvals.request', 'memory.write', 'offer.clear', 'offer.set'].includes(name)
+        ? (fixtures: ApiAloneFixtures) =>
+            name.startsWith('offer.') ? fixtures.columnSessionId : fixtures.mailAgentId
+        : undefined
       return {
-        source: 'sampled',
+        source: agent ? 'agent-control' : 'sampled',
         row: {
           entry: surface.entry,
           cases: [
             {
               name: 'declared command input (the harness adds its sync envelope)',
               input: (fixtures) => sampledInput(name, fixtures, true) ?? {},
+              ...(agent
+                ? {
+                    agent,
+                    name: 'the fixture agent on the relay path through private test IPC',
+                    expect: ({ answer }: { answer: ApiAloneAnswer }) => {
+                      const reply = (
+                        answer.body as { ok?: { outcome?: string; result?: { ok?: boolean } } }
+                      )?.ok
+                      return reply?.outcome === 'applied' && reply.result?.ok !== false
+                        ? []
+                        : [`the private agent call did not apply: ${JSON.stringify(answer)}`]
+                    },
+                  }
+                : {}),
             },
           ],
           send: async (to, input) => {
-            const sent = input as { mutationId: string; input: unknown }
-            return await sendProcedure(to, 'sync.submit', 'mutation', {
-              mutationId: sent.mutationId,
-              command: name,
-              version: 1,
-              input: sent.input,
-            })
+            return await sendSyncCommand(
+              to,
+              name,
+              input as { mutationId: string; input: unknown; agent?: string },
+            )
           },
         },
       }
+    }
     case 'http': {
       const request = EDGE_REQUESTS[surface.entry]
       if (request === undefined) return undefined

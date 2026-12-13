@@ -257,6 +257,32 @@ export async function sendProcedure(
   return { ...answer, body: answer.body[0] }
 }
 
+/** The existing agent-principal test IPC and the person's real HTTP sync entry. */
+export async function sendSyncCommand(
+  to: ApiAloneProcess,
+  command: string,
+  sent: { mutationId: string; input: unknown; agent?: string },
+  version = 1,
+): Promise<ApiAloneAnswer> {
+  if (sent.agent !== undefined) {
+    return {
+      // This is a private control reply, not an HTTP response.
+      status: 200,
+      body: await to.op({
+        op: 'agent',
+        sessionId: sent.agent,
+        call: { kind: 'sync', command, mutationId: sent.mutationId, input: sent.input },
+      }),
+    }
+  }
+  return await sendProcedure(to, 'sync.submit', 'mutation', {
+    mutationId: sent.mutationId,
+    command,
+    version,
+    input: sent.input,
+  })
+}
+
 /** The rows of `API_SURFACE` in the driven set, with their inputs and senders. */
 export function drivenRows(): DrivenRow[] {
   const procedures = appRouter._def.procedures as unknown as Record<string, ProcedureLike>
@@ -282,28 +308,7 @@ export function drivenRows(): DrivenRow[] {
         cases,
         send: async (to, input, which) => {
           const sent = input as { mutationId: string; input: unknown; agent?: string }
-          // An agent's write reaches `sync.submit` as its relay call does (POD-8408).
-          if (sent.agent !== undefined) {
-            return {
-              status: 200,
-              body: await to.op({
-                op: 'agent',
-                sessionId: sent.agent,
-                call: {
-                  kind: 'sync',
-                  command: name,
-                  mutationId: sent.mutationId,
-                  input: sent.input,
-                },
-              }),
-            }
-          }
-          return await sendProcedure(to, 'sync.submit', 'mutation', {
-            mutationId: sent.mutationId,
-            command: name,
-            version: which.version ?? 1,
-            input: sent.input,
-          })
+          return await sendSyncCommand(to, name, sent, which.version ?? 1)
         },
       }
     }
