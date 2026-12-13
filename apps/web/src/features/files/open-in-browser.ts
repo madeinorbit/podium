@@ -16,6 +16,8 @@ export function rawFileUrl(args: {
   scope: FileScope
   path: string
   workspace?: string
+  /** Pin both PDF frames and Open in browser to the server's PDF-only GET. */
+  pdfOnly?: boolean
 }): string | null {
   const { httpOrigin, scope, path } = args
   if (!path || path.endsWith('/') || (machinePathSeparator(path) === '\\' && path.endsWith('\\')))
@@ -24,7 +26,8 @@ export function rawFileUrl(args: {
   const fileDir = machinePathDirname(path, root)
   const name = machinePathBasename(path, root)
   if (!name) return null
-  return scopedAssetUrl({ httpOrigin, scope, fileDir, src: name, workspace: args.workspace })
+  const url = scopedAssetUrl({ httpOrigin, scope, fileDir, src: name, workspace: args.workspace })
+  return url && args.pdfOnly ? `${url}${url.includes('?') ? '&' : '?'}preview=pdf` : url
 }
 
 /**

@@ -22,6 +22,7 @@ it.each([
   expect(frame?.getAttribute('sandbox')).toBe('')
   const url = new URL(frame?.getAttribute('src') ?? '')
   expect(url.searchParams.get('preview')).toBe('pdf')
+  expect(panel.content.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(url.href)
   if (scope.kind === 'session') expect(url.searchParams.get('path')).toBe('/repo/report.pdf')
   else expect(url.pathname).toContain('/files/artifact/iss_1/art_1/repo/report.pdf')
 })
@@ -47,5 +48,7 @@ it.each([
   const download = panel.content.querySelector('a[download]')
   expect(open?.textContent).toContain('Open in browser')
   expect(download?.textContent).toContain('Download')
-  expect(download?.getAttribute('href')).toBe(`${open?.getAttribute('href')}&download=1`)
+  const raw = 'https://podium.test/files/asset?sessionId=s1&path=%2Frepo%2Freport.pdf'
+  expect(open?.getAttribute('href')).toBe(`${raw}&preview=pdf`)
+  expect(download?.getAttribute('href')).toBe(`${raw}&download=1`)
 })

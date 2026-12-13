@@ -31,7 +31,7 @@ export function AssetFilePanel({
 }): JSX.Element {
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
-  const url = rawFileUrl({ httpOrigin: origin, scope, path })
+  const url = rawFileUrl({ httpOrigin: origin, scope, path, pdfOnly: kind === 'pdf' })
   // Chromium blocks its PDF plugin in a sandbox. Firefox and WebKit can
   // abort the load even when pdfViewerEnabled is true. This selects only the
   // fallback UI. Other viewers still get a sandbox and a PDF-only response.
@@ -189,7 +189,7 @@ export function AssetFilePanel({
       ) : kind === 'pdf' ? (
         <iframe
           sandbox=""
-          src={`${url}${url.includes('?') ? '&' : '?'}preview=pdf`}
+          src={url}
           title={`PDF preview: ${machinePathBasename(path)}`}
           className="min-h-0 flex-1 border-0"
         />

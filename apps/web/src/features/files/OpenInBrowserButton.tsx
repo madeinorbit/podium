@@ -5,6 +5,7 @@ import type { JSX } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { openInSystemBrowser } from '@/lib/nativeDesktop'
+import { isPdfPath } from './file-kind'
 import { rawFileUrl } from './open-in-browser'
 
 /**
@@ -34,7 +35,7 @@ export function OpenInBrowserButton({
 }): JSX.Element | null {
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
-  const url = rawFileUrl({ httpOrigin: origin, scope, path })
+  const url = rawFileUrl({ httpOrigin: origin, scope, path, pdfOnly: isPdfPath(path) })
   if (!url) return null
 
   return (
