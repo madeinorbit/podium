@@ -104,6 +104,17 @@ describe('declaring a machine query kind', () => {
     expect(request.safeParse({ path: 'p'.repeat(4097) }).success).toBe(false)
   })
 
+  it('only accepts known file.asset types and returns canonical MIME values', () => {
+    const { answer } = MACHINE_QUERY_KINDS.fileAsset
+    const slice = { size: 0, dataBase64: '' }
+    for (const contentType of ['application/xhtml+xml', 'image/custom', 'image/png, text/html']) {
+      expect(answer.safeParse({ ...slice, contentType }).success).toBe(false)
+    }
+    expect(answer.parse({ ...slice, contentType: ' IMAGE/SVG+XML ; extra=bad' }).contentType).toBe(
+      'image/svg+xml',
+    )
+  })
+
   it('declares file viewer kinds with ten-second limits and a four-MiB read answer', () => {
     expect(MACHINE_QUERY_KINDS.fileRead).toMatchObject({
       kind: 'file.read',

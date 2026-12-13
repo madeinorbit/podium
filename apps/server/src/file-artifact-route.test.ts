@@ -214,6 +214,17 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     expect((await app.request(url('bad%E0%A4%A.txt'))).status).toBe(400)
   })
 
+  it('sandboxes SVG even on cached ranges and refuses it as a PDF preview', async () => {
+    const app = await selfHostedApp({ 'site/a.svg': '<svg/>', 'site/a.pdf': '%PDF-1.4' })
+    const svg = await app.request(url('site/a.svg'), ranged('bytes=0-'))
+    expect(svg.status).toBe(206)
+    expect(svg.headers.get('content-type')).toBe('image/svg+xml')
+    expect(svg.headers.get('content-security-policy')).toBe('sandbox')
+    expect(svg.headers.get('x-content-type-options')).toBe('nosniff')
+    expect((await app.request(url('site/a.svg?preview=pdf'))).status).toBe(415)
+    expect((await app.request(url('site/a.pdf?preview=pdf'))).status).toBe(200)
+  })
+
   it('sandboxes an HTML member rendered as a page', async () => {
     const app = await selfHostedApp({ 'site/index.html': '<h1>hi</h1>' })
     const res = await app.request(url('site/index.html'))
@@ -230,7 +241,7 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     const res = await app.request(url('site/index.html?download=1'))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="index.html"')
-    expect(res.headers.get('content-security-policy')).toBeNull()
+    expect(res.headers.get('content-security-policy')).toBe('sandbox')
   })
 })
 

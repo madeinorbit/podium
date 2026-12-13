@@ -207,6 +207,42 @@ describe('GET /files/asset: bytes as file.asset slices (POD-8194)', () => {
   })
 })
 
+describe('GET /files/asset: preview isolation', () => {
+  const url = '/files/asset?sessionId=s&path=/repo/report.pdf'
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>document.title="unexpected"</script></svg>'
+
+  it.each(['iframe', 'document', 'image', undefined])(
+    'blocks SVG scripts even with a PDF path and destination %s',
+    async (dest) => {
+      const server = app(machineWith(Buffer.from(svg), 'image/svg+xml'))
+      const headers = new Headers()
+      if (dest) headers.set('sec-fetch-dest', dest)
+      const res = await server.request(url, { headers })
+      expect(res.status).toBe(200)
+      expect(await res.text()).toBe(svg)
+      expect(res.headers.get('content-type')).toBe('image/svg+xml')
+      expect(res.headers.get('content-security-policy')).toBe('sandbox')
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    },
+  )
+
+  it('checks the returned type on the actual PDF request, including ranges', async () => {
+    const server = app(machineWith(Buffer.from(svg), 'image/svg+xml'))
+    const headers = { range: 'bytes=0-', 'sec-fetch-dest': 'iframe' }
+    const raw = await server.request(url, { headers })
+    expect(raw.status).toBe(206)
+    expect(raw.headers.get('content-security-policy')).toBe('sandbox')
+    const refused = await server.request(`${url}&preview=pdf`, { headers })
+    expect(refused.status).toBe(415)
+    expect(await refused.text()).not.toContain(svg)
+    const pdf = app(machineWith(Buffer.from('%PDF-1.4'), ' Application/PDF '))
+    const ok = await pdf.request(`${url}&preview=pdf`, { headers })
+    expect(ok.status).toBe(206)
+    expect(ok.headers.get('content-type')).toBe('application/pdf')
+    expect(ok.headers.get('x-content-type-options')).toBe('nosniff')
+  })
+})
+
 describe('GET /files/asset: who may read', () => {
   it('sandboxes HTML so a repo page cannot ride the session cookie', async () => {
     const { readSlice } = machineWith(Buffer.from('<h1>hi</h1>'), 'text/html; charset=utf-8')
@@ -338,7 +374,7 @@ describe('GET /files/asset: who may read', () => {
     )
     expect(res.status).toBe(200)
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="index.html"')
-    expect(res.headers.get('content-security-policy')).toBeNull()
+    expect(res.headers.get('content-security-policy')).toBe('sandbox')
   })
 })
 
