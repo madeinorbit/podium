@@ -469,120 +469,115 @@ it('distinguishes same-path peers and picks the longest containing source while 
   }
 })
 
-it.each([true, false])(
-  'keeps the source worktree after another machine registers the same repo path (shared identity: %s)',
-  (sharedIdentity) => {
-    const { pool, view, input } = fixture(1)
-    const sourceId = asMachineId('source'),
-      peerId = asMachineId('peer'),
-      repoId = asRepoId('source-repo')
-    const path = '/home/qa/sample/.worktrees/task'
-    const picked = {
-      ...input.get('session:picked'),
-      cwd: path,
-      machineId: sourceId,
-      status: 'live',
-      archived: false,
-      harnessHandoff: true,
-    } as SessionView
-    const chosen = {
-      ...input.get('issue:chosen'),
+it.each([
+  true,
+  false,
+])('keeps the source worktree after another machine registers the same repo path (shared identity: %s)', (sharedIdentity) => {
+  const { pool, view, input } = fixture(1)
+  const sourceId = asMachineId('source'),
+    peerId = asMachineId('peer'),
+    repoId = asRepoId('source-repo')
+  const path = '/home/qa/sample/.worktrees/task'
+  const picked = {
+    ...input.get('session:picked'),
+    cwd: path,
+    machineId: sourceId,
+    status: 'live',
+    archived: false,
+    harnessHandoff: true,
+  } as SessionView
+  const chosen = {
+    ...input.get('issue:chosen'),
+    worktreePath: path,
+  } as IssueNavigationModel
+  input.set('session:picked', picked)
+  input.set('issue:chosen', chosen)
+  pool.apply({
+    type: 'update',
+    rows: [
+      { kind: 'session', id: 'picked', value: picked },
+      { kind: 'issue', id: 'chosen', value: chosen },
+    ],
+  })
+  const source: HeaderRows['repository'] = {
+    kind: 'repository',
+    path: '/home/qa/sample',
+    repoId,
+    machineId: sourceId,
+    worktrees: [{ path }],
+  }
+  const peer: HeaderRows['repository'] = {
+    ...source,
+    repoId: sharedIdentity ? repoId : asRepoId('peer-repo'),
+    machineId: peerId,
+    worktrees: [],
+  }
+  const entities = headerEntities(pool)
+  entities.apply([
+    { kind: 'repository', id: 'source', value: source },
+    ...seedFixtureMachines(
+      pool,
+      [sourceId, peerId].map((id) => ({
+        id,
+        name: id,
+        online: true,
+        serviceAssignment: { server: false, agentExecution: true },
+        availability: { epoch: 'boot', server: false, daemon: true, supervisor: true },
+        inventory: {
+          os: 'linux',
+          arch: 'x64',
+          tools: [],
+          agents: [{ kind: 'codex', installed: true, login: { state: 'in' } }],
+        },
+      })),
+    ),
+  ])
+  const menu = observe(() => readMissionActionInputs(view, [], 'picked'))
+  const targets = observe(() => readMissionHandoffTargets(view, 'picked'))
+  const availability = () => {
+    const top = menu.value,
+      opened = targets.value
+    if (top === LOADING || opened === LOADING) throw new Error('Menu did not load')
+    const scope = entities.repositoryScope(path, sourceId)?.handoff
+    expect(scope).toEqual({
+      repositoryId: 'source',
+      repoPath: source.path,
       worktreePath: path,
-    } as IssueNavigationModel
-    input.set('session:picked', picked)
-    input.set('issue:chosen', chosen)
-    pool.apply({
-      type: 'update',
-      rows: [
-        { kind: 'session', id: 'picked', value: picked },
-        { kind: 'issue', id: 'chosen', value: chosen },
-      ],
     })
-    const source: HeaderRows['repository'] = {
-      kind: 'repository',
-      path: '/home/qa/sample',
-      repoId,
-      machineId: sourceId,
-      worktrees: [{ path }],
-    }
-    const peer: HeaderRows['repository'] = {
-      ...source,
-      repoId: sharedIdentity ? repoId : asRepoId('peer-repo'),
-      machineId: peerId,
-      worktrees: [],
-    }
-    const entities = headerEntities(pool)
-    entities.apply([
-      { kind: 'repository', id: 'source', value: source },
-      ...seedFixtureMachines(
-        pool,
-        [sourceId, peerId].map((id) => ({
-          id,
-          name: id,
-          online: true,
-          serviceAssignment: { server: false, agentExecution: true },
-          availability: { epoch: 'boot', server: false, daemon: true, supervisor: true },
-          inventory: {
-            os: 'linux',
-            arch: 'x64',
-            tools: [],
-            agents: [{ kind: 'codex', installed: true, login: { state: 'in' } }],
-          },
-        })),
-      ),
-    ])
-    const menu = observe(() => readMissionActionInputs(view, [], 'picked'))
-    const targets = observe(() => readMissionHandoffTargets(view, 'picked'))
-    const availability = () => {
-      const top = menu.value,
-        opened = targets.value
-      if (top === LOADING || opened === LOADING) throw new Error('Menu did not load')
-      const scope = entities.repositoryScope(path, sourceId)?.handoff
-      expect(scope).toEqual({
-        repositoryId: 'source',
-        repoPath: source.path,
+    for (const inputs of [top, opened]) {
+      expect(handoffSource(picked, reposToViews(inputs.repos), chosen)).toMatchObject({
+        repo: { repoId },
         worktreePath: path,
+        via: 'cwd',
       })
-      for (const inputs of [top, opened]) {
-        expect(handoffSource(picked, reposToViews(inputs.repos), chosen)).toMatchObject({
-          repo: { repoId },
-          worktreePath: path,
-          via: 'cwd',
-        })
-      }
-      const result = handoffAvailability(
-        picked,
-        reposToViews(opened.repos),
-        opened.machines,
-        chosen,
-      )
-      expect(result.blocker).toBeUndefined()
-      return result.candidates.map(({ machine, rejection }) => ({
-        machineId: machine.id,
-        rejection,
-      }))
     }
-    try {
-      pool.hydrate()
-      expect(availability()).toEqual([{ machineId: peerId, rejection: 'repo-missing' }])
-      entities.apply([{ kind: 'repository', id: 'peer', value: peer }])
-      // Checkout publications are ordered by machine, so registration can put
-      // the new peer before the sender even though it arrived later.
-      for (const order of [
-        ['peer', 'source'],
-        ['source', 'peer'],
-      ]) {
-        runInAction(() => entities.order('repository', order))
-        expect(availability()).toEqual([
-          { machineId: peerId, rejection: sharedIdentity ? undefined : 'repo-missing' },
-        ])
-      }
-    } finally {
-      menu.stop()
-      targets.stop()
+    const result = handoffAvailability(picked, reposToViews(opened.repos), opened.machines, chosen)
+    expect(result.blocker).toBeUndefined()
+    return result.candidates.map(({ machine, rejection }) => ({
+      machineId: machine.id,
+      rejection,
+    }))
+  }
+  try {
+    pool.hydrate()
+    expect(availability()).toEqual([{ machineId: peerId, rejection: 'repo-missing' }])
+    entities.apply([{ kind: 'repository', id: 'peer', value: peer }])
+    // Checkout publications are ordered by machine, so registration can put
+    // the new peer before the sender even though it arrived later.
+    for (const order of [
+      ['peer', 'source'],
+      ['source', 'peer'],
+    ]) {
+      runInAction(() => entities.order('repository', order))
+      expect(availability()).toEqual([
+        { machineId: peerId, rejection: sharedIdentity ? undefined : 'repo-missing' },
+      ])
     }
-  },
-)
+  } finally {
+    menu.stop()
+    targets.stop()
+  }
+})
 
 it('observes the source alone until Handoff opens, then releases the destination catalog when it closes at 1x/4x', () => {
   const work: number[] = []

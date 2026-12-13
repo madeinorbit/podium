@@ -2351,17 +2351,16 @@ export function readMissionActionInputs(
       ? anchorScope
       : undefined
   // The parent menu displays only source eligibility. Clone checkouts and
-  // destination capabilities belong to the opened target submenu.
+  // destination capabilities belong to the opened target submenu. Address
+  // peers by the resolved source identity: another machine can register the
+  // same path for a different repository without replacing this worktree.
   const group =
-    source && targetsOpen ? headerEntities(view.pool).repositoryGroup(source.repoPath) : []
-  // A non-primary clone has its own source address, while group(path) names
-  // the primary checkout. The opened picker can consult the existing root
-  // catalog in that case; standalone history worktrees remain excluded.
+    source && targetsOpen
+      ? headerEntities(view.pool).repositoryGroupId(source.repositoryId)
+      : undefined
   const repositoryIds = source
-    ? targetsOpen
-      ? group.length
-        ? group
-        : headerEntities(view.pool).repositoryRootIds()
+    ? group !== undefined
+      ? headerEntities(view.pool).repositoryGroupRoots(group)
       : [source.repositoryId]
     : []
   const repos = repositoryIds.flatMap((id) => {
