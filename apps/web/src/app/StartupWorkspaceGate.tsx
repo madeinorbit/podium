@@ -21,23 +21,32 @@ export function StartupWorkspaceGate({ children }: { children: ReactNode }) {
     })
   }, [ui, prioritize])
   const selection = startup?.selection
-  const pool =
-    selection && (selected === selection.issueId || selected === selection.rootId)
-      ? startup.pool
-      : null
+  const pool = selection ? startup.pool : null
+  const available = selection && (selected === selection.issueId || selected === selection.rootId)
+  const waiting = !!startup && !available
+  const mounted = !startup || !!selection
   return (
     <WorklistPoolScope pool={pool}>
-      {pool && <StartupSelectionReplay pool={pool} />}
-      {startup && !pool ? (
-        <div
-          className="flex min-w-0 flex-1 items-center justify-center text-text-faint"
-          role="status"
-        >
-          Opening workspace…
-        </div>
-      ) : (
-        children
-      )}
+      {pool && available && <StartupSelectionReplay pool={pool} />}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {mounted && (
+          <div
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
+            style={{ display: waiting ? 'none' : undefined }}
+            inert={waiting}
+          >
+            {children}
+          </div>
+        )}
+        {waiting && (
+          <div
+            className="flex min-w-0 flex-1 items-center justify-center text-text-faint"
+            role="status"
+          >
+            Opening workspace…
+          </div>
+        )}
+      </div>
     </WorklistPoolScope>
   )
 }

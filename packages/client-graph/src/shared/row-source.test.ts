@@ -31,7 +31,10 @@ function fixture(options: RowSourceOptions = { pending: EMPTY_PENDING }) {
   const source = createRowSource({ principal: { userId: 'operator' } }, replica, options)
   function put(kind: ReplicaKind, id: string, value: Record<string, unknown>) {
     let table = tables.get(kind)
-    if (!table) tables.set(kind, (table = new Map()))
+    if (!table) {
+      table = new Map()
+      tables.set(kind, table)
+    }
     table.set(id, value)
   }
   function session(id: string, title: string) {
@@ -143,9 +146,7 @@ it('prioritizes bootstrap mission members, provenance and resume peers through e
     wasRefused: () => false,
     stubOf: (_entity, id) => stubs.get(id),
     stubsByParent: (id) =>
-      [...stubs.values()]
-        .filter((row) => row.parentId === id)
-        .map((row) => row.id as string),
+      [...stubs.values()].filter((row) => row.parentId === id).map((row) => row.id as string),
     stubRows: () => [],
     subscribe: () => () => {},
   })

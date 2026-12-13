@@ -176,11 +176,16 @@ it('opens an addressed agent pane before background hydration and keeps it mount
   expect(startup!.pool.tables.session.size).toBeLessThan(97)
   expect(screen.getByTestId('worklist-startup')).toBeTruthy()
   const pane = screen.getByTestId('startup-agent-pane')
+  fireEvent.click(screen.getByText('Synthetic task 0'))
+  expect(screen.getByTestId('startup-agent-pane')).toBe(pane)
+  await waitFor(() =>
+    expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-0'),
+  )
   await act(async () => {
     await start!()
   })
   await waitFor(() => expect(full).not.toBeNull())
   expect(screen.getByTestId('startup-agent-pane')).toBe(pane)
-  expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-1')
+  expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-0')
   expect(errors).toEqual([])
 })

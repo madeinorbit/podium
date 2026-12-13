@@ -42,7 +42,6 @@ import { TipHost } from '@/features/tips/TipHost'
 import { UpdatesProvider } from '@/features/updates/updates-context'
 import { useNewTaskOverlayOpen } from '@/features/worklist/new-task-overlay'
 import { SidebarUnified } from '@/features/worklist/SidebarUnified'
-import { StartupWorkspaceGate } from './StartupWorkspaceGate'
 import {
   COLUMN_FOLD_EASE,
   COLUMN_FOLD_MS,
@@ -79,6 +78,7 @@ import { ReplicaFailureShell } from './ReplicaFailureShell'
 import { RightDock } from './RightDock'
 import { RightRail } from './RightRail'
 import { MainViewOutlet } from './routes'
+import { StartupWorkspaceGate } from './StartupWorkspaceGate'
 import { StatusStrip } from './StatusStrip'
 import { SyncLoader } from './SyncLoader'
 import { useShellActions, useShellChrome } from './shell-data'

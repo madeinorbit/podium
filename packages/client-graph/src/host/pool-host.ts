@@ -2,9 +2,9 @@ import type { PodiumClientApi } from '@podium/client-core/api'
 import { useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import {
+  type ComponentType,
   createContext,
   createElement,
-  type ComponentType,
   type ReactNode,
   useCallback,
   useContext,
