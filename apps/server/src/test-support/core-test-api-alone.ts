@@ -362,12 +362,20 @@ export function coreTestApiAlone(deps: {
 
   async function snapshot(): Promise<CoreSnapshot> {
     const tables: Record<string, string[]> = {}
-    for (const name of await tableNames()) {
-      if (name === 'changes') continue
-      const rows = await raw.all<Record<string, unknown>>(
-        sql`SELECT * FROM ${sql.identifier(name)}`,
+    const names = (await tableNames()).filter((name) => name !== 'changes')
+    // Keep every table, column and the original row decoder. Four reads at a time let
+    // the existing bounded connection pool work without one network round trip per table.
+    // Entries retain schema order even when their reads finish in another order.
+    for (let offset = 0; offset < names.length; offset += 4) {
+      const batch = await Promise.all(
+        names.slice(offset, offset + 4).map(async (name) => {
+          const rows = await raw.all<Record<string, unknown>>(
+            sql`SELECT * FROM ${sql.identifier(name)}`,
+          )
+          return [name, rows.map(stableJson).sort()] as const
+        }),
       )
-      tables[name] = rows.map(stableJson).sort()
+      for (const [name, rows] of batch) tables[name] = rows
     }
     return { tables, head: await head() }
   }
