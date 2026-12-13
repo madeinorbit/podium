@@ -597,7 +597,7 @@ async function scenario1(rig: Rig): Promise<void> {
     let tick = 0
     // The real daemon sends one batch at a time. A value offered while that batch waits
     // replaces the pending value of its session; intermediate values do not form a queue.
-    const pending = new Map<string, MachineReportItem>()
+    const pending = new Map<string, Omit<MachineReportItem, 'seq'>>()
     let inFlight: Promise<void> | undefined
     const flush = () => {
       if (inFlight || pending.size === 0) return
