@@ -67,7 +67,7 @@ const closedAgentTask = (id: string, patch: object = {}) =>
     parentId: 'open-1',
     ...patch,
   })
-const session = (id: string, issueId: string | null, patch: object = {}): Row => ({
+const session = (id: string, issueId: string | null | undefined, patch: object = {}): Row => ({
   kind: 'session',
   id,
   value: {
@@ -191,10 +191,12 @@ describe('the pool files only candidates', () => {
     ])
     expect(pool.worklist.tracks('done-3')).toBe(true)
     expect(shown(pool)).not.toContain('done-3')
-    // R3 has no issueId: the worktree prefix supplies ownership.
+    // R3 requires an absent issueId; explicit null retains the legacy claimed meaning.
     update(pool, [session('loose-3', null)])
+    expect(shown(pool)).not.toContain('done-3')
+    update(pool, [session('loose-3', undefined)])
     expect(shown(pool)).toContain('done-3')
-    update(pool, [session('loose-3', null, { archived: true })])
+    update(pool, [session('loose-3', undefined, { archived: true })])
     expect(shown(pool)).not.toContain('done-3')
     update(pool, [closedAgentTask('done-3', { ...branch, worktreePath: null })])
     expect(pool.worklist.tracks('done-3')).toBe(false)
