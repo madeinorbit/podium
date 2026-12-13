@@ -191,6 +191,8 @@ export class FakeDaemon {
   private printed = 0
   /** The sessions a `session.park` stopped: it no longer says it holds them. */
   private readonly parkedSessions = new Set<string>()
+  /** Shells started by a command after the daemon's initial held-session fixture. */
+  private readonly startedSessions = new Set<SessionId>()
   private redial: Promise<void> | undefined
   /** Redial after a close this daemon did not ask for. */
   keepLinked = false
@@ -418,7 +420,7 @@ export class FakeDaemon {
   private onFrame(frame: ControlMessage): void {
     if (frame.type === 'machineSessionsHeldRequest') {
       const { sessionId, cwd } = this.workspace
-      const held = this.heldSessions ?? [sessionId]
+      const held = [...new Set([...(this.heldSessions ?? [sessionId]), ...this.startedSessions])]
       this.send({
         type: 'machineSessionsHeld',
         requestId: frame.requestId,
@@ -521,6 +523,12 @@ export class FakeDaemon {
       if (setup?.spawn.agentKind !== 'shell') {
         return { state: 'failed', reason: 'the harness only starts shells' }
       }
+      const held =
+        !this.parkedSessions.has(body.sessionId) &&
+        ((this.heldSessions ?? [this.workspace.sessionId]).includes(body.sessionId) ||
+          this.startedSessions.has(body.sessionId))
+      if (setup.attachOnly && !held)
+        return { state: 'failed', reason: 'this machine does not run the session' }
       const cwd = setup.workFolder?.path ?? setup.spawn.cwd
       const requestId = `material:${command.id}`
       this.send({
@@ -537,6 +545,7 @@ export class FakeDaemon {
       if (!material.ok)
         return { state: 'failed', reason: material.reason ?? 'start material refused' }
       this.parkedSessions.delete(body.sessionId)
+      this.startedSessions.add(body.sessionId)
       this.send({
         type: 'bind',
         sessionId: body.sessionId,
