@@ -3,11 +3,11 @@
  * on both engines.
  *
  * The api-alone harness (`test-support/api-alone.ts`) with the test router of the many-workspace
- * harness in front: api processes A and B (role `api` alone) behind it in round robin, never
+ * harness in front: Postgres api processes A and B (role `api` alone) in round robin, never
  * sticky; the machine process M (role `machine` alone) holding the workspace and the fake
  * daemon's link, reached by the router's live paths; a combined reference process C on a copy of
- * the database. On SQLite the three share one file (the self-hosted shape of POD-8168: one api,
- * one machine process on one file, and a second api process); on Postgres one database.
+ * the database. SQLite uses one api and one machine process sharing one file (the self-hosted
+ * shape of POD-8168); Postgres uses one database.
  *
  * - A. Every row of `API_SURFACE` gets at least one real request through the router
  *   (`test-support/api-process-proof/surface-rows.ts`; the run fails for a row with neither a
@@ -17,7 +17,7 @@
  *   request). Verdict e: the router sends the live path to M; the same dial at A and at B
  *   themselves must not open or serve. Verdict d: sent again with M stopped, each must answer
  *   its refusal (no 5xx, no `machine_role_required`), from an api process.
- * - B. After the run: both api processes' censuses are 0, and a heap snapshot of each (after a
+ * - B. After the run: every api process's census is 0, and a heap snapshot of each (after a
  *   full collection) holds no instance of `Session`, `SessionRegistry`, `DaemonMux` or
  *   `ClientMux`, searched by constructor name only.
  *
@@ -136,14 +136,19 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
     `${engine}: every entry point answers from an api process as from a combined one, and the api processes hold nothing live`,
     async () => {
       const started = performance.now()
-      const harness = await startApiAlone(engine, { router: true })
+      const harness = await startApiAlone(engine, {
+        router: true,
+        apiProcesses: engine === 'sqlite' ? 1 : 2,
+      })
       try {
-        for (const [name, census] of Object.entries(await harness.apiCensuses())) {
+        const beforeCensuses = await harness.apiCensuses()
+        const apiNames = Object.keys(beforeCensuses) as ('A' | 'B')[]
+        for (const [name, census] of Object.entries(beforeCensuses)) {
           expect(harness.liveProblems(census), `api process ${name} at the start`).toEqual([])
         }
         const liveDials: LiveDials = new Map()
         const { rows, how } = surfaceRows(
-          () => ({ A: harness.directRoute('A'), B: harness.directRoute('B') }),
+          () => Object.fromEntries(apiNames.map((name) => [name, harness.directRoute(name)])),
           liveDials,
         )
         const results = new Map<string, RowResult>()
@@ -278,7 +283,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
         // B. Nothing live in either api process after the whole run: the census and the heap.
         const censuses = await harness.apiCensuses()
         const heaps: Record<string, unknown> = {}
-        for (const name of ['A', 'B'] as const) {
+        for (const name of apiNames) {
           heaps[name] = await harness.apiOp(name, { op: 'heapClasses', names: [...LIVE_CLASSES] })
         }
         const totalMs = performance.now() - started

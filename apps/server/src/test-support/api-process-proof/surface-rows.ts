@@ -100,6 +100,13 @@ const fromSchema = (name: string): ApiAloneCase => ({
   input: (fixtures) => sampledInput(name, fixtures),
 })
 
+const TASK_SHARING_REFUSAL =
+  'tasks are visible to all members; there is nothing to share or unshare'
+const DECLARED_REFUSALS: Readonly<Record<string, { status: number; message: string }>> = {
+  'trpc:issues.share': { status: 409, message: TASK_SHARING_REFUSAL },
+  'trpc:issues.unshare': { status: 409, message: TASK_SHARING_REFUSAL },
+}
+
 async function answerOf(response: Response): Promise<ApiAloneAnswer> {
   const text = await response.text()
   let body: unknown = text
@@ -361,7 +368,7 @@ export function surfaceRows(
   return { rows: [...rows, ...last], how }
 }
 
-export type RowSource = 'driven' | 'sampled' | 'edge' | 'socket' | 'excepted'
+export type RowSource = 'driven' | 'sampled' | 'refusal' | 'edge' | 'socket' | 'excepted'
 
 function rowOf(
   surface: SurfaceRow,
@@ -377,6 +384,30 @@ function rowOf(
       const procedure = procedures[name]
       if (!procedure) throw new Error(`${surface.entry}: no such procedure`)
       const type = procedure._def.type === 'query' ? 'query' : 'mutation'
+      const refusal = DECLARED_REFUSALS[surface.entry]
+      if (refusal) {
+        return {
+          source: 'refusal',
+          row: {
+            entry: surface.entry,
+            cases: [
+              {
+                ...fromSchema(name),
+                name: 'the declared refusal for an existing task',
+                expect: ({ answer }) =>
+                  answer.status === refusal.status &&
+                  (answer.body as { error?: { message?: string } } | null)?.error?.message ===
+                    refusal.message
+                    ? []
+                    : [
+                        `expected ${refusal.status} ${refusal.message}; received ${JSON.stringify(answer)}`,
+                      ],
+              },
+            ],
+            send: (to, input) => sendProcedure(to, name, type, input),
+          },
+        }
+      }
       // The mount of the synced writes: a submit of a command no registration holds.
       if (name === 'sync.submit') {
         return {

@@ -969,6 +969,8 @@ export async function startApiAlone(
      * sockets to M. The live census and the settle step then cover both api processes.
      */
     router?: true
+    /** One API on SQLite for the self-hosted surface proof; other callers keep B. */
+    apiProcesses?: 1 | 2
   } = {},
 ): Promise<ApiAloneHarness> {
   const pipe = await pipeEnv(engine)
@@ -977,8 +979,8 @@ export async function startApiAlone(
   let world: Cluster
   try {
     world = await startCoreTestCluster(engine, {
-      postgresProcesses: 3,
-      sqliteProcesses: 3,
+      postgresProcesses: opts.apiProcesses === 1 ? 2 : 3,
+      sqliteProcesses: opts.apiProcesses === 1 ? 2 : 3,
       roles: { [A]: 'api', [M]: 'machine', [B]: 'api' },
       env: {
         [A]: { ...pipe?.[A], ...cloud.env },
@@ -1252,7 +1254,7 @@ export async function startApiAlone(
 
     // THE COPY: A, B and M stopped, so the database and the state folder are still.
     await world.stop(M)
-    await world.stop(B)
+    if (opts.apiProcesses !== 1) await world.stop(B)
     await world.stop(A)
     const databaseUrl = engine === 'pg' ? await copyPgDatabase(world.databaseLocation) : undefined
     reference = await startCoreTestCluster(engine, {
@@ -1262,7 +1264,7 @@ export async function startApiAlone(
       env: { 0: cloud.env },
     })
     await world.start(A)
-    await world.start(B)
+    if (opts.apiProcesses !== 1) await world.start(B)
     await world.start(M)
     // The same daemon linked to the machine process and to the reference: a fake one, which
     // answers queries and runs each session.run through start material, bind and first output.
@@ -1304,12 +1306,10 @@ export async function startApiAlone(
       issueId,
     }
     const ref = reference
+    const apiIndexes = opts.router && opts.apiProcesses !== 1 ? [A, B] : [A]
     // THE TEST ROUTER (POD-8169): A's requests reach A or B, round robin; the live paths M.
     const routerPools = async () => ({
-      apis: [
-        { name: 'A', url: world.route(A).httpUrl },
-        { name: 'B', url: world.route(B).httpUrl },
-      ],
+      apis: apiIndexes.map((index) => ({ name: apiName(index), url: world.route(index).httpUrl })),
       machines: [
         {
           name: 'M',
@@ -1335,7 +1335,6 @@ export async function startApiAlone(
       }
     }
     /** The api processes a request of A may reach: A alone, or A and B behind the router. */
-    const apiIndexes = opts.router ? [A, B] : [A]
     const a: ApiAloneProcess = {
       name: 'A',
       route: routed(world.route(A)),

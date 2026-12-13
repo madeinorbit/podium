@@ -559,6 +559,8 @@ export class FakeDaemon {
     items: ReadonlyArray<{ kind: string; body?: unknown }>,
   ): Promise<{ through: number }> {
     const saved = await this.reports.send(items)
+    if (saved.refused.length > 0)
+      throw new Error(`machine reports refused: ${JSON.stringify(saved.refused)}`)
     this.confirmedReport = Math.max(this.confirmedReport, saved.through)
     return { through: saved.through }
   }

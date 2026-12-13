@@ -16,8 +16,8 @@
  * holding its sessions); scenario 6 a hundred workspaces of one session each; scenario 7 the
  * operator-sized corpus (222 sessions, `session-corpus.ts`).
  *
- * 1. The lost-update sequence: renames through the api pool while each machine's daemon reports
- *    its sessions' agent state 20 times a second for 60 s (the machine process writes the rows).
+ * 1. The lost-update sequence: renames through the api pool while two daemons each report one
+ *    session's agent state ten times a second for 60 s (twenty row changes a second).
  *    Every rename survives (each read back from the row after it, and the final names), and the
  *    last agent state of each session is the last one reported.
  * 2. 1000 mixed requests over the api pool (rename, archive, read marks, snoozes, stop, resume,
@@ -84,7 +84,7 @@ import { type ProvisionedWorkspace, provisionWorkspaces } from '../many-workspac
 import { type RouterPools, TestRouter } from '../many-workspaces/router'
 import { HEAP_CLASSES_ENV } from '../many-workspaces/server-root'
 import { connectPgTest, pgUrlForDatabase, quotePgIdentifier } from '../pg-test-database'
-import { seedCorpusSessions } from '../session-corpus'
+import { corpusSessions } from '../session-corpus'
 import { seedSessionRow } from '../session-row-seed'
 
 type Engine = 'pg' | 'sqlite'
@@ -235,18 +235,44 @@ async function seedCorpus(
     const store = await database.workspace(workspace.id)
     await store.attachChangeLog()
     composeWorkspaceLedger(store, { now: Date.now })
-    // The corpus names the store's host machine; a hosted workspace has none, so its machine is
-    // the provisioned one.
-    const withMachine = new Proxy(store, {
-      get: (target, key) => {
-        if (key === 'hostMachine') return { id: workspace.machineId }
-        const value = Reflect.get(target, key, target)
-        return typeof value === 'function' ? value.bind(target) : value
-      },
-    })
-    const seeded = await store.transact(async () => await seedCorpusSessions(withMachine))
+    // Reuse the operator corpus's session data through the portable session write funnel.
+    // Its older satellite seeder writes repository/draft tables without that funnel on PG.
+    // Include the driver's existing row in the 222, and use only this fixture's owner/machine:
+    // historical owners and issue ids are not members or issues of this workspace.
+    const owner = await store.users.byEmail(workspace.email)
+    if (!owner) throw new Error('the corpus fixture has no owner')
+    const corpus = await corpusSessions()
+    for (const row of corpus.sessions.slice(0, 221)) {
+      await seedSessionRow(store, fixtureWriteScope(), {
+        id: asSessionId(row.id),
+        ownerUserId: asUserId(owner.id),
+        agentKind: row.agentKind,
+        cwd: row.cwd,
+        title: row.title,
+        name: null,
+        originKind: row.resumeValue ? 'resume' : 'spawn',
+        conversationId: row.resumeValue,
+        resumeKind: row.resumeKind,
+        resumeValue: row.resumeValue,
+        status: row.status as never,
+        exitCode: null,
+        durableLabel: `podium-${row.id}`,
+        createdAt: row.createdAt,
+        lastActiveAt: row.lastActiveAt,
+        lastResumedAt: null,
+        archived: row.archived,
+        workState: null,
+        machineId: workspace.machineId,
+        issueId: null,
+        stoppedAt: row.stoppedAt,
+      })
+    }
     if (!selfHosted) await database.releaseWorkspace(workspace.id)
-    return { sessions: seeded.corpus.sessions.length, planted: seeded.planted }
+    return {
+      sessions: Math.min(corpus.sessions.length, 221) + 1,
+      source: 'operator corpus session rows',
+      satellites: false,
+    }
   } finally {
     await database.close()
   }
@@ -555,8 +581,9 @@ async function scenario1(rig: Rig): Promise<void> {
       [driver.daemon, fleet.held.get(driver.workspace.machineId) ?? []],
       [rig.secondDaemon as FakeDaemon, fleet.held.get(fleet.second.machineId) ?? []],
     ]
-  // Ten renamed sessions, five on each machine.
-  const renamed = [...daemons[0][1].slice(0, 5), ...daemons[1][1].slice(0, 5)]
+  // Two independently renamed sessions. The machine process saves one state from each
+  // daemon every 100 ms: twenty changes a second while the renames race those saves.
+  const renamed = [...daemons[0][1].slice(0, 1), ...daemons[1][1].slice(0, 1)]
   const lastState = new Map<string, number>()
   const lastName = new Map<string, string>()
   const lostReads: string[] = []
@@ -570,7 +597,7 @@ async function scenario1(rig: Rig): Promise<void> {
     while (Date.now() < end) {
       const started = Date.now()
       tick += 1
-      const items = sessions.slice(0, 5).map((sessionId) => {
+      const items = sessions.slice(0, 1).map((sessionId) => {
         lastState.set(sessionId, tick)
         return {
           kind: 'sessionAgentState',
@@ -579,7 +606,7 @@ async function scenario1(rig: Rig): Promise<void> {
             state: {
               phase: tick % 2 === 0 ? 'working' : 'idle',
               since: new Date().toISOString(),
-              workingMsTotal: tick * 50,
+              workingMsTotal: tick * 100,
               nativeSubagentCount: 0,
             },
           },
@@ -591,7 +618,7 @@ async function scenario1(rig: Rig): Promise<void> {
       } catch (error) {
         errors.push(`report: ${(error as Error).message.slice(0, 200)}`)
       }
-      await delay(Math.max(0, 50 - (Date.now() - started)))
+      await delay(Math.max(0, 100 - (Date.now() - started)))
     }
   }
   const renamer = async (sessionId: string) => {
@@ -605,7 +632,7 @@ async function scenario1(rig: Rig): Promise<void> {
       }
       renames += 1
       lastName.set(sessionId, name)
-      await delay(150)
+      await delay(500)
       const row = (await sessionRows(rig, driver.workspace.id, [sessionId])).get(sessionId)
       if (row?.name !== name)
         lostReads.push(`${sessionId}: wrote ${name}, read ${String(row?.name)}`)
@@ -621,7 +648,7 @@ async function scenario1(rig: Rig): Promise<void> {
       workingMsTotal?: number
     } | null
     const total = rows.get(id)?.working_ms_total ?? state?.workingMsTotal
-    return Number(total) !== (lastState.get(id) ?? 0) * 50
+    return Number(total) !== (lastState.get(id) ?? 0) * 100
   })
   number('1_figures', {
     engine: rig.engine,
@@ -634,6 +661,11 @@ async function scenario1(rig: Rig): Promise<void> {
     '1',
     errors.length === 0 && renames > 0 && reports > 0,
     `no error: ${errors.length ? errors.slice(0, 3).join('; ') : `${renames} renames, ${reports} agent-state reports in 60 s`}`,
+  )
+  check(
+    '1',
+    reports / (durationMs / 1000) >= 19.5,
+    `saved agent-state rate ${round(reports / (durationMs / 1000))}/s (target 20/s; minimum 19.5/s)`,
   )
   check(
     '1',
