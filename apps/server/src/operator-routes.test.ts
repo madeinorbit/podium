@@ -124,6 +124,8 @@ describe('the operator routes', () => {
       {
         workspaceId: A,
         pipe: { inFlight: 0, busy: 0 },
+        // No lifecycle here: no level read (POD-8491).
+        level: null,
         data: { state: 'serving', holds: { live: 1, request: 2 }, loadMs: 12 },
         live: {
           state: 'serving',
@@ -144,6 +146,7 @@ describe('the operator routes', () => {
       {
         workspaceId: B,
         pipe: { inFlight: 0, busy: 0 },
+        level: null,
         data: { state: 'serving', holds: { request: 1 }, loadMs: 7 },
         live: null,
         entries: {
@@ -155,6 +158,41 @@ describe('the operator routes', () => {
         loopMsLastMinute: 0,
       },
     ])
+  })
+
+  it("show each workspace's suspension level, in one read for all of them (POD-8491)", async () => {
+    recordWorkspaceEntry(A, 'request', 1)
+    recordWorkspaceEntry(B, 'request', 1)
+    const asked: string[][] = []
+    const lifecycle: OperatorRouteDeps['lifecycle'] = {
+      ...NO_LIFECYCLE,
+      statesOf: async (ids) => {
+        asked.push([...ids])
+        return new Map(
+          ids.map((id) => [
+            id,
+            {
+              exists: true,
+              deletedAt: null,
+              suspensions: [],
+              level: id === A ? ('suspended' as const) : ('none' as const),
+            },
+          ]),
+        )
+      },
+    }
+    const response = await app([], lifecycle).request('/operator/workspaces', {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      workspaces: { workspaceId: string; level: unknown }[]
+    }
+    expect(body.workspaces.map((entry) => [entry.workspaceId, entry.level])).toEqual([
+      [A, 'suspended'],
+      [B, 'none'],
+    ])
+    expect(asked).toEqual([[A, B]])
   })
 
   it('name the workspaces that took the most loop time in the last minute, most first (POD-8459)', async () => {

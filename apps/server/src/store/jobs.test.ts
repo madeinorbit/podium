@@ -820,7 +820,7 @@ describe('held runs have their own pool (POD-7905)', () => {
     expect(ran).toBe(false)
     const due = vi.spyOn(database.jobs, 'due')
     await runner.pollOnce()
-    expect(due).toHaveBeenLastCalledWith('worker', 2, undefined, ['test.poll'])
+    expect(due).toHaveBeenLastCalledWith('worker', 2, undefined, ['test.poll'], [])
     for (let i = 0; i < 100 && !ran; i++) await sleep(10)
     expect(ran).toBe(true)
     expect(runner.diagnostics().runningHeld).toBe(2)
@@ -1732,7 +1732,7 @@ describe('a machine-link runner serves the set of workspaces it is given (POD-80
     set = [A]
     const sleeping = linkedRunner({ sleepUntilDue: true, pollMs: 60_000 })
     sleeping.start()
-    await vi.waitFor(() => expect(next).toHaveBeenCalledWith('machine-link', [A]))
+    await vi.waitFor(() => expect(next).toHaveBeenCalledWith('machine-link', [A], []))
     await sleeping.close()
   })
 })
