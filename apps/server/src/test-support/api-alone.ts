@@ -450,6 +450,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** A UUID and an ISO time inside a longer string. */
 const ISO_TIME_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g
 const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+const BRANDED_UUID_IN_TEXT =
+  /[a-z][a-z0-9]{1,15}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 /** A Concertmaster entry's id, its time then its own minted part (`concertmasterEntryId`). */
 const ENTRY_ID_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z_[0-9A-Za-z-]+/g
 
@@ -525,7 +527,7 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
     }
     // A real identity can have no digits or start with an underscore. Timestamp-prefixed
     // Concertmaster entry ids are identities too; existing ones must keep their identity.
-    if (ID_FIELD.test(key)) return ids(value) ?? value
+    if (ID_FIELD.test(key) || key === 'token') return ids(value) ?? value
     if (ISO_TIME.test(value)) return '<time>'
     if (
       ID_LIKE.test(value) ||
@@ -541,6 +543,7 @@ export function normalize(value: unknown, ids: IdNames, key = ''): unknown {
     // process its own (POD-8408).
     return value
       .replace(ENTRY_ID_IN_TEXT, (id) => ids(id) ?? id)
+      .replace(BRANDED_UUID_IN_TEXT, (id) => ids(id) ?? id)
       .replace(UUID_IN_TEXT, (id) => ids(id) ?? id)
       .replace(ISO_TIME_IN_TEXT, '<time>')
   }
@@ -1418,16 +1421,24 @@ export async function startApiAlone(
       receiveCommands,
     )
     sockets.push(machineSocket)
-    sockets.push(await linkDaemon(reference, 0, daemon, referenceDaemon, receiveCommands))
+    let referenceSocket = await linkDaemon(reference, 0, daemon, referenceDaemon, receiveCommands)
+    sockets.push(referenceSocket)
     const linkTargetDaemon = async () => {
       if (targetDaemon)
         sockets.push(await linkDaemon(world, M, targetDaemon, targetMachineDaemon, receiveCommands))
     }
     await linkTargetDaemon()
-    if (targetDaemon)
-      sockets.push(
-        await linkDaemon(reference, 0, targetDaemon, targetReferenceDaemon, receiveCommands),
+    let targetReferenceSocket: WebSocket | undefined
+    if (targetDaemon) {
+      targetReferenceSocket = await linkDaemon(
+        reference,
+        0,
+        targetDaemon,
+        targetReferenceDaemon,
+        receiveCommands,
       )
+      sockets.push(targetReferenceSocket)
+    }
 
     const rawFixtures: ApiAloneFixtures = {
       workspaceId,
@@ -1757,25 +1768,40 @@ export async function startApiAlone(
       apiOutput: () => world.output(A),
       async stopMachine() {
         await world.stop(M)
-        // The offline answers are checked on A alone. Give C the same machine-role
-        // restart before resuming differential writes: boot reconciliation and the
-        // daemon's restated inventory must not run only in A's world.
-        if (opts.surfaceFixtures) await ref.stop(0)
+        if (opts.surfaceFixtures) {
+          // Keep the combined reference's HTTP endpoint for the same offline requests,
+          // with its daemons disconnected. Some domain commands legitimately save
+          // metadata offline; replaying them only in A contaminates later comparisons.
+          referenceSocket.terminate()
+          targetReferenceSocket?.terminate()
+          await ref.apiAlone(0, { op: 'settle' })
+          await ref.apiAlone(0, { op: 'settle' })
+        }
       },
       async startMachine() {
         await world.start(M)
-        if (opts.surfaceFixtures) await ref.start(0)
+        if (opts.surfaceFixtures) {
+          await ref.stop(0)
+          await ref.start(0)
+        }
         // M's holder id is new: the router's table names the process that holds it now.
         if (router !== undefined) router.setPools(await routerPools())
         machineSocket = await linkDaemon(world, M, daemon, machineDaemon, receiveCommands)
         sockets.push(machineSocket)
         await linkTargetDaemon()
         if (opts.surfaceFixtures) {
-          sockets.push(await linkDaemon(ref, 0, daemon, referenceDaemon, receiveCommands))
-          if (targetDaemon)
-            sockets.push(
-              await linkDaemon(ref, 0, targetDaemon, targetReferenceDaemon, receiveCommands),
+          referenceSocket = await linkDaemon(ref, 0, daemon, referenceDaemon, receiveCommands)
+          sockets.push(referenceSocket)
+          if (targetDaemon) {
+            targetReferenceSocket = await linkDaemon(
+              ref,
+              0,
+              targetDaemon,
+              targetReferenceDaemon,
+              receiveCommands,
             )
+            sockets.push(targetReferenceSocket)
+          }
         }
       },
       directRoute: (which) => world.route(which === 'A' ? A : which === 'B' ? B : M),

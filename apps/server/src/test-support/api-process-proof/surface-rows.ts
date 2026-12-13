@@ -1209,10 +1209,18 @@ function rowOf(
               return { ...answer, body: records }
             }
             if (request.invitationLink && answer.status === 200) {
-              const body = answer.body as { url: string; invite: { token: string } }
+              const body = answer.body as { url: string; invite: { id: string; token: string } }
               const url = new URL(body.url)
               if (!body.invite.token || url.hash !== `#invite=${body.invite.token}`)
                 throw new Error('the invitation link does not carry its invitation token')
+              const checked = (await to.op({
+                op: 'linkTokenCheck',
+                id: body.invite.id,
+                token: body.invite.token,
+                kind: sent.path.endsWith('/recovery') ? 'password-reset' : 'invitation',
+              })) as { valid: boolean }
+              if (!checked.valid)
+                throw new Error('the link token does not match its stored unused live grant')
               return {
                 ...answer,
                 body: { ...body, url: { pathname: url.pathname, token: body.invite.token } },

@@ -120,6 +120,8 @@ export type CoreApiAloneOp =
   | { op: 'credentialDigest'; credentialId: string }
   /** Check a fresh pairing code against its stored, unexpired grant without redeeming it. */
   | { op: 'pairingCheck'; code: string }
+  /** Verify the actual stored hash, expiry and unused state of a generated fixture link. */
+  | { op: 'linkTokenCheck'; id: string; token: string; kind: 'invitation' | 'password-reset' }
   /** Sample declared inputs from this process's actual composed sync registry. */
   | { op: 'surfaceInputs'; fixtures: ApiAloneFixtures }
   /** Existing stored conversation, question, approval and mailbox targets for the proof. */
@@ -439,6 +441,28 @@ export function coreTestApiAlone(deps: {
           valid: grant !== undefined,
           ownerIsFixtureAdmin: owner !== undefined && grant?.ownerUserId === owner.id,
           podiumManaged: grant?.podiumManaged === true,
+        }
+      }
+      case 'linkTokenCheck': {
+        const table = op.kind === 'invitation' ? 'identity_invitation' : 'identity_one_time_code'
+        const hash = op.kind === 'invitation' ? 'token_hash' : 'code_hash'
+        const row = await raw.get<{
+          hash: string
+          expires_at: string | number
+          consumed_at: unknown
+        }>(
+          sql`SELECT ${sql.identifier(hash)} AS hash, expires_at, consumed_at
+              FROM ${sql.identifier(table)} WHERE id = ${op.id}`,
+        )
+        const expires =
+          typeof row?.expires_at === 'number' || /^\d+$/.test(String(row?.expires_at))
+            ? Number(row?.expires_at)
+            : Date.parse(String(row?.expires_at))
+        return {
+          valid:
+            row?.hash === createHash('sha256').update(op.token).digest('hex') &&
+            expires > Date.now() &&
+            row.consumed_at === null,
         }
       }
       case 'surfaceRecords':

@@ -73,8 +73,8 @@ interface RowResult {
   /** The api process the router sent each HTTP request of the row to. */
   servedBy: string[]
   problems: string[]
-  /** Verdict d: the answer with M stopped. */
-  machineDown?: { status: number; code: string }
+  /** Verdict d: M stopped in A's world; daemon links disconnected in the combined reference. */
+  machineDown?: { status: number; code: string; referenceStatus: number; referenceCode: string }
   /** Verdict e: each api process's own answer to the live path. */
   direct?: Record<string, number>
 }
@@ -280,7 +280,8 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
             fail(row.entry, 'its live path was not dialled at the api processes')
         }
 
-        // Verdict d with the machine process stopped: each answers its refusal from an api process.
+        // Verdict d with M stopped. Repeat metadata writes in the disconnected reference too;
+        // query refusals and any legitimate offline metadata outcome remain visible below.
         await harness.stopMachine()
         const machineDown = wrapped.filter((row) => {
           const verdict = results.get(row.entry)?.verdict
@@ -302,8 +303,22 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
           const answer = await row
             .send(harness.a, sent, which)
             .catch((error: unknown): ApiAloneAnswer => ({ status: 0, body: String(error) }))
+          const reference = await row
+            .send(harness.c, sent, which)
+            .catch((error: unknown): ApiAloneAnswer => ({ status: 0, body: String(error) }))
           const result = results.get(row.entry)
-          if (result) result.machineDown = { status: answer.status, code: codeOf(answer) }
+          if (result)
+            result.machineDown = {
+              status: answer.status,
+              code: codeOf(answer),
+              referenceStatus: reference.status,
+              referenceCode: codeOf(reference),
+            }
+          if (reference.status === 0 || (reference.status >= 500 && reference.status !== 503))
+            fail(
+              row.entry,
+              `with reference daemons disconnected: ${reference.status} ${JSON.stringify(reference.body).slice(0, 300)}`,
+            )
           if (answer.status === 0 || (answer.status >= 500 && answer.status !== 503)) {
             fail(
               row.entry,

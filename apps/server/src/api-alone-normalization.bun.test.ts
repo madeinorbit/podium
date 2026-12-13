@@ -98,3 +98,38 @@ test('a supplied client id stays literal when it occurs inside only one worlds m
   expect(first).toEqual(world('different-earlier-generated-identity', 'new-server-identity-2'))
   expect(first).toEqual({ target: { clientId: 'c404' }, receipt: { id: '<minted 1.1>' } })
 })
+
+test('a later notice preserves the identity of the complete branded message id it names', () => {
+  const world = (suffix: string) => {
+    const messageId = `msg_${suffix}`
+    const minted = new MintedIds()
+    normalize(
+      { messageId },
+      minted.namesFor(() => false, 1),
+    )
+    const known = (value: string) => messageId.includes(value)
+    return normalize(
+      { body: `Your message ${messageId} was not delivered.` },
+      minted.namesFor(known, 2),
+    )
+  }
+  expect(world('11111111-2222-4333-8444-555555555555')).toEqual(
+    world('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'),
+  )
+  expect(world('11111111-2222-4333-8444-555555555555')).toEqual({
+    body: 'Your message <minted 1.1> was not delivered.',
+  })
+})
+
+test('fresh opaque link tokens keep one identity regardless of their first character', () => {
+  const world = (token: string) =>
+    normalize(
+      { invite: { token }, url: { token } },
+      new MintedIds().namesFor(() => false, 1),
+    )
+  expect(world('-opaque-starting-with-punctuation')).toEqual(world('ordinary-token-123456'))
+  expect(world('-opaque-starting-with-punctuation')).toEqual({
+    invite: { token: '<minted 1.1>' },
+    url: { token: '<minted 1.1>' },
+  })
+})
