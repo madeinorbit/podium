@@ -2795,10 +2795,15 @@ async function bootServer(
         const { bindWorkspacePurge } = await import('./modules/workspace-purge/purge-job')
         if (jobsClosing) return
         bindWorkspacePurge(database, { plugins: opts.plugins ?? [] })
+        const mail = capabilities.noticeEmail && opts.mail
         const runner = new JobRunner({
           database,
           kinds,
           lane: 'worker',
+          ...(mail ? {mail: (id: WorkspaceId) => ({
+            port: mail,
+            address: async (user: string) => await dataHost.loaded(id)?.identity.workspace.noticeAddress(user),
+          })} : {}),
           workspaceStore,
           machineQueries: jobMachineQueries,
           ...jobPoll,

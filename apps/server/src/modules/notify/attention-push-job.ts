@@ -3,6 +3,7 @@ import { attentionNotice } from '../../notify'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
 import { ATTENTION_PUSH } from './attention-push'
 import { NotificationDelivery, type NotificationPushers } from './delivery'
+import { queueNoticeMail } from './mail-job'
 import { DEFAULT_NOTIFICATION_PUSHERS } from './service'
 
 /** One session, no sockets or machine links. Network work is outside every transaction. */
@@ -51,8 +52,8 @@ export function defineAttentionPushJob(
           ctx.signal.aborted ||
           (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, ownerUserId)),
       )
-      // No model writes: the runner's very next statement is the guarded global finish,
-      // which avoids waiting for this workspace's record-write lock after a send.
+      if (ctx.mail && session.agentState.phase !== 'errored')
+        return await queueNoticeMail(ctx,store,ownerUserId,'agent-attention',sessionId,session.agentState.since,settings.notifications)
       return 'done'
     },
   })

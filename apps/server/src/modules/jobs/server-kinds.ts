@@ -13,6 +13,7 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../machine-commands/sweep-job-kinds')
   await import('../members/access-follow-up-job')
   await import('../notify/attention-push-job')
+  await import('../notify/mail-job')
   await import('../machines/diagnostic-job')
 
   // Deadline maintenance (POD-7295).

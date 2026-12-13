@@ -5,6 +5,7 @@ import {
   parseNoticeRowId,
 } from '@podium/model'
 import { NotificationDelivery, type NotificationPushers } from '../notify/delivery'
+import { queueNoticeMail } from '../notify/mail-job'
 import { DEFAULT_NOTIFICATION_PUSHERS } from '../notify/service'
 import type { ReactionRunContext } from '../reactions/define'
 
@@ -28,9 +29,9 @@ const WHILE_AWAY: ReadonlySet<NoticeKind> = new Set(['concertmaster-ask'])
 
 /** One recipient per notice, no sockets or machine links, at most one duplicate per route. */
 export async function runNoticePush(
-  ctx: Pick<ReactionRunContext, 'store' | 'database' | 'attempt' | 'signal' | 'recordId'>,
+  ctx: Pick<ReactionRunContext, 'store' | 'database' | 'attempt' | 'signal' | 'recordId' | 'mail' | 'commit'>,
   pushers: NotificationPushers = DEFAULT_NOTIFICATION_PUSHERS,
-): Promise<'done'> {
+): Promise<'done' | undefined> {
   if (!ctx.store) throw new Error('a notice push requires a workspace')
   // Repeated crashes must not produce an unbounded sequence of irreversible sends.
   if (ctx.attempt > 2 || ctx.signal.aborted) return 'done'
@@ -59,6 +60,7 @@ export async function runNoticePush(
       (WHILE_AWAY.has(kind) &&
         (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, recipient))),
   )
-  // No model writes or workspace lock after a send, as for attention pushes.
+  if (ctx.mail && (kind === 'mention' || kind === 'concertmaster-ask' || kind === 'credential-attention'))
+    return await queueNoticeMail(ctx,store,recipient,kind,noticeId,noticeId,settings.notifications)
   return 'done'
 }

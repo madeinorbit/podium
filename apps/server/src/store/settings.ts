@@ -73,6 +73,7 @@ import {
   preparedGlobal,
   WORKSPACE,
 } from './executor/sync-drizzle'
+import { jobDatabaseNow } from './job-clock'
 import { MachineRecordWrites } from './machine-record-writes'
 import { isPersonalPreferenceKey, UserPreferencesRepository } from './user-preferences'
 
@@ -137,6 +138,20 @@ const CLIENT_LOG_ANSWER_FIRST = 'client_log_level_reached:'
 const CLIENT_LOG_ANSWER_END = 'client_log_level_reached;'
 /** An install key of `meta`: the migrator reads it before any repository exists. */
 const LEGACY_LINKS_IMPORTED_KEY = 'identity.legacyLinksImported'
+
+// The worker counts one eligible source row per guarded push finish. Only a pointer
+// to the latest row is needed, never the address, notice text or signed link.
+export interface NoticeMailState {
+  lastSentAt: number
+  pending: number
+  source: string
+  event: string
+}
+const noticeMailState = prepared((db,t) => db
+  .select({now: jobDatabaseNow(db).mapWith(Number), value: t.workspaceMeta.value})
+  .from(sql`(SELECT 1) AS mail_clock`)
+  .leftJoin(t.workspaceMeta,inWorkspace(t.workspaceMeta,eq(t.workspaceMeta.key,param(t.workspaceMeta.key,'key'))))
+  .prepare())
 
 /** One workspace key's value: every workspace read here, whichever key it names. */
 const workspaceValue = prepared((db, t) =>
@@ -358,6 +373,7 @@ export class SettingsRepository {
   constructor(
     queries: WorkspaceQueries,
     private readonly machineRecordWrites = new MachineRecordWrites(),
+    private readonly noticeEmail = false,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -400,6 +416,16 @@ export class SettingsRepository {
       await this.writeMeta(key, String(now))
       return now
     })
+  }
+
+  async noticeMailState(user: UserId,kind: string): Promise<{now:number;state:NoticeMailState}> {
+    const row = await noticeMailState(this.db).get({key:`notice_mail:${kind}:${user}`})
+    if (!row) throw new Error('Missing notification clock')
+    return {now:row.now,state:row.value ? JSON.parse(row.value) : {lastSentAt:0,pending:0,source:'',event:''}}
+  }
+
+  async saveNoticeMailState(user: UserId,kind: string,state:NoticeMailState) {
+    await this.writeMeta(`notice_mail:${kind}:${user}`,JSON.stringify(state))
   }
 
   /** Setup enrollment receipts share the database transaction with their machine row. */
@@ -615,6 +641,12 @@ export class SettingsRepository {
   private async resolveSettingsFor(userId: UserId): Promise<PodiumSettings> {
     const base = await this.getSettings()
     const overlay = await this.userPreferences.getFor(userId)
+    if (this.noticeEmail) {
+      if (!overlay.has('notifications.email')) overlay.set('notifications.email',true)
+    } else {
+      overlay.delete('notifications.email')
+      overlay.delete('notifications.emailMuted')
+    }
     if (overlay.size === 0) return base
     return normalizeSettings(applySettingsPatch(base, Object.fromEntries(overlay)))
   }

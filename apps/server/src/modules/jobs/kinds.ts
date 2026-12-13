@@ -26,6 +26,7 @@ import type { LivePartServices } from '../../live-part'
 import type { SessionStore, StoreDatabase } from '../../store'
 import type { JobLane } from '../../store/jobs'
 import type { MachineQueryService } from '../machine-queries/service'
+import type { WorkerMail } from '../notify/mail'
 import { MACHINE_LINK_ALLOWLIST } from './machine-link-allowlist'
 
 /** A payload's shape: a zod schema fits. */
@@ -103,6 +104,7 @@ export interface JobRunContext<Payload> {
    * the process that holds the identity seam, POD-7947); `undefined` on every other lane.
    */
   readonly identity: WorkspaceIdentity | undefined
+  readonly mail?: WorkerMail
   readonly payload: Payload
   /** 1 on the first run; raised by every claim, crashes included. */
   readonly attempt: number

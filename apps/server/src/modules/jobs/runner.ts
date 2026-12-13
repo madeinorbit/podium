@@ -82,6 +82,7 @@ import {
   runOutsideLogContext,
   runWithWorkLog,
 } from '../../workspace-log-context'
+import type { WorkerMail } from '../notify/mail'
 import type { MachineQueryService } from '../machine-queries/service'
 import {
   isReactionKind,
@@ -165,6 +166,7 @@ export interface JobRunnerOptions {
    * starts, released when it ends (POD-8296), so the process keeps no store for a workspace
    * whose jobs are done. Default: `database.workspace(id)`, kept, with nothing to release.
    */
+  readonly mail?: (workspaceId: WorkspaceId) => WorkerMail
   readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<JobStoreHold>
   /**
    * A workspace's machine queries, handed to a run as `ctx.machineQueries` (POD-8030). Absent:
@@ -859,6 +861,7 @@ export class JobRunner {
         database: this.database,
         machine: live?.machine,
         services: storeHold?.services,
+        ...(workspaceId && store && this.options.mail ? {mail:this.options.mail(workspaceId)} : {}),
         machineQueries:
           workspaceId === undefined || store === undefined
             ? undefined
