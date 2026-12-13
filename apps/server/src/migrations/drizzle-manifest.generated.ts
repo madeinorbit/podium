@@ -293,6 +293,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261212220517_operations-cleanup-on-worker", sql: "-- Preserve due times, holds, attempts and pending schedules for every workspace.\n-- reactions: none, because only jobs move and no synced record reads jobs\nUPDATE jobs SET lane = 'worker'\nWHERE lane = 'machine-link' AND kind = 'operations.cleanup';\n" },
   { name: "20261212222813_install-vault-key", sql: "CREATE TABLE `install_vault_key` (\n\t`id` integer,\n\t`key_id` text NOT NULL,\n\t`wrapped_data_key` text NOT NULL,\n\t`created_at` text NOT NULL,\n\tCONSTRAINT `install_vault_key_pk` PRIMARY KEY(`id`),\n\tCONSTRAINT \"install_vault_key_one_row\" CHECK(id = 1)\n);\n" },
   { name: "20261213013214_workspace-blobs-removed", sql: "ALTER TABLE `workspace_state` ADD `blobs_removed_at` integer;" },
+  { name: "20261213032115_support-grants", sql: "ALTER TABLE `identity_membership` ADD `support_expires_at` integer;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_granted_by` text;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_reason` text;--> statement-breakpoint\nALTER TABLE `identity_membership` ADD `support_ended_at` integer;" },
 ]
 
 /**

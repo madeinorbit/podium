@@ -506,6 +506,10 @@ CREATE TABLE "identity_membership" (
 	"created_by" text,
 	"created_at" timestamp NOT NULL,
 	"updated_at" timestamp NOT NULL,
+	"support_expires_at" timestamp,
+	"support_granted_by" text,
+	"support_reason" text,
+	"support_ended_at" timestamp,
 	CONSTRAINT "identity_membership_pkey" PRIMARY KEY("workspace_id","member_id")
 );
 --> statement-breakpoint

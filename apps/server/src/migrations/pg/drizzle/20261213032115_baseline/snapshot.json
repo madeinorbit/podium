@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "fc03e1ae-639a-4c6b-8b17-35e92c80b40a",
+  "id": "fa735709-3cc1-4b76-8d3b-6ec37beb4751",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -5598,6 +5598,58 @@
       "generated": null,
       "identity": null,
       "name": "updated_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "identity_membership"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "support_expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "identity_membership"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "support_granted_by",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "identity_membership"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "support_reason",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "identity_membership"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "support_ended_at",
       "entityType": "columns",
       "schema": "public",
       "table": "identity_membership"
