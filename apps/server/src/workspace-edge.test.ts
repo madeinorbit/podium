@@ -42,6 +42,7 @@ import type { PodiumPlugin } from './plugins'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
+import { countStatements } from './test-support/statement-count'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
 import { testWorkspaceId } from './test-support/workspace-binding'
 import { openWorkspaceStores } from './test-support/workspace-stores'
@@ -536,13 +537,22 @@ describe('hosted edge, two workspaces in one database', () => {
       }
     })
 
-    it('reads one member row and loads nothing to answer (the membership test)', async () => {
+    it('the membership test loads no composition: one member row read, nothing written', async () => {
       suspend('billing')
-      const answer = await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' })
-      expect(answer.status).toBe(403)
-      // The host was asked once and refused: no composition. One member row read.
-      expect(acquires).toEqual(['ws_a'])
-      expect(memberReads).toEqual(['ws_a'])
+      // A member (Alice) and a non-member (Bea): the host is asked and refuses, so neither answer
+      // builds a data or live composition; each reads its member row and writes nothing.
+      const tally = await countStatements(A, async () => {
+        const member = await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' })
+        expect(member.status).toBe(403)
+        const outsider = await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace-Id': 'ws_a' })
+        expect(outsider.status).toBe(404)
+      })
+      expect(acquires).toEqual(['ws_a', 'ws_a'])
+      // Alice's row is read; Bea's at most once (her sign-in is workspace B's).
+      expect(memberReads[0]).toBe('ws_a')
+      expect(memberReads.length).toBeLessThanOrEqual(2)
+      expect(new Set(memberReads)).toEqual(new Set(['ws_a']))
+      for (const query of tally.byQuery.keys()) expect(query).toMatch(/^\s*select\b/i)
       const alice = await A.users.byEmail('alice@example.test')
       if (!alice?.accountId) throw new Error('alice has no account')
       expect(await A.database.activeMemberOfAccount(testWorkspaceId('ws_a'), alice.accountId)).toBe(
