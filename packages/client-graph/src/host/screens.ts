@@ -7,12 +7,16 @@ export type PoolScreenOptions = NonNullable<Parameters<typeof createRuntimeWorkl
  * shared pool and how it plugs in. */
 export interface PoolScreen {
   readonly id?: string
+  /** Read-side sources needed by a selected workspace during warm hydration. */
+  readonly selection?: boolean
   /** Synchronous startup guard, before any lazy graph import. */
   prepare?(runtime: ClientRuntime): void | (() => void)
   options?(runtime: ClientRuntime): PoolScreenOptions
   /** Register read-side sources on the existing pool.
    * A late attachment must return its disposer; it is immediately released. */
   attach?(runtime: ClientRuntime, pool: MobxPool): Promise<(() => void) | void>
+  /** Navigation may expose one complete mission while unrelated data loads. */
+  attachSelected?(runtime: ClientRuntime, pool: MobxPool, rootId: string): Promise<(() => void) | void>
 }
 
 export function preparePoolScreens(
@@ -43,12 +47,13 @@ export function attachPoolScreens(
   runtime: ClientRuntime,
   pool: MobxPool,
   onError: (error: Error) => void,
-): () => void {
+): (() => void) & { readonly ready: Promise<void> } {
   let disposed = false
   const stops: (() => void)[] = []
+  const pending: Promise<void>[] = []
   for (const screen of screens) {
     if (!screen.attach) continue
-    void screen
+    pending.push(screen
       .attach(runtime, pool)
       .then((stop) => {
         if (!stop) return
@@ -57,12 +62,13 @@ export function attachPoolScreens(
       })
       .catch((error) => {
         if (!disposed) onError(error instanceof Error ? error : new Error(String(error)))
-      })
+      }))
   }
-  return () => {
+  const dispose = () => {
     if (disposed) return
     disposed = true
     for (const stop of stops.reverse()) stop()
     stops.length = 0
   }
+  return Object.assign(dispose, { ready: Promise.all(pending).then(() => {}) })
 }

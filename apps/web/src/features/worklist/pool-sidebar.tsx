@@ -171,7 +171,7 @@ export function PoolSidebarUnified(): JSX.Element {
 
 /** A startup click is a task-opening intent, including its session/layout.
  * Keep it until the canonical gesture can resolve it from the complete pool. */
-function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
+export function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
   const actions = usePoolUnifiedWork(pool)
   useEffect(() => {
     const ui = pool.ui

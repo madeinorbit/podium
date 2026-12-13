@@ -1,6 +1,7 @@
 import type { PoolScreen } from '@podium/client-graph/host'
 export const shellPoolScreen: PoolScreen = {
   id: 'shell',
+  selection: true,
   options: () => ({
     shell: true,
     header: true,

@@ -57,6 +57,7 @@ afterEach(() => {
 /** Provider-free directory tests share one real pool, retired after each test. */
 vi.mock('@/app/store-worklist-pool', () => ({
   useStartupWorklistPool: () => null,
+  WorklistPoolScope: ({ children }: { children: import('react').ReactNode }) => children,
   useWorklistPool: pool,
   useWorklistPoolProjection<T>(read: (pool: MobxPool) => T) {
     const shared = pool()

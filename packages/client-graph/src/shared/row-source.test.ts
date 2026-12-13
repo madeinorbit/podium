@@ -92,7 +92,7 @@ it('prioritizes bootstrap mission members, provenance and resume peers through e
   putIssue('spin-child', { parentId: 'spin' })
   putIssue('continuation', { startedBySession: 'spin-sender' })
   putIssue('departed', { startedBySession: 'sender' })
-  f.put('issueDeps', 'departed-origin', { fromId: 'departed', toId: 'root', type: 'discovered-from' })
+  f.put('issueDeps', 'departed-origin', { id: 'departed-origin', fromId: 'departed', toId: 'root', type: 'discovered-from' })
   f.put('sessions', 'sender', { sessionId: 'sender', issueId: 'child', agentKind: 'codex', status: 'exited', resume: { kind: 'codex', value: 'conversation' } })
   f.put('sessions', 'spin-sender', { sessionId: 'spin-sender', issueId: 'spin', agentKind: 'codex', status: 'live' })
   f.put('sessions', 'peer', { sessionId: 'peer', issueId: 'outside', agentKind: 'codex', status: 'hibernated', resume: { kind: 'codex', value: 'conversation' } })

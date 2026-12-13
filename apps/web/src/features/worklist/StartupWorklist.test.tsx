@@ -12,6 +12,10 @@ import {
   useStartupWorklistPool,
   useWorklistPool,
 } from '@/app/store-worklist-pool'
+import { StartupWorkspaceGate } from '@/app/StartupWorkspaceGate'
+import { openEmptyDevice } from '@/test-support/empty-device'
+import { ISSUE, issueValue } from '../../../../../packages/client-graph/src/test-support/device.test.fixture'
+import { session as sessionValue } from '../../../../../packages/sync/src/conformance/collection-server'
 import * as startupScheduler from '../../../../../packages/client-graph/src/host/startup-scheduler'
 import { createSidebarFixture } from '../../../test/sidebar-fixture'
 import { usePaneSession } from '../terminal/use-session-pane-inputs'
@@ -22,17 +26,23 @@ let full: MobxPool | null = null
 let startup: StartupPool | null = null
 let start: (() => Promise<void>) | undefined
 const errors: Error[] = []
+let device: Awaited<ReturnType<typeof openEmptyDevice>> | undefined
 
 function Probe() {
   runtime = useClientRuntime()
   full = useWorklistPool()
   startup = useStartupWorklistPool()
+  return null
+}
+function PaneProbe() {
   const pane = useUiValue('paneA')
   const session = usePaneSession(pane ? asSessionId(pane) : undefined)
   return <div data-testid="startup-agent-pane">{session?.sessionId ?? 'empty'}</div>
 }
 afterEach(() => {
   cleanup()
+  device?.dispose()
+  device = undefined
   vi.restoreAllMocks()
   localStorage.clear()
   full = null
@@ -41,7 +51,7 @@ afterEach(() => {
   errors.length = 0
 })
 
-async function open() {
+async function open(priority = false) {
   localStorage.clear()
   history.replaceState(null, '', '/')
   vi.spyOn(startupScheduler, 'afterStartupPaint').mockImplementation((task) => {
@@ -49,12 +59,23 @@ async function open() {
     return () => {}
   })
   const fixture = createSidebarFixture(97, Date.parse('2026-10-05T12:00:00Z'), true, 'warm-viewer')
+  if (priority) {
+    device = await openEmptyDevice({ world(server) {
+      for (let at = 0; at < 97; at++) {
+        const id = `synthetic-${at}`
+        server.put(ISSUE, id, issueValue(id, { title: `Synthetic task ${at}`, seq: 1000 + at }))
+        server.put('session', `synthetic-session-${at}`, sessionValue(`synthetic-session-${at}`, { issueId: id, status: 'live' }) as Record<string, unknown>)
+      }
+    } })
+    device.rows.dispose()
+    device.pool.dispose()
+  }
   render(
     <StoreProvider
       principal={asClientPrincipal(asUserId('warm-viewer'))}
       config={{ httpOrigin: 'http://offline.invalid', wsClientUrl: 'ws://offline.invalid' }}
       api={fixture.api}
-      createReplicaFn={() => fixture.replica}
+      createReplicaFn={() => device?.facade ?? fixture.replica}
       networkEnabled={false}
       onFatalError={(error) => {
         throw new Error(error)
@@ -71,6 +92,7 @@ async function open() {
       }}
     >
       <Probe />
+      <StartupWorkspaceGate><PaneProbe /></StartupWorkspaceGate>
       <PoolSidebarUnified />
     </StoreProvider>,
   )
@@ -127,4 +149,20 @@ it('opens the agent pane for a task clicked during warm startup (POD-8782)', asy
     expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-1')
   })
   expect(runtime.ui.paneA).toBe('synthetic-session-1')
+})
+
+it('opens an addressed agent pane before background hydration and keeps it mounted at handoff', async () => {
+  await open(true)
+  expect(full).toBeNull()
+  fireEvent.click(screen.getByText('Synthetic task 1'))
+  await waitFor(() => expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-1'))
+  expect(full).toBeNull()
+  expect(startup!.pool.tables.session.size).toBeLessThan(97)
+  expect(screen.getByTestId('worklist-startup')).toBeTruthy()
+  const pane = screen.getByTestId('startup-agent-pane')
+  await act(async () => { await start!() })
+  await waitFor(() => expect(full).not.toBeNull())
+  expect(screen.getByTestId('startup-agent-pane')).toBe(pane)
+  expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-1')
+  expect(errors).toEqual([])
 })

@@ -42,7 +42,7 @@ import { TipHost } from '@/features/tips/TipHost'
 import { UpdatesProvider } from '@/features/updates/updates-context'
 import { useNewTaskOverlayOpen } from '@/features/worklist/new-task-overlay'
 import { SidebarUnified } from '@/features/worklist/SidebarUnified'
-import { StartupWorklist } from '@/features/worklist/StartupWorklist'
+import { StartupWorkspaceGate } from './StartupWorkspaceGate'
 import {
   COLUMN_FOLD_EASE,
   COLUMN_FOLD_MS,
@@ -956,28 +956,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // INSTALL, and shows the detailed sync screen instead of the splash. The
   // repositories are records in that bootstrap (POD-6644), so there is no
   // separate repository read to wait for.
-  if (!reposLoaded || awaitingSetupViewer) {
-    if (startup && sync.hasInstalled && !awaitingSetupViewer) {
-      return (
-        <>
-          {menuHost}
-          <div className="desktop-shell">
-            <TopBar />
-            <div className="desktop-shell-row">
-              <ResizableAside>
-                <StartupWorklist {...startup} />
-              </ResizableAside>
-              <div
-                className="flex min-w-0 flex-1 items-center justify-center text-text-faint"
-                role="status"
-              >
-                Opening workspace…
-              </div>
-            </div>
-          </div>
-        </>
-      )
-    }
+  if ((!reposLoaded && !(startup && sync.hasInstalled)) || awaitingSetupViewer) {
     return (
       <>
         {menuHost}
@@ -1041,7 +1020,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
           the dock closes, and the pointer keeps following the shell meanwhile. */}
       <DockIssueProvider>
         {menuHost}
-        <DockShellLifecycle />
+        {!startup && <DockShellLifecycle />}
         <div className="desktop-shell">
           <TopBar revealing={revealingChrome} />
           <div className="desktop-shell-row">
@@ -1055,7 +1034,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
               {/* The deck belongs to a task: with no task selected (or only an
                 empty draft) there is no column at all, open or folded. The
                 empty workspace is the composer's alone. */}
-              {workspaceActive && flightDeckShown && (
+              {!startup && workspaceActive && flightDeckShown && (
                 <div
                   ref={flightDeckShellRef}
                   className="flex min-h-0 min-w-0 flex-[0_1_auto] overflow-hidden"
@@ -1092,13 +1071,15 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
               )}
               <MainViewOutlet
                 workspace={
-                  <Suspense fallback={<RouteFallback />}>
-                    <Workspace />
-                  </Suspense>
+                  <StartupWorkspaceGate>
+                    <Suspense fallback={<RouteFallback />}>
+                      <Workspace />
+                    </Suspense>
+                  </StartupWorkspaceGate>
                 }
                 view={baseView}
               />
-              {workspaceActive && (
+              {!startup && workspaceActive && (
                 <ResizableColumn
                   storageKey="podium:rightdock:width"
                   min={280}
@@ -1119,7 +1100,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
                   )}
                 </ResizableColumn>
               )}
-              {workspaceActive && newTaskOpen && (
+              {!startup && workspaceActive && newTaskOpen && (
                 <NewTaskOverlay
                   selectedIssueId={selectedIssueId}
                   view={view}
@@ -1128,11 +1109,11 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
                 />
               )}
             </div>
-            {workspaceActive && (
+            {!startup && workspaceActive && (
               <RightRail rightPanel={visibleRightPanel} onPanelChange={setRightPanel} />
             )}
           </div>
-          <StatusStrip syncProgress={syncProgress} />
+          {!startup && <StatusStrip syncProgress={syncProgress} />}
         </div>
         {/* The utility tier (POD-365): an inset sheet over a live shell. The mode
           underneath stays mounted, so closing is instant and the chrome never

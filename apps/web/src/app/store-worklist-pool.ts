@@ -14,6 +14,8 @@ export const attachWorklistPool = host.attach
 export const useWorklistPool = host.usePool
 /** Current records for the remembered viewport while the rest of the graph is prepared. */
 export const useStartupWorklistPool = host.useStartupPool
+/** Only the addressed workspace can read its admitted records before global readiness. */
+export const WorklistPoolScope = host.PoolScope
 /** Layout-only pool subscription for companions on their current component tree. */
 export const useWorklistPoolProjection = host.usePoolProjection
 /** Force GC between turns, then check retired generations. */

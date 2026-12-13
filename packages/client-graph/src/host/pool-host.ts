@@ -2,7 +2,12 @@ import type { PodiumClientApi } from '@podium/client-core/api'
 import { useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import {
+  createContext,
+  createElement,
+  type ComponentType,
+  type ReactNode,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -39,6 +44,7 @@ export interface PoolHostOptions {
 }
 
 export interface PoolHost {
+  readonly PoolScope: ComponentType<{ readonly pool: MobxPool | null; readonly children: ReactNode }>
   /** The store provider's attachRuntime: it owns this teardown, including
    * while the graph import is in flight. */
   attach<TApi extends PodiumClientApi>(
@@ -79,6 +85,8 @@ interface PoolPublication {
 export interface StartupPool {
   readonly pool: MobxPool
   readonly viewport: WorklistViewport
+  readonly selection?: { readonly issueId: string; readonly rootId: string }
+  readonly prioritize?: (issueId: string) => Promise<void>
 }
 
 /** One pool per signed-in runtime for an app, loaded at runtime attachment. */
@@ -89,6 +97,10 @@ export function createPoolHost({
   start,
   options: hostOptions,
 }: PoolHostOptions): PoolHost {
+  const Scope = createContext<MobxPool | null>(null)
+  function PoolScope({ pool, children }: { pool: MobxPool | null; children: ReactNode }) {
+    return createElement(Scope.Provider, { value: pool }, children)
+  }
   // The store handle IS the runtime. Weak keys never retain a departed principal;
   // clearing the slot also releases the pool from React's subscription closures.
   const slots = new WeakMap<object, PoolSlot>()
@@ -157,6 +169,11 @@ export function createPoolHost({
     let disposed = false
     let stopScreens: (() => void) | undefined
     let stopStartup: (() => void) | undefined
+    let selectedSources: ReturnType<typeof attachPoolScreens> | undefined
+    let stopSelectedNavigation: (() => void) | undefined
+    const attachedSelectedScreens = new Set<PoolScreen>()
+    let selectionVersion = 0
+    let selectionRequest: { id: string; ready: Promise<void> } | undefined
     const fail = (cause: unknown): void => {
       if (disposed) return
       slot.error = cause instanceof Error ? cause : new Error(String(cause))
@@ -186,14 +203,48 @@ export function createPoolHost({
         slot.project = createPoolProjection
         const complete = () => {
           if (disposed || slot.ready || !slot.handle) return
-          stopScreens = attachPoolScreens(screens, runtime, slot.handle.pool, fail)
+          selectionVersion++
+          stopSelectedNavigation?.()
+          stopSelectedNavigation = undefined
+          stopScreens = attachPoolScreens(
+            screens.filter((screen) => !attachedSelectedScreens.has(screen)),
+            runtime, slot.handle.pool, fail,
+          )
           slot.startup = null
           slot.ready = true
           notify(slot)
         }
         if (viewport && slot.handle.startup) {
           const handle = slot.handle
-          slot.startup = { pool: handle.pool, viewport }
+          const prioritize = (issueId: string): Promise<void> => {
+            if (slot.startup?.selection?.rootId === issueId || slot.startup?.selection?.issueId === issueId)
+              return Promise.resolve()
+            if (selectionRequest?.id === issueId) return selectionRequest.ready
+            const version = ++selectionVersion
+            const ready = Promise.resolve().then(async () => {
+              const rootId = await handle.startup!.prioritize?.(issueId)
+              if (!rootId || disposed || slot.ready || version !== selectionVersion) return
+              if (!selectedSources) {
+                const selected = screens.filter((screen) => screen.selection)
+                for (const screen of selected) attachedSelectedScreens.add(screen)
+                selectedSources = attachPoolScreens(selected, runtime, handle.pool, fail)
+              }
+              await selectedSources.ready
+              if (disposed || slot.ready || slot.error || version !== selectionVersion) return
+              const stops = await Promise.all(screens.map((screen) =>
+                screen.attachSelected?.(runtime, handle.pool, rootId),
+              ))
+              const stop = () => { for (const release of stops.reverse()) release?.() }
+              if (disposed || slot.ready || version !== selectionVersion) { stop(); return }
+              stopSelectedNavigation?.()
+              stopSelectedNavigation = stop
+              slot.startup = { pool: handle.pool, viewport, prioritize, selection: { issueId, rootId } }
+              notify(slot)
+            }).catch(fail)
+            selectionRequest = { id: issueId, ready }
+            return ready
+          }
+          slot.startup = { pool: handle.pool, viewport, prioritize }
           notify(slot)
           stopStartup = afterStartupPaint(async () => {
             if (await handle.startup!.finish()) complete()
@@ -208,6 +259,9 @@ export function createPoolHost({
       stopRuntime()
       stopStart()
       stopStartup?.()
+      selectionVersion++
+      stopSelectedNavigation?.()
+      selectedSources?.()
       stopScreens?.()
       stopPrepared()
       stopScreens = undefined
@@ -249,7 +303,9 @@ export function createPoolHost({
   function usePool(options?: { readonly releaseStartup?: boolean }): MobxPool | null {
     const runtime = useClientRuntime()
     const slot = slotFor(runtime)
-    const pool = usePublication().pool
+    const scoped = useContext(Scope)
+    const published = usePublication().pool
+    const pool = scoped && slot.handle?.pool === scoped ? scoped : published
     const releaseStartup = options?.releaseStartup ?? false
     useEffect(() => {
       // The completed tree has committed: its observers now own the fields
@@ -270,10 +326,12 @@ export function createPoolHost({
    */
   function usePoolNow(): () => MobxPool | null {
     const runtime = useClientRuntime()
+    const scoped = useContext(Scope)
     return useCallback(() => {
       const slot = slotFor(runtime)
+      if (slot.error === null && scoped && slot.handle?.pool === scoped) return scoped
       return slot.error === null && slot.ready ? (slot.handle?.pool ?? null) : null
-    }, [runtime])
+    }, [runtime, scoped])
   }
 
   /** Keeps one projection per hook. Mount and each observed change read once;
@@ -316,7 +374,7 @@ export function createPoolHost({
     return useSyncExternalStore(active && view ? view.subscribe : emptySubscription, snapshot)
   }
 
-  return { attach, usePool, useStartupPool, usePoolNow, usePoolProjection, survivors }
+  return { PoolScope, attach, usePool, useStartupPool, usePoolNow, usePoolProjection, survivors }
 }
 
 const emptySubscription = () => () => {}

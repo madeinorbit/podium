@@ -345,6 +345,7 @@ export function syncPoolFixture(
 
 export const fixturePoolHooks = {
   useStartupWorklistPool: () => null,
+  WorklistPoolScope: ({ children }: { children: import('react').ReactNode }) => children,
   useWorklistPool: useFixturePool,
   useWorklistPoolProjection<T>(read: (pool: MobxPool) => T, _empty: T): T {
     const current = useFixturePool()

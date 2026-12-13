@@ -971,6 +971,7 @@ function useFixturePool(): MobxPool {
 
 vi.mock('@/app/store-worklist-pool', () => ({
   useStartupWorklistPool: () => null,
+  WorklistPoolScope: ({ children }: { children: import('react').ReactNode }) => children,
   useWorklistPool: useFixturePool,
   useWorklistPoolProjection<T>(read: (pool: MobxPool) => T) {
     const pool = useFixturePool()
