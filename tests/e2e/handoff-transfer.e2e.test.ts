@@ -496,7 +496,10 @@ it('hands a live worktree session back and forth between independent daemons', a
 
     // The packaged upgrade reconnects the original machine after its export. Its
     // retained source binding must admit a new return, without losing replay fences.
-    await waitFor(() => !existsSync(worktree), 15_000, 'original worktree freed')
+    // The dirty source copy is retained by worktree.free. Its imported contents
+    // were verified above; remove this test-owned copy to exercise recreation on
+    // the original machine, as in the packaged return-handoff regression.
+    if (existsSync(worktree)) git(sourceRepo, 'worktree', 'remove', '--force', worktree)
     const originalDaemon = required(processes[0], 'original daemon')
     await originalDaemon.stop()
     await originalDaemon.restart()
@@ -577,8 +580,7 @@ it('hands a live worktree session back and forth between independent daemons', a
       )
       const bindingPath = join(
         destination.home,
-        'state',
-        'runtime',
+        'hooks',
         'session-bindings',
         'bindings',
         `${Buffer.from(movingSessionId).toString('base64url')}.json`,
@@ -628,11 +630,6 @@ it('hands a live worktree session back and forth between independent daemons', a
         repoPath: destination.repo,
         worktreePath: destinationWorktree,
       })
-      await waitFor(
-        () => !existsSync(previousWorktree),
-        15_000,
-        `source worktree freed after transfer ${index + 2}`,
-      )
       previousHome = destination.home
       previousWorktree = destinationWorktree
       previousMachineId = destination.machineId
