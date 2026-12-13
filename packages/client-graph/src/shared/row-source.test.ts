@@ -60,6 +60,25 @@ afterEach(() => {
   resetLogging()
 })
 
+it('keeps bootstrap positions stable across priority reads, removal and appended rows', () => {
+  const f = fixture()
+  for (const id of ['a', 'b', 'c']) f.session(id, id)
+  const source = f.source.source
+  try {
+    expect(source.bootstrapPosition!('session', 'c')).toBe(3)
+    f.tables.get('sessions')!.delete('a')
+    f.session('d', 'd')
+    expect(source.bootstrapPosition!('session', 'd')).toBe(4)
+    const records = [...source.bootstrapRows!()].filter(row => row.kind === 'session')
+    expect(records.map(row => [row.id, row.sourcePosition])).toEqual([['b', 2], ['c', 3], ['d', 4]])
+    source.releaseBootstrap!()
+    expect(source.bootstrapPosition!('session', 'b')).toBe(1)
+    f.replace()
+    f.source.flush()
+    expect(source.bootstrapPosition!('session', 'c')).toBe(2)
+  } finally { f.source.dispose() }
+})
+
 it('files a normalized issue without a repository through the live worklist reaction', () => {
   const f = fixture()
   // IssueProjection omits an unset repoId. issueInput also removes repoPath,
