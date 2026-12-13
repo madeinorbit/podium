@@ -8,7 +8,7 @@ import { WorkRowShell } from './WorkRowShell'
 /** Same record models as the completed list; only dependency-heavy activity is pending. */
 export const StartupWorklist = observer(function StartupWorklist({ pool, viewport }: StartupPool) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col" aria-busy="true">
+    <div className="flex min-h-0 flex-1 flex-col" aria-busy="true" data-testid="worklist-startup">
       <div className="flex h-12 shrink-0 items-center px-4 shell-type-label text-muted-foreground">
         Tasks
       </div>
