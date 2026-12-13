@@ -18,6 +18,7 @@ export interface StoredSurfaceRecords {
   readonly removeSessionId: string
   readonly removeSessionRevision: number
   readonly gitIssueIds: Readonly<Record<'action' | 'cleanup', string>>
+  readonly attachSessionId: string
 }
 
 export async function seedStoredSurfaceRecords(
@@ -35,10 +36,12 @@ export async function seedStoredSurfaceRecords(
   // An open question blocks ordinary message delivery. Keep its agent separate from
   // the existing running-mail fixture whose rows assert immediate delivery commands.
   const interactionSessionId = asSessionId('sess-api-proof-interaction-8169')
+  const attachSessionId = asSessionId('sess-api-proof-attach-8169')
   await writer.commit({
     write: async (scope) => {
-      await seedAgentSessions(store, [interactionSessionId], user, { machineId })
+      await seedAgentSessions(store, [interactionSessionId, attachSessionId], user, { machineId })
       await store.sessions.updateColumns(scope, interactionSessionId, { status: 'live' })
+      await store.sessions.updateColumns(scope, attachSessionId, { status: 'live' })
     },
   })
   const conversationId = 'api-proof-conversation-8169'
@@ -168,5 +171,6 @@ export async function seedStoredSurfaceRecords(
     removeSessionId,
     removeSessionRevision: removal.lifecycle.revision,
     gitIssueIds,
+    attachSessionId,
   }
 }

@@ -90,7 +90,12 @@ export interface ApiAloneFixtures {
     readonly textRevisionId: number
     readonly artifactId: string
     readonly questionIssueId: string
-    readonly destructiveIssueIds: Readonly<Record<'archive' | 'close' | 'delete', string>>
+    readonly destructiveIssueIds: Readonly<
+      Record<
+        'archive' | 'close' | 'delete' | 'attach' | 'duplicate' | 'promote' | 'supersede',
+        string
+      >
+    >
     readonly moveIssueIds: { readonly target: string; readonly anchor: string }
     readonly subscriptionId: string
     readonly memoryFactIds: Readonly<
@@ -99,6 +104,7 @@ export interface ApiAloneFixtures {
     readonly memoryUndoEntryId: string
     readonly records: StoredSurfaceRecords
     readonly cancelMessageId: string
+    readonly continueAgentId: string
   }
 }
 

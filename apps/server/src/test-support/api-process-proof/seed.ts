@@ -16,6 +16,7 @@ export async function seedSurfaceFixtures(options: {
   replyMessage(): Promise<string>
   memoryFact(name: MemoryTarget): Promise<{ id: string; receiptEntryId: string | null }>
   records(): Promise<StoredSurfaceRecords>
+  continueAgent(): Promise<string>
 }): Promise<SurfaceFixtures> {
   const call = async <T>(name: string, input: unknown, type: 'mutation' | 'query' = 'mutation') => {
     const answer = await options.send(name, input, type)
@@ -117,8 +118,18 @@ export async function seedSurfaceFixtures(options: {
     options: ['Continue'],
     askedBy: options.askingSessionId,
   })
-  const destructiveIssueIds = {} as Record<'archive' | 'close' | 'delete', string>
-  for (const command of ['archive', 'close', 'delete'] as const) {
+  const destructiveIssueIds = {} as {
+    -readonly [Name in keyof SurfaceFixtures['destructiveIssueIds']]: string
+  }
+  for (const command of [
+    'archive',
+    'close',
+    'delete',
+    'attach',
+    'duplicate',
+    'promote',
+    'supersede',
+  ] as const) {
     const target = await call<{ id: string }>('issues.create', {
       repoPath: '/srv/repo',
       machineId: options.machineId,
@@ -126,6 +137,8 @@ export async function seedSurfaceFixtures(options: {
       startNow: false,
     })
     destructiveIssueIds[command] = target.id
+    if (command === 'promote')
+      await call('issues.update', { id: target.id, patch: { stage: 'proposed' } })
   }
   const moveIssueIds = {} as { target: string; anchor: string }
   for (const role of ['target', 'anchor'] as const) {
@@ -174,5 +187,6 @@ export async function seedSurfaceFixtures(options: {
     memoryUndoEntryId,
     records: await options.records(),
     cancelMessageId: await options.replyMessage(),
+    continueAgentId: await options.continueAgent(),
   }
 }

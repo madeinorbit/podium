@@ -291,6 +291,28 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
     return { id: fixtures.automationId, patch: { name: 'Surface automation' } }
   }
   if (name === 'machines.pairingCode') return {}
+  if (name === 'machines.moveServer') {
+    return {
+      targetMachineId: fixtures.machineId,
+      publicUrl: 'https://podium.example.com',
+      bindHost: '127.0.0.1',
+      port: 12345,
+      confirmation: 'TRANSFER SERVER',
+    }
+  }
+  if (extra && forSync && name === 'sessions.continue') return { sessionId: extra.continueAgentId }
+  if (extra && forSync && name === 'issues.attachSession') {
+    return {
+      sessionId: extra.records.attachSessionId,
+      targetId: extra.destructiveIssueIds.attach,
+    }
+  }
+  if (extra && forSync && name === 'issues.duplicate')
+    return { id: extra.destructiveIssueIds.duplicate, canonicalId: fixtures.issueId }
+  if (extra && forSync && name === 'issues.promote')
+    return { id: extra.destructiveIssueIds.promote }
+  if (extra && forSync && name === 'issues.supersede')
+    return { oldId: extra.destructiveIssueIds.supersede, newId: fixtures.issueId }
   if (name === 'machineQueries.ask') {
     return {
       machineId: fixtures.machineId,
@@ -424,13 +446,16 @@ const fromSchema = (name: string): ApiAloneCase => ({
     ? {
         name: 'the new password verifies against each stored salted hash',
         expect: async ({ added }) => {
-          const rows = (added.account ?? []).map((row) => JSON.parse(row)) as {
+          const rows = [...(added.account ?? []), ...(added.identity_account ?? [])].map((row) =>
+            JSON.parse(row),
+          ) as {
             provider_id: string
             password: string | null
           }[]
           const passwords = rows.filter((row) => row.provider_id === 'credential')
-          return passwords.length === 1 &&
-            passwords[0]?.password &&
+          if (passwords.length !== 1)
+            return [`expected one changed credential account, found ${passwords.length}`]
+          return passwords[0]?.password &&
             (await verifyPasswordHash('api-proof-password', passwords[0].password))
             ? []
             : ['the newly saved login hash does not verify the requested password']
@@ -463,6 +488,10 @@ const DECLARED_REFUSALS: Readonly<Record<string, { status: number; message: stri
   'trpc:setup.activate': { status: 412, message: HOST_SETUP_ONLY },
   'trpc:setup.join': { status: 412, message: HOST_SETUP_ONLY },
   'trpc:setup.connect': { status: 412, message: HOST_SETUP_ONLY },
+  'trpc:machines.moveServer': {
+    status: 404,
+    message: 'not available: server transfer is disabled',
+  },
 }
 
 async function answerOf(response: Response): Promise<ApiAloneAnswer> {
@@ -939,6 +968,7 @@ function rowOf(
       }
     }
     case 'sync': {
+      const taskSharingRefusal = name === 'issues.share' || name === 'issues.unshare'
       // These registrations expose only the relay. The existing private agent control
       // resolves its principal from the stored session; it does not pretend to be HTTP.
       const agent = [
@@ -953,7 +983,7 @@ function rowOf(
             name.startsWith('offer.') ? fixtures.columnSessionId : fixtures.mailAgentId
         : undefined
       return {
-        source: agent ? 'agent-control' : 'sampled',
+        source: taskSharingRefusal ? 'refusal' : agent ? 'agent-control' : 'sampled',
         row: {
           entry: surface.entry,
           cases: [
@@ -961,6 +991,29 @@ function rowOf(
               name: 'declared command input (the harness adds its sync envelope)',
               input: (fixtures) => sampledInput(name, fixtures, true) ?? {},
               ...(name === 'mail.spawnAgent' ? { starts: 1 } : {}),
+              ...(taskSharingRefusal
+                ? {
+                    name: 'tasks are visible to all members',
+                    expect: ({ answer }: { answer: ApiAloneAnswer }) => {
+                      const reply = (
+                        answer.body as {
+                          result?: {
+                            data?: {
+                              outcome?: string
+                              refusal?: { kind?: string; message?: string }
+                            }
+                          }
+                        }
+                      )?.result?.data
+                      return answer.status === 200 &&
+                        reply?.outcome === 'rejected' &&
+                        reply.refusal?.kind === 'conflict' &&
+                        reply.refusal.message === TASK_SHARING_REFUSAL
+                        ? []
+                        : [`expected the declared shared-task refusal: ${JSON.stringify(answer)}`]
+                    },
+                  }
+                : {}),
               ...(agent
                 ? {
                     agent,

@@ -1353,6 +1353,24 @@ export async function startApiAlone(
               machineId: daemon.machineId,
             })) as StoredSurfaceRecords
           },
+          continueAgent: async () => {
+            const id = 'sess-api-proof-continue-8169'
+            await world.sessionRow(M, {
+              op: 'seed',
+              row: {
+                sessionId: id,
+                machineId: daemon.machineId,
+                status: 'live',
+                agentKind: 'claude-code',
+                agentState: {
+                  phase: 'errored',
+                  since: '2026-12-01T00:00:00.000Z',
+                  nativeSubagentCount: 0,
+                },
+              },
+            })
+            return id
+          },
         })
       : undefined
 
