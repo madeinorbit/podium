@@ -317,3 +317,23 @@ it('releases the prepared fields when startup is cancelled between batches', asy
     handle.dispose()
   }
 })
+
+it('releases temporary observers in bounded turns after the completed view commits', async () => {
+  const f = fixture()
+  const handle = f.open()
+  await handle.startup!.finish()
+  const release = await handle.pool.worklist.retainInBatches(async () => {})
+  let releasing = false
+  let turns = 0
+  const preparation = prepareStartup(handle.pool, async () => {
+    if (releasing) turns++
+  }, { issueIds: ['task-0'] })
+  try {
+    await preparation.ready
+    releasing = true
+    const first = preparation.release()
+    expect(preparation.release()).toBe(first)
+    await first
+    expect(turns).toBe(3)
+  } finally { preparation.dispose(); release(); handle.dispose() }
+})
