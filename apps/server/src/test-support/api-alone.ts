@@ -873,12 +873,21 @@ export function answerMachineQueries(socket: WebSocket, simulateUtilities = fals
     }
     if (frame.type !== 'machineQuery') return
     // Explicit surface-only simulation of a stopped desktop; no real desktop work is claimed.
+    const asset = frame.request as { path?: string; offset?: number; length?: number }
     const answer =
-      simulateUtilities &&
-      frame.kind === 'desktop.act' &&
-      (frame.request as { action?: { kind?: string } }).action?.kind === 'stop'
-        ? { ok: true, desktop: { state: 'stopped' } }
-        : machineAnswer(frame.kind, frame.request)
+      simulateUtilities && frame.kind === 'file.asset' && asset.path === 'README.md'
+        ? {
+            size: Buffer.byteLength(API_ALONE_ASSET_TEXT),
+            contentType: 'text/plain',
+            dataBase64: Buffer.from(API_ALONE_ASSET_TEXT)
+              .subarray(asset.offset ?? 0, (asset.offset ?? 0) + (asset.length ?? 0))
+              .toString('base64'),
+          }
+        : simulateUtilities &&
+            frame.kind === 'desktop.act' &&
+            (frame.request as { action?: { kind?: string } }).action?.kind === 'stop'
+          ? { ok: true, desktop: { state: 'stopped' } }
+          : machineAnswer(frame.kind, frame.request)
     const reply: DaemonMessage =
       answer === undefined
         ? { type: 'machineQueryAnswer', id: frame.id, ok: false, reason: 'unknown-kind' }
@@ -886,6 +895,9 @@ export function answerMachineQueries(socket: WebSocket, simulateUtilities = fals
     socket.send(JSON.stringify(reply))
   })
 }
+
+/** Explicit surface-only file bytes; installed daemon evidence uses actual files instead. */
+export const API_ALONE_ASSET_TEXT = 'API process proof asset bytes\n'
 
 function machineAnswer(kind: string, request: unknown): unknown {
   switch (kind) {

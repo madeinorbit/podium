@@ -43,6 +43,7 @@ import { plainCommands } from '../../modules/plain-command/commands'
 import { isWorkflowCommand, WORKFLOW_COMMANDS } from '../../modules/workflows/registry'
 import { appRouter } from '../../router'
 import {
+  API_ALONE_ASSET_TEXT,
   type ApiAloneAnswer,
   type DrivenRow,
   drivenRows,
@@ -112,6 +113,27 @@ const procedures = appRouter._def.procedures as unknown as Record<string, Proced
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
 function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false): unknown {
   const extra = fixtures.surface
+  if (
+    ['issues.children', 'issues.comments', 'issues.mailPending', 'issues.textRevisions'].includes(
+      name,
+    )
+  )
+    return { id: fixtures.issueId }
+  if (extra && name === 'messages.records') return { ids: [extra.replyMessageId] }
+  if (extra && ['messages.show', 'messages.status'].includes(name))
+    return { id: extra.replyMessageId }
+  if (extra && name === 'workflows.get') return { id: extra.workflowId }
+  if (extra && name === 'workflows.status') return { runId: extra.workflowRuns.adopt }
+  if (extra && name === 'agentProfiles.show') return { ref: extra.records.profileId }
+  if (extra && name === 'credentials.rename')
+    return { credentialId: extra.credentialId, label: 'Surface renamed credential' }
+  if (extra && name === 'credentials.share')
+    return {
+      credentialId: extra.credentialId,
+      grantee: { userId: fixtures.granteeId },
+      verb: 'use',
+      acknowledgeDisclosure: true,
+    }
   const recordInput = recordSurfaceInput(name, fixtures)
   if (recordInput !== undefined) return recordInput
   if (extra && ['issues.archive', 'issues.close', 'issues.delete'].includes(name)) {
@@ -295,7 +317,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
       destination: '/srv/repo/proof-clone',
     }
   }
-  if (name === 'automations.setEnabled') return { id: fixtures.automationId, enabled: false }
+  if (name === 'automations.setEnabled') return { id: fixtures.automationId, enabled: true }
   if (name === 'automations.update') {
     return { id: fixtures.automationId, patch: { name: 'Surface automation' } }
   }
@@ -733,7 +755,7 @@ export const EDGE_REQUESTS: Readonly<Record<string, EdgeRequest>> = {
   'http:GET /files/asset': {
     method: 'GET',
     path: (fixtures) =>
-      `/files/asset?machineId=${encodeURIComponent(fixtures.machineId)}&path=${encodeURIComponent('/srv/repo/README.md')}`,
+      `/files/asset?sessionId=${encodeURIComponent(fixtures.mailShellId)}&path=README.md`,
   },
   'http:GET /files/artifact/:issueId/:artifactId/*': {
     method: 'GET',
@@ -871,6 +893,24 @@ export type RowSource =
   | 'socket'
   | 'excepted'
 
+/** Preserve inherited negative cases, and require a successful read/edit of an owned record. */
+const POSITIVE_DRIVEN_ROWS = [
+  'messages.records',
+  'messages.show',
+  'messages.status',
+  'issues.children',
+  'issues.comments',
+  'issues.mailPending',
+  'issues.textRevisions',
+  'workflows.get',
+  'workflows.status',
+  'automations.update',
+  'automations.setEnabled',
+  'credentials.rename',
+  'credentials.share',
+  'agentProfiles.show',
+]
+
 function rowOf(
   surface: SurfaceRow,
   driven: ReadonlyMap<string, DrivenRow>,
@@ -878,9 +918,35 @@ function rowOf(
   liveDials: LiveDials,
 ): { row: DrivenRow; source: RowSource } | undefined {
   const named = driven.get(surface.entry)
+  const name = surface.entry.slice(surface.entry.indexOf(':') + 1)
+  if (named && surface.kind === 'trpc' && POSITIVE_DRIVEN_ROWS.includes(name))
+    return {
+      source: 'driven',
+      row: {
+        ...named,
+        cases: [
+          ...named.cases,
+          {
+            name: 'an existing owned surface record succeeds',
+            input: (fixtures) => sampledInput(name, fixtures),
+            expect: ({ answer }) => {
+              const data = (answer.body as { result?: { data?: unknown } })?.result?.data
+              const outcome = data as { ok?: boolean; outcome?: string; records?: unknown[] } | null
+              return answer.status === 200 &&
+                data !== undefined &&
+                data !== null &&
+                outcome?.ok !== false &&
+                outcome?.outcome !== 'rejected' &&
+                (name !== 'messages.records' || (outcome?.records?.length ?? 0) > 0)
+                ? []
+                : [`expected the owned record's successful answer: ${JSON.stringify(answer)}`]
+            },
+          },
+        ],
+      },
+    }
   if (named !== undefined) return { row: named, source: 'driven' }
   if (surface.entry in SURFACE_EXCEPTIONS) return undefined
-  const name = surface.entry.slice(surface.entry.indexOf(':') + 1)
   switch (surface.kind) {
     case 'trpc': {
       const procedure = procedures[name]
@@ -1148,6 +1214,14 @@ function rowOf(
                 : request.invitationLink
                   ? `${request.method} (link origin belongs to the answering server; token must match)`
                   : request.method,
+              ...(surface.entry === 'http:GET /files/asset'
+                ? {
+                    expect: ({ answer }: { answer: ApiAloneAnswer }) =>
+                      answer.status === 200 && answer.body === API_ALONE_ASSET_TEXT
+                        ? []
+                        : [`expected the simulated file's actual bytes: ${JSON.stringify(answer)}`],
+                  }
+                : {}),
               input: (fixtures) => ({
                 path: request.path(fixtures),
                 body: request.body?.(fixtures),

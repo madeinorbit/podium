@@ -8,6 +8,7 @@ import { seedAgentSessions } from '../agent-session-rows'
 import type { AgentCall } from '../core-test-api-alone'
 
 export interface StoredSurfaceRecords {
+  readonly profileId: string
   readonly conversationId: string
   readonly interactionId: string
   readonly approval: { readonly id: string; readonly revision: number }
@@ -40,6 +41,12 @@ export async function seedStoredSurfaceRecords(
   if (!owner) throw new Error('the stored surface session has no owner')
   const user = asUserId(owner)
   const writer = services.issues.reports.store.serverWriter
+  const profile = await services.agentProfiles.createRecord(
+    { userId: user, actorSessionId: null },
+    writer,
+    'agp_81690000-0000-4000-8000-000000000007',
+    { name: 'api-proof-read-profile' },
+  )
   const handoffSessionId = asSessionId('sess-api-proof-handoff-8169')
   // Both checkouts represent the same origin. Git, binding and PTY outcomes are
   // simulated by the opt-in daemon; the server still runs every handoff leg.
@@ -199,6 +206,7 @@ export async function seedStoredSurfaceRecords(
     gitIssueIds[kind] = created.id
   }
   return {
+    profileId: profile.id,
     conversationId,
     interactionId: ask.row.id,
     approval: { id: approval.id, revision: approval.revision },
