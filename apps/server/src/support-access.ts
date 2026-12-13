@@ -129,6 +129,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ...reads('updates', ['fleet', 'proposal']),
   ...reads('usage', ['summary']),
   ...reads('workflows', ['bindings', 'get', 'list', 'prime', 'runs', 'status']),
+  ...reads('workspace', ['limits']), // plan usage and limits (POD-8443): counts, no secrets
   // Queries that read a credential or a secret, or act beyond reading the workspace's records.
   ['connect.check', 'deny'], // reaches out from the server
   ['credentials.chatgptSignInStatus', 'deny'], // a credential sign-in
