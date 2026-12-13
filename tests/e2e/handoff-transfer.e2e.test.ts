@@ -305,7 +305,9 @@ it('hands a live worktree session back and forth between independent daemons', a
       `${source.resumeValue}.jsonl`,
     )
     const sourceBoot = required(
-      records(sourceHome).find((entry) => entry.t === 'boot'),
+      records(sourceHome).find(
+        (entry) => entry.t === 'boot' && entry.nativeId === source.resumeValue,
+      ),
       'source agent boot',
     )
     expect(sourceBoot.nativeId, JSON.stringify(sourceBoot)).toBe(source.resumeValue)
@@ -417,7 +419,9 @@ it('hands a live worktree session back and forth between independent daemons', a
         return (
           current?.machineId === targetId &&
           current.status === 'live' &&
-          records(targetHome).some((entry) => entry.t === 'boot')
+          records(targetHome).some(
+            (entry) => entry.t === 'boot' && entry.nativeId === source.resumeValue,
+          )
         )
       },
       30_000,
@@ -426,7 +430,9 @@ it('hands a live worktree session back and forth between independent daemons', a
     )
     agentPids.add(
       required(
-        records(targetHome).find((entry) => entry.t === 'boot'),
+        records(targetHome).find(
+          (entry) => entry.t === 'boot' && entry.nativeId === source.resumeValue,
+        ),
         'target agent boot',
       ).pid,
     )
@@ -542,12 +548,16 @@ it('hands a live worktree session back and forth between independent daemons', a
       )
       const transcriptBeforeMove = readFileSync(previousTranscript, 'utf8')
       const previousBoot = required(
-        records(previousHome).findLast((entry) => entry.t === 'boot'),
+        records(previousHome).findLast(
+          (entry) => entry.t === 'boot' && entry.nativeId === source.resumeValue,
+        ),
         'previous boot',
       )
-      const previousBoots = records(destination.home).filter((entry) => entry.t === 'boot').length
+      const previousBoots = records(destination.home).filter(
+        (entry) => entry.t === 'boot' && entry.nativeId === source.resumeValue,
+      ).length
       writeFileSync(join(previousWorktree, 'round-trip.txt'), `${marker}\n`)
-      const returned = await handoffThroughEffect(
+      const returning = handoffThroughEffect(
         services,
         userCommandPrincipal(store.workspaceId, owner, 'admin'),
         { sessionId, machineId: destination.machineId },
@@ -555,15 +565,17 @@ it('hands a live worktree session back and forth between independent daemons', a
         (result) => ({ result }),
         (error: unknown) => ({ error }),
       )
-      const effect = await store.effects.newestOnTarget(
-        'session.handoff',
-        { kind: 'session', id: movingSessionId },
-        'result' in returned ? 'succeeded' : 'failed',
+      let returningMoveId: string | undefined
+      await waitFor(
+        async () => {
+          returningMoveId ??= (await store.machineMoves.openOf(movingSessionId))?.id
+          return returningMoveId !== undefined
+        },
+        10_000,
+        `saved move for transfer ${index + 2}`,
       )
-      const returnedMoveId = required(
-        (effect?.result as { moveId?: string } | undefined)?.moveId,
-        'return move',
-      )
+      const returnedMoveId = required(returningMoveId, 'return move')
+      const returned = await returning
       await waitFor(
         async () => (await store.machineMoves.get(returnedMoveId))?.outcome !== null,
         60_000,
@@ -600,6 +612,7 @@ it('hands a live worktree session back and forth between independent daemons', a
         ['handoff.commit', destination.machineId, 'succeeded'],
       ])
       expect((await store.machineMoves.get(returnedMoveId))?.outcome).toBe('done')
+      expect(returned).toHaveProperty('result.ok', true)
       const destinationWorktree = join(destination.repo, '.worktrees', worktreeName)
       await waitFor(
         async () => {
@@ -607,7 +620,9 @@ it('hands a live worktree session back and forth between independent daemons', a
           return (
             current?.machineId === destination.machineId &&
             current.status === 'live' &&
-            records(destination.home).filter((entry) => entry.t === 'boot').length > previousBoots
+            records(destination.home).filter(
+              (entry) => entry.t === 'boot' && entry.nativeId === source.resumeValue,
+            ).length > previousBoots
           )
         },
         30_000,
