@@ -547,11 +547,9 @@ describe('hosted edge, two workspaces in one database', () => {
         const outsider = await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace-Id': 'ws_a' })
         expect(outsider.status).toBe(404)
       })
-      expect(acquires).toEqual(['ws_a', 'ws_a'])
-      // Alice's row is read; Bea's at most once (her sign-in is workspace B's).
-      expect(memberReads[0]).toBe('ws_a')
-      expect(memberReads.length).toBeLessThanOrEqual(2)
-      expect(new Set(memberReads)).toEqual(new Set(['ws_a']))
+      // Bea is refused at the member gate, before the host is asked; Alice's ask is refused.
+      expect(acquires).toEqual(['ws_a'])
+      expect(memberReads).toEqual(['ws_a'])
       for (const query of tally.byQuery.keys()) expect(query).toMatch(/^\s*select\b/i)
       const alice = await A.users.byEmail('alice@example.test')
       if (!alice?.accountId) throw new Error('alice has no account')
