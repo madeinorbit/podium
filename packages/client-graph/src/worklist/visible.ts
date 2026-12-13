@@ -1630,6 +1630,11 @@ export class VisibleCollection {
     return this.nested.lane(id)
   }
 
+  /** Borrow every filed row, including nested rows, in the maintained order. */
+  ids(): readonly string[] {
+    return this.visible.lane(VISIBLE)
+  }
+
   /**
    * Hold the lanes filed until the returned release runs (a screen that
    * draws the list, from its attachment). Outside any derivation: the

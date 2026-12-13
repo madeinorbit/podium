@@ -11,6 +11,7 @@ import { issueSearch } from './issue-search'
 import { omitGone } from './lookup'
 import type { MobxPool } from './pool'
 import { attachPreferenceSource } from './preference-source'
+import { prepareStartup } from './prepare-startup'
 import { sessionPaneView } from './session-pane-view'
 import { attachSettingsSource } from './settings-source'
 import { createRowSource, type RowSourceRuntime } from './shared/row-source'
@@ -372,6 +373,7 @@ export function createRuntimeWorklistPool(
   let attached: WorklistPoolHandle
   let disposed = false
   let stopWarmList: (() => void) | undefined
+  let warmFields: ReturnType<typeof prepareStartup> | undefined
   let finishAttach: () => void
   let startupCompletion: Promise<boolean> | undefined
   try {
@@ -481,6 +483,7 @@ export function createRuntimeWorklistPool(
     stopHeader?.()
     stopWarmList?.()
     stopWarmList = undefined
+    warmFields?.dispose()
     handle?.dispose()
     transactions.dispose()
     release?.()
@@ -497,6 +500,7 @@ export function createRuntimeWorklistPool(
     stopHeader?.()
     stopWarmList?.()
     stopWarmList = undefined
+    warmFields?.dispose()
     // Let go of the pool before it empties its tables: the log's launch
     // watch then has nothing to judge, rather than every start gone.
     try {
@@ -527,6 +531,11 @@ export function createRuntimeWorklistPool(
                     return false
                   }
                   finishAttach()
+                  warmFields = prepareStartup(attached.pool, options.startup!.yieldToHost, {
+                    header: options.header, issueIds: options.startup!.issueIds,
+                  })
+                  await warmFields.ready
+                  if (disposed) return false
                   return true
                 } catch (error) {
                   dispose()
@@ -536,6 +545,8 @@ export function createRuntimeWorklistPool(
               return startupCompletion
             },
             release(): void {
+              warmFields?.dispose()
+              warmFields = undefined
               stopWarmList?.()
               stopWarmList = undefined
             },

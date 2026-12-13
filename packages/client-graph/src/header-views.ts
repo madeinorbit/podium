@@ -3,7 +3,7 @@ import { occupiedRootKey, reposToViews } from '@podium/client-core/values'
 import { keyedComputed } from '@podium/mobx-helpers'
 import type { HostMetricsWire, MachineId, MachineQuotaWire } from '@podium/model/browser'
 import { machinePathKey } from '@podium/model/browser'
-import { compareStructural, computed, createAtom, reaction } from 'mobx'
+import { autorun, compareStructural, computed, createAtom, reaction } from 'mobx'
 import { debugName } from './debug-name'
 import { headerIds } from './enumerate'
 import { headerModel } from './header-companion'
@@ -331,6 +331,14 @@ function createHeaderViews(pool: MobxPool) {
     )
   }
   return {
+    async prepareStartup(
+      yieldToHost: () => Promise<void>,
+      retain: (stop: () => void) => void,
+      cancelled: () => boolean,
+    ): Promise<void> {
+      retain(autorun(() => sessionDemand.reportObserved()))
+      await sessions?.retainInBatches(yieldToHost, retain, cancelled)
+    },
     row,
     selectedIssue,
     aggregate,

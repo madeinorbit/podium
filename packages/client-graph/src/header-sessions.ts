@@ -2,7 +2,7 @@ import { here } from './lookup'
 import { headerModel } from './header-companion'
 import { headerEntities } from './header-entities'
 import type { MachineId } from '@podium/model/browser'
-import { compareShallow, compareStructural, computed } from 'mobx'
+import { autorun, compareShallow, compareStructural, computed } from 'mobx'
 import { cachedKey } from './cached'
 import {
   EMPTY_HOST_AGGREGATE,
@@ -92,6 +92,27 @@ export class HeaderSessions {
   workingCount(): number { return this.count.get() }
   aggregate(machineId: MachineId | undefined): HeaderAggregate {
     return machineId ? this.machine(machineId) : EMPTY_HOST_AGGREGATE
+  }
+
+  /** Retain the same keyed fields the header will read, yielding before its
+   * first aggregate would otherwise create every session's derivations at once. */
+  async retainInBatches(
+    yieldToHost: () => Promise<void>,
+    retain: (stop: () => void) => void,
+    cancelled: () => boolean,
+  ): Promise<void> {
+    let batch = 0
+    for (const id of headerEntities(this.pool).sessionOrder.get()) {
+      if (cancelled()) return
+      retain(autorun(() => {
+        this.residentWorking(id)
+        this.residentHost(id)
+      }))
+      if (++batch === 32) {
+        batch = 0
+        await yieldToHost()
+      }
+    }
   }
 
   dispose(): void {}
