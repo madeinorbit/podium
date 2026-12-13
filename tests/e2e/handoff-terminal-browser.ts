@@ -80,9 +80,10 @@ export class HandoffTerminalBrowser {
 
   async handoff(target: string): Promise<void> {
     const row = this.page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
-    await row.click({ button: 'right' })
+    await row.locator('button.flex-1').first().click({ button: 'right' })
     await this.page.getByRole('menuitem', { name: 'Handoff', exact: true }).hover()
     await this.page.getByRole('menuitem', { name: target, exact: true }).click()
+    await this.snapshot('handoff-clicked', undefined)
   }
 
   async snapshot(label: string, server: unknown): Promise<void> {
@@ -94,7 +95,7 @@ export class HandoffTerminalBrowser {
       return { state: api?.state(), diagnostics: api?.diagnostics() }
     })
     this.events.push({ label, server, browser })
-    console.log(`[handoff-terminal] ${JSON.stringify({ label, server, browser })}`)
+    console.log(`[handoff-terminal] ${JSON.stringify({ label, server, state: browser.state })}`)
     const evidence = process.env.PODIUM_E2E_HANDOFF_EVIDENCE
     if (evidence) {
       mkdirSync(evidence, { recursive: true })

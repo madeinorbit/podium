@@ -306,7 +306,8 @@ it('hands a live worktree session and its transcript to a fresh independent daem
       clients: sourceTerminal?.clientCount,
       controller: sourceTerminal?.controllerId,
     })
-    const moving = (browser ? browser.handoff('handoff-target').then(() => ({ ok: true })) : handoffThroughEffect(
+    if (browser) await browser.handoff('handoff-target')
+    const moving = (browser ? Promise.resolve({ ok: true }) : handoffThroughEffect(
       services,
       userCommandPrincipal(store.workspaceId, owner, 'admin'),
       {
