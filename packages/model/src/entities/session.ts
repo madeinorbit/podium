@@ -1,4 +1,5 @@
 import { SessionDelegation } from '../identity/delegation'
+
 /**
  * The session aggregate and its value objects — relocated verbatim from
  * `@podium/protocol`'s `messages/runtime-state.ts` and `messages/terminal.ts`
@@ -52,6 +53,7 @@ import {
   SessionIdField,
 } from '../ids'
 import { SESSION_FLAT_PROVENANCE_SHAPE } from '../provenance/envelope'
+import { boundedArray, WIRE_FRAME_LIST_MAX, WIRE_SHORT_LIST_MAX } from '../wire-bounds'
 import { AgentKind, DriverFamilyWire } from './agent'
 
 // ---------------------------------------------------------------------------
@@ -209,12 +211,12 @@ export const AgentInterviewQuestion = z.object({
   /** The tool's own ≤12-character chip; the card's tab name. */
   header: z.string().optional(),
   multiSelect: z.boolean().optional(),
-  options: z.array(AgentInterviewOption),
+  options: boundedArray(AgentInterviewOption, WIRE_SHORT_LIST_MAX),
 })
 export type AgentInterviewQuestion = z.infer<typeof AgentInterviewQuestion>
 
 export const AgentInterview = z.object({
-  questions: z.array(AgentInterviewQuestion),
+  questions: boundedArray(AgentInterviewQuestion, WIRE_SHORT_LIST_MAX),
 })
 export type AgentInterview = z.infer<typeof AgentInterview>
 
@@ -312,7 +314,7 @@ export const AgentRuntimeState = z.object({
   /** Active native subagents with harness identity (agent_id + optional type).
    *  Additive/optional for back-compat; when present, length matches
    *  nativeSubagentCount for identity-tracked spawns. M6 consumes for naming. */
-  nativeSubagents: z.array(NativeSubagent).optional(),
+  nativeSubagents: boundedArray(NativeSubagent, WIRE_FRAME_LIST_MAX).optional(),
   /** True when turn_completed already fired but idle was deferred because
    *  native subagents were still running. Cleared on genuine work / settle /
    *  terminal phases. Optional for back-compat with older daemons/rows. */
@@ -506,7 +508,10 @@ export const PostureRequirementSchema = z.enum(POSTURE_REQUIREMENTS)
  */
 export const LaunchPostureReport = z.object({
   requestedMode: z.string().nullable(),
-  unmet: z.array(z.object({ requirement: PostureRequirementSchema, reason: z.string() })),
+  unmet: boundedArray(
+    z.object({ requirement: PostureRequirementSchema, reason: z.string() }),
+    WIRE_SHORT_LIST_MAX,
+  ),
 })
 export type LaunchPostureReport = z.infer<typeof LaunchPostureReport>
 
@@ -724,8 +729,8 @@ export const SessionMetaEntity = z.object({
    * reading absent as empty hides it on every session during a rolling upgrade,
    * which is the failure this comment exists to prevent.
    */
-  configureFields: z.array(z.string().min(1)).optional(),
-  attachKinds: z.array(z.enum(['engine', 'client'])).optional(),
+  configureFields: boundedArray(z.string().min(1), WIRE_SHORT_LIST_MAX).optional(),
+  attachKinds: boundedArray(z.enum(['engine', 'client']), WIRE_SHORT_LIST_MAX).optional(),
   /** Number of durable server-held messages waiting to be typed into this agent
    *  once it is back (docs/spec/outbox-write-path.md §2.2). Absent = none. Like
    *  draftUpdatedAt this is pending USER intent, orthogonal to the

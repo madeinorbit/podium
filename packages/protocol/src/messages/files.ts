@@ -1,3 +1,4 @@
+import { boundedArray, WIRE_ANSWER_LIST_MAX } from '@podium/model'
 import { z } from 'zod'
 
 /**
@@ -37,7 +38,7 @@ export const DirListAnswer = z.object({
   ok: z.boolean(),
   /** The resolved directory that was listed (realpath of the request path). */
   path: z.string(),
-  entries: z.array(DirEntry).default([]),
+  entries: boundedArray(DirEntry, WIRE_ANSWER_LIST_MAX).default([]),
   error: z.string().optional(),
 })
 export type DirListAnswer = z.infer<typeof DirListAnswer>

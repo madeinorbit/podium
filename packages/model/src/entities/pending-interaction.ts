@@ -23,6 +23,12 @@
 
 import { z } from 'zod'
 import { SessionIdField } from '../ids'
+import {
+  boundedArray,
+  boundedRecord,
+  WIRE_RECORD_KEYS_MAX,
+  WIRE_SHORT_LIST_MAX,
+} from '../wire-bounds'
 
 // ---------------------------------------------------------------------------
 // Interactions (§4)
@@ -164,7 +170,7 @@ export const PermissionAsk = z.object({
    * from one harness's bundle, with no consumer, is exactly the vocabulary-
    * before-normalization mistake W1 avoided by leaving `payload` opaque.
    */
-  suggestions: z.array(z.unknown()).readonly().optional(),
+  suggestions: boundedArray(z.unknown(), WIRE_SHORT_LIST_MAX).readonly().optional(),
 })
 export type PermissionAsk = z.infer<typeof PermissionAsk>
 
@@ -226,7 +232,7 @@ export const QuestionPrompt = z.object({
    * the ask cannot take free text.
    */
   previewLayout: z.boolean(),
-  options: z.array(QuestionOption).readonly(),
+  options: boundedArray(QuestionOption, WIRE_SHORT_LIST_MAX).readonly(),
 })
 export type QuestionPrompt = z.infer<typeof QuestionPrompt>
 
@@ -239,7 +245,7 @@ export type QuestionPrompt = z.infer<typeof QuestionPrompt>
  */
 export const QuestionAsk = z.object({
   ...ASK_VERSION,
-  questions: z.array(QuestionPrompt).readonly(),
+  questions: boundedArray(QuestionPrompt, WIRE_SHORT_LIST_MAX).readonly(),
 })
 export type QuestionAsk = z.infer<typeof QuestionAsk>
 
@@ -313,7 +319,7 @@ export const ElicitationAsk = z.object({
   /** The MCP `requestedSchema` verbatim: a JSON Schema object describing the
    *  fields. Opaque HERE by nature — it is a schema, not a value — and rendered
    *  by whichever surface draws the form. */
-  requestedSchema: z.record(z.string(), z.unknown()),
+  requestedSchema: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
   /** Which MCP server is asking, when the driver knows. */
   serverName: z.string().optional(),
 })
@@ -414,7 +420,7 @@ export const RecoveryAsk = z.object({
   prompt: z.string(),
   /** Which choices this harness offers. A choice absent here must not be sent —
    *  `full-resume` is the policy default, not a guarantee every harness has one. */
-  offered: z.array(RecoveryChoice).readonly(),
+  offered: boundedArray(RecoveryChoice, WIRE_SHORT_LIST_MAX).readonly(),
 })
 export type RecoveryAsk = z.infer<typeof RecoveryAsk>
 export type RecoveryAskReason = RecoveryAsk['reason']

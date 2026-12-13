@@ -4,6 +4,8 @@ import { SessionPostureSchema } from './posture'
 export { NativeBindingReceipt } from './native-binding'
 
 import {
+  boundedArray,
+  boundedRecord,
   CONTEXT_MAX_ROWS,
   ContextCausalIdentity,
   ContextDetailResult,
@@ -19,6 +21,9 @@ import {
   sameContextSample,
   TranscriptItem,
   TranscriptItemRef,
+  WIRE_ANSWER_LIST_MAX,
+  WIRE_FRAME_LIST_MAX,
+  WIRE_RECORD_KEYS_MAX,
 } from '@podium/model'
 import { z } from 'zod'
 import { InteractionEvent, PendingInteraction } from './runtime-interactions'
@@ -460,8 +465,8 @@ export const GitActivity = z.object({
   /** READONLY on the wire as well as in the contract: these are observations,
    *  and a consumer that mutates the list it was handed corrupts every other
    *  consumer of the same fanned-out frame. */
-  commits: z.array(z.string()).readonly(),
-  touchedFiles: z.array(z.string()).readonly(),
+  commits: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).readonly(),
+  touchedFiles: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).readonly(),
 })
 
 /**
@@ -624,11 +629,14 @@ export const RuntimeEventBody = z.discriminatedUnion('t', [
     transcriptItem: TranscriptItemRef.optional(),
     harnessRef: HarnessRefWire,
   }),
-  z.object({ t: z.literal('state'), change: z.record(z.string(), z.unknown()) }),
+  z.object({
+    t: z.literal('state'),
+    change: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
+  }),
   z.object({ t: z.literal('item'), item: TranscriptItemDelta }),
   z.object({
     t: z.literal('transcript-reset'),
-    items: z.array(TranscriptItem).readonly(),
+    items: boundedArray(TranscriptItem, WIRE_FRAME_LIST_MAX).readonly(),
     tail: z.string().optional(),
   }),
   z.object({ t: z.literal('interaction'), ev: InteractionEvent }),
@@ -952,7 +960,7 @@ export const SessionSnapshot = z.object({
   /** The folded projection. An open record for the same directional reason
    *  `RuntimeEventBody.change` is: `AgentRuntimeState` is `@podium/model`'s and
    *  is re-narrowed at the driver contract boundary. */
-  state: z.record(z.string(), z.unknown()),
+  state: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
   cursor: ProviderCursor,
   /** NON-NEGATIVE, matching the contract type exactly (POD-2023 review, 6a).
    *  It was `positive()`, which made the wire NARROWER than the type it
@@ -960,9 +968,9 @@ export const SessionSnapshot = z.object({
    *  did once it existed. */
   observerGeneration: z.number().int().nonnegative(),
   turnEpoch: z.number().int().nonnegative(),
-  interactions: z.array(PendingInteraction).readonly(),
+  interactions: boundedArray(PendingInteraction, WIRE_FRAME_LIST_MAX).readonly(),
   title: z.string().optional(),
-  metadata: z.array(SessionMetadataObservation).readonly().optional(),
+  metadata: boundedArray(SessionMetadataObservation, WIRE_FRAME_LIST_MAX).readonly().optional(),
   context: ContextObservation.optional(),
   at: z.string().datetime(),
 })
@@ -982,7 +990,7 @@ export const RuntimeHistoryRange = z.object({
 })
 export type RuntimeHistoryRange = z.infer<typeof RuntimeHistoryRange>
 export const RuntimeHistoryPage = z.object({
-  items: z.array(TranscriptItem).readonly(),
+  items: boundedArray(TranscriptItem, WIRE_ANSWER_LIST_MAX).readonly(),
   head: ProviderCursor.optional(),
   tail: ProviderCursor.optional(),
   hasMore: z.boolean(),
@@ -1122,7 +1130,7 @@ export const RuntimeQueueDrainAbandonedMessage = z.object({
    *  server can still accept the pre-outbox frame during a rolling upgrade. */
   reportId: z.string().min(1).optional(),
   sessionId: z.string().min(1).pipe(SessionIdField),
-  turnIds: z.array(z.string().min(1)).min(1),
+  turnIds: boundedArray(z.string().min(1), WIRE_FRAME_LIST_MAX, { min: 1 }),
   reason: QueueDrainAbandonedReason,
 })
 export type RuntimeQueueDrainAbandonedMessage = z.infer<typeof RuntimeQueueDrainAbandonedMessage>

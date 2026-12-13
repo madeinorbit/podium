@@ -1,4 +1,4 @@
-import { SessionIdField, TranscriptItem } from '@podium/model'
+import { boundedArray, SessionIdField, TranscriptItem, WIRE_FRAME_LIST_MAX } from '@podium/model'
 import { z } from 'zod'
 
 // TranscriptItem (and TranscriptRole / TranscriptTag) live in @podium/model
@@ -13,7 +13,7 @@ import { z } from 'zod'
 export const TranscriptDeltaMessage = z.object({
   type: z.literal('transcriptDelta'),
   sessionId: SessionIdField,
-  items: z.array(TranscriptItem),
+  items: boundedArray(TranscriptItem, WIRE_FRAME_LIST_MAX),
   tail: z.string().optional(),
   reset: z.boolean().optional(),
 })
@@ -88,7 +88,7 @@ export const TurnPreviewMessage = z.object({
   sessionId: SessionIdField,
   turnEpoch: z.number().int().nonnegative(),
   seq: z.number().int().nonnegative(),
-  items: z.array(TurnPreviewItem),
+  items: boundedArray(TurnPreviewItem, WIRE_FRAME_LIST_MAX),
   done: z.boolean().optional(),
 })
 export type TurnPreviewMessage = z.infer<typeof TurnPreviewMessage>

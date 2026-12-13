@@ -1,3 +1,4 @@
+import { boundedArray, WIRE_SHORT_LIST_MAX } from '@podium/model'
 import { z } from 'zod'
 
 // ── Server-side LLM over a catalog Codex login (POD-4750; machine query POD-8028) ──
@@ -70,15 +71,14 @@ export type CodexTurnRequest = z.infer<typeof CodexTurnRequest>
 export const CodexTurnAnswer = z.object({
   ok: z.boolean(),
   text: z.string().optional(),
-  toolCalls: z
-    .array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
-        arguments: z.string(),
-      }),
-    )
-    .optional(),
+  toolCalls: boundedArray(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      arguments: z.string(),
+    }),
+    WIRE_SHORT_LIST_MAX,
+  ).optional(),
   error: z.string().optional(),
 })
 export type CodexTurnAnswer = z.infer<typeof CodexTurnAnswer>

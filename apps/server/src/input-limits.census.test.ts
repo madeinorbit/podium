@@ -1,11 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { boundedArray, boundedRecord, wireBoundOf } from '@podium/model'
 import {
   ClientMessage,
   ClientPtyInputMetadata,
+  DaemonHandshake,
   MACHINE_QUERY_KINDS_BY_NAME,
+  PeerHello,
+  TOPIC_KINDS,
 } from '@podium/protocol'
-import { MACHINE_COMMAND_KINDS } from '@podium/protocol/daemon'
+import { DaemonMessage, MACHINE_COMMAND_KINDS, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
 import { afterEach, expect, it } from 'vitest'
 import { z } from 'zod'
 import { EFFECT_KINDS } from './modules/effects/kind-table'
@@ -83,6 +87,72 @@ it('bounds all strings and arrays in API inputs, including pass-through commands
   }
   expect(roots.size).toBeGreaterThan(300)
   expect(missingBounds(roots)).toEqual([])
+})
+
+// A daemon is a peer on a process many workspaces share, and its first frame is
+// parsed before its credential is checked (POD-8679). Its strings may be large (file
+// chunks, transcript text), so only lists are held to a cap here: zod 3 builds one
+// issue per failing element, and an uncapped list let one 1 MiB frame stall the
+// process. The cap refuses before the walk (`@podium/model` wire-bounds).
+function uncappedLists(roots: Map<string, unknown>): string[] {
+  const seen = new Set<z.ZodTypeAny>()
+  const covered = new Set<z.ZodTypeAny>()
+  const gaps: string[] = []
+  function visit(schema: unknown, path: string): void {
+    if (!(schema instanceof z.ZodType) || seen.has(schema)) return
+    seen.add(schema)
+    // boundedArray / boundedRecord check the length first and then hand the value
+    // to the z.array / z.record they wrap; a bare one anywhere else is a gap, even
+    // with a .max(): zod 3 still parses every element of an array over its max.
+    if (schema instanceof z.ZodEffects && wireBoundOf(schema)) covered.add(schema._def.schema)
+    if ((schema instanceof z.ZodArray || schema instanceof z.ZodRecord) && !covered.has(schema))
+      gaps.push(schema instanceof z.ZodArray ? `${path}[]` : `${path}{}`)
+    if (schema instanceof z.ZodObject) {
+      for (const [field, child] of Object.entries(schema.shape)) visit(child, `${path}.${field}`)
+    }
+    if (schema instanceof z.ZodLazy) visit(schema.schema, path)
+    for (const [key, child] of Object.entries(schema._def)) {
+      if (key === 'shape') continue
+      if (Array.isArray(child)) {
+        for (const [i, value] of child.entries()) visit(value, `${path}.${key}[${i}]`)
+      } else visit(child, `${path}.${key}`)
+    }
+  }
+  for (const [name, schema] of roots) visit(schema, name)
+  return gaps.sort()
+}
+
+it('finds a bare list through a wrapper, a union and a bounded record', () => {
+  const input = z.object({
+    a: z.union([z.null(), z.array(z.string()).max(2).optional()]),
+    b: z.record(z.string(), boundedArray(z.number(), 2)),
+    c: boundedRecord(z.string(), z.array(z.number()), 2),
+    d: boundedArray(z.string(), 2).optional(),
+  })
+  expect(uncappedLists(new Map([['probe', input]]))).toEqual([
+    'probe.a.options[1].innerType[]',
+    'probe.b{}',
+    'probe.c.schema.valueType[]',
+  ])
+})
+
+it('caps every list a daemon or a client socket sends the server', () => {
+  const roots = new Map<string, unknown>([
+    ['daemon.hello', PeerHello],
+    ['daemon.legacyHandshake', DaemonHandshake],
+    ['daemon.frame', DaemonMessage],
+    ['socket.client', ClientMessage],
+    ['socket.pty', ClientPtyInputMetadata],
+  ])
+  for (const [kind, spec] of Object.entries(MACHINE_REPORT_KINDS)) {
+    roots.set(`report.${kind}`, spec.body)
+    if ('removal' in spec) roots.set(`report.${kind}.removal`, spec.removal)
+  }
+  for (const [name, query] of MACHINE_QUERY_KINDS_BY_NAME) roots.set(`answer.${name}`, query.answer)
+  for (const [kind, decl] of Object.entries(TOPIC_KINDS))
+    if ('publish' in decl) roots.set(`topic.${kind}`, decl.publish)
+  expect(roots.size).toBeGreaterThan(60)
+  expect(uncappedLists(roots)).toEqual([])
 })
 
 it('bounds inline Zod strings in HTTP routes outside tRPC', () => {

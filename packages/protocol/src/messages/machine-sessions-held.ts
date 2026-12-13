@@ -23,7 +23,14 @@
  * sides send these only once the other side accepted {@link CAP_MACHINE_SESSIONS_HELD_V1}. There is
  * no second path for a daemon without it (the operator's decision of 2026-12-01).
  */
-import { AgentKind, Geometry, SessionIdField } from '@podium/model'
+import {
+  AgentKind,
+  boundedArray,
+  Geometry,
+  MACHINE_SESSIONS_MAX,
+  SessionIdField,
+  WIRE_SHORT_LIST_MAX,
+} from '@podium/model'
 import { z } from 'zod'
 import { ParkReason } from './hibernation'
 
@@ -59,8 +66,8 @@ export const HeldSessionBind = z.object({
   pictures: z.literal(true).optional(),
   driverId: z.string().min(1).optional(),
   requestedDriverId: z.string().min(1).optional(),
-  configureFields: z.array(z.string().min(1)).optional(),
-  attachKinds: z.array(z.enum(['engine', 'client'])).optional(),
+  configureFields: boundedArray(z.string().min(1), WIRE_SHORT_LIST_MAX).optional(),
+  attachKinds: boundedArray(z.enum(['engine', 'client']), WIRE_SHORT_LIST_MAX).optional(),
 })
 export type HeldSessionBind = z.infer<typeof HeldSessionBind>
 
@@ -84,9 +91,9 @@ export type HeldSessionEntry = z.infer<typeof HeldSessionEntry>
 export const MachineSessionsHeldMessage = z.object({
   type: z.literal('machineSessionsHeld'),
   requestId: z.string().min(1),
-  sessions: z.array(HeldSessionEntry),
+  sessions: boundedArray(HeldSessionEntry, MACHINE_SESSIONS_MAX),
   /** Labels alive in the durable host that belong to no held session. */
-  otherDurableLabels: z.array(z.string()),
+  otherDurableLabels: boundedArray(z.string(), MACHINE_SESSIONS_MAX),
 })
 export type MachineSessionsHeldMessage = z.infer<typeof MachineSessionsHeldMessage>
 

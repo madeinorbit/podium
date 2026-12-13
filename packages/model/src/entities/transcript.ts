@@ -18,6 +18,7 @@
  */
 
 import { z } from 'zod'
+import { boundedArray, WIRE_FRAME_LIST_MAX, WIRE_SHORT_LIST_MAX } from '../wire-bounds'
 
 export const TranscriptRole = z.enum(['user', 'assistant', 'tool', 'system'])
 export type TranscriptRole = z.infer<typeof TranscriptRole>
@@ -51,7 +52,7 @@ export type TranscriptToolBatch = z.infer<typeof TranscriptToolBatch>
  * They join by toolUseId. The retained output text lives once, in toolResult. */
 export const TranscriptToolExecution = z.object({
   kind: z.enum(['commands', 'actions', 'continuation']).optional(),
-  inputs: z.array(TranscriptExecutionInput).optional(),
+  inputs: boundedArray(TranscriptExecutionInput, WIRE_FRAME_LIST_MAX).optional(),
   omittedInputs: z.number().int().nonnegative().optional(),
   status: z.enum(['running', 'completed', 'failed', 'interrupted']).optional(),
   exitCode: z.number().int().optional(),
@@ -73,12 +74,13 @@ export const TranscriptToolEffect = z.discriminatedUnion('kind', [
       kind: z.literal('file-edit'),
       path: z.string().optional(),
       mode: z.enum(['replace', 'write', 'patch']),
-      hunks: z.array(
+      hunks: boundedArray(
         z.object({
           path: z.string().optional(),
           oldText: z.string().optional(),
           newText: z.string().optional(),
         }),
+        WIRE_FRAME_LIST_MAX,
       ),
       patch: z.string().optional(),
       added: z.number(),
@@ -187,7 +189,7 @@ export const TranscriptItem = z.object({
   /** Truncated tool result text (set on role 'tool' result items). */
   toolResult: z.string().optional(),
   /** Observed effects on result records; the mapper caps the whole list at 24,000. */
-  toolEffects: z.array(TranscriptToolEffect).optional(),
+  toolEffects: boundedArray(TranscriptToolEffect, WIRE_FRAME_LIST_MAX).optional(),
   /** Pairs a tool call with its result item. UNBRANDED: the HARNESS's tool-use
    *  id, in the provider's namespace. */
   toolUseId: z.string().optional(),
@@ -196,11 +198,11 @@ export const TranscriptItem = z.object({
   toolExecution: TranscriptToolExecution.optional(),
   /** Known native message/step membership; absent when no boundary was recorded. */
   toolBatch: TranscriptToolBatch.optional(),
-  tags: z.array(TranscriptTag).optional(),
+  tags: boundedArray(TranscriptTag, WIRE_SHORT_LIST_MAX).optional(),
   /** Absolute file paths this item structurally references (tool file_path
    *  inputs and @-mention / edit / compact attachment filenames). Drives
    *  clickable file chips and the native-terminal link allow-set. */
-  toolPaths: z.array(z.string()).optional(),
+  toolPaths: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).optional(),
   /** A recognized non-conversational user *action* surfaced inline rather than as
    *  a chat bubble — the role stays its true value ('user'); this only changes how
    *  it's shown. 'interrupt' = the user stopped the agent mid-run
@@ -230,7 +232,7 @@ export const TranscriptItem = z.object({
   /** The `toolUseId`s of the calls a 'tool-summary' item describes, in call
    *  order. Any driver whose harness summarizes its tool calls emits these;
    *  harnesses that do not simply never produce the item. */
-  summarizes: z.array(z.string()).optional(),
+  summarizes: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).optional(),
   /** What a harness recorded about a compaction beside its summary (set with
    *  systemKind 'compaction'). Claude Code writes a boundary record (trigger,
    *  token counts) and, for an idle compaction, a notice; each arrives as its own
@@ -325,7 +327,7 @@ export type HarnessRefEntry = z.infer<typeof HarnessRefEntry>
  *  that grew past this would be a driver bug, not more knowledge. */
 export const HARNESS_REF_MAX = 16
 
-export const HarnessRef = z.array(HarnessRefEntry).max(HARNESS_REF_MAX)
+export const HarnessRef = boundedArray(HarnessRefEntry, HARNESS_REF_MAX)
 export type HarnessRef = z.infer<typeof HarnessRef>
 
 /**

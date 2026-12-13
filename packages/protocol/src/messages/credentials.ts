@@ -1,4 +1,4 @@
-import { PORTABLE_CREDENTIAL_HARNESS_KINDS } from '@podium/model'
+import { boundedArray, PORTABLE_CREDENTIAL_HARNESS_KINDS } from '@podium/model'
 import { z } from 'zod'
 
 /** The peer enforces the expected native login identity at export AND install,
@@ -36,25 +36,25 @@ export type PortableCredentialBundle = z.infer<typeof PortableCredentialBundle>
  * a different or unknown identity keeps it and lists the kind under `preserved`.
  */
 export const LoginExportRequest = z.object({
-  kinds: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
+  kinds: boundedArray(PortableCredentialKind, PortableCredentialKind.options.length),
   /** The identity fingerprint of the login the server means to copy (POD-6301). */
   expectedFingerprint: z.string().min(1).max(256).optional(),
 })
 export const LoginExportAnswer = z.object({
-  bundles: z.array(PortableCredentialBundle).max(PortableCredentialKind.options.length),
-  unavailable: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
+  bundles: boundedArray(PortableCredentialBundle, PortableCredentialKind.options.length),
+  unavailable: boundedArray(PortableCredentialKind, PortableCredentialKind.options.length),
 })
 export type LoginExportAnswer = z.infer<typeof LoginExportAnswer>
 
 export const LoginInstallRequest = z.object({
-  bundles: z.array(PortableCredentialBundle).max(PortableCredentialKind.options.length),
+  bundles: boundedArray(PortableCredentialBundle, PortableCredentialKind.options.length),
   /** The identity fingerprint of the login being installed (POD-6301). */
   expectedFingerprint: z.string().min(1).max(256).optional(),
 })
 export const LoginInstallAnswer = z.object({
-  installed: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
-  failed: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
+  installed: boundedArray(PortableCredentialKind, PortableCredentialKind.options.length),
+  failed: boundedArray(PortableCredentialKind, PortableCredentialKind.options.length),
   /** Not installed because the destination holds a different login, which stays. */
-  preserved: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length).optional(),
+  preserved: boundedArray(PortableCredentialKind, PortableCredentialKind.options.length).optional(),
 })
 export type LoginInstallAnswer = z.infer<typeof LoginInstallAnswer>

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { asMachineId } from '@podium/model'
+import { asMachineId, PRE_AUTH_VALUE_BUDGET, withinValueBudget } from '@podium/model'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_MACHINE_COMMANDS_V1,
@@ -309,7 +309,11 @@ export async function prepareDaemonFrame(
   } catch {
     decoded = null
   }
-  const inventoryHello = PeerHello.safeParse(decoded)
+  // Nobody is authenticated yet: a frame holding more values than a full hello is
+  // never walked by a schema here (POD-8679). The acceptor below refuses it too.
+  const inventoryHello = withinValueBudget(decoded, PRE_AUTH_VALUE_BUDGET)
+    ? PeerHello.safeParse(decoded)
+    : ({ success: false } as const)
   if (inventoryHello.success && inventoryHello.data.credential.kind === 'machineKey') {
     const hello = inventoryHello.data
     const credential = inventoryHello.data.credential

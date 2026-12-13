@@ -22,6 +22,7 @@
  *  4. no frame is delivered to the planes until a principal exists.
  */
 
+import { describeParseFailure, PRE_AUTH_VALUE_BUDGET, withinValueBudget } from '@podium/model'
 import type { Principal } from '../planes/principal'
 import {
   type AuthRole,
@@ -165,14 +166,20 @@ export const createHandshakeAcceptor = (deps: AcceptorDeps): HandshakeAcceptor =
         return { action: 'deliver', peer: peer as EstablishedPeer, raw }
       }
 
-      // Rule 1: the first frame must be a hello.
+      // Rule 1: the first frame must be a hello. Nobody is authenticated yet, so the
+      // decoded frame is counted by hand before any schema walks it (POD-8679): a
+      // frame holding more values than a full hello is refused without a parse.
       let hello: PeerHello
+      let decoded: unknown
       try {
-        hello = PeerHello.parse(JSON.parse(raw))
+        decoded = JSON.parse(raw)
+        if (!withinValueBudget(decoded, PRE_AUTH_VALUE_BUDGET))
+          throw new RangeError('pre-auth frame holds more values than a hello can')
+        hello = PeerHello.parse(decoded)
       } catch (error) {
-        if (looksLikeHello(raw)) {
+        if (isHelloShaped(decoded)) {
           state = 'closed'
-          return reject('malformed-hello', `hello failed to parse: ${String(error)}`)
+          return reject('malformed-hello', `hello failed to parse: ${describeParseFailure(error)}`)
         }
         if ((deps.preAuthNonHandshake ?? 'reject-and-close') === 'ignore')
           return { action: 'ignore', raw }
@@ -258,7 +265,9 @@ export const createHandshakeAcceptor = (deps: AcceptorDeps): HandshakeAcceptor =
             : { legacyBindingOwners: outcome.legacyBindingOwners }),
           ...(outcome.assignedId === undefined ? {} : { assignedId: outcome.assignedId }),
           ...(outcome.issuedToken === undefined ? {} : { issuedToken: outcome.issuedToken }),
-          ...(outcome.enrolledPublicKey === undefined ? {} : { enrolledPublicKey: outcome.enrolledPublicKey }),
+          ...(outcome.enrolledPublicKey === undefined
+            ? {}
+            : { enrolledPublicKey: outcome.enrolledPublicKey }),
           ...(outcome.updatePubkey === undefined ? {} : { updatePubkey: outcome.updatePubkey }),
           ...(outcome.updateKeyRotations === undefined
             ? {}
@@ -274,13 +283,13 @@ export const createHandshakeAcceptor = (deps: AcceptorDeps): HandshakeAcceptor =
 /** Cheap discriminator used for ORDER decisions only — never for identity. */
 const looksLikeHello = (raw: string): boolean => {
   try {
-    const parsed: unknown = JSON.parse(raw)
-    return (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      (parsed as { type?: unknown }).type === 'peerHello'
-    )
+    return isHelloShaped(JSON.parse(raw))
   } catch {
     return false
   }
 }
+
+const isHelloShaped = (parsed: unknown): boolean =>
+  typeof parsed === 'object' &&
+  parsed !== null &&
+  (parsed as { type?: unknown }).type === 'peerHello'

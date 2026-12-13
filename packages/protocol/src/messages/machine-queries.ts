@@ -35,6 +35,7 @@
  */
 import {
   AgentKind,
+  boundedArray,
   DirectoryListingWire,
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
@@ -44,6 +45,8 @@ import {
   TranscriptItem,
   UsageBucketWire,
   UsageSourceWire,
+  WIRE_ANSWER_LIST_MAX,
+  WIRE_FRAME_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
 import { CodexTurnAnswer, CodexTurnRequest } from './codex'
@@ -290,7 +293,7 @@ const TranscriptAddress = {
  * (absent on an empty page); `hasMore` says items remain in the direction read.
  */
 const TranscriptPage = z.object({
-  items: z.array(TranscriptItem),
+  items: boundedArray(TranscriptItem, WIRE_ANSWER_LIST_MAX),
   head: z.string().optional(),
   tail: z.string().optional(),
   hasMore: z.boolean(),
@@ -389,8 +392,8 @@ export const MACHINE_QUERY_KINDS = {
       maxDepth: z.number().int().nonnegative().optional(),
     }),
     answer: z.object({
-      repositories: z.array(GitRepositoryWire),
-      diagnostics: z.array(GitDiscoveryDiagnosticWire),
+      repositories: boundedArray(GitRepositoryWire, WIRE_ANSWER_LIST_MAX),
+      diagnostics: boundedArray(GitDiscoveryDiagnosticWire, WIRE_ANSWER_LIST_MAX),
     }),
     maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
     timeoutMs: 10_000,
@@ -436,7 +439,7 @@ export const MACHINE_QUERY_KINDS = {
       query: z.string().max(256).default(''),
       limit: z.number().int().positive().max(50).default(10),
     }),
-    answer: z.object({ paths: z.array(z.string()) }),
+    answer: z.object({ paths: boundedArray(z.string(), WIRE_ANSWER_LIST_MAX) }),
     maxAnswerBytes: 512 * 1024,
     timeoutMs: 35_000,
     askedBy: ['member', 'server'],
@@ -519,7 +522,7 @@ export const MACHINE_QUERY_KINDS = {
     request: z.object({}),
     answer: z.object({
       status: GitHubCliStatusWire,
-      repositories: z.array(GitHubRepositoryWire).optional(),
+      repositories: boundedArray(GitHubRepositoryWire, WIRE_ANSWER_LIST_MAX).optional(),
       error: z.string().optional(),
     }),
     maxAnswerBytes: 512 * 1024,
@@ -647,8 +650,8 @@ export const MACHINE_QUERY_KINDS = {
     answer: z.object({
       hostname: z.string(),
       sampledAt: z.string().optional(),
-      buckets: z.array(UsageBucketWire),
-      sources: z.array(UsageSourceWire).optional(),
+      buckets: boundedArray(UsageBucketWire, WIRE_ANSWER_LIST_MAX),
+      sources: boundedArray(UsageSourceWire, WIRE_FRAME_LIST_MAX).optional(),
       sourcesSinceMs: z.number().optional(),
     }),
     maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
@@ -658,7 +661,7 @@ export const MACHINE_QUERY_KINDS = {
   transcriptPaths: machineQueryKind({
     kind: 'transcript.paths',
     request: z.object({ paths: z.array(z.string()) }),
-    answer: z.object({ missingPaths: z.array(z.string()) }),
+    answer: z.object({ missingPaths: boundedArray(z.string(), WIRE_ANSWER_LIST_MAX) }),
     timeoutMs: 1_000,
     askedBy: ['server'],
   }),

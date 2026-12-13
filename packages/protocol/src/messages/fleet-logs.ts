@@ -41,6 +41,7 @@
  * queue overflowed", and those are opposite diagnoses.
  */
 
+import { boundedArray } from '@podium/model'
 import { z } from 'zod'
 import { ClientLogLevel } from './logs'
 
@@ -92,7 +93,7 @@ export const MAX_DAEMON_LOG_RECORDS = 500
  */
 export const DaemonLogBatchMessage = z.object({
   type: z.literal('daemonLogBatch'),
-  records: z.array(DaemonLogRecord).min(1).max(MAX_DAEMON_LOG_RECORDS),
+  records: boundedArray(DaemonLogRecord, MAX_DAEMON_LOG_RECORDS, { min: 1 }),
   /** Records lost to the bounded queue since the last batch that reported some.
    *  Absent means none — see the header on why this is in-band. */
   dropped: z.number().int().nonnegative().optional(),

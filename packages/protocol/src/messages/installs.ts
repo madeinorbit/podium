@@ -1,5 +1,10 @@
 /** Managed harness controls. The machine owns every decision and reports the result. */
-import { HarnessAgent } from '@podium/model'
+import {
+  boundedArray,
+  HarnessAgent,
+  WIRE_ANSWER_LIST_MAX,
+  WIRE_SHORT_LIST_MAX,
+} from '@podium/model'
 import { z } from 'zod'
 
 export const InstallHarness = HarnessAgent
@@ -29,13 +34,21 @@ export const HarnessHomeChange = z.object({
   harness: InstallHarness,
   file: z.string(),
   edit: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('json-key'), path: z.array(z.string()), value: z.unknown() }),
-    z.object({ kind: z.literal('toml-array-entry'), path: z.array(z.string()), value: z.string() }),
+    z.object({
+      kind: z.literal('json-key'),
+      path: boundedArray(z.string(), WIRE_SHORT_LIST_MAX),
+      value: z.unknown(),
+    }),
+    z.object({
+      kind: z.literal('toml-array-entry'),
+      path: boundedArray(z.string(), WIRE_SHORT_LIST_MAX),
+      value: z.string(),
+    }),
     z.object({ kind: z.literal('owned-file'), sha256: z.string() }),
     z.object({
       kind: z.literal('hook-handlers'),
       marker: z.string(),
-      events: z.array(z.string()),
+      events: boundedArray(z.string(), WIRE_SHORT_LIST_MAX),
     }),
   ]),
   prior: z.union([
@@ -57,8 +70,11 @@ const result = {
   version: z.string().optional(),
   /** Releases remain pinned until the last running process exits. Homes are kept. */
   pendingSessions: z.number().int().nonnegative().optional(),
-  changes: z.array(HarnessHomeChange).optional(),
-  conversations: z.array(z.object({ id: z.string(), title: z.string() })).optional(),
+  changes: boundedArray(HarnessHomeChange, WIRE_ANSWER_LIST_MAX).optional(),
+  conversations: boundedArray(
+    z.object({ id: z.string(), title: z.string() }),
+    WIRE_ANSWER_LIST_MAX,
+  ).optional(),
   homeExists: z.boolean().optional(),
 }
 

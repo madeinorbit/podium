@@ -2,12 +2,14 @@ import {
   AgentKind,
   AgentMemoryWire,
   AgentQuotaWire,
+  boundedArray,
   HarnessAgent,
   HostDiskWire,
   HostMemoryWire,
   HostMetricsWire,
   ProjectMemoryWire,
   SessionIdField,
+  WIRE_FRAME_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
 
@@ -86,8 +88,8 @@ export const HostMemoryBreakdown = z.object({
   /** Capacity of the volume the daemon's home sits on. Omitted when statfs
    *  refuses, leaving the panel without a disk meter. */
   disk: HostDiskWire.optional(),
-  agents: z.array(AgentMemoryWire),
-  projects: z.array(ProjectMemoryWire),
+  agents: boundedArray(AgentMemoryWire, WIRE_FRAME_LIST_MAX),
+  projects: boundedArray(ProjectMemoryWire, WIRE_FRAME_LIST_MAX),
   // used − agents − projects: everything on the box we don't control.
   otherBytes: z.number().int().nonnegative(),
 })
@@ -111,7 +113,7 @@ export const ReclaimDiskEstimate = z.object({
 /** One newest quota reading per machine, saved until the server confirms it. */
 export const MACHINE_QUOTA_MIN_GAP_MS = 5 * 60_000
 export const MachineQuotaReport = z.object({
-  agents: z.array(AgentQuotaWire),
+  agents: boundedArray(AgentQuotaWire, WIRE_FRAME_LIST_MAX),
   sampledAt: z.string().datetime(),
 })
 export type MachineQuotaReport = z.infer<typeof MachineQuotaReport>
@@ -150,5 +152,5 @@ export type QuotaHistorySampleWire = z.infer<typeof QuotaHistorySampleWire>
 
 /** Recovered history is an event: every chunk arrives once. */
 export const MachineQuotaHistoryReport = z.object({
-  samples: z.array(QuotaHistorySampleWire),
+  samples: boundedArray(QuotaHistorySampleWire, WIRE_FRAME_LIST_MAX),
 })

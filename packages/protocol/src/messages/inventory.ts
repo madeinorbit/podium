@@ -1,4 +1,10 @@
-import { MachineModelLists, ModelChoiceWire } from '@podium/model'
+import {
+  boundedArray,
+  MachineModelLists,
+  ModelChoiceWire,
+  WIRE_FRAME_LIST_MAX,
+  WIRE_SHORT_LIST_MAX,
+} from '@podium/model'
 import { z } from 'zod'
 
 export { ModelChoiceWire }
@@ -47,8 +53,8 @@ export type HarnessDescriptorCapabilitiesWire = z.infer<typeof HarnessDescriptor
 
 /** Static catalog + the live-merge rule as data (uniform today, widenable). */
 export const HarnessDescriptorCatalogWire = z.object({
-  models: z.array(ModelChoiceWire),
-  efforts: z.array(z.string()),
+  models: boundedArray(ModelChoiceWire, WIRE_FRAME_LIST_MAX),
+  efforts: boundedArray(z.string(), WIRE_SHORT_LIST_MAX),
   liveMerge: z.string(),
 })
 export type HarnessDescriptorCatalogWire = z.infer<typeof HarnessDescriptorCatalogWire>
@@ -103,7 +109,7 @@ export const HarnessDescriptorAcceptWire = z.object({
     variable: z.string().min(1).optional(),
   }),
   /** The drivers this line holds for. Absent: every driver of the harness. */
-  drivers: z.array(z.string().min(1)).optional(),
+  drivers: boundedArray(z.string().min(1), WIRE_SHORT_LIST_MAX).optional(),
 })
 export type HarnessDescriptorAcceptWire = z.infer<typeof HarnessDescriptorAcceptWire>
 
@@ -142,13 +148,13 @@ export const HarnessDescriptorWire = z.object({
   /** Absent = unknown (bundled fallback, no machine connected): render enabled. */
   available: HarnessDescriptorAvailableWire.nullish(),
   /** Served-only matrix derivation; absent offline (still renders). */
-  sections: z.array(HarnessDescriptorSectionWire).nullish(),
+  sections: boundedArray(HarnessDescriptorSectionWire, WIRE_SHORT_LIST_MAX).nullish(),
   /**
    * The credential types this harness accepts (plan Task 1). A daemon from
    * before the field sends none, which parses as an empty list: that harness
    * is offered no credential, only "no credential".
    */
-  accepts: z.array(HarnessDescriptorAcceptWire).default([]),
+  accepts: boundedArray(HarnessDescriptorAcceptWire, WIRE_SHORT_LIST_MAX).default([]),
 })
 export type HarnessDescriptorWire = z.infer<typeof HarnessDescriptorWire>
 
@@ -174,7 +180,7 @@ export const MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES = 256 * 1024
  * machine); effective-for-this-session is never a descriptor field.
  */
 export const MachineHarnessDescriptorsReport = z.object({
-  descriptors: z.array(HarnessDescriptorWire),
+  descriptors: boundedArray(HarnessDescriptorWire, WIRE_FRAME_LIST_MAX),
 })
 export type MachineHarnessDescriptorsReport = z.infer<typeof MachineHarnessDescriptorsReport>
 

@@ -28,6 +28,7 @@
 
 import { z } from 'zod'
 import { ArtifactIdField, IssueIdField, IssuePanelItemIdField } from '../ids'
+import { boundedArray, WIRE_ANSWER_LIST_MAX } from '../wire-bounds'
 import { LABEL_COLOR_SLOTS } from './label-color'
 
 // ---------------------------------------------------------------------------
@@ -274,7 +275,7 @@ export const IssueGitState = z.object({
    *  Absent when the harness has no touched-file set (fallback mode). */
   dirtyOwn: z.number().int().optional(),
   /** Task axis: commit shas attributed to this task's sessions. */
-  commits: z.array(z.string()).optional(),
+  commits: boundedArray(z.string(), WIRE_ANSWER_LIST_MAX).optional(),
   /** ISO committer date of the checkout's last commit. */
   lastCommitAt: z.string().optional(),
   /** Commits not yet on the upstream (@{u}..HEAD). Absent = no upstream. */

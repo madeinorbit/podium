@@ -28,7 +28,13 @@ import { SessionDelegation } from '@podium/model'
  */
 
 import { z } from 'zod'
-import { MachineServiceAssignment } from '@podium/model'
+import {
+  boundedArray,
+  boundedRecord,
+  MACHINE_SESSIONS_MAX,
+  MachineServiceAssignment,
+  WIRE_CAPS_MAX,
+} from '@podium/model'
 import { MIN_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION } from '../version'
 
 /**
@@ -296,13 +302,17 @@ export const BindingConfirmation = z.object({
   retireHandoffHistory: z.literal(true).optional(),
 })
 export type BindingConfirmation = z.infer<typeof BindingConfirmation>
-export const BindingConfirmations = z.record(z.string(), BindingConfirmation)
+export const BindingConfirmations = boundedRecord(
+  z.string(),
+  BindingConfirmation,
+  MACHINE_SESSIONS_MAX,
+)
 export type BindingConfirmations = z.infer<typeof BindingConfirmations>
 
 export const PeerHello = z.object({
   type: z.literal('peerHello'),
   /** One complete connect-time inventory; older peers ignore this additive field. */
-  bindingSessionIds: z.array(z.string().min(1)).optional(),
+  bindingSessionIds: boundedArray(z.string().min(1), MACHINE_SESSIONS_MAX).optional(),
   /** Wire version — negotiated against `DAEMON_WIRE_VERSION` / `MIN_DAEMON_WIRE_VERSION`. */
   v: z.number().int(),
   /** Additive floor: old acceptors still read v as a bare integer. */
@@ -313,7 +323,7 @@ export const PeerHello = z.object({
    */
   peerRole: PeerRoleSchema.optional(),
   /** Open, additive tokens. Unknown ones are ignored (D3.3). */
-  caps: z.array(z.string()).default([]),
+  caps: boundedArray(z.string(), WIRE_CAPS_MAX).default([]),
   /** RESERVED (D4.2/D4.3): absent in H1, ignored if present, never granted. */
   feedId: z.string().optional(),
   credential: PeerCredential,
@@ -357,7 +367,7 @@ export const PeerHelloOk = z.object({
    * The capabilities the acceptor ACCEPTED — the intersection, never the offer
    * echoed back. A reserved or unknown token never appears here (D4.2).
    */
-  caps: z.array(z.string()),
+  caps: boundedArray(z.string(), WIRE_CAPS_MAX),
   /** Operator-facing name the acceptor settled on (machine name today). */
   name: z.string().optional(),
   /**

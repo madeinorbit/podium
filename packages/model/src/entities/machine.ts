@@ -1,6 +1,14 @@
 import { z } from 'zod'
 import { ContextAvailability, ContextCapability } from '../context'
 import { MachineIdField, RepoIdField, SessionIdField } from '../ids'
+import {
+  boundedArray,
+  boundedRecord,
+  WIRE_ANSWER_LIST_MAX,
+  WIRE_FRAME_LIST_MAX,
+  WIRE_RECORD_KEYS_MAX,
+  WIRE_SHORT_LIST_MAX,
+} from '../wire-bounds'
 import { AgentKind, DriverFamilyWire, HarnessAgent, HarnessId, USAGE_HARNESS_KINDS } from './agent'
 import { LoopMinuteWire } from './loop'
 
@@ -155,7 +163,7 @@ export const AgentInventory = z.object({
    * §10): `default` for the harness's own directory (the same answer as
    * `login`), then each home Podium created. Absent from daemons without homes.
    */
-  logins: z.array(HomeLogin).optional(),
+  logins: boundedArray(HomeLogin, WIRE_SHORT_LIST_MAX).optional(),
   /**
    * The person's install and Podium's, side by side (managed installs §8).
    * Absent unless Podium manages this harness here. `installed`, `version` and
@@ -169,20 +177,19 @@ export const AgentInventory = z.object({
    * Podium passes in, until the credential went in on a pipe (POD-7378); no
    * harness declares one now. Absent when nothing is missing.
    */
-  missingPrerequisites: z
-    .array(
-      z.object({
-        /** The executable looked for (`bwrap`). */
-        executable: z.string().min(1),
-        /** The package a person installs (`bubblewrap`). */
-        package: z.string().min(1),
-        /** The use that needs it. */
-        neededFor: z.enum(['passed-in-credential']),
-        /** What happens without it, and how to install it, for the person. */
-        message: z.string().min(1),
-      }),
-    )
-    .optional(),
+  missingPrerequisites: boundedArray(
+    z.object({
+      /** The executable looked for (`bwrap`). */
+      executable: z.string().min(1),
+      /** The package a person installs (`bubblewrap`). */
+      package: z.string().min(1),
+      /** The use that needs it. */
+      neededFor: z.enum(['passed-in-credential']),
+      /** What happens without it, and how to install it, for the person. */
+      message: z.string().min(1),
+    }),
+    WIRE_SHORT_LIST_MAX,
+  ).optional(),
   /** Adapter admission for an explicit install on this machine. */
   management: z
     .object({
@@ -233,7 +240,7 @@ export type DriverContextWire = z.infer<typeof DriverContextWire>
  *  keyed by open harness id, so several harnesses sharing one driver id
  *  (`generic-pty`, `headless`) each keep their own entry. */
 export const DriverCapabilitiesWire = z.object({
-  context: z.record(HarnessId, DriverContextWire),
+  context: boundedRecord(HarnessId, DriverContextWire, WIRE_RECORD_KEYS_MAX),
 })
 export type DriverCapabilitiesWire = z.infer<typeof DriverCapabilitiesWire>
 
@@ -250,29 +257,32 @@ export const Inventory = z.object({
   /** The daemon user's real home. Absent on daemons predating this field. */
   homePath: z.string().min(1).optional(),
   /** All 5 HarnessAgent kinds, present or not. */
-  agents: z.array(AgentInventory),
+  agents: boundedArray(AgentInventory, WIRE_FRAME_LIST_MAX),
   /** Concrete runtime drivers admitted by this daemon's manifest and live
    * version/auth gates. Optional for older daemons; terminal drivers are
    * included so API consumers can distinguish a complete report. */
-  runtimeDrivers: z
-    .array(
-      z.object({
-        harness: HarnessAgent,
-        id: z.string().min(1),
-        family: DriverFamilyWire,
-      }),
-    )
-    .optional(),
+  runtimeDrivers: boundedArray(
+    z.object({
+      harness: HarnessAgent,
+      id: z.string().min(1),
+      family: DriverFamilyWire,
+    }),
+    WIRE_FRAME_LIST_MAX,
+  ).optional(),
   /** What each driver this daemon knows can do, keyed by canonical driver id.
    * A session names only its bound driver; clients look the rest up here,
    * through the session's machine. Not `runtimeDrivers`: that list is what a
    * launcher may offer, while this also answers for explicit-only drivers such
    * as `headless`. Absent from older inventories, and a missing driver or
    * harness entry means unknown, never "unsupported". */
-  driverCapabilities: z.record(z.string().min(1), DriverCapabilitiesWire).optional(),
+  driverCapabilities: boundedRecord(
+    z.string().min(1),
+    DriverCapabilitiesWire,
+    WIRE_RECORD_KEYS_MAX,
+  ).optional(),
   /** Non-harness CLIs (currently just `gh` for #214). Defaulted so an
    *  inventory_json blob persisted before this field parses back cleanly. */
-  tools: z.array(ToolInventory).default([]),
+  tools: boundedArray(ToolInventory, WIRE_FRAME_LIST_MAX).default([]),
 })
 export type Inventory = z.infer<typeof Inventory>
 
@@ -681,7 +691,10 @@ export const ProjectMemoryWire = z.object({
   root: z.string(),
   bytes: z.number().int().nonnegative(),
   processCount: z.number().int().nonnegative(),
-  topProcesses: z.array(z.object({ name: z.string(), bytes: z.number().int().nonnegative() })),
+  topProcesses: boundedArray(
+    z.object({ name: z.string(), bytes: z.number().int().nonnegative() }),
+    WIRE_FRAME_LIST_MAX,
+  ),
 })
 export type ProjectMemoryWire = z.infer<typeof ProjectMemoryWire>
 
@@ -747,13 +760,13 @@ export const UsageSourceWire = z.object({
   firstTsMs: z.number().int().nonnegative(),
   lastTsMs: z.number().int().nonnegative(),
   /** Every record in the file, folded by model. */
-  models: z.array(UsageModelTotalWire),
+  models: boundedArray(UsageModelTotalWire, WIRE_FRAME_LIST_MAX),
   /** The subset at or after the scan's `sinceMs`, folded by model. */
-  windowModels: z.array(UsageModelTotalWire),
+  windowModels: boundedArray(UsageModelTotalWire, WIRE_FRAME_LIST_MAX),
   /** Per-file hourly buckets let the server filter by the run's human before
    * merging. Optional for old daemons; their aggregate cannot be disclosed on
    * a multi-member instance without this attribution. */
-  windowBuckets: z.array(UsageBucketWire).optional(),
+  windowBuckets: boundedArray(UsageBucketWire, WIRE_ANSWER_LIST_MAX).optional(),
 })
 export type UsageSourceWire = z.infer<typeof UsageSourceWire>
 
@@ -793,7 +806,7 @@ export const AgentQuotaWire = z.object({
   homeId: z.string().optional(),
   status: z.enum(['ok', 'unauthenticated', 'expired', 'error']),
   account: z.object({ email: z.string().optional(), plan: z.string().optional() }).optional(),
-  windows: z.array(QuotaWindowWire),
+  windows: boundedArray(QuotaWindowWire, WIRE_SHORT_LIST_MAX),
   /** The account's native AI-credit balance, separate from plan windows. */
   credits: z.object({ remaining: z.number().finite().nonnegative() }).optional(),
   error: z.string().optional(),
@@ -806,7 +819,7 @@ export const MachineQuotaWire = z.object({
   machineId: MachineIdField,
   machineName: z.string(),
   hostname: z.string(),
-  agents: z.array(AgentQuotaWire),
+  agents: boundedArray(AgentQuotaWire, WIRE_FRAME_LIST_MAX),
   /** When the server saved this reading. Its age stays visible while offline. */
   reportedAt: z.string().datetime().optional(),
 })
@@ -901,7 +914,7 @@ export const GitRepositoryWire = z.object({
   headSha: z.string().optional(),
   originUrl: z.string().optional(),
   // Always present on the wire; defaults to [] so producers may omit it safely.
-  worktrees: z.array(GitWorktreeWire).default([]),
+  worktrees: boundedArray(GitWorktreeWire, WIRE_ANSWER_LIST_MAX).default([]),
   /** Server-stamped on scanReposAll(); the daemon never sets this. It used to be
    *  carved out of the brand because `repos.machine_id` DEFAULTED to `'__local__'`
    *  and the database manufactured that sentinel for any insert omitting the column
@@ -946,7 +959,7 @@ export const DirectoryListingWire = z.object({
   /** null at the filesystem root, where there is nowhere further up. */
   parentPath: z.string().nullable(),
   // Always present on the wire; defaults to [] so producers may omit it safely.
-  entries: z.array(DirectoryEntryWire).default([]),
+  entries: boundedArray(DirectoryEntryWire, WIRE_ANSWER_LIST_MAX).default([]),
   /** The browsed folder ITSELF is a git repo — the picker only lets you add a repo
    *  (POD-855), so this gates the "Add repo" button. Optional for
    *  back-compat with pre-POD-855 daemons. */

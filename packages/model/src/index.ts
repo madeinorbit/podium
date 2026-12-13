@@ -256,3 +256,6 @@ export * from './user-state/preference-state'
 
 export * from './user-state/session-state'
 export * from './user-state/synced-records'
+// Caps that refuse an oversized wire array or record before it is walked, and the
+// pre-authentication value budget (POD-8679).
+export * from './wire-bounds'

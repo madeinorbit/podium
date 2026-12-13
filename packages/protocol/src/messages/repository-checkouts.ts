@@ -1,5 +1,10 @@
 /** Registered repositories watched by the machine, and their changed checkout values. */
-import { GitRepositoryWire, GitWorktreeWire } from '@podium/model'
+import {
+  boundedArray,
+  GitRepositoryWire,
+  GitWorktreeWire,
+  WIRE_FRAME_LIST_MAX,
+} from '@podium/model'
 import { z } from 'zod'
 
 export const REGISTERED_REPOSITORIES_SETTING_KEY = 'registered-repositories' as const
@@ -10,7 +15,7 @@ export type RegisteredRepositoriesSetting = z.infer<typeof RegisteredRepositorie
 /** Commits move too often to be a checkout change. Neither root nor worktrees carry a SHA. */
 export const RepositoryCheckoutsReport = z.union([
   GitRepositoryWire.omit({ headSha: true, machineId: true, repoId: true }).extend({
-    worktrees: z.array(GitWorktreeWire.omit({ headSha: true })),
+    worktrees: boundedArray(GitWorktreeWire.omit({ headSha: true }), WIRE_FRAME_LIST_MAX),
   }),
   z.object({ path: z.string().min(1), missing: z.literal(true) }),
 ])

@@ -2,7 +2,9 @@
  * Native fields, tokenizer math and model-limit lookup belong to adapters.
  * Optional means unknown; an explicitly measured zero remains a value.
  */
+
 import { z } from 'zod'
+import { boundedArray } from './wire-bounds'
 
 const Text = z.string().trim().min(1).max(256)
 export const ContextReason = z.object({ code: Text, message: z.string().trim().min(1).max(1024) })
@@ -234,7 +236,7 @@ export const ContextComposition = z
     /** Complete claims every occupied token is attributed, including child rows. */
     coverage: z.enum(['complete', 'partial', 'unknown']),
     usedTokens: ContextQuantity.optional(),
-    rows: z.array(ContextCompositionRow).max(CONTEXT_MAX_ROWS).readonly(),
+    rows: boundedArray(ContextCompositionRow, CONTEXT_MAX_ROWS).readonly(),
     truncated: z.boolean(),
   })
   .superRefine((value, ctx) => {

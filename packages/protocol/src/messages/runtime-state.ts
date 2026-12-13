@@ -1,8 +1,10 @@
 import {
   AgentPhase,
   AgentRuntimeState,
+  boundedRecord,
   OBSERVATION_PROVIDER_KINDS,
   SessionIdField,
+  WIRE_RECORD_KEYS_MAX,
 } from '@podium/model'
 import { z } from 'zod'
 
@@ -29,7 +31,11 @@ export const ProviderCursor = z.object({
   device: z.string().optional(),
   inode: z.string().optional(),
   integrity: z.string().min(1).optional(),
-  components: z.record(z.string().min(1), z.number().int().nonnegative()),
+  components: boundedRecord(
+    z.string().min(1),
+    z.number().int().nonnegative(),
+    WIRE_RECORD_KEYS_MAX,
+  ),
 })
 export type ProviderCursor = z.infer<typeof ProviderCursor>
 

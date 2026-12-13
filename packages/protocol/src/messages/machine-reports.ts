@@ -25,7 +25,13 @@
  * of its body and its largest body. The daemon declares how it stores each kind; the server
  * defines what the report is about and how it is saved.
  */
-import { ConversationDiagnosticWire, ConversationDiscoveryWire, Inventory } from '@podium/model'
+import {
+  boundedArray,
+  ConversationDiagnosticWire,
+  ConversationDiscoveryWire,
+  Inventory,
+  WIRE_FRAME_LIST_MAX,
+} from '@podium/model'
 import { z } from 'zod'
 import { GitRefTipReport } from './git-watch'
 import {
@@ -163,7 +169,7 @@ export type MachineReportItem = z.infer<typeof MachineReportItem>
 export const MachineReportsMessage = z.object({
   type: z.literal('machineReports'),
   epoch: Epoch,
-  items: z.array(MachineReportItem).min(1).max(MACHINE_REPORT_BATCH_MAX_ITEMS),
+  items: boundedArray(MachineReportItem, MACHINE_REPORT_BATCH_MAX_ITEMS, { min: 1 }),
 })
 export type MachineReportsMessage = z.infer<typeof MachineReportsMessage>
 
@@ -408,7 +414,7 @@ export const MACHINE_REPORT_KINDS = {
   conversationScanDiagnostics: machineReportKind({
     kind: 'conversationScanDiagnostics',
     form: 'value',
-    body: z.object({ diagnostics: z.array(ConversationDiagnosticWire) }),
+    body: z.object({ diagnostics: boundedArray(ConversationDiagnosticWire, WIRE_FRAME_LIST_MAX) }),
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

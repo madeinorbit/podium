@@ -1,19 +1,25 @@
 import {
   AgentKind,
   Attribution,
+  boundedArray,
+  boundedRecord,
   DelegationScope,
   Geometry,
   GeometryState,
   HarnessAgent,
   IssueIdField,
   LaunchPostureReport,
+  MACHINE_SESSIONS_MAX,
   MachineIdField,
   ResumeRef,
   SessionDelegation,
   SessionIdField,
   UserIdField,
+  WIRE_CAPS_MAX,
+  WIRE_SHORT_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
+import { DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES } from '../binary-envelope'
 import { PresenceIdentity } from '../planes/presence-rooms'
 import { FeedCursorField, SyncKindTokens } from './feed'
 import { ClientLogOrigin } from './logs'
@@ -89,7 +95,7 @@ export const HelloMessage = z.object({
   viewport: Viewport,
   // Optional feature negotiation. Absent (older clients) = no capabilities: the
   // server keeps its legacy behavior for this client, so this field is additive.
-  caps: z.array(z.string().max(4096)).max(4096).optional(),
+  caps: boundedArray(z.string().max(4096), 4096).optional(),
   /**
    * The wire version this build speaks (POD-308). ABSENT MEANS 1, and that is
    * the only reading available: a pre-cutover client cannot be made to send a
@@ -255,14 +261,18 @@ export const PresenceMessage = z.object({ type: z.literal('presence'), visible: 
 // prioritize PTY output relay (focused/visible relayed live; the rest coalesced).
 export const ViewStateMessage = z.object({
   type: z.literal('viewState'),
-  visible: z.array(SessionIdField).max(4096),
+  visible: boundedArray(SessionIdField, 4096),
   focused: SessionIdField.nullable(),
   // Optional sessionId→rendered-mode map for the visible sessions (native terminal
   // vs chat). Wired through so the rendered mode is AVAILABLE server-side; it is NOT
   // (yet) used to schedule/coalesce output — users bounce back to native, so the
   // terminal stays warm regardless. Optional ⇒ backward compatible (old clients omit
   // it and the server reads `{}`).
-  modes: z.record(z.string().max(4096), z.enum(['native', 'chat'])).optional(),
+  modes: boundedRecord(
+    z.string().max(4096),
+    z.enum(['native', 'chat']),
+    MACHINE_SESSIONS_MAX,
+  ).optional(),
 })
 
 // The in-progress chat composer text for a session. A chat composer edit
@@ -313,7 +323,7 @@ export const WelcomeMessage = z.object({
   wireVersion: z.number().int().positive().optional(),
   clientId: z.string(),
   /** Capabilities negotiated for this connection. Absent from older servers. */
-  caps: z.array(z.string()).optional(),
+  caps: boundedArray(z.string(), WIRE_CAPS_MAX).optional(),
   /**
    * Per-kind shape tokens, on the `/feed` welcome only (POD-6772): `/client` carries no saved
    * data since wire 6 (POD-7769), so its welcome has none.
@@ -890,8 +900,8 @@ export const BindMessage = z.object({
    * answer is that this driver changes nothing — a TUI, whose model is an argv
    * fact. Only the second licenses hiding the control.
    */
-  configureFields: z.array(z.string().min(1)).optional(),
-  attachKinds: z.array(z.enum(['engine', 'client'])).optional(),
+  configureFields: boundedArray(z.string().min(1), WIRE_SHORT_LIST_MAX).optional(),
+  attachKinds: boundedArray(z.enum(['engine', 'client']), WIRE_SHORT_LIST_MAX).optional(),
   /**
    * THE OBSERVER GENERATION THE DAEMON USES FOR THIS SESSION (POD-7684). A generation only
    * grows: whoever starts an observer takes the highest it knows plus one. A daemon that picked
@@ -910,7 +920,7 @@ export const AgentFrameBatchMessage = z.object({
   type: z.literal('agentFrameBatch'),
   sessionId: SessionIdField,
   // Coalesced PTY frames (base64 data only — the server assigns its own seq).
-  frames: z.array(z.string()),
+  frames: boundedArray(z.string(), DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES),
 })
 export const SpawnErrorMessage = z.object({
   type: z.literal('spawnError'),
