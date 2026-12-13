@@ -1,4 +1,4 @@
-/** A first handoff to a freshly joined daemon must download its package into a new home. */
+/** Real independent daemons carry the same live session out, back, and out again. */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,7 +37,7 @@ function required<T>(value: T | null | undefined, what: string): T {
   return value
 }
 
-it('hands a live worktree session and its transcript to a fresh independent daemon', async () => {
+it('hands a live worktree session back and forth between independent daemons', async () => {
   saveConfig({ mode: 'all-in-one', features: { 'session-handoff': true } })
   // Integration tests suppress the feed process by default. A real browser
   // needs it to finish cold sync and follow the session's placement changes.
@@ -491,6 +491,121 @@ it('hands a live worktree session and its transcript to a fresh independent daem
       }
       expect(received, JSON.stringify(terminalState())).toBe(true)
     }
+
+    // The packaged upgrade reconnects the original machine after its export. Its
+    // retained source binding must admit a new return, without losing replay fences.
+    const originalDaemon = required(processes[0], 'original daemon')
+    await originalDaemon.stop()
+    await originalDaemon.restart()
+    await waitFor(
+      async () => (await live.machines.listMachines()).filter((m) => m.online).length === 2,
+      15_000,
+      'both daemons online after original machine restart',
+    )
+
+    let previousHome = targetHome
+    let previousWorktree = targetWorktree
+    let previousMachineId = targetId
+    for (const [index, destination] of [
+      { home: sourceHome, repo: sourceRepo, machineId: sourceId },
+      { home: targetHome, repo: targetRepo, machineId: targetId },
+      { home: sourceHome, repo: sourceRepo, machineId: sourceId },
+    ].entries()) {
+      const marker = `Prompt before transfer ${index + 2}`
+      const sent = await live.sessions.receiptSend('now', {
+        writer: live.sessions.serverWriter,
+        sessionId,
+        text: marker,
+      })
+      expect(sent.ok, JSON.stringify(sent)).toBe(true)
+      const previousTranscript = join(
+        previousHome,
+        '.claude',
+        'projects',
+        claudeProjectSlug(previousWorktree),
+        `${source.resumeValue}.jsonl`,
+      )
+      await waitFor(
+        () => readFileSync(previousTranscript, 'utf8').includes(marker),
+        15_000,
+        `completed turn before transfer ${index + 2}`,
+      )
+      const transcriptBeforeMove = readFileSync(previousTranscript, 'utf8')
+      const previousBoot = required(
+        records(previousHome).findLast((entry) => entry.t === 'boot'),
+        'previous boot',
+      )
+      const previousBoots = records(destination.home).filter((entry) => entry.t === 'boot').length
+      writeFileSync(join(previousWorktree, 'round-trip.txt'), `${marker}\n`)
+      const returned = await handoffThroughEffect(
+        services,
+        userCommandPrincipal(store.workspaceId, owner, 'admin'),
+        { sessionId, machineId: destination.machineId },
+      ).then(
+        (result) => ({ result }),
+        (error: unknown) => ({ error }),
+      )
+      const effect = await store.effects.newestOnTarget(
+        'session.handoff',
+        { kind: 'session', id: movingSessionId },
+        'result' in returned ? 'succeeded' : 'failed',
+      )
+      const returnedMoveId = required(
+        (effect?.result as { moveId?: string } | undefined)?.moveId,
+        'return move',
+      )
+      await waitFor(
+        async () => (await store.machineMoves.get(returnedMoveId))?.outcome !== null,
+        60_000,
+        `transfer ${index + 2} settled`,
+      )
+      const legs = await Promise.all(
+        [
+          { leg: 'prepare' as const, round: 1 as const },
+          { leg: 'export' as const, round: 1 as const },
+          { leg: 'import' as const },
+          { leg: 'commit-source' as const },
+          { leg: 'commit-target' as const },
+        ].map((leg) => store.machineCommands.get(moveLegId(returnedMoveId, leg))),
+      )
+      const bindingPath = join(destination.home, 'state', 'runtime', 'session-bindings',
+        'bindings', `${Buffer.from(movingSessionId).toString('base64url')}.json`)
+      expect(legs.map((command) => [command?.kind, command?.machineId, command?.state]),
+        JSON.stringify({ legs, binding: existsSync(bindingPath) ? readFileSync(bindingPath, 'utf8') : null,
+          daemons: processes.map((child) => child.output(4000)) })).toEqual([
+        ['handoff.prepare', destination.machineId, 'succeeded'],
+        ['handoff.export', previousMachineId, 'succeeded'],
+        ['handoff.import', destination.machineId, 'succeeded'],
+        ['handoff.commit', previousMachineId, 'succeeded'],
+        ['handoff.commit', destination.machineId, 'succeeded'],
+      ])
+      expect((await store.machineMoves.get(returnedMoveId))?.outcome).toBe('done')
+      const destinationWorktree = join(destination.repo, '.worktrees', worktreeName)
+      await waitFor(
+        async () => {
+          const current = await store.sessions.getSession(movingSessionId)
+          return current?.machineId === destination.machineId && current.status === 'live' &&
+            records(destination.home).filter((entry) => entry.t === 'boot').length > previousBoots
+        },
+        30_000,
+        `same session live after transfer ${index + 2}`,
+        () => processes.map((child) => child.output(4000)).join('\n'),
+      )
+      expect(readFileSync(join(destinationWorktree, 'round-trip.txt'), 'utf8')).toBe(`${marker}\n`)
+      expect(readFileSync(join(destinationWorktree, 'branch.txt'), 'utf8')).toBe('source commit\n')
+      const transcript = join(destination.home, '.claude', 'projects',
+        claudeProjectSlug(destinationWorktree), `${source.resumeValue}.jsonl`)
+      expect(readFileSync(transcript, 'utf8')).toBe(transcriptBeforeMove)
+      expect(() => process.kill(previousBoot.pid, 0)).toThrow()
+      expect(await store.issues.getIssue(issue.id)).toMatchObject({
+        machineId: destination.machineId,
+        repoPath: destination.repo,
+        worktreePath: destinationWorktree,
+      })
+      previousHome = destination.home
+      previousWorktree = destinationWorktree
+      previousMachineId = destination.machineId
+    }
   } finally {
     await browser?.close()
     if (sessionId) {
@@ -510,4 +625,4 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     supervisor?.close()
     await server.close()
   }
-}, 180_000)
+}, 300_000)
