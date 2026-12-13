@@ -53,17 +53,28 @@ export class HandoffTerminalBrowser {
       page.on('pageerror', (error) => proof.events.push({ error: error.message }))
       await page.goto(`${origin}/?e2e=1&pane=${sessionId}`)
       console.log(`[handoff-terminal] browser opened ${page.url()}`)
-      await page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
-        .locator('button.flex-1').first().click({ timeout: 45_000 })
+      await page
+        .getByTestId('unified-issue-row')
+        .filter({ hasText: 'QA shared transfer' })
+        .locator('button.flex-1')
+        .first()
+        .click({ timeout: 45_000 })
       await proof.ready(page)
       return proof
     } catch (error) {
       if (page) {
-        console.error(`[handoff-terminal] browser setup failed: ${await page.locator('body').innerText().catch(() => '')}`)
+        console.error(
+          `[handoff-terminal] browser setup failed: ${await page
+            .locator('body')
+            .innerText()
+            .catch(() => '')}`,
+        )
         const evidence = process.env.PODIUM_E2E_HANDOFF_EVIDENCE
         if (evidence) {
           mkdirSync(evidence, { recursive: true })
-          await page.screenshot({ path: join(evidence, 'browser-setup-failed.png') }).catch(() => {})
+          await page
+            .screenshot({ path: join(evidence, 'browser-setup-failed.png') })
+            .catch(() => {})
         }
       }
       await browser.close()
@@ -74,9 +85,13 @@ export class HandoffTerminalBrowser {
   private async ready(page: Page): Promise<void> {
     await page.waitForFunction(
       (id) => {
-        const state = (window as unknown as { __podium?: {
-          state(): { sessionId: string; connected: boolean; cols?: number }
-        } }).__podium?.state()
+        const state = (
+          window as unknown as {
+            __podium?: {
+              state(): { sessionId: string; connected: boolean; cols?: number }
+            }
+          }
+        ).__podium?.state()
         return state?.sessionId === id && state.connected && state.cols !== undefined
       },
       this.sessionId,
@@ -106,21 +121,30 @@ export class HandoffTerminalBrowser {
 
   async pauseFeed(): Promise<void> {
     this.feedPaused = true
-    await Promise.all(this.feeds.map((socket) => socket.close({ code: 1012, reason: 'handoff feed gap' })))
+    await Promise.all(
+      this.feeds.map((socket) => socket.close({ code: 1012, reason: 'handoff feed gap' })),
+    )
     await this.snapshot('feed-paused', undefined)
   }
 
   async resumeFeed(machineName: string): Promise<void> {
     this.feedPaused = false
-    await this.page.getByTestId('agent-panel-header').getByText(machineName, { exact: true }).waitFor({ timeout: 45_000 })
+    await this.page
+      .getByTestId('agent-panel-header')
+      .getByText(machineName, { exact: true })
+      .waitFor({ timeout: 45_000 })
   }
 
   async snapshot(label: string, server: unknown): Promise<void> {
     const browser = await this.page.evaluate(() => {
-      const api = (window as unknown as { __podium?: {
-        state(): unknown
-        diagnostics(): unknown
-      } }).__podium
+      const api = (
+        window as unknown as {
+          __podium?: {
+            state(): unknown
+            diagnostics(): unknown
+          }
+        }
+      ).__podium
       return { state: api?.state(), diagnostics: api?.diagnostics() }
     })
     this.events.push({ label, server, browser })
@@ -139,8 +163,12 @@ export class HandoffTerminalBrowser {
     await context.addCookies(await this.page.context().cookies())
     const page = await context.newPage()
     await page.goto(`${this.origin}/?e2e=1&pane=${this.sessionId}`)
-    await page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
-      .locator('button.flex-1').first().click({ timeout: 45_000 })
+    await page
+      .getByTestId('unified-issue-row')
+      .filter({ hasText: 'QA shared transfer' })
+      .locator('button.flex-1')
+      .first()
+      .click({ timeout: 45_000 })
     await this.type(prompt, page)
   }
 

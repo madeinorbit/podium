@@ -21,8 +21,8 @@ import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
 import { FAKE_CLAUDE_SOURCE } from './delivery/fake-claude'
 import { freePort, waitFor } from './delivery/world'
-import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 import type { HandoffTerminalBrowser } from './handoff-terminal-browser'
+import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 
 const ISOLATION_PORT = 9938
 process.env.PODIUM_DEVELOPMENT = '1'
@@ -219,12 +219,18 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     if (process.env.PODIUM_E2E_HANDOFF_BROWSER === '1') {
       // The menu reads reported checkout records. Register through the normal
       // service too so each real daemon learns its roots and reports its git trees.
-      for (const [repo, machineId] of [[sourceRepo, sourceId], [targetRepo, targetId]] as const) {
+      for (const [repo, machineId] of [
+        [sourceRepo, sourceId],
+        [targetRepo, targetId],
+      ] as const) {
         await services.repos.add(issues.reports.store.serverWriter, repo, machineId)
       }
       expect(await services.repos.rescanUsable(() => true)).toEqual([])
       await waitFor(
-        async () => (await store.checkouts.ofMachine(sourceId)).some((checkout) => checkout.path === worktree),
+        async () =>
+          (await store.checkouts.ofMachine(sourceId)).some(
+            (checkout) => checkout.path === worktree,
+          ),
         15_000,
         'source daemon reports the movable worktree',
       )
@@ -333,14 +339,14 @@ it('hands a live worktree session and its transcript to a fresh independent daem
       if (feedGap) await browser.pauseFeed()
       else await browser.handoff('handoff-target')
     }
-    const moving = (browser && !feedGap ? Promise.resolve({ ok: true }) : handoffThroughEffect(
-      services,
-      userCommandPrincipal(store.workspaceId, owner, 'admin'),
-      {
-        sessionId,
-        machineId: targetId,
-      },
-    )).then(
+    const moving = (
+      browser && !feedGap
+        ? Promise.resolve({ ok: true })
+        : handoffThroughEffect(services, userCommandPrincipal(store.workspaceId, owner, 'admin'), {
+            sessionId,
+            machineId: targetId,
+          })
+    ).then(
       (result) => ({ result }),
       (error: unknown) => ({ error }),
     )
@@ -350,8 +356,16 @@ it('hands a live worktree session and its transcript to a fresh independent daem
         moveId ??= (await store.machineMoves.openOf(movingSessionId))?.id
         if (browser && moveId === undefined) {
           const record =
-            (await store.effects.newestOnTarget('session.handoff', { kind: 'session', id: movingSessionId }, 'active')) ??
-            (await store.effects.newestOnTarget('session.handoff', { kind: 'session', id: movingSessionId }, 'succeeded'))
+            (await store.effects.newestOnTarget(
+              'session.handoff',
+              { kind: 'session', id: movingSessionId },
+              'active',
+            )) ??
+            (await store.effects.newestOnTarget(
+              'session.handoff',
+              { kind: 'session', id: movingSessionId },
+              'succeeded',
+            ))
           moveId = (record?.result as { moveId?: string } | undefined)?.moveId
         }
         return moveId !== undefined
@@ -442,24 +456,34 @@ it('hands a live worktree session and its transcript to a fresh independent daem
           replaced: terminal !== sourceTerminal,
           clients: terminal?.clientCount,
           controller: terminal?.controllerId,
-          attachedClients: [...live.sessions.clients.values()].filter((client) =>
-            client.attached.has(movingSessionId),
-          ).map((client) => client.id),
+          attachedClients: [...live.sessions.clients.values()]
+            .filter((client) => client.attached.has(movingSessionId))
+            .map((client) => client.id),
           submits: records(targetHome).filter((entry) => entry.t === 'submit'),
         }
       }
       await browser.snapshot('target-before-input', terminalState())
       await browser.type('Native prompt after handoff')
       const received = await waitFor(
-        () => records(targetHome).some((entry) => entry.t === 'submit' && entry.prompt === 'Native prompt after handoff'),
+        () =>
+          records(targetHome).some(
+            (entry) => entry.t === 'submit' && entry.prompt === 'Native prompt after handoff',
+          ),
         8_000,
         'original browser submits to target PTY',
-      ).then(() => true, () => false)
+      ).then(
+        () => true,
+        () => false,
+      )
       await browser.snapshot('target-after-input', terminalState())
       if (!received) {
         await browser.freshPrompt('Fresh browser prompt after handoff')
         await waitFor(
-          () => records(targetHome).some((entry) => entry.t === 'submit' && entry.prompt === 'Fresh browser prompt after handoff'),
+          () =>
+            records(targetHome).some(
+              (entry) =>
+                entry.t === 'submit' && entry.prompt === 'Fresh browser prompt after handoff',
+            ),
           8_000,
           'fresh browser submits to target PTY',
         )
