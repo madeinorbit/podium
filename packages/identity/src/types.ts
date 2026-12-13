@@ -675,7 +675,10 @@ export type CodePurpose =
 export interface OneTimeCodeOperations {
   /** Phone pairing belongs to one workspace, including when its account belongs to several. */
   forWorkspace(workspaceId: string): OneTimeCodeOperations
-  /** A code for an account, made by that account's signed-in device, by an admin, or by the host. */
+  /**
+   * A code for an account, made by that account's signed-in device, by an admin, or by the host.
+   * Password-reset codes are available only for local accounts; shared accounts use mail.
+   */
   issue(input: {
     purpose: 'pair-device' | 'password-reset' | 'host-sign-in' | 'transfer-claim'
     accountId: string
@@ -785,8 +788,8 @@ export interface Capabilities {
   selfSignUp: boolean
   /** 'link': the admin copies a link. 'mail': the server mails the invitee. */
   invitationDelivery: 'link' | 'mail'
-  /** 'admin-link': an admin or the host issues a link. 'mail': the person asks for a mail. */
-  passwordReset: 'admin-link' | 'mail'
+  /** 'admin-link': local accounts only. 'mail': the person asks for a mail. 'none': unavailable. */
+  passwordReset: 'admin-link' | 'mail' | 'none'
   emailVerification: boolean
   organisations: boolean
   /** A one-person server may waive sign-in on its own machine. */
@@ -812,6 +815,7 @@ export class IdentityRefused extends Error {
       | 'email-invalid'
       | 'unknown-account'
       | 'password-hash-invalid'
+      | 'not-allowed'
       | 'not-built',
     message?: string,
   ) {

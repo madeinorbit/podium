@@ -94,6 +94,9 @@ export function oneTimeCodeOperations(
   return {
     forWorkspace: (id) => oneTimeCodeOperations(runtime, deviceSignIns, id),
     async issue(input) {
+      // A workspace admin must never reset a password shared with other workspaces.
+      if (input.purpose === 'password-reset' && runtime.config.accounts !== 'local')
+        throw new IdentityRefused('not-allowed', 'Password-reset codes require local accounts')
       if (input.purpose === 'pair-device' && !workspaceId)
         throw new Error('identity: phone pairing requires a workspace')
       const now = runtime.now()

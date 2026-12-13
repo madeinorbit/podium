@@ -191,6 +191,50 @@ test('capabilities offer admin links for local password reset', () => {
   })
 })
 
+test.each([
+  false,
+  true,
+])('shared accounts without mail refuse admin recovery (admin has password: %s)', async (hasAdminPassword) => {
+  const bob = await identity.addMember({
+    name: 'Bob',
+    email: 'bob@example.com',
+    password: 'bob-password',
+  })
+  if (hasAdminPassword)
+    await identity.credentials.setPassword(firstAdminMemberId(), 'admin-password')
+  const core = await createIdentityCore({
+    database: store.identityDatabase(),
+    secret: 'test-secret-at-least-thirty-two-characters',
+    accounts: 'shared',
+    loginMethods: { password: true },
+    mail: null,
+    selfSignUp: false,
+    hosts: { kind: 'self-hosted' },
+    sameMachine: null,
+    rateLimit: { storage: 'memory' },
+    newMemberId,
+    passwordHashing: {
+      hash: hashPassword,
+      verify: ({ password, hash }) => verifyPasswordHash(password, hash),
+    },
+  })
+  const workspace = core.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
+  try {
+    const issue = vi.spyOn(core.codes, 'issue')
+    const hono = app({ admin: true, workspace })
+    const response = await post(hono, 'recovery', {
+      id: bob,
+      ...(hasAdminPassword ? { current: 'admin-password' } : {}),
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ code: 'not-allowed' })
+    expect(issue).not.toHaveBeenCalled()
+    expect(await identity.credentials.verifyPassword(bob, 'bob-password')).toBe(true)
+  } finally {
+    workspace.release()
+  }
+})
+
 test('an invite cannot reset an active member with a password; that takes a recovery code', async () => {
   const bob = await identity.addMember({
     name: 'Bob',

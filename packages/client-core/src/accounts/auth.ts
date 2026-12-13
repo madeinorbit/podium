@@ -37,7 +37,7 @@ const capabilitiesSchema: z.ZodType<AuthCapabilities> = z.object({
   providers: z.array(z.enum(['google', 'github'])),
   selfSignUp: z.boolean(),
   invitationDelivery: z.enum(['link', 'mail']),
-  passwordReset: z.enum(['admin-link', 'mail']),
+  passwordReset: z.enum(['admin-link', 'mail', 'none']),
   emailVerification: z.boolean(),
   organisations: z.boolean(),
   sameMachineSignIn: z.boolean(),

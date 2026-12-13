@@ -41,7 +41,7 @@ export const IDENTITY_SUITE_CASES = [
   'a one-time code works once and expires; an account with no login method signs in by code',
   'a receiver-bound code needs the right verifier; the fifth wrong one denies it',
   'a hand-over: begin, authorise, redeem; it ends with the authorising sign-in',
-  'a password-reset code sets the password once and ends the device sign-ins',
+  'password-reset codes require local accounts; a reset sets the password once and ends sign-ins',
   'the capability list of the self-hosted and of the cloud configuration',
   'plain HTTP that is not same-machine is refused; the two cookie names',
   'library writes inside a package transaction roll back with it',
@@ -1236,61 +1236,93 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const bobBrowser = issued(await signInAs('bob@example.test', BOB_PASSWORD))
         const bobPhone = issued(await signInAs('bob@example.test', BOB_PASSWORD, 'bearer'))
         const aliceBrowser = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
-
-        const reset = await core.codes.issue({
-          purpose: 'password-reset',
-          accountId: bob.id,
-          createdBy: alice.id,
-        })
-        expect(reset.expiresAt.getTime() > Date.now() + 23 * 60 * 60_000).toBe(true)
-        const inspected = await core.codes.inspectPasswordReset(reset.code)
-        expect(inspected?.email).toBe('bob@example.test')
-        // It names Bob's account and nobody else's.
-        expect(inspected?.accountId).toBe(bob.id)
-        expect(await core.codes.inspectPasswordReset('no such code')).toBe(undefined)
-        // A reset code is not a sign-in code, and trying it as one does not spend it.
-        expect(
-          await core.codes.redeem({ code: reset.code }, { kind: 'browser' }, 'cookie', https()),
-        ).toBe(undefined)
-
-        const redeemed = await core.codes.redeemPasswordReset({
-          code: reset.code,
-          password: 'bob has a new password',
-        })
-        expect(redeemed?.accountId).toBe(bob.id)
-        expect(redeemed?.endedSignInIds.slice().sort()).toEqual(
-          [bobBrowser.deviceSignInId, bobPhone.deviceSignInId].sort(),
-        )
-        // Every device sign-in of Bob's ended; Alice's did not.
-        expect(await resolved(bobBrowser)).toBe('unauthenticated')
-        expect(await resolved(bobPhone)).toBe('unauthenticated')
-        expect(await resolved(aliceBrowser)).toBe(alice.id)
-        // The old password is gone, the new one works, and the code is spent.
-        expect(await signInAs('bob@example.test', BOB_PASSWORD)).toEqual({ refused: 'invalid' })
-        expect(issued(await signInAs('bob@example.test', 'bob has a new password')).accountId).toBe(
-          bob.id,
-        )
-        expect(
-          await core.codes.redeemPasswordReset({ code: reset.code, password: 'a third password' }),
-        ).toBe(undefined)
-        expect(await core.accounts.verifyPassword(bob.id, 'a third password')).toBe(false)
-        expect(await core.accounts.verifyPassword(alice.id, ALICE_PASSWORD)).toBe(true)
-
-        // An account with no login method gets its first password by a reset code.
         const carol = await core.accounts.create({ name: 'Carol' })
-        const first = await core.codes.issue({
-          purpose: 'password-reset',
-          accountId: carol.id,
-          createdBy: 'host',
-        })
-        expect((await core.codes.inspectPasswordReset(first.code))?.email).toBe(null)
-        expect(
-          await core.codes.redeemPasswordReset({
-            code: first.code,
-            password: 'carol first password',
-          }),
-        ).toEqual({ accountId: carol.id, endedSignInIds: [] })
-        expect(await core.accounts.verifyPassword(carol.id, 'carol first password')).toBe(true)
+
+        if (edition === 'cloud') {
+          const noMail = await buildIdentity({
+            ...editionConfig('cloud', harness, opened.database, clock, []),
+            mail: null,
+          })
+          // Neither an admin nor the host can mint an account-wide reset,
+          // whether the shared-account edition has mail configured or not.
+          const before = opened.statements()
+          for (const resetCore of [core, noMail.core]) {
+            for (const createdBy of [alice.id, 'host']) {
+              expect(
+                await refusedWith(() =>
+                  resetCore.codes.issue({
+                    purpose: 'password-reset',
+                    accountId: bob.id,
+                    createdBy,
+                  }),
+                ),
+              ).toBe('not-allowed')
+            }
+          }
+          expect(opened.statements() - before).toBe(0)
+          expect(await opened.stored('oneTimeCode', 'id')).toEqual([])
+          expect(await core.accounts.verifyPassword(bob.id, BOB_PASSWORD)).toBe(true)
+          expect(await resolved(bobBrowser)).toBe(bob.id)
+          expect(await resolved(bobPhone)).toBe(bob.id)
+          expect(await resolved(aliceBrowser)).toBe(alice.id)
+        } else {
+          const reset = await core.codes.issue({
+            purpose: 'password-reset',
+            accountId: bob.id,
+            createdBy: alice.id,
+          })
+          expect(reset.expiresAt.getTime() > Date.now() + 23 * 60 * 60_000).toBe(true)
+          const inspected = await core.codes.inspectPasswordReset(reset.code)
+          expect(inspected?.email).toBe('bob@example.test')
+          // It names Bob's account and nobody else's.
+          expect(inspected?.accountId).toBe(bob.id)
+          expect(await core.codes.inspectPasswordReset('no such code')).toBe(undefined)
+          // A reset code is not a sign-in code, and trying it as one does not spend it.
+          expect(
+            await core.codes.redeem({ code: reset.code }, { kind: 'browser' }, 'cookie', https()),
+          ).toBe(undefined)
+
+          const redeemed = await core.codes.redeemPasswordReset({
+            code: reset.code,
+            password: 'bob has a new password',
+          })
+          expect(redeemed?.accountId).toBe(bob.id)
+          expect(redeemed?.endedSignInIds.slice().sort()).toEqual(
+            [bobBrowser.deviceSignInId, bobPhone.deviceSignInId].sort(),
+          )
+          // Every device sign-in of Bob's ended; Alice's did not.
+          expect(await resolved(bobBrowser)).toBe('unauthenticated')
+          expect(await resolved(bobPhone)).toBe('unauthenticated')
+          expect(await resolved(aliceBrowser)).toBe(alice.id)
+          // The old password is gone, the new one works, and the code is spent.
+          expect(await signInAs('bob@example.test', BOB_PASSWORD)).toEqual({ refused: 'invalid' })
+          expect(
+            issued(await signInAs('bob@example.test', 'bob has a new password')).accountId,
+          ).toBe(bob.id)
+          expect(
+            await core.codes.redeemPasswordReset({
+              code: reset.code,
+              password: 'a third password',
+            }),
+          ).toBe(undefined)
+          expect(await core.accounts.verifyPassword(bob.id, 'a third password')).toBe(false)
+          expect(await core.accounts.verifyPassword(alice.id, ALICE_PASSWORD)).toBe(true)
+
+          // An account with no login method gets its first password by a reset code.
+          const first = await core.codes.issue({
+            purpose: 'password-reset',
+            accountId: carol.id,
+            createdBy: 'host',
+          })
+          expect((await core.codes.inspectPasswordReset(first.code))?.email).toBe(null)
+          expect(
+            await core.codes.redeemPasswordReset({
+              code: first.code,
+              password: 'carol first password',
+            }),
+          ).toEqual({ accountId: carol.id, endedSignInIds: [] })
+          expect(await core.accounts.verifyPassword(carol.id, 'carol first password')).toBe(true)
+        }
         // setPassword replaces a password and ends no device sign-in.
         await core.accounts.setPassword(alice.id, 'alice changed it')
         expect(await core.accounts.verifyPassword(alice.id, 'alice changed it')).toBe(true)
@@ -1319,6 +1351,21 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const cloud = await buildIdentity(editionConfig('cloud', harness, database, clock, []))
         expect(selfHosted.core.capabilities()).toEqual(SUITE_SELF_HOSTED_CAPABILITIES)
         expect(cloud.core.capabilities()).toEqual(SUITE_CLOUD_CAPABILITIES)
+        const cloudWithoutMail = await buildIdentity({
+          ...editionConfig('cloud', harness, database, clock, []),
+          mail: null,
+        })
+        expect(cloudWithoutMail.core.capabilities()).toEqual({
+          ...SUITE_CLOUD_CAPABILITIES,
+          passwordReset: 'none',
+          invitationDelivery: 'link',
+          emailVerification: false,
+        })
+        const selfHostedWithMail = await buildIdentity({
+          ...editionConfig('self-hosted', harness, database, clock, []),
+          mail: { async send() {} },
+        })
+        expect(selfHostedWithMail.core.capabilities().passwordReset).toBe('mail')
         // The library's own routes are reachable only where the edition mounts them.
         expect(selfHosted.core.libraryHandler).toBe(undefined)
         expect(typeof cloud.core.libraryHandler).toBe('function')

@@ -721,8 +721,8 @@ export interface Capabilities {
   selfSignUp: boolean
   /** 'link': the admin copies a link. 'mail': the server mails the invitee. */
   invitationDelivery: 'link' | 'mail'
-  /** 'admin-link': an admin or the host issues a link. 'mail': the person asks for a mail. */
-  passwordReset: 'admin-link' | 'mail'
+  /** 'admin-link': local accounts only. 'mail': the person asks for a mail. 'none': unavailable. */
+  passwordReset: 'admin-link' | 'mail' | 'none'
   emailVerification: boolean
   organisations: boolean
   /** A one-person server may waive sign-in on its own machine. */
@@ -742,7 +742,7 @@ export interface Capabilities {
 | `providers` | `[]` | the configured ones | `loginMethods` |
 | `selfSignUp` | false | true | `selfSignUp` |
 | `invitationDelivery` | `link` | `mail` | `mail` |
-| `passwordReset` | `admin-link` | `mail` | `mail` |
+| `passwordReset` | `admin-link` | `mail`, or `none` without mail | `mail`, `accounts`; admin links require local accounts |
 | `emailVerification` | false | true | `mail` |
 | `organisations` | false | true | the organisation extension is present |
 | `sameMachineSignIn` | true | false | `sameMachine` |
