@@ -17,7 +17,6 @@ import { AuditSection } from '@/features/settings/sections/audit'
 import { MembersSection } from '@/features/settings/sections/members'
 import {
   SETTINGS_SURFACES,
-  SURFACE_COPY,
   tabsOnSurface,
   visibleSettingsGroups,
 } from '@/features/settings/surfaces'
@@ -263,7 +262,8 @@ const LABEL: Record<string, string> = {
 }
 const groups = SETTINGS_SURFACES.map((surface) => ({
   surface,
-  label: SURFACE_COPY[surface].label,
+  // The rail's group names (SettingsView): the surfaces module no longer carries them.
+  label: surface === 'personal' ? 'Personal' : 'Workspace',
   tabs: tabsOnSurface(surface).map((key) => ({ key, label: LABEL[key] ?? key })),
 }))
 
