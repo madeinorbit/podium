@@ -745,11 +745,13 @@ export class SessionRegistry {
     await this.accessStopHolds?.start()
     bootStage('git watches access holds', stageStarted)
     // THE SESSION FOLLOWER REGISTERS BEFORE THE RESIDENT SESSIONS ARE READ (POD-8153): the feed
-    // settles on the log head first, so a commit between that head and the row reads below is
-    // told to the follower and read again (`live/session-follower.ts`, THE ORDER AT LOAD).
+    // reads the log head first, so a commit between that head and the row reads below is told
+    // to the follower and read again (`live/session-follower.ts`, THE ORDER AT LOAD). Only the
+    // head read is waited for, not the passes after it: those never end while other processes
+    // keep writing the workspace, and a takeover under writes waited for them (POD-8771).
     if (!this.recoveryOnly || rehearseBoot) this.sessionFollower.start()
     stageStarted = performance.now()
-    await localRefreshOf(this.store).settled()
+    await localRefreshOf(this.store).positioned()
     bootStage('session follower position', stageStarted)
     stageStarted = performance.now()
     await this.settingsFollower.load()

@@ -117,6 +117,9 @@ interface Registration {
 interface Following {
   /** Undefined until the first pass has read the head. */
   position: number | undefined
+  /** Resolves when {@link position} is first set, or when this following stops. */
+  readonly positioned: Promise<void>
+  readonly markPositioned: () => void
   active: Promise<void> | undefined
   again: boolean
   retry: ReturnType<typeof setTimeout> | undefined
@@ -162,6 +165,22 @@ export class LocalRefreshFeed {
   }
 
   /**
+   * Resolves once the feed has read the log head it follows from (at once when it already has,
+   * or has no listener): every commit after that head is told to each listener registered by
+   * then. What a listener that loads its own state from the rows waits for before that load
+   * (`relay.ts` `hydrate`; THE ORDER AT LOAD in `live/session-follower.ts`).
+   *
+   * NOT {@link settled} (POD-8771): settled also waits for the passes the wake-ups ask for,
+   * and a wake-up that arrives during a pass asks for one more. Under a steady stream of
+   * commits from other processes (an api process's writes while a machine process takes a
+   * workspace over) the passes never end, and a load that waited for them waited until the
+   * writes stopped.
+   */
+  async positioned(): Promise<void> {
+    await this.following?.positioned
+  }
+
+  /**
    * Stop reading, keeping the listeners, until one registers again. For the statement-count
    * fixtures (`quietBackgroundWork`): a pass runs after the wake-up, outside the operation being
    * counted, so it would fall inside the counted window on some runs and not others.
@@ -179,8 +198,14 @@ export class LocalRefreshFeed {
   }
 
   private start(): void {
+    let markPositioned!: () => void
+    const positioned = new Promise<void>((resolve) => {
+      markPositioned = resolve
+    })
     const following: Following = {
       position: undefined,
+      positioned,
+      markPositioned,
       active: undefined,
       again: false,
       retry: undefined,
@@ -224,6 +249,8 @@ export class LocalRefreshFeed {
     this.following = undefined
     this.stopping = following.active
     following.unsubscribe()
+    // Nothing will read a head for it any more: a wait for its position ends.
+    following.markPositioned()
     if (following.retry !== undefined) clearTimeout(following.retry)
     following.retry = undefined
   }
@@ -272,6 +299,7 @@ export class LocalRefreshFeed {
       }
       if (following.position === undefined) {
         following.position = await this.deps.readHead()
+        following.markPositioned()
         return
       }
       const page = this.deps.pageSize ?? LOCAL_REFRESH_PAGE

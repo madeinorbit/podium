@@ -26,7 +26,7 @@
  *
  * THE ORDER AT LOAD. The feed's position is the change-log head, taken when its first listener
  * registers. The follower registers BEFORE the resident sessions are read from their rows
- * (`relay.ts` `hydrate`: `start`, then the feed settles, then `loadFromStore`), so a commit
+ * (`relay.ts` `hydrate`: `start`, then the feed has its position, then `loadFromStore`), so a commit
  * between the head read and the row read is told to the follower and read again: a duplicate,
  * which is harmless (an install of an equal value moves nothing). The other order would miss it.
  *

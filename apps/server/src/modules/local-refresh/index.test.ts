@@ -227,6 +227,71 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     expect(h.reads).toHaveLength(2)
   })
 
+  it('positioned waits for the head read and no longer: later commits are told after it', async () => {
+    const h = harness()
+    h.commit(['session', 's0'])
+    expect(h.feed.positioned()).toBeInstanceOf(Promise)
+    const seen: LocalRefreshChange[] = []
+    h.feed.on(['session'], (change) => {
+      seen.push(named(change))
+    })
+    await h.feed.positioned()
+    h.commit(['session', 's1'])
+    await h.wake()
+    expect(seen).toEqual([{ kind: 'session', ids: ['s1'] }])
+  })
+
+  it('positioned resolves while a steady stream of commits keeps the passes going (POD-8771)', async () => {
+    const h = harness()
+    let streaming = true
+    // Each pass's listener yields, and another process commits and wakes the feed meanwhile:
+    // every pass ends with one more asked for, as under a steady rename load.
+    h.feed.on(['session'], async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (!streaming) return
+      h.commit(['session', 'renamed'])
+      for (const listener of [...h.wakeListeners]) listener()
+    })
+    await h.feed.positioned()
+    h.commit(['session', 'renamed'])
+    for (const listener of [...h.wakeListeners]) listener()
+    // A listener that registers now, as the session follower at a live load, and waits.
+    h.feed.on(['session'], () => {})
+    const busy = new Promise<string>((resolve) => setTimeout(() => resolve('busy'), 50))
+    expect(await Promise.race([h.feed.settled().then(() => 'settled'), busy])).toBe('busy')
+    expect(await Promise.race([h.feed.positioned().then(() => 'positioned'), busy])).toBe(
+      'positioned',
+    )
+    expect(h.reads.length).toBeGreaterThan(3)
+    streaming = false
+    await h.feed.settled()
+  })
+
+  it('positioned resolves at once without a listener, and when the feed stops before the head read', async () => {
+    const h = harness()
+    await h.feed.positioned()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const slow = new LocalRefreshFeed({
+      workspaceId: WORKSPACE,
+      wakeUps: { subscribe: () => () => undefined },
+      readHead: async () => {
+        await held
+        return 0
+      },
+      readFloor: async () => 1,
+      readNames: async () => [],
+    })
+    const off = slow.on(['session'], () => {})
+    const waiting = slow.positioned()
+    off()
+    await waiting
+    release()
+    await slow.settled()
+  })
+
   it('tells every listener `all` and jumps to the head when its position was pruned', async () => {
     const h = harness()
     const seen: LocalRefreshChange[] = []
