@@ -114,11 +114,8 @@ const procedures = appRouter._def.procedures as unknown as Record<string, Proced
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
 function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false): unknown {
   const extra = fixtures.surface
-  if (
-    ['issues.children', 'issues.comments', 'issues.mailPending', 'issues.textRevisions'].includes(
-      name,
-    )
-  )
+  if (name === 'issues.textRevisions') return { id: fixtures.issueId, field: 'description' }
+  if (['issues.children', 'issues.comments', 'issues.mailPending'].includes(name))
     return { id: fixtures.issueId }
   if (extra && name === 'messages.records') return { ids: [extra.replyMessageId] }
   if (extra && ['messages.show', 'messages.status'].includes(name))
@@ -134,6 +131,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
       grantee: { userId: fixtures.granteeId },
       verb: 'use',
       acknowledgeDisclosure: true,
+      acknowledgeWarning: true,
     }
   const recordInput = recordSurfaceInput(name, fixtures)
   if (recordInput !== undefined) return recordInput
